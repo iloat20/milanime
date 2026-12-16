@@ -364,3 +364,10 @@ Android 12+ 的 `Window.setBackgroundBlurRadius()` 按**窗口矩形**计算模�
 实现：`GlassBlurWindow.kt`；`ImeService.syncGlassBlur()` 在容器布局变化 / `onWindowShown` 时同步矩形，
 `onWindowHidden` / `onDestroy` 撤掉；`isCrossWindowBlurEnabled` 为 false（如省电模式）或子窗口被拒时自动退回清晰透明玻璃。
 毛玻璃生效时面板用磨砂黑 `#52000000→#8A000000`。日志关键字：`毛玻璃子窗口已显示` / `毛玻璃子窗口 active=`。
+
+
+## 阶段 12f（v0.6.5）：键帽重做成液态玻璃（无硬描边）
+
+`KeyboardView.drawGlassBody()` 烘焙到 `glassLayer` 的四层光影：柔投影(黑23% blur 5dp offset 2dp) → 玻璃体竖向 5 段渐变
+(`#42→#24→#1A→#18→#30` 白，底边回光) → 顶部径向 sheen(`#55→#1E→0`，中心在键顶下 14% 高、半径 0.86 键宽) →
+内缘柔光(2.6dp 白 24% 描边 + blur 1.6dp，裁在键内) + 底边内侧 1.8dp 聚光亮线(白 18% blur 1.2dp)。键帽圆角 12dp。

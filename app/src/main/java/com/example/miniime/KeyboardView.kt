@@ -6,6 +6,7 @@ import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
@@ -177,7 +178,7 @@ class KeyboardView(context: Context) : View(context) {
     private val keyRadiusDp = 7.5f
 
     /** 玻璃模式的键帽圆角：比微信输入法的 7.5dp 更圆，贴近 iOS 26 键盘 */
-    private val keyGlassRadiusDp = 11f
+    private val keyGlassRadiusDp = 12f
 
     /** 键高 / 键宽（参考图 147px / 104px） */
     private val keyAspect = 1.4118f
@@ -219,6 +220,11 @@ class KeyboardView(context: Context) : View(context) {
     private val glassHotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassClip = Path()
     private val glassTmp = RectF()
+    private val lgSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val lgRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val lgClipPath = Path()
+    private val lgOval = RectF()
+    private val lgPath = Path()
     private val glossPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var glossShader: Shader? = null
     private var glossShaderHeight = 0f
@@ -429,35 +435,76 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     /**
-     * 单颗键的玻璃材质（对照 iOS 26 键盘）：
-     * 没有描边、没有高光斑，就是一块比面板亮一档的半透明圆角玻璃——
-     * 顶部受光稍亮、往下渐暗、底边一点回光，外加很轻的投影让它浮起来。
+     * 单颗键的液态玻璃材质（无硬描边，靠多层光影做出「一块厚玻璃」的立体感）：
+     * 1) 柔投影把键从面板上托起来；
+     * 2) 玻璃体：顶部受光最亮 → 中段通透 → 底边聚光回亮（玻璃厚度的折射感）；
+     * 3) 顶部偏中的椭圆高光（sheen）：模拟光从上方穿过玻璃的亮斑；
+     * 4) 内缘柔光：2.4dp 白色描边 + 模糊，裁在键内部 → 像玻璃边缘的厚度高光，不是一条生硬的亮边。
      */
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
         val radius = keyGlassRadiusDp * density
         val shiftOn = key.value == KEY_SHIFT && shifted
         if (shiftOn) {
-            // 激活态（Shift 打开）：亮起来的一块实心白玻璃
             keyPaint.color = colorKeyGlassSolid
             canvas.drawRoundRect(r, radius, radius, keyPaint)
             return
         }
 
-        // 1) 轻投影：只在键下方一点点，把键从面板上托起来
-        glassShadowPaint.color = 0x40000000
-        glassShadowPaint.maskFilter = BlurMaskFilter(4f * density, BlurMaskFilter.Blur.NORMAL)
+        // 1) 柔投影：键下方一点点，浮起来
+        glassShadowPaint.color = 0x3A000000
+        glassShadowPaint.maskFilter = BlurMaskFilter(5f * density, BlurMaskFilter.Blur.NORMAL)
         glassTmp.set(r)
-        glassTmp.offset(0f, 1.5f * density)
+        glassTmp.offset(0f, 2f * density)
         canvas.drawRoundRect(glassTmp, radius, radius, glassShadowPaint)
 
-        // 2) 玻璃体：上亮下暗再回一点光（透出背后的画面，所以不压黑，只加一层薄薄的白）
+        // 之后全部裁在键的圆角矩形内部
+        lgClipPath.reset()
+        lgClipPath.addRoundRect(r, radius, radius, Path.Direction.CW)
+        val save = canvas.save()
+        canvas.clipPath(lgClipPath)
+
+        // 2) 玻璃体：上亮中透、底边回光
         glassBodyPaint.shader = LinearGradient(
             0f, r.top, 0f, r.bottom,
-            intArrayOf(0x2EFFFFFF, 0x1CFFFFFF, 0x14FFFFFF, 0x1FFFFFFF),
-            floatArrayOf(0f, 0.42f, 0.84f, 1f), Shader.TileMode.CLAMP
+            intArrayOf(0x42FFFFFF, 0x24FFFFFF, 0x1AFFFFFF, 0x18FFFFFF, 0x30FFFFFF),
+            floatArrayOf(0f, 0.34f, 0.62f, 0.86f, 1f), Shader.TileMode.CLAMP
         )
-        canvas.drawRoundRect(r, radius, radius, glassBodyPaint)
+        canvas.drawRect(r, glassBodyPaint)
+
+        // 3) 顶部椭圆高光（sheen）：光穿过玻璃上沿聚出来的一团柔亮
+        val w = r.width()
+        val h = r.height()
+        lgSheenPaint.shader = RadialGradient(
+            r.centerX(), r.top + h * 0.14f, w * 0.86f,
+            intArrayOf(0x55FFFFFF, 0x1EFFFFFF, 0x00FFFFFF),
+            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+        )
+        // 直接铺满整键（已裁在圆角内）：径向渐变自然衰减到 0，不会出现椭圆边界
+        canvas.drawRect(r, lgSheenPaint)
+
+        // 4) 内缘柔光：模糊的内描边，像玻璃边缘的厚度反光（不是硬亮边）
+        lgRimPaint.style = Paint.Style.STROKE
+        lgRimPaint.strokeWidth = 2.6f * density
+        lgRimPaint.color = 0x3CFFFFFF
+        lgRimPaint.maskFilter = BlurMaskFilter(1.6f * density, BlurMaskFilter.Blur.NORMAL)
+        val inset = 1.3f * density
+        glassTmp.set(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset)
+        lgPath.reset()
+        lgPath.addRoundRect(glassTmp, (radius - inset).coerceAtLeast(0f), (radius - inset).coerceAtLeast(0f), Path.Direction.CW)
+        canvas.drawPath(lgPath, lgRimPaint)
+
+        // 底边内侧一条更窄的聚光（折射亮线，柔化）
+        lgRimPaint.strokeWidth = 1.8f * density
+        lgRimPaint.color = 0x2EFFFFFF
+        lgRimPaint.maskFilter = BlurMaskFilter(1.2f * density, BlurMaskFilter.Blur.NORMAL)
+        val bi = 1.6f * density
+        lgPath.reset()
+        lgPath.moveTo(r.left + radius, r.bottom - bi)
+        lgPath.lineTo(r.right - radius, r.bottom - bi)
+        canvas.drawPath(lgPath, lgRimPaint)
+
+        canvas.restoreToCount(save)
     }
 
     private fun drawKey(canvas: Canvas, key: Key) {
