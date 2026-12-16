@@ -1,0 +1,218 @@
+# MiniIME
+
+极简、小巧、完全离线的安卓拼音输入法 MVP。
+
+- **包名**：`com.example.miniime`
+- **技术路线**：极简 Kotlin Android 壳（`InputMethodService` + 自绘 View）+ Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
+- **零权限**：Manifest 不声明任何 `uses-permission`（无网络、无录音、无震动、无存储）
+- **无第三方依赖**：Gradle 依赖 0 条，Rust 仅 `jni` 与 `msime-engine`
+- **仅 arm64-v8a**：`.so` 只打 `arm64-v8a` 一个 ABI
+- **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传对象
+- **行为**：无震动、无音效、无繁体转换、无统计、无联网；候选与上屏固定简体
+
+---
+
+## 功能范围（MVP 已实现）
+
+| 能力 | 说明 |
+|---|---|
+| 全拼输入 | 26 字母键 + 空格 + 退格，全拼组字，拼音解析/候选排序/词典查询全部在 Rust 侧 |
+| 候选栏 | 左侧显示正在输入的拼音，右侧前 5 个候选（字号自适应，点按选中） |
+| 上屏 | 点候选上屏；空格 = 首选上屏；未组字时空格 = 半角空格；退格 = 删拼音或删字符 |
+| 词典解压 | 首次启用时后台把 `assets/dict` 流式拷贝到 `filesDir/dict`，二次启动跳过 |
+| 关于页 | 长按空格（或其系统设置齿轮）打开，只显示隐私/行为/词典/许可证说明，无任何开关 |
+
+---
+
+## 目录结构
+
+```
+MiniIME/
+├── app/
+│   ├── build.gradle.kts                      # AGP 9.5.3（内置 Kotlin），compileSdk/targetSdk 37，minSdk 26
+│   └── src/main/
+│       ├── AndroidManifest.xml               # 零权限；注册 ImeService + SettingsActivity
+│       ├── assets/dict/                      # 词典（约 75 MB，见下）
+│       │   ├── msime-pinyin.db               # 73.9 MB 核心拼音词典
+│       │   ├── msime-english.db              # 4.5 MB 引擎必选资源
+│       │   ├── msime-scowl_Copyright.txt
+│       │   ├── README.md / licenses/         # 随 APK 保留，仅作许可证合规
+│       ├── java/com/example/miniime/
+│       │   ├── ImeService.kt                 # 生命周期、按键状态机、JNI 转发
+│       │   ├── KeyboardView.kt               # 自绘 26 字母 + 空格 + 退格；长按空格开关于页
+│       │   ├── CandidateBar.kt               # 自绘候选栏
+│       │   ├── NativeBridge.kt               # JNI 声明与 System.loadLibrary
+│       │   ├── DictInstaller.kt              # assets → filesDir 首次解压
+│       │   └── SettingsActivity.kt           # 极简关于页
+│       └── res/
+│           ├── values/strings.xml
+│           └── xml/method.xml                # 输入法子类型 zh_CN
+├── rust/
+│   ├── Cargo.toml                            # crate-type = ["cdylib", "rlib"]；release 体积优先
+│   ├── Cargo.lock
+│   ├── src/
+│   │   ├── lib.rs                            # JNI 导出（只做类型转换 + 转发）
+│   │   └── engine.rs                         # msime-engine 适配层（thread_local 单例）
+│   └── examples/host_smoke.rs                # 桌面冒烟示例：不依赖 Android 验证引擎
+├── scripts/
+│   ├── build-rust.sh                         # cargo ndk 交叉编译 → app/src/main/jniLibs/arm64-v8a/
+│   └── check-privacy.sh                      # 隐私/行为体检（可传 APK 路径核对打包结果）
+├── build.gradle.kts / settings.gradle.kts / gradle.properties
+├── gradlew / gradlew.bat / gradle/wrapper/
+└── .gitignore
+```
+
+---
+
+## 环境要求
+
+| 组件 | 版本（本次构建实测） |
+|---|---|
+| JDK | 17 |
+| Android SDK | compileSdk / targetSdk 37，build-tools 36.0.0 |
+| Android NDK | 30.0.16248370 |
+| Rust | 1.100.1（edition 2024），`rustup target add aarch64-linux-android` |
+| cargo-ndk | 4.1.2（`cargo install cargo-ndk`） |
+| AGP / Gradle / Kotlin | 9.5.3 / 9.9.4 / 2.5.0（AGP 内置） |
+| Rust crates | `jni 0.22.5`、`msime-engine =0.2.0` |
+
+环境变量（按本机实际路径修改）：
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+export JAVA_HOME=/path/to/jdk-17
+export PATH="$JAVA_HOME/bin:$PATH"
+export ANDROID_HOME=/path/to/android-sdk
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+```
+
+---
+
+## 构建
+
+```bash
+# 1. 交叉编译 Rust 引擎，产出 app/src/main/jniLibs/arm64-v8a/libminiime.so
+./scripts/build-rust.sh
+
+# 2. 构建 APK
+./gradlew :app:assembleDebug --console=plain          # 已 debug 签名，可直接安装
+./gradlew :app:assembleRelease --console=plain        # 未签名，需自签
+
+# 可选：自签 release
+apksigner sign --ks your.keystore --out MiniIME-release.apk \
+  app/build/outputs/apk/release/app-release-unsigned.apk
+
+# 3. 隐私体检（源码 + 已构建 APK）
+./scripts/check-privacy.sh app/build/outputs/apk/debug/app-debug.apk
+```
+
+桌面端验证 Rust 适配层（不需要手机与 NDK）：
+
+```bash
+cd rust
+cargo run --release --example host_smoke -- /path/to/dict_dir [拼音]
+# 例：cargo run --release --example host_smoke -- /path/to/dict_dir nihao
+```
+
+---
+
+## 安装与启用
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+# 方式 A：命令行启用并切换
+adb shell ime enable com.example.miniime/.ImeService
+adb shell ime set com.example.miniime/.ImeService
+
+# 方式 B：手机「设置 → 系统 → 语言与输入法 → 屏幕键盘 → MiniIME」启用并切换
+
+# 看日志（首次解压、init 耗时、每次按键与上屏）
+adb logcat -s MiniIME
+```
+
+卸载干净：
+
+```bash
+adb uninstall com.example.miniime
+```
+
+---
+
+## 验收清单
+
+### 构建与打包
+- [ ] `./scripts/build-rust.sh` 成功生成 `libminiime.so`（约 7.4 MB，导出 8 个 `Java_com_example_miniime_NativeBridge_*` 符号）
+- [ ] `./gradlew :app:assembleDebug` BUILD SUCCESSFUL
+- [ ] `./scripts/check-privacy.sh <apk>` 全部 `[OK]` 且退出码 0
+
+### 首次启用（日志 `adb logcat -s MiniIME`）
+- [ ] 出现 `词典解压 ok=true 用时 … ms`
+- [ ] 出现 `native init(.../files/dict) -> true 用时 … ms`
+- [ ] 键盘正常弹出，无候选栏（空态自动隐藏）
+
+### 最小闭环
+- [ ] 依次按 `n i h a o` → 候选栏左侧显示 `ni'hao`，右侧出现「你好 / 你好像 / 你好好 / 你好多 / 拟好」
+- [ ] 点「你好」→ 文本框上屏「你好」，候选栏消失，日志出现 `select(0) -> "你好"` 与 `上屏 "你好"`
+- [ ] 再按 `n i h a o` 后按空格 → 首选「你好」上屏
+- [ ] 输入 `nihaoshijie` 点第 5 个候选「你好」→ 剩余 `shi'jie` 继续组字，候选刷新为「世界 / 时节 / 师姐 / 视界 / 石阶」，再选「世界」→ 上屏「世界」
+
+### 按键与状态
+- [ ] 组字中按退格：拼音变短、候选刷新；删光后候选栏隐藏
+- [ ] 未组字时按退格：删除输入框光标前一个字符
+- [ ] 未组字时按空格：上屏一个半角空格
+- [ ] 切换输入框 / 收起键盘再打开：不残留上一次的拼音与候选
+
+### 零权限与无感体验
+- [ ] 系统应用信息里 MiniIME 的「权限」为空
+- [ ] 按键没有任何声音和震动（系统音效与触感反馈已在 View 上关闭）
+
+### 关于页
+- [ ] 键盘上长按空格约 0.45 s 打开「MiniIME 关于」，显示 4 段说明，无任何开关
+- [ ] Android 9+ 在系统输入法设置页右上角齿轮也能进入同一页面
+
+### 二次启动
+- [ ] 强制停止或重启后再次启用键盘：日志不再出现 `词典解压`，只有 `native init(...) -> true`
+
+---
+
+## 已知数据与限制
+
+### 词典数据
+- 来源：`msime-engine-data-quanpin-2.0.41`（水杉输入法数据包）
+- 许可证：引擎代码 MPL-2.0；词库数据 GPL-3.0 与 CC-BY-SA-4.0；许可证原文随 APK 在 `assets/dict/licenses/`
+- APK 内只打包 3 个运行时文件（pinyin.db / english.db / scowl 版权文本）+ README + licenses。
+  数据包里的 `msime-bigram.bin`、`msime-trigram.bin`（各约 12 MB 的整句语言模型）**未打包**：
+  对照实验 5 组常用句候选与完整包一致。如需恢复，把两个文件放回 `assets/dict/` 并加入
+  `DictInstaller.RUNTIME_FILES`（`DATA_VERSION` 与 Rust 侧 `DICT_CONTENT_ID` 需同步修改）。
+- 磁盘占用：首次启用后 `filesDir/dict` 约 75 MiB + 引擎运行时代次目录 `filesDir/msime/user/dictionaries/dict-v2_0_41` 约 76 MB，合计约 150 MB。
+
+### 体积参考（本机实测）
+| 项 | 大小 |
+|---|---|
+| debug APK | 46,131,801 字节（约 44.0 MB） |
+| release APK（未签名） | 42,746,577 字节（约 40.8 MB） |
+| `libminiime.so` | 7,402,176 字节 |
+| assets 未压缩合计 | 78,565,041 字节 |
+
+### 设计限制
+- 候选栏只显示前 5 个候选，没有翻页（`CandidateBar.MAX_VISIBLE = 5`）。
+- 词典解压期间若立即按键会被忽略（日志 `引擎未就绪，忽略按键`），解压完成自动可用。
+- 长按空格 = 打开关于页，不提供长按连续上屏。
+- 引擎 0.2.0 本身只产出简体，不做简繁转换。
+- 首次 `init` 会把词典再复制一份进 `filesDir/msime/user/dictionaries/dict-v2_0_41`（引擎的“代次目录”行为），因此首次启用耗时 = 解压 + init 内部复制之和。
+
+---
+
+## 版本记录
+
+| 阶段 | 内容 |
+|---|---|
+| 0 | 计划、依赖与数据包调研（oxpinyin → msime-engine） |
+| 1 | Gradle + Manifest + method.xml + 最小 ImeService |
+| 2 | KeyboardView 自绘键盘，按键回调到 ImeService |
+| 3 | Rust 工程 + cargo-ndk + JNI 空实现（jni 0.22） |
+| 4 | msime-engine 适配层（init / pushKey / select / reset / isComposing / shutdown） |
+| 5 | 词典 assets 打包、首次解压、后台 init、APK 增量与耗时实测 |
+| 6 | CandidateBar 候选栏 + 点击上屏 + 空格首选 + reset；新增 candidates()/preedit() 快照接口 |
+| 7 | 移除繁体/震动/音效与 VIBRATE 权限（零权限）；check-privacy.sh；极简关于页 |

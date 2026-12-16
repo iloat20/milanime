@@ -1,0 +1,53 @@
+package com.example.miniime
+
+import android.util.Log
+
+/**
+ * JNI 声明与动态库加载。
+ * 边界约定：只传 UTF-8 字符串和字符串数组，不传复杂对象。
+ * 方法名对应 Rust 导出的 Java_com_example_miniime_NativeBridge_<方法名>。
+ */
+object NativeBridge {
+    private const val TAG = "MiniIME"
+    private const val LIB_NAME = "miniime"
+
+    /** 动态库是否加载成功；失败时调用方应跳过 native 调用，避免输入法崩溃 */
+    val isLoaded: Boolean = try {
+        System.loadLibrary(LIB_NAME)
+        Log.i(TAG, "loadLibrary lib$LIB_NAME.so ok")
+        true
+    } catch (t: Throwable) {
+        Log.e(TAG, "loadLibrary lib$LIB_NAME.so failed", t)
+        false
+    }
+
+    /** 初始化引擎，dictDir 为词典目录绝对路径；成功返回 true */
+    external fun init(dictDir: String): Boolean
+
+    /** 推入一个按键（小写字母 "a".."z"、" " 或 "backspace"），返回候选数组 */
+    external fun pushKey(key: String): Array<String>
+
+    /** 选中第 index 个候选，返回要上屏的文本；无上屏内容时返回空串 */
+    external fun select(index: Int): String
+
+    /** 清空组合状态 */
+    external fun reset()
+
+    /** 当前是否处于组合中 */
+    external fun isComposing(): Boolean
+
+    /**
+     * 补充接口（阶段 6）：只读当前候选快照，不改变引擎状态。
+     * 用于 select 之后刷新候选栏（引擎可能只吃掉候选覆盖的那段字母，剩余字母继续组字）。
+     */
+    external fun candidates(): Array<String>
+
+    /** 补充接口（阶段 6）：返回当前正在组字的拼音串，无组字时返回空串 */
+    external fun preedit(): String
+
+    /**
+     * 补充接口：释放引擎资源（写完学习日志、停掉后台写线程）。
+     * 在 ImeService.onDestroy 时调用；无参数无返回值，不改变“只传字符串和字符串数组”的边界约定。
+     */
+    external fun shutdown()
+}

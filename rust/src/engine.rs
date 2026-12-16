@@ -1,0 +1,191 @@
+//! msime-engine 适配层：把引擎的 Session 生命周期包装成 MiniIME 需要的 5 个操作。
+//!
+//! 文件系统约定（全部由 Kotlin 传入的 dict_dir 推导，均为绝对路径）：
+//! - resources = dict_dir                         （Kotlin 侧为 filesDir/dict，阶段 5 负责解压到这里）
+//! - user_data = dict_dir 的父目录/msime/user      （学习日志、工作词库）
+//! - cache     = dict_dir 的父目录/msime/cache     （引擎缓存）
+//!
+//! 注意：msime-engine 的 Session 不保证 Send，而输入法对 native 的调用都在主线程，
+//! 所以这里用 thread_local + RefCell 保存单例，不使用跨线程的 Mutex。
+
+use std::cell::RefCell;
+use std::path::Path;
+
+use msime_engine::{
+    Command, DictionaryAccess, Session, SessionOptions, prepare_runtime_paths,
+};
+
+/// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
+/// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
+pub const DICT_CONTENT_ID: &str = "dict-v2_0_41";
+
+/// 单次 pushKey 最多返回的候选数（阶段 6 候选栏一次也只显示前几个）
+const MAX_CANDIDATES: usize = 30;
+
+/// 一个已初始化的引擎实例：持有词典租约 + 组字会话
+struct Engine {
+    /// init 时传入的词典目录，用于判断重复 init 是否同一份数据
+    dict_dir: String,
+    /// 会话期间持有共享租约（与“重置学习”等维护操作互斥）；必须比 session 后释放
+    _access: DictionaryAccess,
+    session: Session,
+}
+
+thread_local! {
+    /// 当前线程的引擎单例；None 表示尚未 init 或已 shutdown
+    static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+}
+
+/// init(dict_dir)：准备运行目录并创建会话。幂等：同一目录重复调用直接返回 true。
+///
+/// 对应 msime-engine 的固定调用序：
+/// prepare_runtime_paths → DictionaryAccess::try_session → Session::new(SessionOptions::new(paths))
+pub fn init(dict_dir: &str) -> bool {
+    // 幂等检查：同目录已初始化则直接成功
+    let already_inited = ENGINE.with(|cell| match &*cell.borrow() {
+        Some(engine) => engine.dict_dir == dict_dir,
+        None => false,
+    });
+    if already_inited {
+        return true;
+    }
+
+    let resources = Path::new(dict_dir);
+    // dict_dir 约定为 <filesDir>/dict，父目录即应用私有目录
+    let Some(base) = resources.parent() else {
+        return false;
+    };
+    let work = base.join("msime");
+    let user_data = work.join("user");
+    let cache = work.join("cache");
+
+    // 第一步：校验路径、建好 user_data/cache，并准备词库“代次”目录（首次会复制词库并回放学习日志）
+    let Ok(paths) = prepare_runtime_paths(resources, &user_data, &cache, DICT_CONTENT_ID) else {
+        return false;
+    };
+
+    // 第二步：拿共享租约，防止维护操作同时改词库
+    let Ok(Some(access)) = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries)
+    else {
+        return false;
+    };
+
+    // 第三步：建会话。SessionOptions::new 的引擎库默认值就是：全拼、小鹤双拼、学习开
+    let Ok(session) = Session::new(SessionOptions::new(paths)) else {
+        return false;
+    };
+
+    ENGINE.with(|cell| {
+        // 先丢弃旧会话（会写下学习并归还连接），再放入新会话
+        *cell.borrow_mut() = Some(Engine {
+            dict_dir: dict_dir.to_owned(),
+            _access: access,
+            session,
+        });
+    });
+    true
+}
+
+/// pushKey：推入一个按键，返回当前候选列表（UTF-8 字符串）。
+///
+/// 按键约定与 KeyboardView 一致：
+/// - "a".."z"：交给 session.character(byte, false)
+/// - "backspace"：交给 session.command(Command::Backspace)
+/// - " "（空格）：阶段 4 暂不处理；空格上屏语义属于 select(0)，在阶段 6 由上层调用 select 实现
+/// 其它值忽略。未 init 时返回空数组。
+pub fn push_key(key: &str) -> Vec<String> {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return Vec::new();
+        };
+
+        match key {
+            "backspace" => {
+                engine.session.command(Command::Backspace);
+            }
+            " " => {}
+            _ => {
+                // 只接受单个小写 ASCII 字母
+                let mut chars = key.chars();
+                if let (Some(c), None) = (chars.next(), chars.next()) {
+                    if c.is_ascii_lowercase() {
+                        engine.session.character(c as u8, false);
+                    }
+                }
+            }
+        }
+
+        let snapshot = engine.session.display_snapshot();
+        snapshot
+            .candidates
+            .iter()
+            .take(MAX_CANDIDATES)
+            .map(|item| item.word.to_string())
+            .collect()
+    })
+}
+
+/// candidates()：阶段 6 补充接口，只读当前候选快照，不改变任何状态。
+///
+/// 用于 select 之后刷新候选栏（引擎的 select 可能只吃掉候选覆盖的那段字母，
+/// 剩余字母继续组字，此时需要拿到剩余部分的新候选）。
+pub fn candidates() -> Vec<String> {
+    ENGINE.with(|cell| match cell.borrow().as_ref() {
+        Some(engine) => engine
+            .session
+            .display_snapshot()
+            .candidates
+            .iter()
+            .take(MAX_CANDIDATES)
+            .map(|item| item.word.to_string())
+            .collect(),
+        None => Vec::new(),
+    })
+}
+
+/// preedit()：阶段 6 补充接口，返回当前正在组字的拼音串（例如 "nihao"）；无组字时为空串。
+pub fn preedit() -> String {
+    ENGINE.with(|cell| match cell.borrow().as_ref() {
+        Some(engine) => engine.session.display_snapshot().preedit.to_string(),
+        None => String::new(),
+    })
+}
+
+/// select(index)：选中第 index 个候选，返回要上屏的文本；没有上屏内容时返回空串。
+pub fn select(index: usize) -> String {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return String::new();
+        };
+        engine.session.select(index).commit.unwrap_or_default()
+    })
+}
+
+/// reset()：丢弃当前组字（Command::Cancel 的语义与引擎注释一致：“丢弃组字”）。
+/// 不动学习数据，也不重建会话。
+pub fn reset() {
+    ENGINE.with(|cell| {
+        if let Some(engine) = cell.borrow_mut().as_mut() {
+            engine.session.command(Command::Cancel);
+        }
+    });
+}
+
+/// isComposing()：当前是否有正在组合的拼音（以显示快照的预编辑串非空为准）。
+pub fn is_composing() -> bool {
+    ENGINE.with(|cell| match cell.borrow().as_ref() {
+        Some(engine) => !engine.session.display_snapshot().preedit.is_empty(),
+        None => false,
+    })
+}
+
+/// shutdown()：丢弃会话（会写下学习并归还连接）并停掉引擎的后台写线程。
+/// 由 ImeService.onDestroy 调用；之后再次 init 可以重新开始。
+pub fn shutdown() {
+    let had_engine = ENGINE.with(|cell| cell.borrow_mut().take().is_some());
+    if had_engine {
+        msime_engine::shutdown();
+    }
+}

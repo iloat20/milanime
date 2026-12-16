@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 不声明任何权限：不联网、不录音、不震动、不读写外部存储 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true">
+
+        <!-- 输入法服务：必须声明 BIND_INPUT_METHOD 权限并导出，系统才会绑定 -->
+        <service
+            android:name=".ImeService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_INPUT_METHOD"
+            android:settingsActivity="com.example.miniime.SettingsActivity">
+
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+
+            <!-- 指向 res/xml/method.xml，描述输入法类型和子类型 -->
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/method" />
+        </service>
+
+        <!-- 极简关于页：不挂桌面图标，入口是系统输入法设置里的小齿轮（API 28+）或键盘上长按空格 -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/settings_title"
+            android:theme="@android:style/Theme.DeviceDefault.Light" />
+
+    </application>
+
+</manifest>

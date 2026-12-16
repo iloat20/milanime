@@ -1,0 +1,157 @@
+//! MiniIME 的 Rust 侧：JNI 导出层。
+//!
+//! 所有 JNI 函数都只做“类型转换 + 转发”，真正的逻辑在 engine.rs（msime-engine 适配层）。
+//! 边界约定：只传 UTF-8 字符串和字符串数组（Java String / String[]），不传复杂对象。
+//!
+//! 导出的 5 个最小接口：init / pushKey / select / reset / isComposing。
+//! 另有补充接口（仍只用字符串/字符串数组/布尔/整数，不破坏边界约定）：
+//! - shutdown：对应 msime_engine::shutdown()，在 ImeService.onDestroy 时调用；
+//! - candidates / preedit：阶段 6 新增的只读快照接口，用于 select 后刷新候选栏与显示正在输入的拼音。
+
+pub mod engine;
+
+use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
+use jni::objects::{JClass, JObjectArray, JString};
+use jni::refs::Reference;
+use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jobjectArray, jstring};
+use jni::{Env, EnvUnowned};
+
+/// 把 Rust 字符串数组转成 Java 的 String[]（UTF-8 / MUTF-8 由 jni 负责编码转换）
+fn to_string_array(env: &mut Env, items: &[String]) -> JniResult<jobjectArray> {
+    // 先用空串填出指定长度的数组，再逐个写入元素
+    let initial = JString::from_str(env, "")?;
+    let arr = JObjectArray::<JString>::new(env, items.len(), &initial)?;
+    for (i, item) in items.iter().enumerate() {
+        let element = JString::from_str(env, item)?;
+        arr.set_element(env, i, &element)?;
+    }
+    Ok(arr.as_raw() as jobjectArray)
+}
+
+/// init(dict_dir: String) -> Boolean
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_init<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    dict_dir: JString<'local>,
+) -> jboolean {
+    unowned_env
+        .with_env(|env| -> JniResult<jboolean> {
+            let dir = dict_dir.try_to_string(env)?;
+            let ok = engine::init(&dir);
+            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
+        })
+        // 出错或 panic 时按策略抛 RuntimeException 给 Kotlin，并返回默认值 JNI_FALSE(0)
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// pushKey(key: String) -> Array<String>
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_pushKey<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    key: JString<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let k = key.try_to_string(env)?;
+            let candidates = engine::push_key(&k);
+            to_string_array(env, &candidates)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// select(index: Int) -> String
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_select<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    index: jint,
+) -> jstring {
+    unowned_env
+        .with_env(|env| -> JniResult<jstring> {
+            // 负数或越界索引由上层拦下，返回空串
+            let text = if index < 0 {
+                String::new()
+            } else {
+                engine::select(index as usize)
+            };
+            let result = JString::from_str(env, text)?;
+            Ok(result.as_raw() as jstring)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// reset()
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_reset<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    unowned_env
+        .with_env(|_env| -> JniResult<()> {
+            engine::reset();
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// isComposing() -> Boolean
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_isComposing<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jboolean {
+    unowned_env
+        .with_env(|_env| -> JniResult<jboolean> {
+            Ok(if engine::is_composing() {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            })
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// candidates()：阶段 6 补充接口，只读当前候选快照（不改变状态），供 select 后刷新候选栏
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_candidates<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let candidates = engine::candidates();
+            to_string_array(env, &candidates)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// preedit()：阶段 6 补充接口，返回当前组字的拼音串（UTF-8 字符串），无组字时为空串
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_preedit<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    unowned_env
+        .with_env(|env| -> JniResult<jstring> {
+            let text = engine::preedit();
+            let result = JString::from_str(env, text)?;
+            Ok(result.as_raw() as jstring)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// shutdown()：补充接口，释放引擎资源（写完学习日志、停掉后台写线程）
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_shutdown<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    unowned_env
+        .with_env(|_env| -> JniResult<()> {
+            engine::shutdown();
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
