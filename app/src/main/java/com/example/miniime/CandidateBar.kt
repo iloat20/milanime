@@ -38,6 +38,7 @@ class CandidateBar(context: Context) : View(context) {
         val v = if (n <= 4) 4 else 5
         if (maxVisible == v) return
         maxVisible = v
+        invalidateSlots()
         requestLayout()
         invalidate()
     }
@@ -53,6 +54,14 @@ class CandidateBar(context: Context) : View(context) {
     private var pressedIndex = -1
 
     private class Slot(val kind: Int, val index: Int, val rect: RectF)
+
+    /** 槽位矩形缓存：只在候选/宽度/展开态变化时重建，onDraw 与触摸命中不再每帧分配 ArrayList/RectF */
+    private var cachedSlots: List<Slot>? = null
+    private var cachedSlotsWidth = -1
+
+    private fun invalidateSlots() {
+        cachedSlots = null
+    }
 
     // ---------- 尺寸（dp，取自参考图） ----------
 
@@ -70,9 +79,6 @@ class CandidateBar(context: Context) : View(context) {
     /** 底部留白 */
     private val bottomPad = 4f
 
-    /** 候选槽位节距基准（参考图 129px）；实际按最宽候选动态撑开，保证字号永远不变 */
-    private val slotPitch = 42.2f
-    private var dynPitch = 42.2f
 
     /** 首选高亮块尺寸（参考图 113×106px） */
     private val chipW = 37f
@@ -116,6 +122,8 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 画笔 ----------
 
     private val bgPaint = Paint().apply { color = colorBg }
+    private val chevronPath = Path()
+    private val pressRect = RectF()
     private val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorChip }
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorCell }
@@ -199,6 +207,15 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     /** 切换液态玻璃：候选栏不自己画底，胶囊/格子换半透明色 */
+    /** 面板背景色（透明度/圆角由外层容器绘制时传透明，让容器背景透出） */
+    fun setPanelBg(color: Int) {
+        if (glassMode) return
+        if (bgPaint.color == color) return
+        bgPaint.color = color
+        setBackgroundColor(color)
+        invalidate()
+    }
+
     fun setGlassMode(on: Boolean) {
         if (glassMode == on) return
         glassMode = on
@@ -223,7 +240,7 @@ class CandidateBar(context: Context) : View(context) {
         if (shown == this.candidates && preedit == this.preedit) return
         this.preedit = preedit
         this.candidates = shown
-        recomputePitch()
+        invalidateSlots()
         this.expanded = false
         this.pressedKind = KIND_NONE
         this.pressedIndex = -1
@@ -238,20 +255,6 @@ class CandidateBar(context: Context) : View(context) {
     private val contentTop: Float
         get() = (topPad + preH) * density
 
-    private val probePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    /** 按最宽的候选词撑开槽位节距：候选字永远用同一个字号，靠减显示个数来适配宽度 */
-    private fun recomputePitch() {
-        if (candidates.isEmpty()) {
-            dynPitch = slotPitch
-            return
-        }
-        probePaint.typeface = typefaceMedium
-        probePaint.textSize = candTextSize * density
-        var maxW = 0f
-        for (c in candidates) maxW = maxOf(maxW, probePaint.measureText(c))
-        dynPitch = maxOf(slotPitch, maxW / density + 14f)
-    }
 
     private fun collapsedMax(): Int = maxVisible
 
@@ -322,7 +325,14 @@ class CandidateBar(context: Context) : View(context) {
         return out
     }
 
-    private fun currentSlots(): List<Slot> = if (expanded) gridSlots() else collapsedSlots()
+    private fun currentSlots(): List<Slot> {
+        val cached = cachedSlots
+        if (cached != null && cachedSlotsWidth == width) return cached
+        val built = if (expanded) gridSlots() else collapsedSlots()
+        cachedSlots = built
+        cachedSlotsWidth = width
+        return built
+    }
 
     // ---------- 绘制 ----------
 
@@ -385,9 +395,9 @@ class CandidateBar(context: Context) : View(context) {
     /** 折叠态候选：固定字号纯文字（不画任何框），首选用亮一点的蓝色，按下给一层极淡的底 */
     private fun drawCandidate(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
         if (pressed) {
-            val bg = RectF(slot.rect)
-            bg.inset(2f * density, 2f * density)
-            canvas.drawRoundRect(bg, 6f * density, 6f * density, pressPaint)
+            pressRect.set(slot.rect)
+            pressRect.inset(2f * density, 2f * density)
+            canvas.drawRoundRect(pressRect, 6f * density, 6f * density, pressPaint)
         }
         drawFixedText(canvas, candidates[slot.index], slot.rect, if (first) firstPaint else candPaint, candTextSize * density)
     }
@@ -395,9 +405,9 @@ class CandidateBar(context: Context) : View(context) {
     /** 展开网格里的一格：固定字号纯文字，不画格子底 */
     private fun drawGridCell(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
         if (pressed) {
-            val bg = RectF(slot.rect)
-            bg.inset(2f * density, 2f * density)
-            canvas.drawRoundRect(bg, 6f * density, 6f * density, pressPaint)
+            pressRect.set(slot.rect)
+            pressRect.inset(2f * density, 2f * density)
+            canvas.drawRoundRect(pressRect, 6f * density, 6f * density, pressPaint)
         }
         drawFixedText(
             canvas, candidates[slot.index], slot.rect,
@@ -429,12 +439,11 @@ class CandidateBar(context: Context) : View(context) {
         val half = 8f * density
         val h = 4.5f * density
         chevronPaint.strokeWidth = 1.15f * density
-        val path = Path().apply {
-            moveTo(cx - half, cy - h)
-            lineTo(cx, cy + h)
-            lineTo(cx + half, cy - h)
-        }
-        canvas.drawPath(path, chevronPaint)
+        chevronPath.reset()
+        chevronPath.moveTo(cx - half, cy - h)
+        chevronPath.lineTo(cx, cy + h)
+        chevronPath.lineTo(cx + half, cy - h)
+        canvas.drawPath(chevronPath, chevronPaint)
     }
 
     // ---------- 触摸 ----------
@@ -477,11 +486,13 @@ class CandidateBar(context: Context) : View(context) {
                     KIND_SELECT -> onSelectListener?.onSelect(downI)
                     KIND_EXPAND -> {
                         expanded = true
+                        invalidateSlots()
                         requestLayout()
                         invalidate()
                     }
                     KIND_COLLAPSE -> {
                         expanded = false
+                        invalidateSlots()
                         requestLayout()
                         invalidate()
                     }

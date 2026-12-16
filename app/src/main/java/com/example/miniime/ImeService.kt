@@ -196,6 +196,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         mainHandler.post { captureClipboard() }
         mainHandler.post {
             applyUserPhrases()
+            applyAppearance()
             keyboardView?.applyPrefs()
             candidateBar?.setMaxVisible(Prefs.candMax(this))
             applyInputType(info?.inputType)
@@ -341,6 +342,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 一开始毛玻璃还没确认，先用实色外观（与参考截图一致）；模糊生效后再切到玻璃
         keyboard.setGlassMode(glassEnabled && glassBlurActive)
         bar.setGlassMode(glassEnabled && glassBlurActive)
+        applyAppearance()
 
         // 让最后一排键避开系统导航栏：只认「窗口底边和屏幕底边的实际重叠」和窗口真实 insets，
         // 两者都为 0 就一点都不加。ColorOS 等系统自带「键盘抬高」时窗口本身已经上移，
@@ -374,7 +376,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * - 有模糊 → 只压 18% 黑（磨砂玻璃）；
      * - 窗口是全屏、模糊会把整屏糊掉 → 关掉模糊，用 30% 黑的透明玻璃（背后画面是清晰的）。
      */
-    private fun panelColor(): Int = if (glassEnabled) COLOR_PANEL_CLEAR else COLOR_PANEL_SOLID
+    private fun panelColor(): Int {
+        if (glassEnabled && glassBlurActive) return COLOR_PANEL_CLEAR
+        val alpha = (Prefs.bgOpacity(this) * 255 / 100).coerceIn(0, 255)
+        return (alpha shl 24) or (COLOR_PANEL_SOLID and 0x00FFFFFF)
+    }
 
     /**
      * 面板背景：
@@ -383,7 +389,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      */
     private fun panelDrawable(): GradientDrawable {
         val glass = glassEnabled && glassBlurActive
-        val r = if (glass) PANEL_CORNER_DP * resources.displayMetrics.density else 0f
+        val corners = glass || Prefs.corners(this)
+        val r = if (corners) PANEL_CORNER_DP * resources.displayMetrics.density else 0f
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
@@ -392,9 +399,24 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.TOP_BOTTOM
             } else {
-                setColor(COLOR_PANEL_SOLID)
+                setColor(panelColor())
             }
         }
+    }
+
+    /** 透明度 / 圆角 / 模糊强度变化后刷新面板外观（返回输入法时调用） */
+    private fun applyAppearance() {
+        val glass = glassEnabled && glassBlurActive
+        containerRef?.background = panelDrawable()
+        hairRef?.setBackgroundColor(hairColor())
+        if (!glass) {
+            val rounded = Prefs.corners(this)
+            val opaque = Prefs.bgOpacity(this) >= 100
+            val childBg = if (rounded || !opaque) Color.TRANSPARENT else COLOR_PANEL_SOLID
+            keyboardView?.setPanelBg(childBg)
+            candidateBar?.setPanelBg(childBg)
+        }
+        syncGlassBlur()
     }
 
     /** 面板顶部发丝线颜色：只有磨砂玻璃板才画；实色 #050505 时与参考截图一样没有线 */
@@ -455,7 +477,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val blur = glassBlurWindow ?: GlassBlurWindow(this) { window?.window?.decorView }
             .also { glassBlurWindow = it }
         blur.configure(
-            radiusPx = (BLUR_RADIUS_DP * density).toInt(),
+            radiusPx = (Prefs.blurDp(this) * density).toInt(),
             cornerTopPx = PANEL_CORNER_DP * density,
             cornerBottomPx = 0f
         )
@@ -492,6 +514,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val glassLook = glassEnabled && glassBlurActive
         keyboardView?.setGlassMode(glassLook)
         candidateBar?.setGlassMode(glassLook)
+        if (!glassLook) applyAppearance()
     }
 
     /**
