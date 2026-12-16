@@ -136,6 +136,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
+    /** 个人词库同步签名：设置页改动后重新进入输入法时只在内容变化时推给引擎 */
+    private var userPhraseSig = ""
+
     /** 在主线程调用 NativeBridge.init，并记录耗时 */
     private fun doInit(startTime: Long) {
         val dictDir = DictInstaller.targetDir(this).absolutePath
@@ -143,13 +146,32 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         engineReady = ok
         logv("native init($dictDir) -> $ok 用时 ${SystemClock.elapsedRealtime() - startTime} ms"
         )
+        if (ok) {
+            userPhraseSig = ""
+            applyUserPhrases()
+        }
+    }
+
+    /** 把设置页维护的个人词库推给引擎（内容未变时跳过 JNI） */
+    private fun applyUserPhrases() {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        val list = UserPhrases.load(this)
+        val sig = list.joinToString("\u0001") { it.key + "=" + it.text }
+        if (sig == userPhraseSig) return
+        userPhraseSig = sig
+        val keys = list.map { it.key }.toTypedArray()
+        val texts = list.map { it.text }.toTypedArray()
+        val ok = NativeBridge.setUserPhrases(keys, texts)
+        logv("个人词库同步 ${list.size} 条 -> $ok")
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         // 切换输入框时丢弃上一次的未完成组字，避免拼音串带到新输入框
+        contextHistory.setLength(0)
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
+            if (engineReady) NativeBridge.setRescoringContext("")
         }
         // 根据输入框的 imeOptions 决定右下角动作键的文字与动作
         applyEditorAction(attribute)
@@ -173,6 +195,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         mainHandler.post { updateBottomPadding() }
         mainHandler.post { captureClipboard() }
         mainHandler.post {
+            applyUserPhrases()
             keyboardView?.applyPrefs()
             candidateBar?.setMaxVisible(Prefs.candMax(this))
             applyInputType(info?.inputType)
@@ -765,10 +788,22 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
-    /** 把文本提交到当前输入框 */
+    /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
+    private val contextHistory = StringBuilder()
+
+    /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
     private fun commitText(text: String) {
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
+        if (text.isNotEmpty()) {
+            contextHistory.append(text)
+            if (contextHistory.length > 64) {
+                contextHistory.delete(0, contextHistory.length - 64)
+            }
+            if (NativeBridge.isLoaded && engineReady) {
+                NativeBridge.setRescoringContext(contextHistory.toString())
+            }
+        }
         logv("上屏 \"$text\"")
     }
 
@@ -778,6 +813,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // sendDownUpKeyEvents 是 InputMethodService 自身的方法（不是 InputConnection 的）
         if (!ic.deleteSurroundingText(1, 0)) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        }
+        if (contextHistory.isNotEmpty()) {
+            contextHistory.setLength(contextHistory.length - 1)
+            if (NativeBridge.isLoaded && engineReady) {
+                NativeBridge.setRescoringContext(contextHistory.toString())
+            }
         }
     }
 

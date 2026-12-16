@@ -64,6 +64,15 @@ object NativeBridge {
     /** 补充接口（阶段 6）：返回当前正在组字的拼音串，无组字时返回空串 */
     external fun preedit(): String
 
+    /** 整句联想上下文：把最近上屏的文字交给引擎做神经重排（模型缺失时引擎自动降级） */
+    external fun setRescoringContext(context: String)
+
+    /** 个人词库：写入「拼音编码 → 词语/短语」列表，输入完整编码时并入候选；成功返回 true */
+    external fun setUserPhrases(keys: Array<String>, texts: Array<String>): Boolean
+
+    /** 重置学习数据（个人词频、联想 ngram 等）并重建会话；成功返回 true */
+    external fun resetLearning(): Boolean
+
     /**
      * 补充接口：释放引擎资源（写完学习日志、停掉后台写线程）。
      * 在 ImeService.onDestroy 时调用；无参数无返回值，不改变“只传字符串和字符串数组”的边界约定。

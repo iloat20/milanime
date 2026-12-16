@@ -12,8 +12,8 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use msime_engine::{
-    Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions, fuzzy_rule,
-    prepare_runtime_paths,
+    Command, DictionaryAccess, FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session,
+    SessionOptions, fuzzy_rule, prepare_runtime_paths, reset_learned_data,
 };
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
@@ -40,6 +40,8 @@ const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
 struct Engine {
     /// init 时传入的词典目录，用于判断重复 init 是否同一份数据
     dict_dir: String,
+    /// 运行时路径（学习日志/工作词库位置），“重置学习数据”时要重新传回引擎
+    paths: RuntimePaths,
     /// 会话期间持有共享租约（与“重置学习”等维护操作互斥）；必须比 session 后释放
     _access: DictionaryAccess,
     session: Session,
@@ -85,9 +87,18 @@ pub fn init(dict_dir: &str) -> bool {
     };
 
     // 第三步：建会话。SessionOptions::new 的引擎库默认值就是：全拼、小鹤双拼、学习开；
-    // 这里在默认值之上只打开全拼模糊音，其余保持引擎默认（排序、整句、个人学习都交给引擎）
-    let mut options = SessionOptions::new(paths);
+    // 这里在默认值之上打开全拼模糊音、个人语境与用户自建词条并入候选，其余保持引擎默认
+    let mut options = SessionOptions::new(paths.clone());
     options.fuzzy_pinyin = FuzzyPinyinOptions { rules: FUZZY_RULES };
+    // 个人语境：上屏后把上下文交给引擎，配合个人 ngram 提高下一词联想命中率
+    options.personal_context = true;
+    // 个人词库：用户在设置里添加的「编码 → 词语/短语」按完整编码并入候选。
+    // 首页行数设为 4：短语默认落在第 4 个候选位置，4 槽 / 5 槽候选栏都能直接看到（引擎默认 6 会排到第 6 位被挡住）。
+    options.quick_phrase_candidates = true;
+    options.first_page_rows = 4;
+    // 整句联想（神经重排）：只在引擎已组出的几种整句读法之间按上屏历史重新排序，
+    // 不改拼音转候选。模型文件（sentence-model.safetensors）缺失时引擎自动静默降级，不影响输入。
+    options.sentence_association.neural_keyboard = true;
     // 阶段 11：打开引擎自带的下一词预测（联想）。
     // 上屏后引擎用个人 ngram 召回最多 8 行，快照的 prediction=true、preedit 为空；
     // 选预测行仍然走 Session::select(index)，上屏后还会继续给出下一轮联想。
@@ -100,6 +111,7 @@ pub fn init(dict_dir: &str) -> bool {
         // 先丢弃旧会话（会写下学习并归还连接），再放入新会话
         *cell.borrow_mut() = Some(Engine {
             dict_dir: dict_dir.to_owned(),
+            paths,
             _access: access,
             session,
         });
@@ -271,6 +283,59 @@ pub fn set_prediction_allowed(allowed: bool) {
             engine.session.set_prediction_allowed(allowed);
         }
     });
+}
+
+/// setRescoringContext(context)：把最近上屏的文字交给引擎，作为整句联想（神经重排）的上下文。
+/// 引擎只保留最后 64 个字符；未 init 时忽略。
+pub fn set_rescoring_context(context: &str) {
+    ENGINE.with(|cell| {
+        if let Some(engine) = cell.borrow_mut().as_mut() {
+            engine.session.set_rescoring_context(context);
+        }
+    });
+}
+
+/// setUserPhrases(keys, texts)：把「拼音编码 → 词语/短语」写入引擎的宿主短语表。
+/// 只接受 1..=32 个小写 ASCII 字母的编码与非空文本，其余条目由引擎自行过滤。
+pub fn set_user_phrases(keys: &[String], texts: &[String]) -> bool {
+    let mut entries = Vec::with_capacity(keys.len().min(texts.len()));
+    for (key, text) in keys.iter().zip(texts.iter()) {
+        let k = key.trim();
+        let t = text.trim();
+        if k.is_empty() || t.is_empty() {
+            continue;
+        }
+        if k.len() > 32 || !k.bytes().all(|b| b.is_ascii_lowercase()) {
+            continue;
+        }
+        entries.push(QuickPhraseEntry {
+            key: k.to_owned(),
+            text: t.to_owned(),
+        });
+    }
+    ENGINE.with(|cell| match cell.borrow_mut().as_mut() {
+        Some(engine) => {
+            engine.session.set_quick_phrase_table(&entries);
+            true
+        }
+        None => false,
+    })
+}
+
+/// resetLearning()：清空学习数据（个人词频、联想 ngram、已学习惯）并重建会话。
+/// 先丢弃当前会话与租约（重置需要独占维护租约），重置后再按原词典目录重新 init。
+pub fn reset_learning() -> bool {
+    let taken = ENGINE.with(|cell| cell.borrow_mut().take());
+    let Some(engine) = taken else {
+        return false;
+    };
+    let dict_dir = engine.dict_dir.clone();
+    let paths = engine.paths.clone();
+    // 显式 drop 会话与共享租约，释放 sqlite 连接并交还租约
+    drop(engine);
+    let reset_ok = reset_learned_data(&paths).is_ok();
+    let reinit_ok = init(&dict_dir);
+    reset_ok && reinit_ok
 }
 
 /// shutdown()：丢弃会话（会写下学习并归还连接）并停掉引擎的后台写线程。

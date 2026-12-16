@@ -227,3 +227,64 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_snapshot<'local>(
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
+
+
+/// setUserPhrases(keys: Array<String>, texts: Array<String>) -> Boolean：写入个人词库（编码 → 词语/短语）
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_setUserPhrases<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    keys: JObjectArray<'local, JString<'local>>,
+    texts: JObjectArray<'local, JString<'local>>,
+) -> jboolean {
+    unowned_env
+        .with_env(|env| -> JniResult<jboolean> {
+            let mut k = Vec::new();
+            let mut t = Vec::new();
+            let count = keys.len(env)?;
+            let tcount = texts.len(env)?;
+            for i in 0..count.min(tcount) {
+                let ks: JString = keys.get_element(env, i)?;
+                let ts: JString = texts.get_element(env, i)?;
+                k.push(ks.try_to_string(env)?);
+                t.push(ts.try_to_string(env)?);
+            }
+            let ok = engine::set_user_phrases(&k, &t);
+            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// resetLearning() -> Boolean：清空学习数据并重建会话
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_resetLearning<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jboolean {
+    unowned_env
+        .with_env(|_env| -> JniResult<jboolean> {
+            Ok(if engine::reset_learning() {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            })
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+
+/// setRescoringContext(context: String)：把最近上屏的文字作为整句联想/神经重排的上下文
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_setRescoringContext<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    context: JString<'local>,
+) {
+    unowned_env
+        .with_env(|env| -> JniResult<()> {
+            let c = context.try_to_string(env)?;
+            engine::set_rescoring_context(&c);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
