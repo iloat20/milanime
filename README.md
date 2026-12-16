@@ -471,3 +471,17 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
   - 引擎打开 `quick_phrase_candidates=true`、`first_page_rows=4`：输入完整拼音编码时自定义词条并入候选，并固定落在第 4 个槽位（4 槽 / 5 槽候选栏都能直接看到、点选）；`setUserPhrases` JNI 同步整张词表；
   - 设置页重做为可滚动页面，新增「个人词库」区（输入编码与短语 → 添加到个人词库、列表展示、单条删除）；
   - 新增「联想与学习」区：重置学习数据（JNI `resetLearning` → 释放会话租约 → `reset_learned_data` → 重新 init，清空个人词频 / 联想 ngram / 习惯记录，自定义词库保留）。
+
+
+## 阶段 14g（v0.7.6）：通透质感设置 + 绘制热路径零分配
+
+- 设置页新增「通透质感与透明度调节」：深色模式背景不透明度（0–100%）、高斯模糊强度（0–120 dp）、
+  「开启键盘圆角」开关、恢复默认设置；默认参数保持已对齐的纯色扁平外观（100% 不透明、无圆角），
+  返回聊天界面重新呼出键盘即刻生效。不透明度可透出背后 App 画面，模糊强度作用于局部毛玻璃子窗口，系统不支持时自动降级为清晰半透明底。
+- 性能（UI 渲染热路径）：
+  - `CandidateBar` 新增槽位矩形缓存（`cachedSlots`）：候选、宽度、展开态变化时才重建，`onDraw` 与触摸命中
+    不再每帧分配 `ArrayList<Slot>` 与大量 `RectF`；移除了不再使用的动态节距计算（`dynPitch/recomputePitch/probePaint`），
+    每次按键少一遍全候选 `measureText`；
+  - `CandidateBar` 的展开箭头 Path、按压高亮 RectF 改为字段复用；
+  - `KeyboardView` 的 Shift / 退格图标 Path、空格波形比例数组改为复用，消除按键重绘时的每帧分配。
+- 隐私体检 8 项全 OK；APK versionName 0.7.6 / versionCode 28。

@@ -8,6 +8,42 @@ object Prefs {
     private const val KEY_HEIGHT = "kb_height_scale"
     private const val KEY_CAND_MAX = "cand_max"
     private const val KEY_PREVIEW = "key_preview"
+    private const val KEY_BG_OPACITY = "bg_opacity"
+    private const val KEY_BLUR_DP = "blur_strength_dp"
+    private const val KEY_CORNERS = "kb_corners"
+
+    /** 键盘面板背景不透明度：0（全透明）~ 100（实色），默认 100 保持纯色外观 */
+    fun bgOpacity(ctx: Context): Int =
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_BG_OPACITY, 100).coerceIn(0, 100)
+
+    fun setBgOpacity(ctx: Context, v: Int) {
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_BG_OPACITY, v.coerceIn(0, 100)).apply()
+    }
+
+    /** 高斯模糊强度（dp），仅在系统支持局部窗口模糊时生效，默认 44 */
+    fun blurDp(ctx: Context): Int =
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_BLUR_DP, 44).coerceIn(0, 120)
+
+    fun setBlurDp(ctx: Context, v: Int) {
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_BLUR_DP, v.coerceIn(0, 120)).apply()
+    }
+
+    /** 键盘面板顶部圆角开关，默认关闭（与参考截图的方底一致） */
+    fun corners(ctx: Context): Boolean =
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_CORNERS, false)
+
+    fun setCorners(ctx: Context, v: Boolean) {
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_CORNERS, v).apply()
+    }
+
+    /** 恢复通透/透明度设置默认值（不动其他设置） */
+    fun resetAppearance(ctx: Context) {
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_BG_OPACITY, 100)
+            .putInt(KEY_BLUR_DP, 44)
+            .putBoolean(KEY_CORNERS, false)
+            .apply()
+    }
 
     fun heightScale(ctx: Context): Float =
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getFloat(KEY_HEIGHT, 1f).coerceIn(0.85f, 1.15f)

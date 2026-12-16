@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -61,6 +62,53 @@ class SettingsActivity : Activity() {
         root.addView(sw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(18)
             bottomMargin = dp(8)
+        })
+
+        // ---- 通透质感与透明度调节 ----
+        root.addView(sectionTitle("通透质感与透明度调节"))
+        root.addView(hintText("调节后返回聊天界面重新呼出键盘即刻生效（0% 全透明 ~ 100% 实色）；高斯模糊仅在系统支持局部窗口模糊的设备上生效，不支持时保持清晰半透明底。"))
+
+        fun sliderRow(labelFmt: String, min: Int, max: Int, cur: Int, suffix: String, onChange: (Int) -> Unit) {
+            val label = TextView(this).apply {
+                text = String.format(labelFmt, cur) + suffix
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(0xFFECECEC.toInt())
+            }
+            val seek = SeekBar(this).apply {
+                this.max = max - min
+                progress = (cur - min).coerceIn(0, this.max)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                        val v = progress + min
+                        label.text = String.format(labelFmt, v) + suffix
+                        if (fromUser) onChange(v)
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            }
+            root.addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+            root.addView(seek, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        sliderRow("深色模式背景不透明度：%d", 0, 100, Prefs.bgOpacity(this), "%") { v -> Prefs.setBgOpacity(this, v) }
+        sliderRow("高斯模糊强度：%d", 0, 120, Prefs.blurDp(this), " dp") { v -> Prefs.setBlurDp(this, v) }
+
+        val cornerSw = Switch(this).apply {
+            text = "开启键盘圆角"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.corners(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked -> Prefs.setCorners(this@SettingsActivity, checked) }
+        }
+        root.addView(cornerSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
+
+        root.addView(actionButton("恢复默认设置") {
+            Prefs.resetAppearance(this)
+            Toast.makeText(this, "已恢复默认通透设置，重新呼出键盘生效", Toast.LENGTH_SHORT).show()
+            recreate()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
         })
 
         // ---- 个人词库 ----

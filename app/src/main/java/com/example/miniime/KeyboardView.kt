@@ -279,6 +279,8 @@ class KeyboardView(context: Context) : View(context) {
     private val glassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassHotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassClip = Path()
+    private val iconPath = Path()
+    private val waveRatios = floatArrayOf(12f, 32f, 64f, 40f, 18f, 32f, 12f)
     private val glassTmp = RectF()
     private val lgSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val lgRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -401,6 +403,15 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     /** 同步中/英模式，仅影响「拼/英」键的显示 */
+    /** 面板背景色（透明度/圆角由外层容器绘制时传透明，让容器背景透出） */
+    fun setPanelBg(color: Int) {
+        if (glassMode) return
+        if (bgPaint.color == color) return
+        bgPaint.color = color
+        setBackgroundColor(color)
+        invalidate()
+    }
+
     /** 切换液态玻璃：面板不自己画底（交给做模糊的窗口），键帽换成半透明色 */
     fun setGlassMode(on: Boolean) {
         if (glassMode == on) return
@@ -648,19 +659,18 @@ class KeyboardView(context: Context) : View(context) {
         val top = cy - s * 0.150f
         val shoulder = cy + s * 0.020f
         val bottom = cy + s * 0.145f
-        val path = Path().apply {
-            moveTo(cx, top)
-            lineTo(cx - head, shoulder)
-            lineTo(cx - stem, shoulder)
-            lineTo(cx - stem, bottom)
-            lineTo(cx + stem, bottom)
-            lineTo(cx + stem, shoulder)
-            lineTo(cx + head, shoulder)
-            close()
-        }
+        iconPath.reset()
+        iconPath.moveTo(cx, top)
+        iconPath.lineTo(cx - head, shoulder)
+        iconPath.lineTo(cx - stem, shoulder)
+        iconPath.lineTo(cx - stem, bottom)
+        iconPath.lineTo(cx + stem, bottom)
+        iconPath.lineTo(cx + stem, shoulder)
+        iconPath.lineTo(cx + head, shoulder)
+        iconPath.close()
         iconStrokePaint.color = color
         iconStrokePaint.strokeWidth = 1.6f * density
-        canvas.drawPath(path, iconStrokePaint)
+        canvas.drawPath(iconPath, iconStrokePaint)
     }
 
     /** 退格图标：描边的左向标签形状 + 内部叉（参考图线宽约 1.6dp） */
@@ -671,17 +681,16 @@ class KeyboardView(context: Context) : View(context) {
         val w = s * 0.185f          // 半宽
         val h = s * 0.130f          // 半高
         val tip = s * 0.062f        // 左侧尖角宽度
-        val path = Path().apply {
-            moveTo(cx - w, cy)
-            lineTo(cx - w + tip, cy - h)
-            lineTo(cx + w, cy - h)
-            lineTo(cx + w, cy + h)
-            lineTo(cx - w + tip, cy + h)
-            close()
-        }
+        iconPath.reset()
+        iconPath.moveTo(cx - w, cy)
+        iconPath.lineTo(cx - w + tip, cy - h)
+        iconPath.lineTo(cx + w, cy - h)
+        iconPath.lineTo(cx + w, cy + h)
+        iconPath.lineTo(cx - w + tip, cy + h)
+        iconPath.close()
         iconStrokePaint.color = color
         iconStrokePaint.strokeWidth = 1.6f * density
-        canvas.drawPath(path, iconStrokePaint)
+        canvas.drawPath(iconPath, iconStrokePaint)
 
         // 内部叉
         val xr = s * 0.058f
@@ -695,7 +704,7 @@ class KeyboardView(context: Context) : View(context) {
      * 只是装饰，空格键本身仍然上屏一个空格。
      */
     private fun drawWaveIcon(canvas: Canvas, rect: RectF, keyH: Float) {
-        val ratios = floatArrayOf(12f, 32f, 64f, 40f, 18f, 32f, 12f)
+        val ratios = waveRatios
         val step = 3.9f * density
         val maxH = keyH * 0.4375f      // 最高一根 64px ≈ 21dp
         val cx = rect.centerX()
