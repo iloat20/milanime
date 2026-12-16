@@ -400,3 +400,9 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - `ImeService.kt`：`onCreate` 加载历史并注册 `OnPrimaryClipChangedListener`（主线程捕获）；`onStartInputView` 也抓一次；
   点图标 `toggleClipboard()`：面板盖在键盘区域、与键盘等高，`keyboard.visibility=GONE`；选条目 `pickClipboard()` → 关闭面板 + `commitText`；
   打字/选候选/窗口隐藏时自动收起。
+
+
+## 阶段 13b（v0.6.9）：123 页改成九宫格数字键盘
+
+中英文主键盘都保持 26 键；`KeyboardView.symbolRows` 由原来的 10 列符号页改为 3×4 九宫格数字键盘：
+1 2 3 / 4 5 6 / 7 8 9 / ABC 0 ⌫；`layoutKeys()` 对数字页按权重铺满整行（3 列等宽），数字字号放大到键高 50%。

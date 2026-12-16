@@ -106,23 +106,22 @@ class KeyboardView(context: Context) : View(context) {
         buildBottomRow(firstLabel = "123", firstValue = KEY_SYM),
     )
 
-    /** 符号键盘（点 123 进入） */
+    /**
+     * 九宫格数字键盘（点 123 进入；中英文主键盘都是 26 键）：
+     *   1 2 3
+     *   4 5 6
+     *   7 8 9
+     *   ABC 0 ⌫
+     */
     private val symbolRows: List<List<Key>> = listOf(
-        "1234567890".map { Key(it.toString(), it.toString(), 1f, gapBefore = if (it == '1') 0f else 6f) },
-        listOf("-", "/", ":", ";", "(", ")", "¥", "&", "@", "\"").mapIndexed { i, s ->
-            Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f)
-        },
-        listOf(Key("ABC", KEY_LETTERS, fnWeight, style = KeyStyle.FUNCTION, gapBefore = 0f)) +
-            listOf("，", "。", "？", "！", "、", "：", "；").mapIndexed { i, s ->
-                Key(s, s, 1f, gapBefore = if (i == 0) 12f else 6f)
-            } +
-            listOf(
-                Key(
-                    "", KEY_BACKSPACE, fnWeight,
-                    style = KeyStyle.FUNCTION, icon = Icon.BACKSPACE, gapBefore = 12f,
-                )
-            ),
-        buildBottomRow(firstLabel = "ABC", firstValue = KEY_LETTERS),
+        listOf("1", "2", "3").mapIndexed { i, s -> Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f) },
+        listOf("4", "5", "6").mapIndexed { i, s -> Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f) },
+        listOf("7", "8", "9").mapIndexed { i, s -> Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f) },
+        listOf(
+            Key("ABC", KEY_LETTERS, 1f, style = KeyStyle.FUNCTION, gapBefore = 0f),
+            Key("0", "0", 1f, gapBefore = 6f),
+            Key("", KEY_BACKSPACE, 1f, style = KeyStyle.FUNCTION, icon = Icon.BACKSPACE, gapBefore = 6f),
+        ),
     )
 
     /** 底部功能行：123/ABC + 逗号 + 空格 + 拼/英 + 动作键（两页共用同一套键位比例） */
@@ -394,12 +393,14 @@ class KeyboardView(context: Context) : View(context) {
                 if (i > 0) totalGap += key.gapBefore * density
                 totalWeight += key.weight
             }
-            val rowW = totalWeight * unitW + totalGap
+            // 九宫格数字页只有 3 列：按权重铺满整行（其余页面按 10 列的 unitW 走）
+            val stretch = symbolPage && totalWeight > 0f
+            val rowW = if (stretch) usableW else totalWeight * unitW + totalGap
             var x = sidePad * density + (usableW - rowW) / 2f
             val y = topPad + rowIndex * (keyH + rowGapDp * density)
             row.forEachIndexed { i, key ->
                 if (i > 0) x += key.gapBefore * density
-                val kw = key.weight * unitW
+                val kw = if (stretch) (usableW - totalGap) * key.weight / totalWeight else key.weight * unitW
                 key.rect.set(x, y, x + kw, y + keyH)
                 x += kw
             }
@@ -505,7 +506,7 @@ class KeyboardView(context: Context) : View(context) {
     /** 普通文字标签（123 / ABC / 符号 / 动作键文字），在键内垂直居中 */
     private fun drawLabel(canvas: Canvas, rect: RectF, text: String, color: Int, keyH: Float) {
         labelPaint.color = color
-        labelPaint.textSize = keyH * 0.355f
+        labelPaint.textSize = if (symbolPage && text.length == 1 && text[0] in '0'..'9') keyH * 0.50f else keyH * 0.355f
         val baseline = rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
         canvas.drawText(text, rect.centerX(), baseline, labelPaint)
     }
