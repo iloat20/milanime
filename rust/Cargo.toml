@@ -1,0 +1,25 @@
+[package]
+name = "miniime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "miniime"
+# cdylib：Android 通过 System.loadLibrary("miniime") 加载的动态库
+# rlib：让桌面冒烟示例（examples/host_smoke.rs）可以直接调用同一份 engine.rs 代码
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# 元数据（声明和导出宏），版本锁在最新稳定版
+jni = "0.22"
+# 拼音输入引擎（水杉输入法 msime-engine），0.x 期间 API 不稳定，精确锁定版本
+msime-engine = "=0.2.0"
+
+[profile.release]
+# 体积优先：本工程第一目标是“小巧”
+opt-level = "z"
+lto = true
+codegen-units = 1
+# 保留 unwind：jni 0.22 的 with_env 依赖 catch_unwind 把 panic 转成 Java 异常，不能设 panic = "abort"
+strip = "symbols"

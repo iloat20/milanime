@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MiniIME</string>
+    <string name="subtype_zh">拼音</string>
+
+    <!-- 关于页 -->
+    <string name="settings_title">MiniIME 关于</string>
+    <string name="about_privacy">完全离线：不申请任何权限，没有网络代码，不采集任何数据，也不做输入行为统计。</string>
+    <string name="about_behavior">按键无震动、无音效；候选与上屏固定为简体，不提供简繁转换。</string>
+    <string name="about_dict">词典数据版本 %1$s（%2$s）。</string>
+    <string name="about_dict_ready">已解压在应用私有目录</string>
+    <string name="about_dict_pending">首次启用键盘时自动解压</string>
+    <string name="about_license">词库数据来自水杉输入法数据包 2.0.41：代码 MPL-2.0，词库 GPL-3.0 与 CC-BY-SA-4.0。许可证原文随 APK 打包在 assets/dict/licenses 目录。</string>
+</resources>

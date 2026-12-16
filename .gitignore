@@ -1,0 +1,11 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+rust/target/
+app/src/main/jniLibs/
+*.apk
+*.zip

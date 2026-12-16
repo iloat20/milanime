@@ -1,0 +1,48 @@
+//! 桌面冒烟验证（仅开发机使用，不进入 APK）：
+//! 在 Linux/macOS/Windows 上直接运行与 Android 完全相同的 engine.rs 代码，
+//! 用来验证 msime-engine 的调用序和候选结果，不需要真机。
+//!
+//! 用法：
+//!   cargo run --release --example host_smoke -- <解压后的数据目录> [要输入的拼音]
+//! 数据目录即 msime-engine-data-quanpin-<版本> 解压出的目录（含 msime-pinyin.db 等文件）；
+//! 拼音缺省为 "nihao"，可用于对比整句候选质量。
+
+fn main() {
+    let Some(dict_dir) = std::env::args().nth(1) else {
+        eprintln!("用法: cargo run --release --example host_smoke -- <数据目录> [拼音]");
+        std::process::exit(2);
+    };
+    let phrase = std::env::args().nth(2).unwrap_or_else(|| "nihao".to_owned());
+
+    // 1) 初始化（首次会在数据目录的兄弟目录 msime/ 下复制词库，约 100 MB）
+    let ok = miniime::engine::init(&dict_dir);
+    println!("init -> {ok}");
+    assert!(ok, "init 失败");
+    println!("is_composing(初始) = {}", miniime::engine::is_composing());
+
+    // 2) 逐键输入拼音，打印每步候选前 9 个
+    for ch in phrase.chars() {
+        let candidates = miniime::engine::push_key(&ch.to_string());
+        let head: Vec<&str> = candidates.iter().take(9).map(String::as_str).collect();
+        println!("pushKey({ch}) -> {head:?} (共 {} 个)", candidates.len());
+    }
+    println!("is_composing(组字中) = {}", miniime::engine::is_composing());
+
+    // 3) 选第一个候选上屏
+    let commit = miniime::engine::select(0);
+    println!("select(0) -> {commit:?}");
+    println!("is_composing(上屏后) = {}", miniime::engine::is_composing());
+
+    // 4) 再输入一组，测试退格与 reset
+    for ch in "zhongguo".chars() {
+        miniime::engine::push_key(&ch.to_string());
+    }
+    let after_bs = miniime::engine::push_key("backspace");
+    println!("backspace 后首选 = {:?}", after_bs.first());
+    miniime::engine::reset();
+    println!("reset 后 is_composing = {}", miniime::engine::is_composing());
+
+    // 5) 释放引擎
+    miniime::engine::shutdown();
+    println!("shutdown 完成");
+}
