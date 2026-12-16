@@ -91,10 +91,10 @@ class CandidateBar(context: Context) : View(context) {
     private val colorCell = 0xFF2A2A2A.toInt()
 
     // 液态玻璃：首选胶囊与展开网格也是透明玻璃体 + 1dp 亮边，面板底色由 ImeService 的容器画
-    private val colorChipGlass = 0x26FFFFFF
-    private val colorCellGlass = 0x26FFFFFF
-    private val colorPressGlass = 0x4DFFFFFF
-    private val colorRimGlass = 0x66FFFFFF
+    private val colorChipGlass = 0x0DFFFFFF
+    private val colorCellGlass = 0x0DFFFFFF
+    private val colorPressGlass = 0x2EFFFFFF
+    private val colorRimGlass = 0x3DFFFFFF
     private val colorAccentGlass = 0xFF8FC2FF.toInt()
     private val colorGlassShadow = 0x99000000
     private var glassMode = false
@@ -162,7 +162,8 @@ class CandidateBar(context: Context) : View(context) {
     init {
         isClickable = true
         setBackgroundColor(colorBg)
-        visibility = GONE
+        // 常驻显示：候选栏固定占住这块高度，打字时候选出现/消失不会让键盘整体跳动
+        visibility = VISIBLE
         isSoundEffectsEnabled = false
         isHapticFeedbackEnabled = false
     }
@@ -211,7 +212,6 @@ class CandidateBar(context: Context) : View(context) {
         this.expanded = false
         this.pressedKind = KIND_NONE
         this.pressedIndex = -1
-        visibility = if (shown.isEmpty() && preedit.isEmpty()) GONE else VISIBLE
         restartCaretBlink()
         requestLayout()
         invalidate()
@@ -219,8 +219,9 @@ class CandidateBar(context: Context) : View(context) {
 
     // ---------- 几何计算 ----------
 
+    /** 内容起点固定：即使没有拼音也把拼音行的高度留着，保证候选栏高度恒定 */
     private val contentTop: Float
-        get() = (topPad + (if (preedit.isNotEmpty()) preH else 0f)) * density
+        get() = (topPad + preH) * density
 
     private fun collapsedMax(): Int {
         val usable = width / density - sidePad - chipW / 2f - dividerRight
@@ -238,14 +239,10 @@ class CandidateBar(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val visible = candidates.isNotEmpty() || preedit.isNotEmpty()
-        val desired = if (!visible) 0 else {
-            var h = topPad + bottomPad
-            if (preedit.isNotEmpty()) h += preH
-            h += if (expanded) gridHeight() / density else rowH
-            (h * density).toInt()
-        }
-        setMeasuredDimension(w, resolveSize(desired, heightMeasureSpec))
+        // 高度恒定：拼音行 + 候选行 + 上下留白；展开网格时按行数变高（这是用户主动点击的结果）
+        var h = topPad + preH + bottomPad
+        h += if (expanded && candidates.isNotEmpty()) gridHeight() / density else rowH
+        setMeasuredDimension(w, resolveSize((h * density).toInt(), heightMeasureSpec))
     }
 
     /** 折叠态：首选带高亮块，其余候选等距排在 42dp 槽位，右侧竖线 + 展开箭头 */
@@ -316,7 +313,11 @@ class CandidateBar(context: Context) : View(context) {
             }
         }
 
-        if (candidates.isEmpty()) return
+        // 没有候选时画一个空的候选框：候选栏常驻，键盘高度就不会因为出现候选而跳动
+        if (candidates.isEmpty()) {
+            drawEmptyChip(canvas)
+            return
+        }
 
         val slots = currentSlots()
         if (!expanded) {
@@ -351,6 +352,25 @@ class CandidateBar(context: Context) : View(context) {
                 }
             }
         }
+    }
+
+    /** 空候选框：只是描边的圆角框，占住首选候选的位置 */
+    private fun drawEmptyChip(canvas: Canvas) {
+        val cx = sidePad * density + chipW * density / 2f
+        val cy = contentTop + rowH * density / 2f
+        val chip = RectF(
+            cx - chipW * density / 2f, cy - chipH * density / 2f,
+            cx + chipW * density / 2f, cy + chipH * density / 2f
+        )
+        val r = chipRadius * density
+        val stroke = 1f * density
+        chipPaint.color = if (glassMode) colorChipGlass else colorChip
+        canvas.drawRoundRect(chip, r, r, chipPaint)
+        rimPaint.strokeWidth = stroke
+        rimPaint.color = if (glassMode) colorRimGlass else 0xFF3A3A3A.toInt()
+        val rim = RectF(chip)
+        rim.inset(stroke / 2f, stroke / 2f)
+        canvas.drawRoundRect(rim, r - stroke / 2f, r - stroke / 2f, rimPaint)
     }
 
     /** 首选：浅灰圆角块 + 蓝字 */

@@ -480,13 +480,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 用引擎当前快照刷新候选栏；未组字或未就绪时清空（自动隐藏） */
     private fun refreshCandidateBar() {
         val bar = candidateBar ?: return
-        if (!NativeBridge.isLoaded || !engineReady || !chineseMode) {
+        // 候选栏常驻（空的时候画一个空框），高度固定，打字时键盘不会整体跳动
+        if (!NativeBridge.isLoaded || !engineReady) {
             bar.setState("", emptyList())
             return
         }
         val composing = NativeBridge.isComposing()
         // 联想态：没有拼音在组，但引擎给出了上屏后的下一词预测（最多 8 行）
-        val predicting = !composing && NativeBridge.isPrediction()
+        val predicting = !composing && chineseMode && NativeBridge.isPrediction()
         if (!composing && !predicting) {
             bar.setState("", emptyList())
             return
@@ -555,8 +556,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         private val COLOR_PANEL_GLASS = 0x2E000000
 
         /** 透明玻璃（模糊不可用，背后画面清晰）：压 30% 黑，既透又不至于把字冲掉 */
-        private val COLOR_PANEL_CLEAR = 0x4D000000
-        private val COLOR_HAIR_GLASS = 0x40FFFFFF
+        private val COLOR_PANEL_CLEAR = 0x33000000
+        private val COLOR_HAIR_GLASS = 0x33FFFFFF
 
         /** 背景模糊半径（dp）：半径越大越接近 iOS 的磨砂玻璃 */
         private const val BLUR_RADIUS_DP = 40f
