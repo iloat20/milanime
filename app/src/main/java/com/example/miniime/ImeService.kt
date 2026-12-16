@@ -547,7 +547,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 selectCandidate(0)
             } else {
                 commitText(" ")
-                clearIdlePrediction()
             }
             return
         }
@@ -557,7 +556,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 applySnapshot(NativeBridge.pushKeySnapshot(key))
             } else {
                 deleteBackward()
-                clearIdlePrediction()
             }
             return
         }
@@ -565,7 +563,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 表情：直接上屏
         if (key.startsWith("emoji:")) {
             commitText(key.removePrefix("emoji:"))
-            clearIdlePrediction()
             return
         }
 
@@ -612,7 +609,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun commitPunctuation(key: String) {
         val text = if (chineseMode) mapChinesePunctuation(key) else mapEnglishPunctuation(key)
         commitText(text)
-        clearIdlePrediction()
     }
 
     private fun mapEnglishPunctuation(key: String): String = when (key) {

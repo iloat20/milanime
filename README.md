@@ -448,3 +448,12 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - `NativeBridge.kt` + `ImeService.kt`：`pushLetter`、组字中退格改用 `pushKeySnapshot` 一次取回；`refreshCandidateBar` 改用 `snapshot()` + `applySnapshot()`。
   每个字母的 JNI 往返从 4~5 次降到 1 次，`display_snapshot()` 从 4 次降到 1 次。
 - `libminiime.so` 重新交叉编译（host_smoke 验证：nihao→你好、联想 8 项正常）。
+
+
+## 阶段 14e（v0.7.4）：候选栏固定 4/5 个槽位 + 候选不再动不动消失
+
+- `CandidateBar`：废弃按候选宽度动态伸缩的 `dynPitch` 逻辑；槽位宽度 = 可用宽度平均分给固定个数（`slotWidthDp()`），
+  个数由设置决定：4 或 5（默认 5，`Prefs.candMax` 只接受 4/5）；字号仍然固定 19.5sp，个别超长候选只做水平方向轻微压缩。
+- `ImeService`：空格 / 标点 / 退格后不再 `clearIdlePrediction()` 把联想清空，上屏后的下一词预测一直保留到下一次输入替换它，
+  候选栏不会再频繁变空。
+- 设置页「候选固定显示个数」改为 4 个 / 5 个两档。

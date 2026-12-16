@@ -32,10 +32,10 @@ class CandidateBar(context: Context) : View(context) {
 
     var onSelectListener: OnSelectListener? = null
 
-    /** 折叠态最多显示几个候选（设置里可调 4~8） */
-    private var maxVisible = 8
+    /** 折叠态固定显示几个候选（4 或 5，固定槽位宽度，不随候选长度伸缩） */
+    private var maxVisible = 5
     fun setMaxVisible(n: Int) {
-        val v = n.coerceIn(4, 8)
+        val v = if (n <= 4) 4 else 5
         if (maxVisible == v) return
         maxVisible = v
         requestLayout()
@@ -253,9 +253,12 @@ class CandidateBar(context: Context) : View(context) {
         dynPitch = maxOf(slotPitch, maxW / density + 14f)
     }
 
-    private fun collapsedMax(): Int {
+    private fun collapsedMax(): Int = maxVisible
+
+    /** 每个候选槽位的固定宽度（dp）：可用宽度平均分给 maxVisible 个槽位 */
+    private fun slotWidthDp(): Float {
         val usable = width / density - sidePad - dividerRight
-        return (usable / dynPitch).toInt().coerceIn(1, maxVisible)
+        return (usable / maxVisible).coerceAtLeast(24f)
     }
 
     private fun visibleCount(): Int = minOf(candidates.size, collapsedMax())
@@ -285,9 +288,10 @@ class CandidateBar(context: Context) : View(context) {
         val chevronCx = width - chevronRight * density
         val showChevron = candidates.size > n
 
+        val sw = slotWidthDp() * density
         for (i in 0 until n) {
-            val cx = sidePad * density + dynPitch * density * (i + 0.5f)
-            val halfW = dynPitch * density / 2f - 2f * density
+            val cx = sidePad * density + sw * (i + 0.5f)
+            val halfW = sw / 2f - 2f * density
             out += Slot(KIND_SELECT, i, RectF(cx - halfW, top, cx + halfW, top + rowH * density))
         }
         if (showChevron) {
@@ -401,11 +405,23 @@ class CandidateBar(context: Context) : View(context) {
         )
     }
 
-    /** 固定字号居中绘制：所有候选永远同一个大小，放不下由槽位节距负责，不再逐字缩小 */
+    /**
+     * 固定字号居中绘制：所有候选永远同一个字号，不再逐字缩小；
+     * 槽位宽度固定，个别超长候选（比如 4 个字）只做水平方向的轻微压缩，字号高度不变。
+     */
     private fun drawFixedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, fixedSize: Float) {
         paint.textSize = fixedSize
         val baseline = rect.centerY() - (paint.descent() + paint.ascent()) / 2f
-        canvas.drawText(text, rect.centerX(), baseline, paint)
+        val maxW = rect.width() - 4f * density
+        val tw = paint.measureText(text)
+        if (tw > maxW && maxW > 0f && tw > 0f) {
+            val save = canvas.save()
+            canvas.scale(maxW / tw, 1f, rect.centerX(), rect.centerY())
+            canvas.drawText(text, rect.centerX(), baseline, paint)
+            canvas.restoreToCount(save)
+        } else {
+            canvas.drawText(text, rect.centerX(), baseline, paint)
+        }
     }
 
     /** 「∨」箭头：宽 16dp、高 9dp、线宽 1.15dp（参考图 50×28px） */
