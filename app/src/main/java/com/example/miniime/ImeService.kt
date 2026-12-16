@@ -221,47 +221,31 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
-    /** 键盘顶部工具栏：表情 / 剪贴板 / 设置（圆形小按钮） */
+    /** 键盘顶部工具栏：表情 / 剪贴板 / 设置（线稿矢量图标，圆形小按钮） */
     private fun buildToolbar(): LinearLayout {
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d + 0.5f).toInt()
-        fun btn(icon: String, desc: String, onClick: () -> Unit): TextView {
-            val size = dp(32)
-            return TextView(this).apply {
-                text = icon
-                textSize = 16f
-                gravity = Gravity.CENTER
-                setTextColor(0xFFECECEC.toInt())
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0xFF2A2A2A.toInt())
-                }
-                contentDescription = desc
-                layoutParams = LinearLayout.LayoutParams(size, size).apply { rightMargin = dp(10) }
-                setOnClickListener { onClick() }
-            }
+        fun btn(icon: Int, desc: String, onClick: () -> Unit) = ToolbarIconView(this, icon, desc, onClick).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(8) }
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(9), dp(4), dp(9), dp(6))
-            addView(btn("😀", "表情") {
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            addView(btn(ToolbarIconView.ICON_SMILE, "表情") {
                 closeClipboard()
                 val kb = keyboardView ?: return@btn
                 kb.setPage(if (kb.currentPage() == KeyboardView.PAGE_EMOJI) KeyboardView.PAGE_LETTERS else KeyboardView.PAGE_EMOJI)
             })
-            addView(btn("📋", "剪贴板") { toggleClipboard() })
-            addView(btn("⚙", "设置") { openSettings() })
+            addView(btn(ToolbarIconView.ICON_CLIPBOARD, "剪贴板") { toggleClipboard() })
+            addView(btn(ToolbarIconView.ICON_GEAR, "设置") { openSettings() })
         }
     }
 
     /** 系统请求输入视图时创建「候选栏 + 键盘」 */
     override fun onCreateInputView(): View {
         Log.i(TAG, "onCreateInputView")
-        val bar = CandidateBar(this).also {
-            it.onSelectListener = this
-            it.onClipboardTap = { toggleClipboard() }
-        }
+        val bar = CandidateBar(this).also { it.onSelectListener = this }
         candidateBar = bar
 
         val clipPanel = ClipboardPanel(this).apply {
@@ -816,7 +800,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         keyboard.visibility = View.GONE
         panel.visibility = View.VISIBLE
         clipboardOpen = true
-        candidateBar?.setClipboardOpen(true)
         mainHandler.post { syncGlassBlur() }
         Log.i(TAG, "剪贴板面板打开，共 ${clipHistory.size} 条")
     }
@@ -827,7 +810,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         clipboardOpen = false
         panel.visibility = View.GONE
         keyboardView?.visibility = View.VISIBLE
-        candidateBar?.setClipboardOpen(false)
         mainHandler.post { syncGlassBlur() }
     }
 
@@ -914,7 +896,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         private const val BLUR_RADIUS_DP = 44f
 
         /** 键盘抬高：在导航栏避让之外，再给底部留出的空隙（dp），等同系统的「键盘抬高」 */
-        private const val LIFT_DP = 10f
+        private const val LIFT_DP = 20f
 
         /** 玻璃面板的上圆角（dp），做出悬浮玻璃板的观感 */
         private const val PANEL_CORNER_DP = 26f

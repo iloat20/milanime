@@ -849,13 +849,38 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    /**
+     * 命中测试：先精确命中键矩形；落在键缝/行缝里时按「最近邻 + 半缝容差」归给最近的键，
+     * 整块键区没有死区，不再出现按空。
+     */
     private fun findKey(x: Float, y: Float): Key? {
-        rows.forEach { row ->
-            row.forEach { key ->
+        val pageRows = rows
+        for (row in pageRows) {
+            for (key in row) {
                 if (key.rect.contains(x, y)) return key
             }
         }
-        return null
+        val tx = gapDp * density / 2f
+        val ty = rowGapDp * density / 2f
+        var best: Key? = null
+        var bestD = Float.MAX_VALUE
+        for (row in pageRows) {
+            for (key in row) {
+                val r = key.rect
+                if (r.width() <= 0f) continue
+                if (x < r.left - tx || x > r.right + tx || y < r.top - ty || y > r.bottom + ty) continue
+                val cx = x.coerceIn(r.left, r.right)
+                val cy = y.coerceIn(r.top, r.bottom)
+                val dx = x - cx
+                val dy = y - cy
+                val d = dx * dx + dy * dy
+                if (d < bestD) {
+                    bestD = d
+                    best = key
+                }
+            }
+        }
+        return best
     }
 
     companion object {
