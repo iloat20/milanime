@@ -180,6 +180,13 @@ class KeyboardView(context: Context) : View(context) {
     private val colorBg = 0xFF050505.toInt()
     private val colorKey = 0xFF2A2A2A.toInt()
     private val colorKeyDown = 0xFF3C3C3C.toInt()
+
+    // 液态玻璃：键帽轻微半透明，让窗口背后的模糊画面透出来（面板底色由 ImeService 的容器负责）
+    private val colorKeyGlass = 0xE62A2A2A.toInt()
+    private val colorKeyDownGlass = 0xF23C3C3C.toInt()
+
+    /** true = 整块面板透明（窗口在做背景模糊），键帽用半透明版本 */
+    private var glassMode = false
     private val colorText = 0xFFE9E9E9.toInt()
     private val colorSub = 0xFF7F7F7F.toInt()
     private val colorOnKeyDark = 0xFF141414.toInt()
@@ -262,6 +269,16 @@ class KeyboardView(context: Context) : View(context) {
     // ---------- 对外状态 API ----------
 
     /** 同步中/英模式，仅影响「拼/英」键的显示 */
+    /** 切换液态玻璃：面板不自己画底（交给做模糊的窗口），键帽换成半透明色 */
+    fun setGlassMode(on: Boolean) {
+        if (glassMode == on) return
+        glassMode = on
+        val bg = if (on) 0x00000000 else colorBg
+        bgPaint.color = bg
+        setBackgroundColor(bg)
+        invalidate()
+    }
+
     fun setChineseMode(chinese: Boolean) {
         if (chineseMode == chinese) return
         chineseMode = chinese
@@ -345,7 +362,8 @@ class KeyboardView(context: Context) : View(context) {
         // 键帽：纯色圆角矩形，没有渐变/描边/投影
         keyPaint.color = when {
             shiftOn -> colorText
-            pressed -> colorKeyDown
+            pressed -> if (glassMode) colorKeyDownGlass else colorKeyDown
+            glassMode -> colorKeyGlass
             else -> colorKey
         }
         canvas.drawRoundRect(rect, radius, radius, keyPaint)

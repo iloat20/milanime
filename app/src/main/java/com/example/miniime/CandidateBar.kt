@@ -90,6 +90,11 @@ class CandidateBar(context: Context) : View(context) {
     private val colorChip = 0xFF2A2A2A.toInt()
     private val colorCell = 0xFF2A2A2A.toInt()
 
+    // 液态玻璃：首选胶囊与展开网格同样半透明，底色由 ImeService 的容器画
+    private val colorChipGlass = 0xE62A2A2A.toInt()
+    private val colorCellGlass = 0xE62A2A2A.toInt()
+    private var glassMode = false
+
     // ---------- 画笔 ----------
 
     private val bgPaint = Paint().apply { color = colorBg }
@@ -171,6 +176,16 @@ class CandidateBar(context: Context) : View(context) {
         mainHandler.removeCallbacks(caretRunnable)
         caretOn = true
         if (preedit.isNotEmpty()) mainHandler.postDelayed(caretRunnable, CARET_BLINK_MS)
+    }
+
+    /** 切换液态玻璃：候选栏不自己画底，胶囊/格子换半透明色 */
+    fun setGlassMode(on: Boolean) {
+        if (glassMode == on) return
+        glassMode = on
+        val bg = if (on) 0x00000000 else colorBg
+        bgPaint.color = bg
+        setBackgroundColor(bg)
+        invalidate()
     }
 
     /** 更新候选栏内容（拼音 + 全部候选，内部只取前 MAX_CANDIDATES 个） */
@@ -332,7 +347,11 @@ class CandidateBar(context: Context) : View(context) {
             cx - chipW * density / 2f, cy - chipH * density / 2f,
             cx + chipW * density / 2f, cy + chipH * density / 2f
         )
-        chipPaint.color = if (pressed) 0xFF3C3C3C.toInt() else colorChip
+        chipPaint.color = when {
+            pressed -> if (glassMode) 0xF23C3C3C.toInt() else 0xFF3C3C3C.toInt()
+            glassMode -> colorChipGlass
+            else -> colorChip
+        }
         canvas.drawRoundRect(chip, chipRadius * density, chipRadius * density, chipPaint)
         drawFittedText(canvas, candidates[0], chip, firstPaint, candTextSize * density)
     }
@@ -349,7 +368,11 @@ class CandidateBar(context: Context) : View(context) {
 
     /** 展开网格里的一格：首选蓝字，其余白字，全部浅灰圆角块 */
     private fun drawGridCell(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
-        cellPaint.color = if (pressed) 0xFF3C3C3C.toInt() else colorCell
+        cellPaint.color = when {
+            pressed -> if (glassMode) 0xF23C3C3C.toInt() else 0xFF3C3C3C.toInt()
+            glassMode -> colorCellGlass
+            else -> colorCell
+        }
         canvas.drawRoundRect(slot.rect, gridRadius * density, gridRadius * density, cellPaint)
         drawFittedText(
             canvas, candidates[slot.index], slot.rect,

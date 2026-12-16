@@ -37,6 +37,15 @@ object NativeBridge {
     external fun isComposing(): Boolean
 
     /**
+     * 补充接口（阶段 11）：当前候选栏是否是「联想（下一词预测）」态。
+     * 联想态下 preedit 为空、candidates 非空，用来和 isComposing() 互补判断候选栏要不要显示。
+     */
+    external fun isPrediction(): Boolean
+
+    /** 补充接口（阶段 11）：临时开关联想，英文模式下关掉，切回中文再打开 */
+    external fun setPredictionAllowed(allowed: Boolean)
+
+    /**
      * 补充接口（阶段 6）：只读当前候选快照，不改变引擎状态。
      * 用于 select 之后刷新候选栏（引擎可能只吃掉候选覆盖的那段字母，剩余字母继续组字）。
      */

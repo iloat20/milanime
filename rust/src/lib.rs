@@ -142,6 +142,38 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_preedit<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// isPrediction() -> Boolean：当前是否处于联想（下一词预测）态
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_isPrediction<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jboolean {
+    unowned_env
+        .with_env(|_env| -> JniResult<jboolean> {
+            Ok(if engine::is_prediction() {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            })
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// setPredictionAllowed(allowed: Boolean)：临时开关联想（英文模式关闭）
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_setPredictionAllowed<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    allowed: jboolean,
+) {
+    unowned_env
+        .with_env(|_env| -> JniResult<()> {
+            engine::set_prediction_allowed(allowed != JNI_FALSE);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// shutdown()：补充接口，释放引擎资源（写完学习日志、停掉后台写线程）
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_example_miniime_NativeBridge_shutdown<'local>(

@@ -88,6 +88,10 @@ pub fn init(dict_dir: &str) -> bool {
     // 这里在默认值之上只打开全拼模糊音，其余保持引擎默认（排序、整句、个人学习都交给引擎）
     let mut options = SessionOptions::new(paths);
     options.fuzzy_pinyin = FuzzyPinyinOptions { rules: FUZZY_RULES };
+    // 阶段 11：打开引擎自带的下一词预测（联想）。
+    // 上屏后引擎用个人 ngram 召回最多 8 行，快照的 prediction=true、preedit 为空；
+    // 选预测行仍然走 Session::select(index)，上屏后还会继续给出下一轮联想。
+    options.next_word_prediction = true;
     let Ok(session) = Session::new(options) else {
         return false;
     };
@@ -196,6 +200,26 @@ pub fn is_composing() -> bool {
         Some(engine) => !engine.session.display_snapshot().preedit.is_empty(),
         None => false,
     })
+}
+
+/// isPrediction()：当前候选栏是否处于「联想（下一词预测）」态。
+///
+/// 引擎的语义是：上屏后没有预编辑串，但快照里带着预测行并且 prediction=true。
+/// 中文组字时 prediction 一定是 false，所以这个接口可以和 isComposing() 互补使用。
+pub fn is_prediction() -> bool {
+    ENGINE.with(|cell| match cell.borrow().as_ref() {
+        Some(engine) => engine.session.display_snapshot().prediction,
+        None => false,
+    })
+}
+
+/// setPredictionAllowed(allowed)：临时开关联想（英文模式关掉，切回中文再打开）。
+pub fn set_prediction_allowed(allowed: bool) {
+    ENGINE.with(|cell| {
+        if let Some(engine) = cell.borrow_mut().as_mut() {
+            engine.session.set_prediction_allowed(allowed);
+        }
+    });
 }
 
 /// shutdown()：丢弃会话（会写下学习并归还连接）并停掉引擎的后台写线程。
