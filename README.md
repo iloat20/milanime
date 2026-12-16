@@ -406,3 +406,16 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 
 中英文主键盘都保持 26 键；`KeyboardView.symbolRows` 由原来的 10 列符号页改为 3×4 九宫格数字键盘：
 1 2 3 / 4 5 6 / 7 8 9 / ABC 0 ⌫；`layoutKeys()` 对数字页按权重铺满整行（3 列等宽），数字字号放大到键高 50%。
+
+
+## 阶段 14（v0.7.0）：补齐功能缺口
+
+1. 符号入口：键盘拆成 4 页——26 键字母 / 九宫格数字（底行 ABC·符号·0·⌫）/ 符号页（7 列中文标点+常用符号，底行 ABC·123·空格·⌫）/ 表情页（32 个 emoji，8 列）；英文模式下全角标点自动转半角。
+2. 长按输出：字母键长按出键顶符号/数字（`Key.longSub`），逗号键长按出「。」；触摸处理里 `longPressRunnable` 统一处理 空格→设置 / longSub。
+3. 修复退格长按松手多删一个字符（连删触发时置 `longPressConsumed=true`）。
+4. 多行输入框 / imeOptions 未指定：动作键显示「换行」并插入 `\n`（`ImeService.multiline`）。
+5. 输入框类型联动：`TYPE_CLASS_NUMBER` / `TYPE_CLASS_PHONE` 自动切九宫格数字页。
+6. 英文细节：句首自动大写（`onUpdateSelection` → `updateAutoCaps`，光标前为空/换行/句末标点时开启）、双击 Shift 锁定 Caps（Shift 键底部小圆点提示）。
+7. 工具栏 + 面板：顶部工具栏三个圆形小按钮（😀 表情 / 📋 剪贴板 / ⚙ 设置）；表情页可直出 emoji（`emoji:` 前缀）。
+8. 手势：按字母/数字键弹出放大预览（可关），按住空格左右滑动逐格移光标（`onCursorMoveListener` → DPAD_LEFT/RIGHT）。
+9. 设置页（`Prefs.kt` + `SettingsActivity`）：键盘高度（紧凑/标准/高）、候选显示个数（5–8）、按键放大预览开关、清空剪贴板历史。

@@ -61,6 +61,8 @@ class KeyboardView(context: Context) : View(context) {
         val value: String,
         val weight: Float = 1f,
         val sub: String? = null,
+        /** 长按输出的字符（字母键长按出键顶符号/数字，逗号键长按出句号） */
+        val longSub: String? = null,
         val style: KeyStyle = KeyStyle.LETTER,
         val icon: Icon = Icon.NONE,
         val gapBefore: Float = 6f,
@@ -85,15 +87,15 @@ class KeyboardView(context: Context) : View(context) {
     /** 字母键盘（默认页） */
     private val letterRows: List<List<Key>> = listOf(
         "qwertyuiop".mapIndexed { i, c ->
-            Key(c.uppercaseChar().toString(), c.toString(), 1f, ((i + 1) % 10).toString())
+            Key(c.uppercaseChar().toString(), c.toString(), 1f, ((i + 1) % 10).toString(), longSub = ((i + 1) % 10).toString())
         },
         "asdfghjkl".mapIndexed { i, c ->
-            Key(c.uppercaseChar().toString(), c.toString(), 1f, symbolSubs[i])
+            Key(c.uppercaseChar().toString(), c.toString(), 1f, symbolSubs[i], longSub = symbolSubs[i])
         },
         listOf(Key("", KEY_SHIFT, fnWeight, style = KeyStyle.FUNCTION, icon = Icon.SHIFT, gapBefore = 0f)) +
             "zxcvbnm".mapIndexed { i, c ->
                 Key(
-                    c.uppercaseChar().toString(), c.toString(), 1f, letterSubs[i],
+                    c.uppercaseChar().toString(), c.toString(), 1f, letterSubs[i], longSub = letterSubs[i],
                     gapBefore = if (i == 0) 12f else 6f,
                 )
             } +
@@ -106,23 +108,47 @@ class KeyboardView(context: Context) : View(context) {
         buildBottomRow(firstLabel = "123", firstValue = KEY_SYM),
     )
 
-    /**
-     * 九宫格数字键盘（点 123 进入；中英文主键盘都是 26 键）：
-     *   1 2 3
-     *   4 5 6
-     *   7 8 9
-     *   ABC 0 ⌫
-     */
-    private val symbolRows: List<List<Key>> = listOf(
+    private fun numBottomRow(): List<Key> = listOf(
+        Key("ABC", KEY_LETTERS, 1.25f, style = KeyStyle.FUNCTION, gapBefore = 0f),
+        Key("符号", KEY_SYMBOL, 1.25f, style = KeyStyle.FUNCTION, gapBefore = 6f),
+        Key("0", "0", 1f, gapBefore = 6f),
+        Key("", KEY_BACKSPACE, 1.25f, style = KeyStyle.FUNCTION, icon = Icon.BACKSPACE, gapBefore = 6f),
+    )
+
+    /** 符号页 / 表情页的底行：ABC + 123 + 空格 + 退格 */
+    private fun funcBottomRow(firstLabel: String, firstValue: String): List<Key> = listOf(
+        Key(firstLabel, firstValue, fnWeight, style = KeyStyle.FUNCTION, gapBefore = 0f),
+        Key("123", KEY_NUM, fnWeight, style = KeyStyle.FUNCTION, gapBefore = 6f),
+        Key("", KEY_SPACE, 3.2f, style = KeyStyle.SPACE, icon = Icon.WAVE, gapBefore = 6f),
+        Key("", KEY_BACKSPACE, fnWeight, style = KeyStyle.FUNCTION, icon = Icon.BACKSPACE, gapBefore = 6f),
+    )
+
+    /** 九宫格数字键盘（点 123 进入；中英文主键盘都是 26 键）：1 2 3 / 4 5 6 / 7 8 9 / ABC 符号 0 ⌫ */
+    private val numRows: List<List<Key>> = listOf(
         listOf("1", "2", "3").mapIndexed { i, s -> Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f) },
         listOf("4", "5", "6").mapIndexed { i, s -> Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f) },
         listOf("7", "8", "9").mapIndexed { i, s -> Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f) },
-        listOf(
-            Key("ABC", KEY_LETTERS, 1f, style = KeyStyle.FUNCTION, gapBefore = 0f),
-            Key("0", "0", 1f, gapBefore = 6f),
-            Key("", KEY_BACKSPACE, 1f, style = KeyStyle.FUNCTION, icon = Icon.BACKSPACE, gapBefore = 6f),
-        ),
+        numBottomRow(),
     )
+
+    /** 符号页：7 列中文标点 + 常用符号，底行 ABC / 123 / 空格 / 退格 */
+    private val symRows: List<List<Key>> = listOf(
+        listOf("，", "。", "？", "！", "、", "：", "；").mapIndexed { i, s -> Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f) },
+        listOf("“", "”", "‘", "’", "（", "）", "《").mapIndexed { i, s -> Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f) },
+        listOf("》", "@", "#", "￥", "%", "&", "-").mapIndexed { i, s -> Key(s, s, 1f, gapBefore = if (i == 0) 0f else 6f) },
+        funcBottomRow("ABC", KEY_LETTERS),
+    )
+
+    /** 表情页：8 列常用 emoji，点一下直接上屏 */
+    private val emojiList = listOf(
+        "😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😜",
+        "🤔", "😎", "😭", "😡", "👍", "👎", "👌", "🙏",
+        "👏", "💪", "❤️", "💔", "🎉", "🔥", "✨", "🌹",
+        "🍎", "☕", "⚽", "🚗", "🐶", "🐱", "🌙", "🍺"
+    )
+    private val emojiRows: List<List<Key>> = emojiList.chunked(8).map { chunk ->
+        chunk.mapIndexed { i, e -> Key(e, "emoji:$e", 1f, gapBefore = if (i == 0) 0f else 4f) }
+    } + listOf(funcBottomRow("ABC", KEY_LETTERS))
 
     /** 底部功能行：123/ABC + 逗号 + 空格 + 拼/英 + 动作键（两页共用同一套键位比例） */
     private fun buildBottomRow(firstLabel: String, firstValue: String): List<Key> {
@@ -132,24 +158,47 @@ class KeyboardView(context: Context) : View(context) {
         actionKeys += action
         return listOf(
             Key(firstLabel, firstValue, 2.02f, style = KeyStyle.FUNCTION, gapBefore = 0f),
-            Key("，", ",", 1.21f, sub = "。", style = KeyStyle.FUNCTION, gapBefore = 6f),
+            Key("，", ",", 1.21f, sub = "。", longSub = "。", style = KeyStyle.FUNCTION, gapBefore = 6f),
             Key("", KEY_SPACE, 4.43f, style = KeyStyle.SPACE, icon = Icon.WAVE, gapBefore = 6f),
             lang,
             action,
         )
     }
 
-    /** 当前显示的是否为符号页 */
-    private var symbolPage = false
+    /** 当前页面：字母 26 键 / 九宫格数字 / 符号 / 表情 */
+    private var page = PAGE_LETTERS
 
     /** 当前页的行集合 */
     private val rows: List<List<Key>>
-        get() = if (symbolPage) symbolRows else letterRows
+        get() = when (page) {
+            PAGE_NUM -> numRows
+            PAGE_SYMBOL -> symRows
+            PAGE_EMOJI -> emojiRows
+            else -> letterRows
+        }
 
     // ---------- 输入状态（只影响显示） ----------
 
     /** Shift 是否生效（一次性：按下一个字母后自动复位） */
     private var shifted = false
+
+    /** 双击 Shift 锁定的 Caps（英文连续大写） */
+    private var capsLocked = false
+
+    /** 英文句首自动大写（由 ImeService 根据光标前文本同步） */
+    private var autoCaps = false
+
+    /** 上次抬起 Shift 的时间，用于判定双击 */
+    private var lastShiftTap = 0L
+
+    /** 有效大写状态：Shift / Caps / 句首自动大写任一成立 */
+    private val effectiveShift: Boolean
+        get() = shifted || capsLocked || autoCaps
+
+    /** 空格左右滑动移光标 */
+    var onCursorMoveListener: ((Int) -> Unit)? = null
+    private var spaceMoved = false
+    private var spaceMoveAnchor = 0f
 
     /** 是否中文模式（仅用于底部「拼/英」键的显示） */
     private var chineseMode = true
@@ -157,6 +206,11 @@ class KeyboardView(context: Context) : View(context) {
     // ---------- 尺寸（dp） ----------
 
     private val density = resources.displayMetrics.density
+    private val appCtx = context.applicationContext
+
+    /** 键盘高度倍率（设置里可调）与按键放大预览开关 */
+    private var heightScale = 1f
+    private var previewEnabled = true
 
     /** 屏幕左右留白：9dp（参考图 27px） */
     private val sidePad = 9f
@@ -208,6 +262,11 @@ class KeyboardView(context: Context) : View(context) {
     // ---------- 画笔 ----------
 
     private val bgPaint = Paint().apply { color = colorBg }
+    private val previewBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val previewTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
@@ -277,17 +336,28 @@ class KeyboardView(context: Context) : View(context) {
     private var longPressConsumed = false
 
     private val longPressRunnable = Runnable {
-        if (pressedKey?.value == KEY_SPACE) {
-            longPressConsumed = true
-            pressedKey = null
-            invalidate()
-            onLongPressListener?.invoke()
+        val key = pressedKey ?: return@Runnable
+        when {
+            key.value == KEY_SPACE -> {
+                longPressConsumed = true
+                pressedKey = null
+                invalidate()
+                onLongPressListener?.invoke()
+            }
+            key.longSub != null && !longPressConsumed -> {
+                // 长按字母出键顶的符号/数字，长按逗号出句号
+                longPressConsumed = true
+                onKeyListener?.onKey(key.longSub)
+                invalidate()
+            }
         }
     }
 
     private val backspaceRepeatRunnable = object : Runnable {
         override fun run() {
             if (pressedKey?.value != KEY_BACKSPACE) return
+            // 标记已长按：抬手时不再重复上报，修掉「松手多删一个字」
+            longPressConsumed = true
             onKeyListener?.onKey(KEY_BACKSPACE)
             postDelayed(this, repeatInterval)
         }
@@ -302,6 +372,33 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     // ---------- 对外状态 API ----------
+
+    /** 读取偏好（键盘高度、按键预览），在创建与每次弹出键盘时调用 */
+    fun applyPrefs() {
+        heightScale = Prefs.heightScale(appCtx)
+        previewEnabled = Prefs.keyPreview(appCtx)
+        requestLayout()
+        invalidate()
+    }
+
+    /** 切换页面：0 字母 / 1 九宫格数字 / 2 符号 / 3 表情 */
+    fun setPage(p: Int) {
+        if (page == p) return
+        page = p
+        shifted = false
+        capsLocked = false
+        if (width > 0) layoutKeys(width.toFloat())
+        invalidate()
+    }
+
+    fun currentPage(): Int = page
+
+    /** 英文句首自动大写 */
+    fun setAutoCaps(on: Boolean) {
+        if (autoCaps == on) return
+        autoCaps = on
+        invalidate()
+    }
 
     /** 同步中/英模式，仅影响「拼/英」键的显示 */
     /** 切换液态玻璃：面板不自己画底（交给做模糊的窗口），键帽换成半透明色 */
@@ -362,7 +459,7 @@ class KeyboardView(context: Context) : View(context) {
         val unitW = (usableW - gapDp * density * 9f) / 10f
         // 参考图里键高 = 键宽 × 1.4118。显示大小被调大的机型上宽度换算出的键高会偏矮，
         // 所以像 HeliBoard 那样给键盘高度设上下限（42dp..56dp），而不是纯按比例走。
-        val keyH = (unitW * keyAspect).coerceIn(42f * density, 56f * density)
+        val keyH = (unitW * keyAspect * heightScale).coerceIn(36f * density, 66f * density)
         return unitW to keyH
     }
 
@@ -394,7 +491,7 @@ class KeyboardView(context: Context) : View(context) {
                 totalWeight += key.weight
             }
             // 九宫格数字页只有 3 列：按权重铺满整行（其余页面按 10 列的 unitW 走）
-            val stretch = symbolPage && totalWeight > 0f
+            val stretch = page != PAGE_LETTERS && totalWeight > 0f
             val rowW = if (stretch) usableW else totalWeight * unitW + totalGap
             var x = sidePad * density + (usableW - rowW) / 2f
             val y = topPad + rowIndex * (keyH + rowGapDp * density)
@@ -416,12 +513,37 @@ class KeyboardView(context: Context) : View(context) {
             ensureGlassLayer()?.let { canvas.drawBitmap(it, 0f, 0f, null) }
         }
         rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
+        drawPressedPreview(canvas)
+    }
+
+    /** 按下按键时的放大预览（浮在键上方的小圆角气泡，可在设置里关闭） */
+    private fun drawPressedPreview(canvas: Canvas) {
+        val pk = pressedKey ?: return
+        if (!previewEnabled || longPressConsumed || pk.style != KeyStyle.LETTER) return
+        if (pk.label.isEmpty() || page == PAGE_EMOJI) return
+        val rect = pk.rect
+        val keyH = rect.height()
+        val w = maxOf(rect.width() * 1.12f, 48f * density)
+        val h = keyH * 1.16f
+        val cx = rect.centerX().coerceIn(w / 2f + 4f * density, width - w / 2f - 4f * density)
+        var top = rect.top - h - 6f * density
+        if (top < 2f * density) top = rect.top + 2f * density
+        previewBgPaint.color = 0xFF3A3A3A.toInt()
+        canvas.drawRoundRect(cx - w / 2f, top, cx + w / 2f, top + h, 9f * density, 9f * density, previewBgPaint)
+        previewTextPaint.color = 0xFFECECEC.toInt()
+        previewTextPaint.textSize = keyH * 0.52f
+        var text = pk.label
+        if (page == PAGE_LETTERS && effectiveShift && text.length == 1 && text[0] in 'a'..'z') {
+            text = text.uppercase()
+        }
+        val baseline = top + h / 2f - (previewTextPaint.descent() + previewTextPaint.ascent()) / 2f
+        canvas.drawText(text, cx, baseline, previewTextPaint)
     }
 
     /** 玻璃层签名：尺寸 / 页面 / Shift 变了就重新烘焙 */
     private fun ensureGlassLayer(): Bitmap? {
         if (width <= 0 || height <= 0) return null
-        val sig = "${width}x${height}:$symbolPage:$shifted"
+        val sig = "${width}x${height}:$page:$shifted:$capsLocked:$autoCaps"
         val cached = glassLayer
         if (cached != null && glassLayerSig == sig && !cached.isRecycled) return cached
         val bmp = try {
@@ -445,7 +567,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
         val radius = keyGlassRadiusDp * density
-        if (key.value == KEY_SHIFT && shifted) {
+        if (key.value == KEY_SHIFT && effectiveShift) {
             keyPaint.color = colorKeyGlassSolid
             canvas.drawRoundRect(r, radius, radius, keyPaint)
             return
@@ -459,7 +581,7 @@ class KeyboardView(context: Context) : View(context) {
         if (rect.width() <= 0f) return
         val pressed = key == pressedKey
         val radius = (if (glassMode) keyGlassRadiusDp else keyRadiusDp) * density
-        val shiftOn = key.value == KEY_SHIFT && shifted
+        val shiftOn = key.value == KEY_SHIFT && effectiveShift
 
         if (glassMode) {
             // 玻璃键帽的材质已烘焙在 glassLayer 里；这里只叠按下时的提亮
@@ -501,12 +623,17 @@ class KeyboardView(context: Context) : View(context) {
             }
             else -> drawLabel(canvas, rect, key.label, fg, keyH)
         }
+        if (key.value == KEY_SHIFT && capsLocked) {
+            // Caps 锁定：Shift 键底部一个小圆点提示
+            keyPaint.color = if (shiftOn) colorOnKeyDark else colorText
+            canvas.drawCircle(rect.centerX(), rect.bottom - 9f * density, 1.8f * density, keyPaint)
+        }
     }
 
     /** 普通文字标签（123 / ABC / 符号 / 动作键文字），在键内垂直居中 */
     private fun drawLabel(canvas: Canvas, rect: RectF, text: String, color: Int, keyH: Float) {
         labelPaint.color = color
-        labelPaint.textSize = if (symbolPage && text.length == 1 && text[0] in '0'..'9') keyH * 0.50f else keyH * 0.355f
+        labelPaint.textSize = if (page == PAGE_NUM && text.length == 1 && text[0] in '0'..'9') keyH * 0.50f else keyH * 0.355f
         val baseline = rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
         canvas.drawText(text, rect.centerX(), baseline, labelPaint)
     }
@@ -619,11 +746,15 @@ class KeyboardView(context: Context) : View(context) {
                 removeCallbacks(backspaceRepeatRunnable)
                 pressedKey = findKey(event.x, event.y)
                 longPressConsumed = false
+                spaceMoved = false
                 val key = pressedKey
                 if (key?.value == KEY_SPACE && onLongPressListener != null) {
+                    spaceMoveAnchor = event.x
                     postDelayed(longPressRunnable, longPressDelay)
                 } else if (key?.value == KEY_BACKSPACE) {
                     postDelayed(backspaceRepeatRunnable, repeatStartDelay)
+                } else if (key?.longSub != null) {
+                    postDelayed(longPressRunnable, longPressDelay)
                 }
                 invalidate()
                 return true
@@ -634,7 +765,25 @@ class KeyboardView(context: Context) : View(context) {
                     removeCallbacks(longPressRunnable)
                     removeCallbacks(backspaceRepeatRunnable)
                     pressedKey = current
+                    spaceMoved = false
                     invalidate()
+                } else if (current?.value == KEY_SPACE && !longPressConsumed && onCursorMoveListener != null) {
+                    // 按住空格左右滑动：一格一格移动光标
+                    val step = 18f * density
+                    var dx = event.x - spaceMoveAnchor
+                    while (dx > step) {
+                        onCursorMoveListener?.invoke(1)
+                        spaceMoveAnchor += step
+                        dx -= step
+                        spaceMoved = true
+                    }
+                    while (dx < -step) {
+                        onCursorMoveListener?.invoke(-1)
+                        spaceMoveAnchor -= step
+                        dx += step
+                        spaceMoved = true
+                    }
+                    if (spaceMoved) removeCallbacks(longPressRunnable)
                 }
                 return true
             }
@@ -647,7 +796,8 @@ class KeyboardView(context: Context) : View(context) {
                 longPressConsumed = false
                 invalidate()
                 if (wasLongPress) return true
-                if (key != null && key.rect.contains(event.x, event.y)) dispatchKey(key)
+                if (key != null && key.rect.contains(event.x, event.y) && !(key.value == KEY_SPACE && spaceMoved)) dispatchKey(key)
+                spaceMoved = false
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -666,26 +816,32 @@ class KeyboardView(context: Context) : View(context) {
     private fun dispatchKey(key: Key) {
         when (key.value) {
             KEY_SHIFT -> {
-                shifted = !shifted
+                // 单击：一次性大写；320ms 内双击：锁定 Caps
+                val now = android.os.SystemClock.uptimeMillis()
+                if (lastShiftTap != 0L && now - lastShiftTap < 320L) {
+                    capsLocked = !capsLocked
+                    shifted = false
+                    lastShiftTap = 0L
+                } else if (capsLocked) {
+                    capsLocked = false
+                    shifted = false
+                } else {
+                    shifted = !shifted
+                    lastShiftTap = now
+                }
                 invalidate()
             }
-            KEY_SYM -> {
-                symbolPage = true
-                shifted = false
-                layoutKeys(width.toFloat())
-                invalidate()
-            }
-            KEY_LETTERS -> {
-                symbolPage = false
-                shifted = false
-                layoutKeys(width.toFloat())
-                invalidate()
-            }
+            KEY_SYM, KEY_NUM -> setPage(PAGE_NUM)
+            KEY_SYMBOL -> setPage(PAGE_SYMBOL)
+            KEY_LETTERS -> setPage(PAGE_LETTERS)
             else -> {
                 var value = key.value
-                if (!symbolPage && shifted && value.length == 1 && value[0] in 'a'..'z') {
+                if (page == PAGE_LETTERS && effectiveShift && value.length == 1 && value[0] in 'a'..'z') {
                     value = value.uppercase()
-                    shifted = false
+                    if (!capsLocked) {
+                        shifted = false
+                        autoCaps = false
+                    }
                     invalidate()
                 }
                 onKeyListener?.onKey(value)
@@ -712,5 +868,11 @@ class KeyboardView(context: Context) : View(context) {
         /** 内部翻页指令：切到符号页 / 切回字母页（不会传给 ImeService） */
         private const val KEY_SYM = "sym"
         private const val KEY_LETTERS = "letters"
+        private const val KEY_NUM = "num"
+        private const val KEY_SYMBOL = "symbolpage"
+        const val PAGE_LETTERS = 0
+        const val PAGE_NUM = 1
+        const val PAGE_SYMBOL = 2
+        const val PAGE_EMOJI = 3
     }
 }
