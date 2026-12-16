@@ -349,3 +349,18 @@ Android 12+ 的 `Window.setBackgroundBlurRadius()` 按**窗口矩形**计算模�
 - 窗口确实被缩到键盘高度 → 开启 44dp 背景模糊，面板改半透明磨砂黑（`#52000000→#8A000000`）；
 - 系统（IMMS/WM）把窗口拉回全屏 → 立刻 `setBackgroundBlurRadius(0)` 撤回，退回原来的清晰透明玻璃，绝不整屏糊。
 每次 `onWindowShown` 复位重试（最多 4 次）。日志关键字：`窗口已收缩到键盘高度` / `撤销模糊`。
+
+
+## 阶段 12e（v0.6.4）：真·毛玻璃落地 —— 键盘卡片大小的 TYPE_APPLICATION_MEDIA 子窗口
+
+参考开源输入法 **CyIME**（`ImeGlassBlurWindow.kt`）的做法：不改造全屏的输入法主窗口，而是在它下面挂一个
+`Dialog(Theme_InputMethod)` 子窗口，window type = `TYPE_APPLICATION_MEDIA`、token = 输入法窗口的 windowToken，
+矩形 = 键盘卡片在窗口坐标系里的位置（`container.getLocationInWindow`），背景透明 + 上圆角 26dp，
+然后 `window.setBackgroundBlurRadius(44dp)`。该类型子窗口合成在父窗口之下、App 之上，所以：
+- 模糊只落在键盘这块矩形里，上方 App 完全不受影响；
+- 键盘的文字/键帽仍画在上层的输入法主窗口里，不会被糊；
+- 纯公开 API（无权限、不截屏）。
+
+实现：`GlassBlurWindow.kt`；`ImeService.syncGlassBlur()` 在容器布局变化 / `onWindowShown` 时同步矩形，
+`onWindowHidden` / `onDestroy` 撤掉；`isCrossWindowBlurEnabled` 为 false（如省电模式）或子窗口被拒时自动退回清晰透明玻璃。
+毛玻璃生效时面板用磨砂黑 `#52000000→#8A000000`。日志关键字：`毛玻璃子窗口已显示` / `毛玻璃子窗口 active=`。

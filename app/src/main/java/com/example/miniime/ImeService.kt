@@ -3,6 +3,7 @@ package com.example.miniime
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
@@ -12,9 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
-import android.view.Gravity
 import android.view.View
-import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -75,11 +74,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 窗口模糊是否真的生效（窗口是全屏时会被关掉，只留透明玻璃） */
     private var blurEnabled = false
 
-    /** 把输入法窗口缩到只剩键盘高度后，窗口模糊才只作用于键盘背后（见 fitGlassWindow） */
-    private var glassWindowHeight = 0
-    private var glassBlurApplied = false
-    private var glassFitRetries = 0
-    private var glassLayoutListenerAttached = false
+    /** 键盘背后那层真毛玻璃（只盖键盘卡片的 TYPE_APPLICATION_MEDIA 子窗口），见 GlassBlurWindow */
+    private var glassBlurWindow: GlassBlurWindow? = null
+
+    /** 毛玻璃是否真的生效（决定面板画磨砂黑还是清晰透明玻璃） */
+    private var glassBlurActive = false
 
     /** 窗口 navigationBars 底部 insets，和窗口实际重叠量一起决定底部避让 */
     private var navInset = 0
@@ -205,11 +204,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             insets
         }
         container.requestApplyInsets()
-        // 每次布局后检查：能不能把窗口裁成键盘大小、只糊键盘背后
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            container.viewTreeObserver.addOnGlobalLayoutListener { fitGlassWindow() }
-            glassLayoutListenerAttached = true
+        // 键盘卡片的位置/大小一变，同步毛玻璃子窗口的矩形（候选栏高度、底部避让变化都会触发）
+        container.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or0, ob ->
+            if (l != ol || t != ot || r != or0 || b != ob) mainHandler.post { syncGlassBlur() }
         }
+        container.post { syncGlassBlur() }
         return container
     }
 
@@ -229,7 +228,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             if (glassEnabled) {
                 // 玻璃面板：顶部稍透、底部略沉，给整块板一点厚度（不是一块均匀的灰膜）
-                colors = if (glassBlurApplied) {
+                colors = if (glassBlurActive) {
                     // 真模糊生效：底下的画面已糊成一片柔光，面板只压半透明的黑做磨砂玻璃
                     intArrayOf(0x52000000, 0x8A000000.toInt())
                 } else {
@@ -271,104 +270,63 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 Log.w(TAG, "设置透明窗口失败", t)
             }
         }
-        glassBlurApplied = false
-        Log.i(TAG, "透明玻璃面板，尝试把窗口缩到键盘区域后开背景模糊")
+        glassBlurActive = false
+        Log.i(TAG, "透明玻璃面板，准备毛玻璃子窗口")
     }
 
     /**
-     * 真·毛玻璃：系统的窗口背景模糊（setBackgroundBlurRadius）是按「窗口矩形」计算的，
-     * Android 15+ 输入法窗口默认铺满全屏，所以之前一开就整屏起雾。
-     * 这里把输入法窗口的高度改成键盘本身的高度（gravity=BOTTOM），窗口矩形 == 键盘区域，
-     * 模糊就只落在键盘背后。
-     * 如果系统（IMMS/WM）强行把窗口拉回全屏，decor 高度会明显大于键盘高度 → 立刻关掉模糊，
-     * 退回「清晰透明玻璃」，绝不会再出现整屏糊掉。
+     * 真·毛玻璃：在输入法窗口下面挂一块只盖住键盘卡片的子窗口（TYPE_APPLICATION_MEDIA），
+     * 对它调 setBackgroundBlurRadius。模糊只落在这块矩形里，键盘上方完全不受影响。
+     * 细节与兜底见 GlassBlurWindow。
      */
-    private fun fitGlassWindow() {
+    private fun syncGlassBlur() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val container = containerRef ?: return
-        val win = window?.window ?: return
-        // 用「按宽度、不限高度」自己量一遍，得到键盘的自然高度；
-        // 不直接用 container.height —— 万一它被系统拉成满屏高度，会把全屏当成键盘高度。
-        val w = if (container.width > 0) container.width else resources.displayMetrics.widthPixels
-        val h = try {
-            container.measure(
-                View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-            )
-            container.measuredHeight
-        } catch (t: Throwable) { 0 }
-        if (h <= 0 || h >= resources.displayMetrics.heightPixels * 3 / 5) return
-        try {
-            val lp = win.attributes
-            if (lp.height != h || lp.gravity != (Gravity.BOTTOM or Gravity.START)) {
-                lp.height = h
-                lp.gravity = Gravity.BOTTOM or Gravity.START
-                win.attributes = lp
-                glassWindowHeight = h
-                container.post { verifyGlassBlur() }
-            } else if (win.decorView.height > 0) {
-                verifyGlassBlur()
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "收缩输入法窗口失败", t)
-            disableGlassBlur()
-        }
-    }
-
-    private fun verifyGlassBlur() {
-        val win = window?.window ?: return
-        val h = glassWindowHeight
-        if (h <= 0) return
-        val decorH = win.decorView.height
-        if (decorH <= 0) return
-        if (decorH <= h * 12 / 10 + 4) {
-            if (!glassBlurApplied) {
-                val r = (BLUR_RADIUS_DP * resources.displayMetrics.density).toInt()
-                try {
-                    win.setBackgroundBlurRadius(r)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "开启背景模糊失败", t)
-                    disableGlassBlur()
-                    return
-                }
-                glassBlurApplied = true
-                Log.i(TAG, "窗口已收缩到键盘高度 $h（decor=$decorH），开启背景模糊 radius=$r")
+        if (container.width <= 0 || container.height <= 0 || !container.isAttachedToWindow) return
+        // 输入法主窗口是全屏的，取容器（键盘卡片）在窗口坐标系里的矩形
+        val loc = IntArray(2)
+        container.getLocationInWindow(loc)
+        val bounds = Rect(loc[0], loc[1], loc[0] + container.width, loc[1] + container.height)
+        // 防御：万一容器被拉成全屏（高度接近屏幕），宁可不开模糊也不整屏糊
+        if (bounds.height() >= resources.displayMetrics.heightPixels * 3 / 5) {
+            glassBlurWindow?.setVisible(false)
+            if (glassBlurActive) {
+                glassBlurActive = false
                 applyGlassState()
             }
-        } else {
-            // 系统不接受收缩：马上撤掉模糊，防止整屏起雾
-            if (glassBlurApplied) {
-                Log.i(TAG, "窗口被系统拉回全屏（decor=$decorH，期望=$h），撤销模糊")
-            }
-            disableGlassBlur()
-            if (glassFitRetries < 4) {
-                glassFitRetries++
-                mainHandler.postDelayed({
-                    val lp = win.attributes
-                    if (lp.height == h) {
-                        lp.height = h - 1 // 触发一次重新布局
-                        lp.height = h
-                        try { win.attributes = lp } catch (_: Throwable) {}
-                    }
-                    fitGlassWindow()
-                }, 120L)
-            }
+            return
         }
-    }
-
-    private fun disableGlassBlur() {
-        val win = window?.window ?: return
-        val was = glassBlurApplied
-        glassBlurApplied = false
-        try { win.setBackgroundBlurRadius(0) } catch (_: Throwable) {}
-        if (was) applyGlassState()
+        val density = resources.displayMetrics.density
+        val blur = glassBlurWindow ?: GlassBlurWindow(this) { window?.window?.decorView }
+            .also { glassBlurWindow = it }
+        blur.configure(
+            radiusPx = (BLUR_RADIUS_DP * density).toInt(),
+            cornerTopPx = PANEL_CORNER_DP * density,
+            cornerBottomPx = 0f
+        )
+        blur.setBounds(bounds)
+        blur.setVisible(true)
+        val active = blur.isActive
+        if (active != glassBlurActive) {
+            glassBlurActive = active
+            Log.i(TAG, "毛玻璃子窗口 active=$active bounds=$bounds")
+            applyGlassState()
+        }
     }
 
     override fun onWindowShown() {
         super.onWindowShown()
-        // 每次弹出键盘 IMMS 都可能重置窗口布局，重新收缩一次
-        glassFitRetries = 0
-        mainHandler.postDelayed({ fitGlassWindow() }, 50L)
+        // 窗口刚显示时子窗口的 token 才可用；稍等一帧让布局稳定
+        mainHandler.postDelayed({ syncGlassBlur() }, 60L)
+    }
+
+    override fun onWindowHidden() {
+        glassBlurWindow?.setVisible(false)
+        super.onWindowHidden()
+        if (glassBlurActive) {
+            glassBlurActive = false
+            applyGlassState()
+        }
     }
 
     /** 把玻璃状态推到面板与两个自绘 View 上 */
@@ -656,6 +614,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     override fun onDestroy() {
+        glassBlurWindow?.dispose()
+        glassBlurWindow = null
         super.onDestroy()
         destroyed = true
         mainHandler.removeCallbacksAndMessages(null)
