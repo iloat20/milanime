@@ -2,6 +2,7 @@ package com.example.miniime
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
@@ -205,11 +206,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * - 有模糊 → 只压 18% 黑（磨砂玻璃）；
      * - 窗口是全屏、模糊会把整屏糊掉 → 关掉模糊，用 30% 黑的透明玻璃（背后画面是清晰的）。
      */
-    private fun panelColor(): Int = when {
-        !glassEnabled -> COLOR_PANEL_SOLID
-        blurEnabled -> COLOR_PANEL_GLASS
-        else -> COLOR_PANEL_CLEAR
-    }
+    private fun panelColor(): Int = if (glassEnabled) COLOR_PANEL_CLEAR else COLOR_PANEL_SOLID
 
     /** 面板背景：玻璃模式是「上圆角的悬浮玻璃板」（下方露出背后 App 内容），不透明模式仍是整块方底 */
     private fun panelDrawable(): GradientDrawable {
@@ -225,88 +222,39 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun hairColor(): Int = if (glassEnabled) COLOR_HAIR_GLASS else COLOR_HAIR_SOLID
 
     /**
-     * 液态玻璃：把整个输入法窗口做成「背后模糊 + 半透明面板」，而不是只给键帽加渐变。
+     * 透明液态玻璃：面板与键帽都是半透明玻璃体，背后 App 清晰透出来。
      *
-     * 依据 Android 官方的窗口模糊接口（API 31+）：
-     * - WindowManager.LayoutParams.FLAG_BLUR_BEHIND + setBlurBehindRadius：模糊窗口后面的整块屏幕；
-     * - Window.setBackgroundBlurRadius：给窗口自身背景做模糊，窗口必须是半透明的；
-     * - WindowManager.isCrossWindowBlurEnabled / addCrossWindowBlurEnabledListener：系统可能因为
-     *   省电模式、开发者选项把跨窗口模糊整体关掉，必须监听并按状态切换 UI。
-     * API 26–30 没有跨窗口模糊，直接退回不透明面板（保证可读性）。
+     * 这里刻意**不用**系统的窗口模糊（FLAG_BLUR_BEHIND / setBackgroundBlurRadius）：
+     * 这两个 API 按整个输入法窗口计算，而 Android 15+ 的输入法窗口铺满全屏，
+     * 一开就会把键盘上方整块屏幕一起糊掉。宁可要清晰的玻璃，也不要整屏起雾。
      */
     private fun setupGlass() {
-        glassEnabled = false
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val wm = getSystemService(WindowManager::class.java)
-        if (wm == null || !wm.isCrossWindowBlurEnabled) {
-            Log.i(TAG, "系统未开启跨窗口模糊，面板用不透明底")
-            return
+        glassEnabled = true
+        blurEnabled = false
+        // 关键三件套：窗口本身必须是「透明格式 + 透明背景 + 不压暗」，否则面板再怎么半透明，
+        // 底下也只是一块系统给的不透明窗口底，看不到 App。
+        val win = window?.window
+        if (win != null) {
+            try {
+                win.setFormat(PixelFormat.TRANSLUCENT)
+                win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                val lp = win.attributes
+                lp.dimAmount = 0f
+                win.attributes = lp
+            } catch (t: Throwable) {
+                Log.w(TAG, "设置透明窗口失败", t)
+            }
         }
-        val win = window?.window ?: return
-        val radius = (BLUR_RADIUS_DP * resources.displayMetrics.density).toInt()
-        try {
-            val lp = win.attributes
-            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            lp.setBlurBehindRadius(radius)
-            win.attributes = lp
-            win.setBackgroundBlurRadius(radius)
-            // 窗口底必须透明，模糊才画得出来（面板的半透明色由容器自己画）
-            win.setBackgroundDrawable(ColorDrawable(0x00000000))
-            glassEnabled = true
-            blurEnabled = true
-            wm.addCrossWindowBlurEnabledListener { enabled -> onBlurEnabledChanged(enabled) }
-            // 布局完成后再校验模糊范围：输入法窗口若是全屏的，窗口模糊会把整块屏幕都糊掉
-            mainHandler.postDelayed({ verifyBlurRegion() }, 260)
-            Log.i(TAG, "液态玻璃已开启 blurRadius=${radius}px")
-        } catch (t: Throwable) {
-            glassEnabled = false
-            Log.w(TAG, "开启背景模糊失败，退回不透明面板", t)
-        }
+        Log.i(TAG, "透明玻璃面板（不使用窗口模糊）")
     }
 
-    /** 系统模糊开关变化（省电模式、开发者选项等）时同步面板透明度 */
-    private fun onBlurEnabledChanged(enabled: Boolean) {
-        if (blurEnabled == enabled) return
-        blurEnabled = enabled
-        applyGlassState()
-        Log.i(TAG, "系统模糊开关 -> $enabled")
-    }
-
-    /** 把「玻璃/模糊」状态推到面板与两个自绘 View 上 */
+    /** 把玻璃状态推到面板与两个自绘 View 上 */
     private fun applyGlassState() {
         containerRef?.background = panelDrawable()
         hairRef?.setBackgroundColor(hairColor())
         keyboardView?.setGlassMode(glassEnabled)
         candidateBar?.setGlassMode(glassEnabled)
-    }
-
-    /**
-     * 校验模糊范围：系统的窗口模糊是按「整个窗口」算的。
-     * 输入法窗口在 Android 15+ 上是全屏的，FLAG_BLUR_BEHIND 会把键盘上方整块屏幕一起糊掉；
-     * 一旦发现窗口明显高于我们自己的视图，就撤掉模糊标志，只保留透明玻璃面板（背后画面清晰）。
-     */
-    private fun verifyBlurRegion() {
-        if (!blurEnabled) return
-        val win = window?.window ?: return
-        val decorH = win.decorView.height
-        val viewH = containerRef?.height ?: 0
-        if (decorH <= 0 || viewH <= 0) return
-        if (decorH <= viewH * 1.25f) {
-            Log.i(TAG, "窗口高度 $decorH ≈ 视图 $viewH，保留窗口模糊")
-            return
-        }
-        try {
-            val lp = win.attributes
-            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-            lp.setBlurBehindRadius(0)
-            win.attributes = lp
-            win.setBackgroundBlurRadius(0)
-        } catch (t: Throwable) {
-            Log.w(TAG, "撤掉窗口模糊失败", t)
-        }
-        blurEnabled = false
-        applyGlassState()
-        Log.i(TAG, "窗口是全屏的（decor=$decorH, view=$viewH），已关闭窗口模糊，只保留透明玻璃")
     }
 
     /**
@@ -339,12 +287,18 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         } else {
             navInset
         }
+        // 系统资源里的导航栏高度：部分 ROM（ColorOS）上输入法窗口的 windowInsets 恒为 0，
+        // 只能靠这个资源值让最后一排键避开三键导航的返回 / 隐藏键盘图标。
+        val navRes = run {
+            val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            if (id > 0) resources.getDimensionPixelSize(id) else (32f * resources.displayMetrics.density).toInt()
+        }
         // 先让开系统导航栏，再额外抬高一段：键盘整体浮在屏幕底部之上（等同于 ColorOS 的「键盘抬高」）
         val lift = (LIFT_DP * resources.displayMetrics.density).toInt()
-        val pad = maxOf(overlap, navInset, sysNav) + lift
+        val pad = maxOf(overlap, navInset, sysNav, navRes) + lift
         if (container.paddingBottom != pad) {
             container.setPadding(0, 0, 0, pad)
-            Log.i(TAG, "底部避让 overlap=$overlap inset=$navInset sysNav=$sysNav -> padding=$pad")
+            Log.i(TAG, "底部避让 overlap=$overlap inset=$navInset sysNav=$sysNav navRes=$navRes -> padding=$pad")
         }
     }
 
