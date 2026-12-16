@@ -1,6 +1,8 @@
 package com.example.miniime
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -203,6 +205,17 @@ class KeyboardView(context: Context) : View(context) {
     private val bgPaint = Paint().apply { color = colorBg }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    // ---- Liquid Glass 光照层（软件位图缓存：每颗键的投影/玻璃体/镜面边缘/斜向光泽/高光斑一次烘焙） ----
+    private var glassLayer: Bitmap? = null
+    private var glassLayerSig: String = ""
+    private val glassShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val glassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassHotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassClip = Path()
+    private val glassTmp = RectF()
     private val glossPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var glossShader: Shader? = null
     private var glossShaderHeight = 0f
@@ -386,7 +399,98 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        if (glassMode) {
+            // 玻璃键帽的光照层：投影 + 玻璃体 + 镜面边缘 + 斜向光泽 + 高光斑，整层缓存成一张位图
+            ensureGlassLayer()?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+        }
         rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
+    }
+
+    /** 玻璃层签名：尺寸 / 页面 / Shift 变了就重新烘焙 */
+    private fun ensureGlassLayer(): Bitmap? {
+        if (width <= 0 || height <= 0) return null
+        val sig = "${width}x${height}:$symbolPage:$shifted"
+        val cached = glassLayer
+        if (cached != null && glassLayerSig == sig && !cached.isRecycled) return cached
+        val bmp = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (t: Throwable) {
+            return cached
+        }
+        val c = Canvas(bmp)
+        rows.forEach { row -> row.forEach { key -> if (key.rect.width() > 0f) drawGlassBody(c, key) } }
+        if (cached != null && cached !== bmp) cached.recycle()
+        glassLayer = bmp
+        glassLayerSig = sig
+        return bmp
+    }
+
+    /**
+     * 单颗键的 Liquid Glass 光照（画进软件位图，支持 BlurMaskFilter 做柔光）：
+     * 1. 外投影：让键浮在面板上；
+     * 2. 玻璃体：竖向渐变（上亮 → 中部通透 → 底部回光）；
+     * 3. 镜面边缘：顶部最亮（光从上方进入），两侧淡出，底部一点回光——不是一圈等亮的描边；
+     * 4. 斜向光泽 + 顶部模糊高光斑：水珠/玻璃曲面上的反光。
+     */
+    private fun drawGlassBody(canvas: Canvas, key: Key) {
+        val r = key.rect
+        val radius = keyRadiusDp * density
+        val h = r.height()
+        val shiftOn = key.value == KEY_SHIFT && shifted
+        if (shiftOn) {
+            // 激活态（Shift 打开）：亮起来的一块实心白玻璃
+            keyPaint.color = colorKeyGlassSolid
+            canvas.drawRoundRect(r, radius, radius, keyPaint)
+            return
+        }
+
+        // 1) 外投影
+        glassShadowPaint.color = 0x4D000000
+        glassShadowPaint.maskFilter = BlurMaskFilter(5f * density, BlurMaskFilter.Blur.NORMAL)
+        glassTmp.set(r)
+        glassTmp.offset(0f, 2f * density)
+        canvas.drawRoundRect(glassTmp, radius, radius, glassShadowPaint)
+
+        // 2) 玻璃体
+        glassBodyPaint.shader = LinearGradient(
+            0f, r.top, 0f, r.bottom,
+            intArrayOf(0x1FFFFFFF, 0x0DFFFFFF, 0x08FFFFFF, 0x1AFFFFFF),
+            floatArrayOf(0f, 0.42f, 0.82f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(r, radius, radius, glassBodyPaint)
+
+        // 3) 镜面边缘（渐变描边：顶亮、侧淡、底回光）
+        glassRimPaint.strokeWidth = 1.1f * density
+        glassRimPaint.shader = LinearGradient(
+            0f, r.top, 0f, r.bottom,
+            intArrayOf(0x9EFFFFFF.toInt(), 0x38FFFFFF, 0x14FFFFFF, 0x47FFFFFF),
+            floatArrayOf(0f, 0.16f, 0.72f, 1f), Shader.TileMode.CLAMP
+        )
+        val inset = glassRimPaint.strokeWidth / 2f
+        glassTmp.set(r)
+        glassTmp.inset(inset, inset)
+        canvas.drawRoundRect(glassTmp, radius - inset, radius - inset, glassRimPaint)
+
+        // 4) 斜向光泽 + 5) 顶部高光斑（裁剪在键帽圆角内）
+        glassClip.reset()
+        glassClip.addRoundRect(r, radius, radius, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(glassClip)
+        glassSheenPaint.shader = LinearGradient(
+            r.left, r.top, r.right, r.top + h * 0.85f,
+            intArrayOf(0x26FFFFFF, 0x0AFFFFFF, 0x00FFFFFF),
+            floatArrayOf(0f, 0.35f, 0.72f), Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(r, glassSheenPaint)
+
+        glassHotPaint.color = 0x3DFFFFFF
+        glassHotPaint.maskFilter = BlurMaskFilter(4.5f * density, BlurMaskFilter.Blur.NORMAL)
+        glassTmp.set(
+            r.left + r.width() * 0.16f, r.top + h * 0.06f,
+            r.right - r.width() * 0.16f, r.top + h * 0.30f
+        )
+        canvas.drawOval(glassTmp, glassHotPaint)
+        canvas.restore()
     }
 
     private fun drawKey(canvas: Canvas, key: Key) {
@@ -397,16 +501,11 @@ class KeyboardView(context: Context) : View(context) {
         val shiftOn = key.value == KEY_SHIFT && shifted
 
         if (glassMode) {
-            // 玻璃键帽：玻璃体 + 顶部高光 + 1dp 亮边
-            keyPaint.color = when {
-                shiftOn -> colorKeyGlassSolid
-                pressed -> colorKeyDownGlass
-                else -> colorKeyGlass
+            // 玻璃键帽的材质已烘焙在 glassLayer 里；这里只叠按下时的提亮
+            if (pressed && !shiftOn) {
+                keyPaint.color = colorKeyDownGlass
+                canvas.drawRoundRect(rect, radius, radius, keyPaint)
             }
-            canvas.drawRoundRect(rect, radius, radius, keyPaint)
-            glossPaint.shader = glossFor(rect.height())
-            canvas.drawRoundRect(rect, radius, radius, glossPaint)
-            if (pressed) canvas.drawRoundRect(rect, radius, radius, pressPaint)
         } else {
             // 键帽：纯色圆角矩形，没有渐变/描边/投影
             keyPaint.color = when {
