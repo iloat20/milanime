@@ -185,10 +185,10 @@ class KeyboardView(context: Context) : View(context) {
 
     // 液态玻璃（对齐 iOS 的 Liquid Glass 观感）：键帽几乎全透明，只剩一层玻璃体
     // + 顶部镜面高光 + 1dp 亮边；面板本体只有极淡的压暗（由 ImeService 的容器负责）
-    private val colorKeyGlass = 0x26FFFFFF        // 15% 白，透明玻璃体（背后模糊内容直接透出来）
-    private val colorKeyDownGlass = 0x4DFFFFFF    // 30% 白，按下更亮
+    private val colorKeyGlass = 0x0DFFFFFF        // 5% 白，几乎全透的玻璃体，只靠亮边和高光成形
+    private val colorKeyDownGlass = 0x2EFFFFFF    // 18% 白，按下略亮
     private val colorKeyGlassSolid = 0xE6FFFFFF.toInt()   // Shift 打开时实心白玻璃
-    private val colorRimGlass = 0x66FFFFFF        // 键帽 1dp 亮边
+    private val colorRimGlass = 0x3DFFFFFF        // 键帽 1dp 亮边
     private val colorGlassShadow = 0x99000000     // 玻璃上的文字投影，保证亮背景下可读
     private val colorSubGlass = 0xDCDCDC.toInt()  // 玻璃上的键顶角标/次要字，比纯色版更亮
 
@@ -304,7 +304,7 @@ class KeyboardView(context: Context) : View(context) {
         if (cached != null && glossShaderHeight == keyH) return cached
         val shader = LinearGradient(
             0f, 0f, 0f, keyH,
-            intArrayOf(0x40FFFFFF.toInt(), 0x12FFFFFF.toInt(), 0x00FFFFFF),
+            intArrayOf(0x33FFFFFF.toInt(), 0x0AFFFFFF.toInt(), 0x00FFFFFF),
             floatArrayOf(0f, 0.3f, 0.6f),
             Shader.TileMode.CLAMP
         )
