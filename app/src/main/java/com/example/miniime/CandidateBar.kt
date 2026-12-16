@@ -2,9 +2,11 @@ package com.example.miniime
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -354,7 +356,46 @@ class CandidateBar(context: Context) : View(context) {
         }
     }
 
-    /** 空候选框：只是描边的圆角框，占住首选候选的位置 */
+    /**
+     * 玻璃表面（候选框、首选胶囊、展开网格共用）：和键帽同一套 Liquid Glass 光照——
+     * 玻璃体竖向渐变 + 镜面边缘（顶部最亮、两侧淡出、底部回光）。比之前的 5% 白 + 24% 白边
+     * 更实，浅色 App 背景下也看得清。
+     */
+    private fun drawGlassSurface(canvas: Canvas, rect: RectF, radius: Float, pressed: Boolean) {
+        val top = rect.top
+        val bottom = rect.bottom
+        if (pressed) {
+            chipPaint.shader = null
+            chipPaint.color = colorPressGlass
+        } else {
+            chipPaint.shader = LinearGradient(
+                0f, top, 0f, bottom,
+                intArrayOf(0x38FFFFFF, 0x1CFFFFFF, 0x1FFFFFFF, 0x33FFFFFF),
+                floatArrayOf(0f, 0.42f, 0.82f, 1f), Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRoundRect(rect, radius, radius, chipPaint)
+        chipPaint.shader = null
+
+        val stroke = 1.2f * density
+        rimPaint.strokeWidth = stroke
+        if (pressed) {
+            rimPaint.shader = null
+            rimPaint.color = 0x99FFFFFF.toInt()
+        } else {
+            rimPaint.shader = LinearGradient(
+                0f, top, 0f, bottom,
+                intArrayOf(0xB3FFFFFF.toInt(), 0x66FFFFFF, 0x40FFFFFF, 0x73FFFFFF),
+                floatArrayOf(0f, 0.18f, 0.72f, 1f), Shader.TileMode.CLAMP
+            )
+        }
+        val rim = RectF(rect)
+        rim.inset(stroke / 2f, stroke / 2f)
+        canvas.drawRoundRect(rim, (radius - stroke / 2f).coerceAtLeast(0f), (radius - stroke / 2f).coerceAtLeast(0f), rimPaint)
+        rimPaint.shader = null
+    }
+
+    /** 空候选框：玻璃圆角框，常驻占住首选候选的位置 */
     private fun drawEmptyChip(canvas: Canvas) {
         val cx = sidePad * density + chipW * density / 2f
         val cy = contentTop + rowH * density / 2f
@@ -363,14 +404,19 @@ class CandidateBar(context: Context) : View(context) {
             cx + chipW * density / 2f, cy + chipH * density / 2f
         )
         val r = chipRadius * density
-        val stroke = 1f * density
-        chipPaint.color = if (glassMode) colorChipGlass else colorChip
-        canvas.drawRoundRect(chip, r, r, chipPaint)
-        rimPaint.strokeWidth = stroke
-        rimPaint.color = if (glassMode) colorRimGlass else 0xFF3A3A3A.toInt()
-        val rim = RectF(chip)
-        rim.inset(stroke / 2f, stroke / 2f)
-        canvas.drawRoundRect(rim, r - stroke / 2f, r - stroke / 2f, rimPaint)
+        if (glassMode) {
+            drawGlassSurface(canvas, chip, r, false)
+        } else {
+            chipPaint.shader = null
+            chipPaint.color = colorChip
+            canvas.drawRoundRect(chip, r, r, chipPaint)
+            rimPaint.shader = null
+            rimPaint.strokeWidth = 1f * density
+            rimPaint.color = 0xFF3A3A3A.toInt()
+            val rim = RectF(chip)
+            rim.inset(0.5f * density, 0.5f * density)
+            canvas.drawRoundRect(rim, r - 0.5f * density, r - 0.5f * density, rimPaint)
+        }
     }
 
     /** 首选：浅灰圆角块 + 蓝字 */
@@ -382,20 +428,12 @@ class CandidateBar(context: Context) : View(context) {
             cx + chipW * density / 2f, cy + chipH * density / 2f
         )
         val r = chipRadius * density
-        chipPaint.color = when {
-            glassMode && pressed -> colorPressGlass
-            glassMode -> colorChipGlass
-            pressed -> 0xFF3C3C3C.toInt()
-            else -> colorChip
-        }
-        canvas.drawRoundRect(chip, r, r, chipPaint)
         if (glassMode) {
-            val stroke = 1f * density
-            rimPaint.strokeWidth = stroke
-            rimPaint.color = colorRimGlass
-            val rim = RectF(chip)
-            rim.inset(stroke / 2f, stroke / 2f)
-            canvas.drawRoundRect(rim, r - stroke / 2f, r - stroke / 2f, rimPaint)
+            drawGlassSurface(canvas, chip, r, pressed)
+        } else {
+            chipPaint.shader = null
+            chipPaint.color = if (pressed) 0xFF3C3C3C.toInt() else colorChip
+            canvas.drawRoundRect(chip, r, r, chipPaint)
         }
         drawFittedText(canvas, candidates[0], chip, firstPaint, candTextSize * density)
     }
@@ -413,20 +451,12 @@ class CandidateBar(context: Context) : View(context) {
     /** 展开网格里的一格：首选蓝字，其余白字，全部浅灰圆角块 */
     private fun drawGridCell(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
         val r = gridRadius * density
-        cellPaint.color = when {
-            glassMode && pressed -> colorPressGlass
-            glassMode -> colorCellGlass
-            pressed -> 0xFF3C3C3C.toInt()
-            else -> colorCell
-        }
-        canvas.drawRoundRect(slot.rect, r, r, cellPaint)
         if (glassMode) {
-            val stroke = 1f * density
-            rimPaint.strokeWidth = stroke
-            rimPaint.color = colorRimGlass
-            val rim = RectF(slot.rect)
-            rim.inset(stroke / 2f, stroke / 2f)
-            canvas.drawRoundRect(rim, r - stroke / 2f, r - stroke / 2f, rimPaint)
+            drawGlassSurface(canvas, slot.rect, r, pressed)
+        } else {
+            cellPaint.shader = null
+            cellPaint.color = if (pressed) 0xFF3C3C3C.toInt() else colorCell
+            canvas.drawRoundRect(slot.rect, r, r, cellPaint)
         }
         drawFittedText(
             canvas, candidates[slot.index], slot.rect,
