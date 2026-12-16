@@ -406,12 +406,6 @@ class KeyboardView(context: Context) : View(context) {
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
             glossPaint.shader = glossFor(rect.height())
             canvas.drawRoundRect(rect, radius, radius, glossPaint)
-            val stroke = 1f * density
-            rimPaint.strokeWidth = stroke
-            rimPaint.color = colorRimGlass
-            glassRect.set(rect)
-            glassRect.inset(stroke / 2f, stroke / 2f)
-            canvas.drawRoundRect(glassRect, radius - stroke / 2f, radius - stroke / 2f, rimPaint)
             if (pressed) canvas.drawRoundRect(rect, radius, radius, pressPaint)
         } else {
             // 键帽：纯色圆角矩形，没有渐变/描边/投影
