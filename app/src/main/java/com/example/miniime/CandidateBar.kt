@@ -32,6 +32,18 @@ class CandidateBar(context: Context) : View(context) {
 
     var onSelectListener: OnSelectListener? = null
 
+    /** 点右上角剪贴板图标 */
+    var onClipboardTap: (() -> Unit)? = null
+
+    /** 剪贴板面板是否开着（开着时图标高亮） */
+    private var clipboardOpen = false
+
+    fun setClipboardOpen(open: Boolean) {
+        if (clipboardOpen == open) return
+        clipboardOpen = open
+        invalidate()
+    }
+
     // ---------- 状态 ----------
 
     private var preedit: String = ""
@@ -114,6 +126,14 @@ class CandidateBar(context: Context) : View(context) {
         strokeWidth = 1f * resources.displayMetrics.density
     }
     private val caretPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF808080.toInt() }
+    private val clipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * resources.displayMetrics.density
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        color = 0xFFE7E7E7.toInt()
+    }
+    private val clipBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1FFFFFFF }
 
     private val typefaceRegular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     private val typefaceMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -262,6 +282,14 @@ class CandidateBar(context: Context) : View(context) {
         setMeasuredDimension(w, resolveSize((h * density).toInt(), heightMeasureSpec))
     }
 
+    /** 右上角剪贴板按钮的点击区域（拼音行右侧，和候选行的展开箭头上下对齐） */
+    private fun clipboardRect(): RectF {
+        val cx = width - chevronRight * density
+        val cy = (topPad + preH / 2f) * density
+        val half = 19f * density
+        return RectF(cx - half, cy - half, cx + half, cy + half)
+    }
+
     /** 折叠态：首选带高亮块，其余候选等距排在 42dp 槽位，右侧竖线 + 展开箭头 */
     private fun collapsedSlots(): List<Slot> {
         val out = ArrayList<Slot>(visibleCount() + 1)
@@ -329,6 +357,16 @@ class CandidateBar(context: Context) : View(context) {
                 )
             }
         }
+
+        // 右上角剪贴板按钮（常驻，不管有没有候选都画）
+        val cRect = clipboardRect()
+        val cPressed = pressedKind == KIND_CLIPBOARD || clipboardOpen
+        if (cPressed) {
+            canvas.drawCircle(cRect.centerX(), cRect.centerY(), 15f * density, clipBgPaint)
+        }
+        clipPaint.color = if (clipboardOpen || pressedKind == KIND_CLIPBOARD) 0xFF8FC2FF.toInt() else 0xFFE7E7E7.toInt()
+        drawClipboardIcon(canvas, cRect.centerX(), cRect.centerY())
+        clipPaint.color = 0xFFE7E7E7.toInt()
 
         // 没有候选时什么都不画（不画框）：候选栏高度仍固定占位，键盘不会跳动
         if (candidates.isEmpty()) return
@@ -408,9 +446,23 @@ class CandidateBar(context: Context) : View(context) {
         canvas.drawPath(path, chevronPaint)
     }
 
+    /** 剪贴板图标：11×13dp 圆角板 + 顶部夹子（线稿，和参考图的工具栏图标同风格） */
+    private fun drawClipboardIcon(canvas: Canvas, cx: Float, cy: Float) {
+        val w = 10.5f * density
+        val h = 13f * density
+        val r = 2.4f * density
+        // 板
+        canvas.drawRoundRect(cx - w / 2f, cy - h / 2f + 1.2f * density, cx + w / 2f, cy + h / 2f, r, r, clipPaint)
+        // 顶部夹子
+        val cw = 5f * density
+        val ch = 3.4f * density
+        canvas.drawRoundRect(cx - cw / 2f, cy - h / 2f, cx + cw / 2f, cy - h / 2f + ch, 1.2f * density, 1.2f * density, clipPaint)
+    }
+
     // ---------- 触摸 ----------
 
     private fun hit(x: Float, y: Float): Pair<Int, Int> {
+        if (clipboardRect().contains(x, y)) return KIND_CLIPBOARD to -1
         if (candidates.isEmpty()) return KIND_NONE to -1
         for (slot in currentSlots()) {
             if (slot.rect.contains(x, y)) return slot.kind to slot.index
@@ -456,6 +508,7 @@ class CandidateBar(context: Context) : View(context) {
                         requestLayout()
                         invalidate()
                     }
+                    KIND_CLIPBOARD -> onClipboardTap?.invoke()
                 }
                 return true
             }
@@ -482,5 +535,6 @@ class CandidateBar(context: Context) : View(context) {
         private const val KIND_SELECT = 1
         private const val KIND_EXPAND = 2
         private const val KIND_COLLAPSE = 3
+        private const val KIND_CLIPBOARD = 4
     }
 }

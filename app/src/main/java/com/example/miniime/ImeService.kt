@@ -1,5 +1,7 @@
 package com.example.miniime
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -74,6 +76,13 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 窗口模糊是否真的生效（窗口是全屏时会被关掉，只留透明玻璃） */
     private var blurEnabled = false
 
+    /** 剪贴板面板与历史 */
+    private var clipboardPanel: ClipboardPanel? = null
+    private val clipHistory = ArrayList<String>()
+    private var clipboardOpen = false
+    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    private var clipboardManager: ClipboardManager? = null
+
     /** 键盘背后那层真毛玻璃（只盖键盘卡片的 TYPE_APPLICATION_MEDIA 子窗口），见 GlassBlurWindow */
     private var glassBlurWindow: GlassBlurWindow? = null
 
@@ -86,6 +95,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     override fun onCreate() {
         super.onCreate()
         Log.i(TAG, "onCreate")
+        // 剪贴板历史：本地读取 + 监听系统复制
+        clipHistory.addAll(ClipboardStore.load(this))
+        registerClipboardListener()
 
         if (!NativeBridge.isLoaded) {
             Log.w(TAG, "native 未加载，跳过初始化")
@@ -151,13 +163,36 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         super.onStartInputView(info, restarting)
         // 视图已经挂到窗口上，这时才能量到窗口底边和导航栏的真实重叠
         mainHandler.post { updateBottomPadding() }
+        mainHandler.post { captureClipboard() }
     }
 
     /** 系统请求输入视图时创建「候选栏 + 键盘」 */
     override fun onCreateInputView(): View {
         Log.i(TAG, "onCreateInputView")
-        val bar = CandidateBar(this).also { it.onSelectListener = this }
+        val bar = CandidateBar(this).also {
+            it.onSelectListener = this
+            it.onClipboardTap = { toggleClipboard() }
+        }
         candidateBar = bar
+
+        val clipPanel = ClipboardPanel(this).apply {
+            visibility = View.GONE
+            onPick = { text -> pickClipboard(text) }
+            onClose = { closeClipboard() }
+            onClear = {
+                clipHistory.clear()
+                ClipboardStore.save(this@ImeService, clipHistory)
+                refreshClipboardPanel()
+            }
+            onDelete = { idx ->
+                if (idx in clipHistory.indices) {
+                    clipHistory.removeAt(idx)
+                    ClipboardStore.save(this@ImeService, clipHistory)
+                    refreshClipboardPanel()
+                }
+            }
+        }
+        clipboardPanel = clipPanel
 
         val keyboard = KeyboardView(this).also {
             it.onKeyListener = this
@@ -183,6 +218,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 )
             )
             addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(clipPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(keyboard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         containerRef = container
@@ -321,6 +357,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     override fun onWindowHidden() {
+        closeClipboard()
         glassBlurWindow?.setVisible(false)
         super.onWindowHidden()
         if (glassBlurActive) {
@@ -386,6 +423,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
     override fun onKey(key: String) {
         Log.i(TAG, "onKey key=$key")
+        if (clipboardOpen) closeClipboard()
         if (!NativeBridge.isLoaded || !engineReady) {
             Log.i(TAG, "引擎未就绪，忽略按键")
             return
@@ -544,6 +582,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** CandidateBar 的点击回调：选中第 index 个候选并上屏 */
     override fun onSelect(index: Int) {
+        if (clipboardOpen) closeClipboard()
         if (!NativeBridge.isLoaded || !engineReady) return
         selectCandidate(index)
     }
@@ -602,6 +641,100 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
+    // ---------- 剪贴板 ----------
+
+    /** 读取系统剪贴板并记入历史（输入法有焦点时可读，不需要权限） */
+    private fun captureClipboard() {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            val clip = cm.primaryClip ?: return
+            if (clip.itemCount <= 0) return
+            val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
+            if (text.isEmpty() || text.length > 20000) return
+            if (ClipboardStore.add(clipHistory, text)) {
+                ClipboardStore.save(this, clipHistory)
+                if (clipboardOpen) refreshClipboardPanel()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "读取剪贴板失败", t)
+        }
+    }
+
+    private fun refreshClipboardPanel() {
+        clipboardPanel?.refresh(clipHistory)
+    }
+
+    /** 候选栏右上角剪贴板图标：开/关剪贴板面板（盖在键盘区域上，高度和键盘一致） */
+    private fun toggleClipboard() {
+        if (clipboardOpen) closeClipboard() else openClipboard()
+    }
+
+    private fun openClipboard() {
+        val panel = clipboardPanel ?: return
+        val keyboard = keyboardView ?: return
+        captureClipboard()
+        refreshClipboardPanel()
+        // 和键盘同高，避免面板底部留大块空白或超出
+        val h = keyboard.height
+        if (h > 0) {
+            panel.layoutParams = panel.layoutParams.apply { height = h }
+        }
+        keyboard.visibility = View.GONE
+        panel.visibility = View.VISIBLE
+        clipboardOpen = true
+        candidateBar?.setClipboardOpen(true)
+        mainHandler.post { syncGlassBlur() }
+        Log.i(TAG, "剪贴板面板打开，共 ${clipHistory.size} 条")
+    }
+
+    private fun closeClipboard() {
+        val panel = clipboardPanel ?: return
+        if (!clipboardOpen) return
+        clipboardOpen = false
+        panel.visibility = View.GONE
+        keyboardView?.visibility = View.VISIBLE
+        candidateBar?.setClipboardOpen(false)
+        mainHandler.post { syncGlassBlur() }
+    }
+
+    /** 点一条剪贴板内容：收回面板并把文字上屏到当前输入框 */
+    private fun pickClipboard(text: String) {
+        closeClipboard()
+        val ic = currentInputConnection ?: return
+        if (NativeBridge.isLoaded && NativeBridge.isComposing()) {
+            NativeBridge.reset()
+            refreshCandidateBar()
+        }
+        ic.commitText(text, 1)
+        Log.i(TAG, "剪贴板上屏 \"${text.take(30)}\"")
+    }
+
+    private fun registerClipboardListener() {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            clipboardManager = cm
+            val l = ClipboardManager.OnPrimaryClipChangedListener {
+                mainHandler.post { captureClipboard() }
+            }
+            clipListener = l
+            cm.addPrimaryClipChangedListener(l)
+        } catch (t: Throwable) {
+            Log.w(TAG, "监听剪贴板失败", t)
+        }
+    }
+
+    private fun unregisterClipboardListener() {
+        val cm = clipboardManager
+        val l = clipListener
+        clipListener = null
+        if (cm != null && l != null) {
+            try {
+                cm.removePrimaryClipChangedListener(l)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     /** 打开极简关于页：输入法是 Service，必须带 NEW_TASK 才能启动 Activity */
     private fun openSettings() {
         try {
@@ -615,6 +748,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     override fun onDestroy() {
+        unregisterClipboardListener()
         glassBlurWindow?.dispose()
         glassBlurWindow = null
         super.onDestroy()
