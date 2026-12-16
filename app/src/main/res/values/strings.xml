@@ -6,7 +6,14 @@
     <!-- 关于页 -->
     <string name="settings_title">MiniIME 关于</string>
     <string name="about_privacy">完全离线：不申请任何权限，没有网络代码，不采集任何数据，也不做输入行为统计。</string>
-    <string name="about_behavior">按键无震动、无音效；候选与上屏固定为简体，不提供简繁转换。</string>
+    <string name="about_behavior">全拼输入，内置常见模糊音（zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing、ian/iang、uan/uang）；按键无震动、无音效；固定简体。</string>
+    <!-- 键盘右下角动作键文案 -->
+    <string name="action_send">发送</string>
+    <string name="action_search">搜索</string>
+    <string name="action_go">前往</string>
+    <string name="action_next">下一项</string>
+    <string name="action_previous">上一项</string>
+    <string name="action_done">完成</string>
     <string name="about_dict">词典数据版本 %1$s（%2$s）。</string>
     <string name="about_dict_ready">已解压在应用私有目录</string>
     <string name="about_dict_pending">首次启用键盘时自动解压</string>

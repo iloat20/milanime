@@ -12,15 +12,29 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use msime_engine::{
-    Command, DictionaryAccess, Session, SessionOptions, prepare_runtime_paths,
+    Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions, fuzzy_rule,
+    prepare_runtime_paths,
 };
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
 pub const DICT_CONTENT_ID: &str = "dict-v2_0_41";
 
-/// 单次 pushKey 最多返回的候选数（阶段 6 候选栏一次也只显示前几个）
+/// 单次 pushKey 最多返回的候选数（候选栏折叠时显示前几个，展开后最多显示 30 个）
 const MAX_CANDIDATES: usize = 30;
+
+/// 全拼模糊音规则（msime-engine 的 fuzzy_rule 位掩码，值由引擎定义、不可自造）：
+/// zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing、ian/iang、uan/uang。
+/// 参考 Rime/Trime 等开源输入法默认的「常见模糊音」组合；f/h、r/l 误伤较多，默认不开。
+const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
+    | fuzzy_rule::C_CH
+    | fuzzy_rule::S_SH
+    | fuzzy_rule::N_L
+    | fuzzy_rule::AN_ANG
+    | fuzzy_rule::EN_ENG
+    | fuzzy_rule::IN_ING
+    | fuzzy_rule::IAN_IANG
+    | fuzzy_rule::UAN_UANG;
 
 /// 一个已初始化的引擎实例：持有词典租约 + 组字会话
 struct Engine {
@@ -70,8 +84,11 @@ pub fn init(dict_dir: &str) -> bool {
         return false;
     };
 
-    // 第三步：建会话。SessionOptions::new 的引擎库默认值就是：全拼、小鹤双拼、学习开
-    let Ok(session) = Session::new(SessionOptions::new(paths)) else {
+    // 第三步：建会话。SessionOptions::new 的引擎库默认值就是：全拼、小鹤双拼、学习开；
+    // 这里在默认值之上只打开全拼模糊音，其余保持引擎默认（排序、整句、个人学习都交给引擎）
+    let mut options = SessionOptions::new(paths);
+    options.fuzzy_pinyin = FuzzyPinyinOptions { rules: FUZZY_RULES };
+    let Ok(session) = Session::new(options) else {
         return false;
     };
 
