@@ -256,6 +256,7 @@ class CandidateBar(context: Context) : View(context) {
         // 候选数量正常不超过上限，直接复用传入列表视图，避免每次按键都 take() 新建列表
         val shown = if (candidates.size > MAX_CANDIDATES) candidates.subList(0, MAX_CANDIDATES) else candidates
         if (shown == this.candidates && preedit == this.preedit) return
+        val wasExpanded = expanded
         this.preedit = preedit
         this.candidates = shown
         invalidateSlots()
@@ -263,7 +264,9 @@ class CandidateBar(context: Context) : View(context) {
         this.pressedKind = KIND_NONE
         this.pressedIndex = -1
         restartCaretBlink()
-        // 高度恒定（未展开时与候选数量无关），内容更新只重绘不重新布局
+        // 高度恒定（未展开时与候选数量无关），内容更新只重绘不重新布局；
+        // 但若之前是展开网格，折叠回单行后必须重新布局，否则会留下整块网格高度的空白
+        if (wasExpanded) requestLayout()
         invalidate()
     }
 

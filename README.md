@@ -538,3 +538,9 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - `ImeService.applySnapshot` 支持偏移量解析选后快照，复用候选栏 subList 视图零额外复制；异常时降级为仅刷新候选栏，避免崩溃。
 - 重新交叉编译 arm64-v8a `libminiime.so`；host 冒烟测试全部通过（组字、选词、联想、退格、重置、短语恢复）。
 - 隐私体检 8 项全 OK；APK versionName 0.8.1 / versionCode 33。
+
+
+## 阶段 14m（v0.8.2）：候选展开网格折叠后重新布局修复
+
+- 修复真实 UI 缺陷：展开候选网格后选中候选（或继续按键）时，`setState` 把 `expanded` 置回 false 却只做了重绘没重新布局，候选栏仍占着网格高度，导致候选栏与键盘之间出现一整块空白；现在从展开态折叠时补 `requestLayout()`，布局立即收回单行高度。
+- 隐私体检 8 项全 OK；APK versionName 0.8.2 / versionCode 34。
