@@ -530,3 +530,11 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - 修掉每次弹出键盘都写盘：剪贴板最新一条与当前系统剪贴板相同时 `ClipboardStore.add` 直接返回 false，不再重排列表并触发 SharedPreferences 写入，减少闪存与 CPU 开销。
 - 上屏上下文（用于整句联想重排）裁剪改为代理对安全：超过 64 字符截断时不再从 emoji 等代理对中间切开；退格同步上下文时若末尾是代理对则整体删除 2 个 char，保持上下文始终为合法 UTF-16。
 - 隐私体检 8 项全 OK；APK versionName 0.8.0 / versionCode 32。
+
+
+## 阶段 14l（v0.8.1）：选词上屏单次 JNI 往返（跟手度）
+
+- 新增 `selectSnapshot(index)`：Rust 引擎在一次调用内完成 `Session::select` 并生成选后 `UiSnapshot`，JNI 打包返回 `[上屏文本, composing, preedit, prediction, 候选...]`；Kotlin 点击候选只走一次 JNI 即可上屏并刷新候选栏（原先需 select + snapshot 两次跨语言往返），点选候选响应更跟手。
+- `ImeService.applySnapshot` 支持偏移量解析选后快照，复用候选栏 subList 视图零额外复制；异常时降级为仅刷新候选栏，避免崩溃。
+- 重新交叉编译 arm64-v8a `libminiime.so`；host 冒烟测试全部通过（组字、选词、联想、退格、重置、短语恢复）。
+- 隐私体检 8 项全 OK；APK versionName 0.8.1 / versionCode 33。
