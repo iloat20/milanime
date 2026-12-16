@@ -1,7 +1,9 @@
 package com.example.miniime
 
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -159,7 +161,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(panelColor())
+            setBackground(panelDrawable())
             // 面板顶部一根发丝线（候选栏隐藏时也保留，和参考图的键盘上边缘一致）
             val hair = View(this@ImeService).apply { setBackgroundColor(hairColor()) }
             addView(
@@ -196,6 +198,16 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 面板底色：玻璃模式半透明（透出模糊背景），拿不到模糊时用原来的不透明黑 */
     private fun panelColor(): Int = if (glassEnabled) COLOR_PANEL_GLASS else COLOR_PANEL_SOLID
+
+    /** 面板背景：玻璃模式是「上圆角的悬浮玻璃板」（下方露出背后 App 内容），不透明模式仍是整块方底 */
+    private fun panelDrawable(): GradientDrawable {
+        val r = if (glassEnabled) PANEL_CORNER_DP * resources.displayMetrics.density else 0f
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            setColor(panelColor())
+        }
+    }
 
     /** 面板顶部发丝线颜色 */
     private fun hairColor(): Int = if (glassEnabled) COLOR_HAIR_GLASS else COLOR_HAIR_SOLID
@@ -241,7 +253,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun onBlurEnabledChanged(enabled: Boolean) {
         if (glassEnabled == enabled) return
         glassEnabled = enabled
-        containerRef?.setBackgroundColor(panelColor())
+        containerRef?.background = panelDrawable()
         hairRef?.setBackgroundColor(hairColor())
         keyboardView?.setGlassMode(enabled)
         candidateBar?.setGlassMode(enabled)
@@ -268,7 +280,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             }
             if (screenBottom > 0) overlap = (screenBottom - windowBottom).coerceAtLeast(0)
         }
-        val pad = maxOf(overlap, navInset)
+        // 先让开系统导航栏，再额外抬高一段：键盘整体浮在屏幕底部之上（等同于 ColorOS 的「键盘抬高」）
+        val lift = (LIFT_DP * resources.displayMetrics.density).toInt()
+        val pad = maxOf(overlap, navInset) + lift
         if (container.paddingBottom != pad) {
             container.setPadding(0, 0, 0, pad)
             Log.i(TAG, "底部避让 overlap=$overlap inset=$navInset -> padding=$pad")
@@ -524,11 +538,17 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         private val COLOR_PANEL_SOLID = 0xFF050505.toInt()
         private val COLOR_HAIR_SOLID = 0xFF424242.toInt()
 
-        /** 液态玻璃：面板只压一层淡暗（30% 黑），背后内容透过模糊清楚可见 */
-        private val COLOR_PANEL_GLASS = 0x4D000000
+        /** 液态玻璃：面板只压一层很淡的暗（18% 黑），背后内容透过模糊清楚可见 */
+        private val COLOR_PANEL_GLASS = 0x2E000000
         private val COLOR_HAIR_GLASS = 0x40FFFFFF
 
         /** 背景模糊半径（dp）：半径越大越接近 iOS 的磨砂玻璃 */
-        private const val BLUR_RADIUS_DP = 36f
+        private const val BLUR_RADIUS_DP = 40f
+
+        /** 键盘抬高：在导航栏避让之外，再给底部留出的空隙（dp），等同系统的「键盘抬高」 */
+        private const val LIFT_DP = 14f
+
+        /** 玻璃面板的上圆角（dp），做出悬浮玻璃板的观感 */
+        private const val PANEL_CORNER_DP = 18f
     }
 }

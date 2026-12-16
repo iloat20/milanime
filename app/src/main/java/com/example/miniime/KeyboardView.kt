@@ -185,12 +185,12 @@ class KeyboardView(context: Context) : View(context) {
 
     // 液态玻璃（对齐 iOS 的 Liquid Glass 观感）：键帽几乎全透明，只剩一层玻璃体
     // + 顶部镜面高光 + 1dp 亮边；面板本体只有极淡的压暗（由 ImeService 的容器负责）
-    private val colorKeyGlass = 0x73000000.toInt()        // 45% 黑，深色玻璃体（透出模糊背景）
-    private val colorKeyDownGlass = 0x8C000000.toInt()    // 55% 黑，按下更实
+    private val colorKeyGlass = 0x26FFFFFF        // 15% 白，透明玻璃体（背后模糊内容直接透出来）
+    private val colorKeyDownGlass = 0x4DFFFFFF    // 30% 白，按下更亮
     private val colorKeyGlassSolid = 0xE6FFFFFF.toInt()   // Shift 打开时实心白玻璃
-    private val colorRimGlass = 0x4DFFFFFF        // 键帽 1dp 亮边
-    private val colorGlassShadow = 0x59000000     // 玻璃上的文字投影，保证亮背景下可读
-    private val colorSubGlass = 0xD0D0D0.toInt()  // 玻璃上的键顶角标/次要字，比纯色版更亮
+    private val colorRimGlass = 0x66FFFFFF        // 键帽 1dp 亮边
+    private val colorGlassShadow = 0x99000000     // 玻璃上的文字投影，保证亮背景下可读
+    private val colorSubGlass = 0xDCDCDC.toInt()  // 玻璃上的键顶角标/次要字，比纯色版更亮
 
     /** true = 整块面板透明（窗口在做背景模糊），键帽用半透明版本 */
     private var glassMode = false
@@ -289,7 +289,7 @@ class KeyboardView(context: Context) : View(context) {
         bgPaint.color = bg
         setBackgroundColor(bg)
         // 玻璃很透，白字在亮背景下会被冲掉，加一层极淡的投影托住
-        val blur = if (on) 1.4f else 0f
+        val blur = if (on) 2.4f else 0f
         letterPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
         labelPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
         subPaint.setShadowLayer(if (on) 1f else 0f, 0f, 0.6f * density, colorGlassShadow)
@@ -337,7 +337,10 @@ class KeyboardView(context: Context) : View(context) {
     private fun keyMetrics(w: Float): Pair<Float, Float> {
         val usableW = w - sidePad * 2f * density
         val unitW = (usableW - gapDp * density * 9f) / 10f
-        return unitW to unitW * keyAspect
+        // 参考图里键高 = 键宽 × 1.4118。显示大小被调大的机型上宽度换算出的键高会偏矮，
+        // 所以像 HeliBoard 那样给键盘高度设上下限（42dp..56dp），而不是纯按比例走。
+        val keyH = (unitW * keyAspect).coerceIn(42f * density, 56f * density)
+        return unitW to keyH
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

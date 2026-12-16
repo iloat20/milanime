@@ -91,12 +91,12 @@ class CandidateBar(context: Context) : View(context) {
     private val colorCell = 0xFF2A2A2A.toInt()
 
     // 液态玻璃：首选胶囊与展开网格也是透明玻璃体 + 1dp 亮边，面板底色由 ImeService 的容器画
-    private val colorChipGlass = 0x73000000.toInt()
-    private val colorCellGlass = 0x73000000.toInt()
-    private val colorPressGlass = 0x8C000000.toInt()
-    private val colorRimGlass = 0x4DFFFFFF
+    private val colorChipGlass = 0x26FFFFFF
+    private val colorCellGlass = 0x26FFFFFF
+    private val colorPressGlass = 0x4DFFFFFF
+    private val colorRimGlass = 0x66FFFFFF
     private val colorAccentGlass = 0xFF8FC2FF.toInt()
-    private val colorGlassShadow = 0x59000000
+    private val colorGlassShadow = 0x99000000
     private var glassMode = false
 
     // ---------- 画笔 ----------
@@ -193,7 +193,7 @@ class CandidateBar(context: Context) : View(context) {
         // 玻璃上首选词换成更亮的蓝，其余文字加淡投影，保证亮背景可读
         firstPaint.color = if (on) colorAccentGlass else colorAccent
         collapsePaint.color = if (on) colorAccentGlass else colorAccent
-        val blur = if (on) 1.4f else 0f
+        val blur = if (on) 2.4f else 0f
         candPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
         firstPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
         preeditPaint.setShadowLayer(if (on) 1f else 0f, 0f, 0.8f * density, colorGlassShadow)
