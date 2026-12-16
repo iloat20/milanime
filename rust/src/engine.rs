@@ -120,30 +120,81 @@ pub fn push_key(key: &str) -> Vec<String> {
         let Some(engine) = borrow.as_mut() else {
             return Vec::new();
         };
-
-        match key {
-            "backspace" => {
-                engine.session.command(Command::Backspace);
-            }
-            " " => {}
-            _ => {
-                // 只接受单个小写 ASCII 字母
-                let mut chars = key.chars();
-                if let (Some(c), None) = (chars.next(), chars.next()) {
-                    if c.is_ascii_lowercase() {
-                        engine.session.character(c as u8, false);
-                    }
-                }
-            }
-        }
-
-        let snapshot = engine.session.display_snapshot();
-        snapshot
+        apply_key(engine, key);
+        engine
+            .session
+            .display_snapshot()
             .candidates
             .iter()
             .take(MAX_CANDIDATES)
             .map(|item| item.word.to_string())
             .collect()
+    })
+}
+
+/// 把按键送进会话（push_key 与 push_key_snapshot 共用）
+fn apply_key(engine: &mut Engine, key: &str) {
+    match key {
+        "backspace" => {
+            engine.session.command(Command::Backspace);
+        }
+        " " => {}
+        _ => {
+            // 只接受单个小写 ASCII 字母
+            let mut chars = key.chars();
+            if let (Some(c), None) = (chars.next(), chars.next()) {
+                if c.is_ascii_lowercase() {
+                    engine.session.character(c as u8, false);
+                }
+            }
+        }
+    }
+}
+
+/// 一次展示快照打包的结果：候选栏刷新所需的全部信息，只走一次 display_snapshot()
+#[derive(Default)]
+pub struct UiSnapshot {
+    pub composing: bool,
+    pub prediction: bool,
+    pub preedit: String,
+    pub candidates: Vec<String>,
+}
+
+fn snapshot_of(engine: &Engine) -> UiSnapshot {
+    let snap = engine.session.display_snapshot();
+    let pre = snap.preedit.to_string();
+    let composing = !pre.is_empty();
+    UiSnapshot {
+        composing,
+        prediction: snap.prediction,
+        preedit: if composing { pre } else { String::new() },
+        candidates: snap
+            .candidates
+            .iter()
+            .take(MAX_CANDIDATES)
+            .map(|item| item.word.to_string())
+            .collect(),
+    }
+}
+
+/// pushKeySnapshot(key)：推入按键并一次性返回组成状态 + 预编辑串 + 是否联想 + 候选列表。
+/// 替代原来 pushKey + isComposing + preedit + candidates 的 4 次 JNI 往返与 4 次 display_snapshot。
+pub fn push_key_snapshot(key: &str) -> UiSnapshot {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return UiSnapshot::default();
+        };
+        apply_key(engine, key);
+        snapshot_of(engine)
+    })
+}
+
+/// snapshot()：只读当前展示快照（select / reset 之后刷新候选栏用）
+pub fn snapshot() -> UiSnapshot {
+    ENGINE.with(|cell| match cell.borrow().as_ref() {
+        Some(engine) => snapshot_of(engine),
+        None => UiSnapshot::default(),
     })
 }
 
