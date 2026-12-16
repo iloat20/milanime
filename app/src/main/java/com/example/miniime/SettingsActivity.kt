@@ -40,7 +40,7 @@ class SettingsActivity : Activity() {
         root.addView(heightRow)
 
         // ---- 候选个数 ----
-        root.addView(sectionTitle("候选显示个数"))
+        root.addView(sectionTitle("候选固定显示个数"))
         candRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(candRow)
 
@@ -89,7 +89,7 @@ class SettingsActivity : Activity() {
             Prefs.setHeightScale(this, heights[idx].second)
             refreshChips()
         }
-        val cands = listOf(5, 6, 7, 8)
+        val cands = listOf(4, 5)
         val curC = Prefs.candMax(this)
         fillChips(candRow, cands.map { "$it 个" }, cands.indexOf(curC)) { idx ->
             Prefs.setCandMax(this, cands[idx])
