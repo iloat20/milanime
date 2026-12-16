@@ -439,3 +439,12 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
   - `pushLetter()` 不再额外调用 `isComposing/predit/candidates` 打日志，`refreshCandidateBar()` 每次刷新只查一次 JNI；
   - `onUpdateSelection` 的英文自动大写：中文模式不查，英文只在光标位置变化时合并到下一帧再 `getTextBeforeCursor(1)`（去掉每帧 IPC）；
   - `CandidateBar.setState()` 去掉恒定高度下的 `requestLayout()`，只 `invalidate()`；`recomputePitch()` 复用画笔不再每次 new Paint。
+
+
+## 阶段 14d（v0.7.3）：JNI 合并快照，进一步降低按键延迟
+
+- Rust `engine.rs`：抽出 `apply_key()`；新增 `UiSnapshot { composing, prediction, preedit, candidates }`、`push_key_snapshot(key)`、`snapshot()`，每次只调一次 `session.display_snapshot()`。
+- Rust `lib.rs`：新增 JNI `pushKeySnapshot(String) -> String[]`、`snapshot() -> String[]`，打包格式 `[composing, preedit, prediction, 候选...]`。
+- `NativeBridge.kt` + `ImeService.kt`：`pushLetter`、组字中退格改用 `pushKeySnapshot` 一次取回；`refreshCandidateBar` 改用 `snapshot()` + `applySnapshot()`。
+  每个字母的 JNI 往返从 4~5 次降到 1 次，`display_snapshot()` 从 4 次降到 1 次。
+- `libminiime.so` 重新交叉编译（host_smoke 验证：nihao→你好、联想 8 项正常）。

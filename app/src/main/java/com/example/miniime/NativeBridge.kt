@@ -27,6 +27,16 @@ object NativeBridge {
     /** 推入一个按键（小写字母 "a".."z"、" " 或 "backspace"），返回候选数组 */
     external fun pushKey(key: String): Array<String>
 
+    /**
+     * 一次 JNI 调用完成「按键 + 取快照」，返回打包数组：
+     * [composing("1"/"0"), preedit, prediction("1"/"0"), 候选...]。
+     * 替代 pushKey + isComposing + preedit + candidates 的 4 次往返与 4 次 display_snapshot。
+     */
+    external fun pushKeySnapshot(key: String): Array<String>
+
+    /** 只读当前快照，格式同 pushKeySnapshot 的返回值（select / reset 后刷新候选栏用） */
+    external fun snapshot(): Array<String>
+
     /** 选中第 index 个候选，返回要上屏的文本；无上屏内容时返回空串 */
     external fun select(index: Int): String
 

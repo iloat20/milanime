@@ -187,3 +187,43 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_shutdown<'local>(
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
+
+/// 把 UiSnapshot 打包成 String[]：[composing("1"/"0"), preedit, prediction("1"/"0"), 候选...]
+fn snapshot_to_array(env: &mut Env, snap: engine::UiSnapshot) -> JniResult<jobjectArray> {
+    let mut items = Vec::with_capacity(3 + snap.candidates.len());
+    items.push(if snap.composing { "1".to_owned() } else { "0".to_owned() });
+    items.push(snap.preedit);
+    items.push(if snap.prediction { "1".to_owned() } else { "0".to_owned() });
+    items.extend(snap.candidates);
+    to_string_array(env, &items)
+}
+
+/// pushKeySnapshot(key: String) -> Array<String>：推入按键并一次取回完整展示快照
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_pushKeySnapshot<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    key: JString<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let k = key.try_to_string(env)?;
+            let snap = engine::push_key_snapshot(&k);
+            snapshot_to_array(env, snap)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// snapshot() -> Array<String>：只读当前展示快照
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_snapshot<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let snap = engine::snapshot();
+            snapshot_to_array(env, snap)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}

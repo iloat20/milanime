@@ -554,9 +554,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 退格：中文且组字中 = 交给引擎删拼音；否则删光标前一个字符
         if (key == KeyboardView.KEY_BACKSPACE) {
             if (chineseMode && NativeBridge.isComposing()) {
-                NativeBridge.pushKey(key)
-                logv("pushKey backspace -> preedit=${NativeBridge.preedit()} isComposing=${NativeBridge.isComposing()}")
-                refreshCandidateBar()
+                applySnapshot(NativeBridge.pushKeySnapshot(key))
             } else {
                 deleteBackward()
                 clearIdlePrediction()
@@ -605,10 +603,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     /** 把一个字母推给引擎，并刷新候选栏与日志 */
-    /** 把一个字母推给引擎，并刷新候选栏（热路径：不做多余 JNI 调用与字符串拼接） */
+    /** 把一个字母推给引擎并刷新候选栏：一次 JNI 调用拿到完整快照 */
     private fun pushLetter(c: Char) {
-        NativeBridge.pushKey(c.toString())
-        refreshCandidateBar()
+        applySnapshot(NativeBridge.pushKeySnapshot(c.toString()))
     }
 
     /** 提交数字 / 标点 / 符号：中文模式半角→全角，英文模式全角→半角（符号页的键在英文下也顺手） */
@@ -743,16 +740,24 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             bar.setState("", emptyList())
             return
         }
-        val composing = NativeBridge.isComposing()
-        // 联想态：没有拼音在组，但引擎给出了上屏后的下一词预测
-        val predicting = !composing && chineseMode && NativeBridge.isPrediction()
+        applySnapshot(NativeBridge.snapshot())
+    }
+
+    /** 解析 native 打包快照 [composing, preedit, prediction, 候选...] 并推给候选栏 */
+    private fun applySnapshot(s: Array<String>) {
+        val bar = candidateBar ?: return
+        if (s.size < 3) {
+            bar.setState("", emptyList())
+            return
+        }
+        val composing = s[0] == "1"
+        val preedit = s[1]
+        val predicting = s[2] == "1" && chineseMode
         if (!composing && !predicting) {
             bar.setState("", emptyList())
             return
         }
-        val pre = if (composing) NativeBridge.preedit() else ""
-        val cands = NativeBridge.candidates().toList()
-        bar.setState(pre, cands)
+        bar.setState(if (composing) preedit else "", s.asList().subList(3, s.size).toList())
     }
 
     /** 上屏空白/标点或删除字符后，清掉上一轮联想，避免候选栏留着已经过期的预测 */
