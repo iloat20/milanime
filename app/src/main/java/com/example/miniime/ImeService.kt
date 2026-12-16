@@ -832,7 +832,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (text.isNotEmpty()) {
             contextHistory.append(text)
             if (contextHistory.length > 64) {
-                contextHistory.delete(0, contextHistory.length - 64)
+                var cut = contextHistory.length - 64
+                // 不把代理对（emoji 等）从中间切开，保证重排上下文是合法 UTF-16
+                if (cut > 0 && Character.isLowSurrogate(contextHistory[cut])) cut++
+                contextHistory.delete(0, cut)
             }
             if (NativeBridge.isLoaded && engineReady) {
                 NativeBridge.setRescoringContext(contextHistory.toString())
@@ -849,7 +852,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
         if (contextHistory.isNotEmpty()) {
-            contextHistory.setLength(contextHistory.length - 1)
+            // 按码点删除：光标前是 emoji 等代理对时整体删掉两个 char
+            var n = 1
+            val last = contextHistory.length - 1
+            if (last > 0 && Character.isLowSurrogate(contextHistory[last]) &&
+                Character.isHighSurrogate(contextHistory[last - 1])) {
+                n = 2
+            }
+            contextHistory.setLength(contextHistory.length - n)
             if (NativeBridge.isLoaded && engineReady) {
                 NativeBridge.setRescoringContext(contextHistory.toString())
             }

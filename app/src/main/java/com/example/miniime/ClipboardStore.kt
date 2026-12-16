@@ -48,6 +48,8 @@ object ClipboardStore {
     fun add(items: MutableList<String>, text: String): Boolean {
         val t = text.trim()
         if (t.isEmpty()) return false
+        // 已是最新一条时不重排、不写盘：每次弹出键盘都会 captureClipboard，避免无谓的 SharedPreferences 写入
+        if (items.firstOrNull() == t) return false
         items.remove(t)
         items.add(0, t)
         while (items.size > MAX) items.removeAt(items.size - 1)
