@@ -214,7 +214,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-            setColor(panelColor())
+            if (glassEnabled) {
+                // 玻璃面板：顶部稍透、底部略沉，给整块板一点厚度（不是一块均匀的灰膜）
+                colors = intArrayOf(0x26000000, 0x47000000)
+                gradientType = GradientDrawable.LINEAR_GRADIENT
+                orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            } else {
+                setColor(COLOR_PANEL_SOLID)
+            }
         }
     }
 
