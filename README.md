@@ -389,3 +389,14 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 `applyGlassState()` 把 `glassEnabled && glassBlurActive` 传给键盘/候选栏（未生效 → 实色平涂；生效 → 半透明玻璃键 `0x2AFFFFFF` 平涂，圆角 7.5dp）；
 动作键（发送/搜索…）实色 `#5789DA`（玻璃下 `0xE65789DA`）；文字投影再减半。
 注：用户真机截图底色 `#0E0E0E` 说明毛玻璃子窗口在 ColorOS 上没有生效（走的是回退分支）——回退外观现在与参考截图一致。
+
+
+## 阶段 13（v0.6.8）：剪贴板
+
+- `ClipboardStore.kt`：历史存 SharedPreferences（`miniime_clipboard`，JSON 数组，最多 30 条，自动去重，最新在前），零权限。
+- `ClipboardPanel.kt`：剪贴板面板（#050505 底、#2A2A2A 圆角条目、#ECECEC 字），顶栏「剪贴板 / 清空 / 收起」，
+  点条目上屏，长按条目删除，空态显示「暂无剪贴板内容」。
+- `CandidateBar.kt`：右上角（拼音行右侧，与展开箭头同列）常驻剪贴板线稿图标，打开时变蓝高亮；`onClipboardTap` 回调。
+- `ImeService.kt`：`onCreate` 加载历史并注册 `OnPrimaryClipChangedListener`（主线程捕获）；`onStartInputView` 也抓一次；
+  点图标 `toggleClipboard()`：面板盖在键盘区域、与键盘等高，`keyboard.visibility=GONE`；选条目 `pickClipboard()` → 关闭面板 + `commitText`；
+  打字/选候选/窗口隐藏时自动收起。
