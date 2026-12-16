@@ -79,12 +79,14 @@ class SettingsActivity : Activity() {
                 progress = (cur - min).coerceIn(0, this.max)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                        // 拖动时只刷新标签文字，不每像素写一次 SharedPreferences
                         val v = progress + min
                         label.text = String.format(labelFmt, v) + suffix
-                        if (fromUser) onChange(v)
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) {}
-                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {
+                        onChange((sb?.progress ?: 0) + min)
+                    }
                 })
             }
             root.addView(label, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
@@ -113,7 +115,7 @@ class SettingsActivity : Activity() {
 
         // ---- 个人词库 ----
         root.addView(sectionTitle("个人词库"))
-        root.addView(hintText("添加自定义词语或短语：输入完整拼音编码即可在候选栏看到它。例如编码 woshiceshi → 我是测试短语。数据只保存在本机。"))
+        root.addView(hintText("添加自定义词语或短语：输入完整拼音编码即可在候选栏看到它（最多 ${UserPhrases.MAX_ITEMS} 条）。例如编码 woshiceshi → 我是测试短语。数据只保存在本机。"))
 
         val keyInput = inputBox("拼音编码，如 zhangsan", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD).apply {
             filters = arrayOf(InputFilter.LengthFilter(32))
@@ -138,11 +140,14 @@ class SettingsActivity : Activity() {
                 !UserPhrases.isValidText(text) ->
                     Toast.makeText(this, "内容过长或包含非法字符", Toast.LENGTH_SHORT).show()
                 else -> {
-                    UserPhrases.add(this, rawKey, text)
-                    keyInput.setText("")
-                    textInput.setText("")
-                    Toast.makeText(this, "已添加：$rawKey → $text", Toast.LENGTH_SHORT).show()
-                    refreshPhrases()
+                    if (UserPhrases.add(this, rawKey, text)) {
+                        keyInput.setText("")
+                        textInput.setText("")
+                        Toast.makeText(this, "已添加：$rawKey → $text", Toast.LENGTH_SHORT).show()
+                        refreshPhrases()
+                    } else {
+                        Toast.makeText(this, "个人词库已满（最多 ${UserPhrases.MAX_ITEMS} 条），请先删除旧词条", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {

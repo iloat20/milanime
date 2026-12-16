@@ -15,6 +15,9 @@ object UserPhrases {
     private const val FILE = "miniime_user_phrases"
     private const val KEY_ITEMS = "items"
 
+    /** 最多保存的自定义词条数量，避免短语表过大拖慢每次按键的引擎查表 */
+    const val MAX_ITEMS = 200
+
     fun load(ctx: Context): MutableList<UserPhrase> {
         val raw = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_ITEMS, null) ?: return mutableListOf()
         val list = mutableListOf<UserPhrase>()
@@ -45,6 +48,8 @@ object UserPhrases {
         val t = text.trim()
         if (!isValidKey(k) || !isValidText(t)) return false
         val list = load(ctx)
+        val existed = list.any { it.key == k }
+        if (!existed && list.size >= MAX_ITEMS) return false
         list.removeAll { it.key == k }
         list.add(0, UserPhrase(k, t))
         save(ctx, list)
