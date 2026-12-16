@@ -523,3 +523,10 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - 修掉按压残留状态：`KeyboardView` 新增 `cancelPendingInput()`，窗口隐藏/视图移除时取消长按与退格连删定时器并清空按压状态，避免隐藏瞬间误触发剪贴板或继续删字。
 - `onWindowShown/onWindowHidden` 中的玻璃同步延时任务改为可取消的具名字段，隐藏与销毁时 `removeCallbacks`，不再留下悬挂消息。
 - 隐私体检 8 项全 OK；APK versionName 0.7.9 / versionCode 31。
+
+
+## 阶段 14k（v0.8.0）：剪贴板去重写盘 + 上下文代理对安全
+
+- 修掉每次弹出键盘都写盘：剪贴板最新一条与当前系统剪贴板相同时 `ClipboardStore.add` 直接返回 false，不再重排列表并触发 SharedPreferences 写入，减少闪存与 CPU 开销。
+- 上屏上下文（用于整句联想重排）裁剪改为代理对安全：超过 64 字符截断时不再从 emoji 等代理对中间切开；退格同步上下文时若末尾是代理对则整体删除 2 个 char，保持上下文始终为合法 UTF-16。
+- 隐私体检 8 项全 OK；APK versionName 0.8.0 / versionCode 32。
