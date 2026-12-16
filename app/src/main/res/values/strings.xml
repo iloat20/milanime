@@ -14,6 +14,7 @@
     <string name="action_next">下一项</string>
     <string name="action_previous">上一项</string>
     <string name="action_done">完成</string>
+    <string name="action_enter">换行</string>
     <string name="about_dict">词典数据版本 %1$s（%2$s）。</string>
     <string name="about_dict_ready">已解压在应用私有目录</string>
     <string name="about_dict_pending">首次启用键盘时自动解压</string>

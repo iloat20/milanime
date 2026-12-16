@@ -38,6 +38,16 @@ class CandidateBar(context: Context) : View(context) {
     /** 剪贴板面板是否开着（开着时图标高亮） */
     private var clipboardOpen = false
 
+    /** 折叠态最多显示几个候选（设置里可调 4~8） */
+    private var maxVisible = 8
+    fun setMaxVisible(n: Int) {
+        val v = n.coerceIn(4, 8)
+        if (maxVisible == v) return
+        maxVisible = v
+        requestLayout()
+        invalidate()
+    }
+
     fun setClipboardOpen(open: Boolean) {
         if (clipboardOpen == open) return
         clipboardOpen = open
@@ -262,7 +272,7 @@ class CandidateBar(context: Context) : View(context) {
 
     private fun collapsedMax(): Int {
         val usable = width / density - sidePad - dividerRight
-        return (usable / dynPitch).toInt().coerceIn(1, 8)
+        return (usable / dynPitch).toInt().coerceIn(1, maxVisible)
     }
 
     private fun visibleCount(): Int = minOf(candidates.size, collapsedMax())

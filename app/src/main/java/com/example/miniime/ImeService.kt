@@ -15,11 +15,13 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
+import android.widget.TextView
 import java.util.concurrent.Executors
 
 /**
@@ -75,6 +77,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 窗口模糊是否真的生效（窗口是全屏时会被关掉，只留透明玻璃） */
     private var blurEnabled = false
+
+    /** 输入框是否多行（动作键显示「换行」并插入换行符） */
+    private var multiline = false
 
     /** 剪贴板面板与历史 */
     private var clipboardPanel: ClipboardPanel? = null
@@ -164,6 +169,90 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 视图已经挂到窗口上，这时才能量到窗口底边和导航栏的真实重叠
         mainHandler.post { updateBottomPadding() }
         mainHandler.post { captureClipboard() }
+        mainHandler.post {
+            keyboardView?.applyPrefs()
+            candidateBar?.setMaxVisible(Prefs.candMax(this))
+            applyInputType(info?.inputType)
+            updateAutoCaps()
+        }
+    }
+
+    /** 输入框类型联动：纯数字/电话输入框自动切到九宫格数字键盘，其余回 26 键 */
+    private fun applyInputType(type: Int?) {
+        val kb = keyboardView ?: return
+        val cls = type?.and(EditorInfo.TYPE_MASK_CLASS)
+        if (cls == EditorInfo.TYPE_CLASS_NUMBER || cls == EditorInfo.TYPE_CLASS_PHONE) {
+            kb.setPage(KeyboardView.PAGE_NUM)
+        } else {
+            kb.setPage(KeyboardView.PAGE_LETTERS)
+        }
+    }
+
+    /** 英文句首自动大写：光标前为空、换行或句末标点时打开 */
+    override fun onUpdateSelection(
+        oldSelStart: Int, oldSelEnd: Int,
+        newSelStart: Int, newSelEnd: Int,
+        candidatesStart: Int, candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        updateAutoCaps()
+    }
+
+    private fun updateAutoCaps() {
+        val kb = keyboardView ?: return
+        if (chineseMode) {
+            kb.setAutoCaps(false)
+            return
+        }
+        val before = try {
+            currentInputConnection?.getTextBeforeCursor(2, 0)?.toString()
+        } catch (_: Throwable) {
+            null
+        }
+        val start = before.isNullOrEmpty() || before.last() in ".!?。！？\n"
+        kb.setAutoCaps(start)
+    }
+
+    /** 空格滑动移光标：每次一格（左右方向键） */
+    private fun moveCursor(dir: Int) {
+        try {
+            sendDownUpKeyEvents(if (dir < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** 键盘顶部工具栏：表情 / 剪贴板 / 设置（圆形小按钮） */
+    private fun buildToolbar(): LinearLayout {
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d + 0.5f).toInt()
+        fun btn(icon: String, desc: String, onClick: () -> Unit): TextView {
+            val size = dp(32)
+            return TextView(this).apply {
+                text = icon
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setTextColor(0xFFECECEC.toInt())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xFF2A2A2A.toInt())
+                }
+                contentDescription = desc
+                layoutParams = LinearLayout.LayoutParams(size, size).apply { rightMargin = dp(10) }
+                setOnClickListener { onClick() }
+            }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(9), dp(4), dp(9), dp(6))
+            addView(btn("😀", "表情") {
+                closeClipboard()
+                val kb = keyboardView ?: return@btn
+                kb.setPage(if (kb.currentPage() == KeyboardView.PAGE_EMOJI) KeyboardView.PAGE_LETTERS else KeyboardView.PAGE_EMOJI)
+            })
+            addView(btn("📋", "剪贴板") { toggleClipboard() })
+            addView(btn("⚙", "设置") { openSettings() })
+        }
     }
 
     /** 系统请求输入视图时创建「候选栏 + 键盘」 */
@@ -199,8 +288,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             it.onLongPressListener = { openSettings() }
             it.setChineseMode(chineseMode)
             it.setActionLabel(resolveActionLabel(actionId))
+            it.onCursorMoveListener = { dir -> moveCursor(dir) }
+            it.applyPrefs()
         }
         keyboardView = keyboard
+
+        val toolbar = buildToolbar()
 
         // 先尝试打开整块面板的背景模糊（液态玻璃），再按结果决定面板是否半透明
         setupGlass()
@@ -217,6 +310,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                     (resources.displayMetrics.density * 0.6f).toInt().coerceAtLeast(1)
                 )
             )
+            addView(toolbar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(clipPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(keyboard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -462,6 +556,13 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             return
         }
 
+        // 表情：直接上屏
+        if (key.startsWith("emoji:")) {
+            commitText(key.removePrefix("emoji:"))
+            clearIdlePrediction()
+            return
+        }
+
         // 以下只处理单字符（字母 / 数字 / 标点 / 符号）
         if (key.length != 1) {
             Log.w(TAG, "未知按键: $key")
@@ -506,11 +607,29 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         refreshCandidateBar()
     }
 
-    /** 提交数字 / 标点 / 符号：中文模式下做常见半角 → 全角映射 */
+    /** 提交数字 / 标点 / 符号：中文模式半角→全角，英文模式全角→半角（符号页的键在英文下也顺手） */
     private fun commitPunctuation(key: String) {
-        val text = if (chineseMode) mapChinesePunctuation(key) else key
+        val text = if (chineseMode) mapChinesePunctuation(key) else mapEnglishPunctuation(key)
         commitText(text)
         clearIdlePrediction()
+    }
+
+    private fun mapEnglishPunctuation(key: String): String = when (key) {
+        "，" -> ","
+        "。" -> "."
+        "？" -> "?"
+        "！" -> "!"
+        "、" -> ","
+        "：" -> ":"
+        "；" -> ";"
+        "（" -> "("
+        "）" -> ")"
+        "《" -> "<"
+        "》" -> ">"
+        "“", "”" -> "\""
+        "‘", "’" -> "'"
+        "￥" -> "¥"
+        else -> key
     }
 
     /** 常见半角标点到中文全角标点的映射（中文模式） */
@@ -536,6 +655,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             NativeBridge.setPredictionAllowed(chineseMode)
         }
         keyboardView?.setChineseMode(chineseMode)
+        updateAutoCaps()
         refreshCandidateBar()
         Log.i(TAG, "输入语言: ${if (chineseMode) "中文(全拼)" else "英文"}")
     }
@@ -550,6 +670,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             Log.w(TAG, "performEditorAction: 无输入连接")
             return
         }
+        if (actionId == EditorInfo.IME_NULL) {
+            ic.commitText("\n", 1)
+            Log.i(TAG, "上屏换行")
+            return
+        }
         ic.performEditorAction(actionId)
         Log.i(TAG, "performEditorAction($actionId)")
     }
@@ -557,6 +682,15 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 从 EditorInfo 取动作并同步到键盘右下角按钮 */
     private fun applyEditorAction(attribute: EditorInfo?) {
         val raw = (attribute?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+        val type = attribute?.inputType ?: 0
+        multiline = (type and EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_TEXT &&
+            (type and EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+        // 多行输入框或未指定动作：动作键变成「换行」，插入换行符
+        if (multiline || raw == EditorInfo.IME_NULL) {
+            actionId = EditorInfo.IME_NULL
+            keyboardView?.setActionLabel(getString(R.string.action_enter))
+            return
+        }
         actionId = when (raw) {
             EditorInfo.IME_ACTION_SEND,
             EditorInfo.IME_ACTION_SEARCH,
