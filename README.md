@@ -457,3 +457,17 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - `ImeService`：空格 / 标点 / 退格后不再 `clearIdlePrediction()` 把联想清空，上屏后的下一词预测一直保留到下一次输入替换它，
   候选栏不会再频繁变空。
 - 设置页「候选固定显示个数」改为 4 个 / 5 个两档。
+
+
+## 阶段 14f（v0.7.5）：联想上下文 + 个人词库
+
+- 联想（全部复用 msime-engine 内置能力，自造零代码）：
+  - 继续使用引擎自带的下一词预测（`next_word_prediction=true`，基于个人相邻词 ngram，上屏后给出联想并随选词继续预测）；
+  - 显式打开个人语境（`personal_context=true`）与整句联想神经重排开关（`sentence_association.neural_keyboard=true`）；
+  - 新增 JNI `setRescoringContext(String)` / `engine::set_rescoring_context`：`ImeService` 维护最近上屏文字（最多 64 字，切输入框清空、退格同步缩减），
+    每次上屏后传给引擎，供神经重排在引擎已组出的整句读法之间按上下文挑更通顺的一句；模型文件（`sentence-model.safetensors`）缺失时引擎自动静默降级，不影响输入。
+- 个人词库：
+  - 新增 `UserPhrases.kt`（本地 SharedPreferences + JSON，无权限）：`编码 → 词语/短语`，1–32 位小写字母编码、最多 64 字文本；
+  - 引擎打开 `quick_phrase_candidates=true`、`first_page_rows=4`：输入完整拼音编码时自定义词条并入候选，并固定落在第 4 个槽位（4 槽 / 5 槽候选栏都能直接看到、点选）；`setUserPhrases` JNI 同步整张词表；
+  - 设置页重做为可滚动页面，新增「个人词库」区（输入编码与短语 → 添加到个人词库、列表展示、单条删除）；
+  - 新增「联想与学习」区：重置学习数据（JNI `resetLearning` → 释放会话租约 → `reset_learned_data` → 重新 init，清空个人词频 / 联想 ngram / 习惯记录，自定义词库保留）。

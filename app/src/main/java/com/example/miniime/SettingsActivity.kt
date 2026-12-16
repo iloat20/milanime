@@ -4,22 +4,29 @@ import android.app.Activity
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.InputFilter
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
 /**
  * 极简设置页（本地 SharedPreferences，无权限、无联网）：
- * 键盘高度、候选显示个数、按键放大预览、清空剪贴板历史，以及隐私/行为/词典说明。
+ * 键盘高度、候选显示个数、按键放大预览、个人词库（自定义词条/清空）、重置学习数据、清空剪贴板历史，
+ * 以及隐私/行为/词典说明。
  * 入口：系统「输入法」设置里 MiniIME 详情页；键盘工具栏的 ⚙ 按钮；长按空格。
  */
 class SettingsActivity : Activity() {
 
     private lateinit var heightRow: LinearLayout
     private lateinit var candRow: LinearLayout
+    private lateinit var phraseList: LinearLayout
+    private lateinit var phraseEmpty: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,6 +63,68 @@ class SettingsActivity : Activity() {
             bottomMargin = dp(8)
         })
 
+        // ---- 个人词库 ----
+        root.addView(sectionTitle("个人词库"))
+        root.addView(hintText("添加自定义词语或短语：输入完整拼音编码即可在候选栏看到它。例如编码 woshiceshi → 我是测试短语。数据只保存在本机。"))
+
+        val keyInput = inputBox("拼音编码，如 zhangsan", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD).apply {
+            filters = arrayOf(InputFilter.LengthFilter(32))
+        }
+        val textInput = inputBox("要上屏的词语或短语", InputType.TYPE_CLASS_TEXT).apply {
+            filters = arrayOf(InputFilter.LengthFilter(64))
+        }
+        root.addView(keyInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        })
+        root.addView(textInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
+        root.addView(actionButton("添加到个人词库") {
+            val rawKey = keyInput.text.toString().trim().lowercase()
+            val text = textInput.text.toString().trim()
+            when {
+                rawKey.isEmpty() -> Toast.makeText(this, "请输入拼音编码", Toast.LENGTH_SHORT).show()
+                text.isEmpty() -> Toast.makeText(this, "请输入词语或短语", Toast.LENGTH_SHORT).show()
+                !UserPhrases.isValidKey(rawKey) ->
+                    Toast.makeText(this, "拼音编码只能是 1-32 个小写字母", Toast.LENGTH_SHORT).show()
+                !UserPhrases.isValidText(text) ->
+                    Toast.makeText(this, "内容过长或包含非法字符", Toast.LENGTH_SHORT).show()
+                else -> {
+                    UserPhrases.add(this, rawKey, text)
+                    keyInput.setText("")
+                    textInput.setText("")
+                    Toast.makeText(this, "已添加：$rawKey → $text", Toast.LENGTH_SHORT).show()
+                    refreshPhrases()
+                }
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
+
+        phraseEmpty = hintText("还没有自定义词条").apply { visibility = TextView.GONE }
+        root.addView(phraseEmpty)
+        phraseList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(phraseList)
+
+        // ---- 联想与学习 ----
+        root.addView(sectionTitle("联想与学习"))
+        root.addView(hintText("输入法会自动学习你的用词习惯，上屏后给出下一词联想；学习数据只保存在本机，可随时重置。"))
+        root.addView(actionButton("重置学习数据") {
+            if (!NativeBridge.isLoaded) {
+                Toast.makeText(this, "引擎未加载，无法重置", Toast.LENGTH_SHORT).show()
+                return@actionButton
+            }
+            val ok = NativeBridge.resetLearning()
+            Toast.makeText(
+                this,
+                if (ok) "已清空学习数据（个人词库保留）" else "重置失败，请稍后再试",
+                Toast.LENGTH_SHORT
+            ).show()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(8)
+        })
+
         // ---- 清空剪贴板历史 ----
         root.addView(actionButton("清空剪贴板历史") {
             ClipboardStore.save(this, emptyList())
@@ -78,8 +147,10 @@ class SettingsActivity : Activity() {
         ))
         root.addView(bodyText(getString(R.string.about_license)))
 
-        setContentView(root)
+        val scroll = ScrollView(this).apply { addView(root) }
+        setContentView(scroll)
         refreshChips()
+        refreshPhrases()
     }
 
     private fun refreshChips() {
@@ -94,6 +165,47 @@ class SettingsActivity : Activity() {
         fillChips(candRow, cands.map { "$it 个" }, cands.indexOf(curC)) { idx ->
             Prefs.setCandMax(this, cands[idx])
             refreshChips()
+        }
+    }
+
+    private fun refreshPhrases() {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density + 0.5f).toInt()
+        val list = UserPhrases.load(this)
+        phraseList.removeAllViews()
+        phraseEmpty.visibility = if (list.isEmpty()) TextView.VISIBLE else TextView.GONE
+        for (p in list) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(8), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = 8f * density
+                    setColor(0xFF2A2A2A.toInt())
+                }
+            }
+            val label = TextView(this).apply {
+                text = "${p.key}  →  ${p.text}"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(0xFFECECEC.toInt())
+                maxLines = 2
+            }
+            row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val del = TextView(this).apply {
+                text = "删除"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(0xFFE07A7A.toInt())
+                setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setOnClickListener {
+                    UserPhrases.remove(this@SettingsActivity, p.key)
+                    refreshPhrases()
+                }
+            }
+            row.addView(del)
+            phraseList.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            })
         }
     }
 
@@ -123,11 +235,33 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun inputBox(hint: String, inputType: Int): EditText = EditText(this).apply {
+        this.hint = hint
+        setInputType(inputType)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        setTextColor(0xFFECECEC.toInt())
+        setHintTextColor(0xFF777777.toInt())
+        setSingleLine(true)
+        setPadding((12 * resources.displayMetrics.density).toInt(), (10 * resources.displayMetrics.density).toInt(),
+            (12 * resources.displayMetrics.density).toInt(), (10 * resources.displayMetrics.density).toInt())
+        background = GradientDrawable().apply {
+            cornerRadius = 8f * resources.displayMetrics.density
+            setColor(0xFF2A2A2A.toInt())
+        }
+    }
+
+    private fun hintText(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextColor(0xFF999999.toInt())
+        setPadding(0, (4 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
+    }
+
     private fun sectionTitle(text: String): TextView = TextView(this).apply {
         this.text = text
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setTextColor(0xFF888888.toInt())
-        setPadding(0, (8 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
+        setPadding(0, (16 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
     }
 
     private fun actionButton(label: String, click: () -> Unit): TextView = TextView(this).apply {
