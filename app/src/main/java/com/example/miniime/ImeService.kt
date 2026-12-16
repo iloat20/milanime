@@ -78,9 +78,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 窗口模糊是否真的生效（窗口是全屏时会被关掉，只留透明玻璃） */
     private var blurEnabled = false
 
-    /** 热路径日志开关：正式使用关闭，避免每次按键拼字符串写 logcat 拖慢输入 */
-    private fun logv(msg: String) {
-        if (VERBOSE) Log.i(TAG, msg)
+    /**
+     * 热路径日志开关：正式使用关闭，避免每次按键拼字符串写 logcat 拖慢输入。
+     * 用 inline lambda：VERBOSE=false 时字符串模板完全不会求值，按键热路径零字符串分配。
+     */
+    private inline fun logv(msg: () -> String) {
+        if (VERBOSE) Log.i(TAG, msg())
     }
 
     /** 输入框是否多行（动作键显示「换行」并插入换行符） */
@@ -104,7 +107,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     override fun onCreate() {
         super.onCreate()
-        logv("onCreate")
+        logv { "onCreate" }
         // 剪贴板历史：本地读取 + 监听系统复制
         clipHistory.addAll(ClipboardStore.load(this))
         registerClipboardListener()
@@ -123,7 +126,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             initWorker.execute {
                 val t0 = SystemClock.elapsedRealtime()
                 val installed = DictInstaller.install(applicationContext)
-                logv("词典解压 ok=$installed 用时 ${SystemClock.elapsedRealtime() - t0} ms")
+                logv { "词典解压 ok=$installed 用时 ${SystemClock.elapsedRealtime() - t0} ms" }
                 mainHandler.post {
                     if (destroyed) return@post
                     if (installed) {
@@ -144,8 +147,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val dictDir = DictInstaller.targetDir(this).absolutePath
         val ok = NativeBridge.init(dictDir)
         engineReady = ok
-        logv("native init($dictDir) -> $ok 用时 ${SystemClock.elapsedRealtime() - startTime} ms"
-        )
+        logv { "native init($dictDir) -> $ok 用时 ${SystemClock.elapsedRealtime() - startTime} ms" }
         if (ok) {
             userPhraseSig = ""
             applyUserPhrases()
@@ -162,13 +164,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val keys = list.map { it.key }.toTypedArray()
         val texts = list.map { it.text }.toTypedArray()
         val ok = NativeBridge.setUserPhrases(keys, texts)
-        logv("个人词库同步 ${list.size} 条 -> $ok")
+        logv { "个人词库同步 ${list.size} 条 -> $ok" }
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        // 切换输入框时丢弃上一次的未完成组字，避免拼音串带到新输入框
+        // 切换输入框时丢弃上一次的未完成组字与联想上下文，避免拼音串/上下文带到新输入框
         contextHistory.setLength(0)
+        lastSelStart = -1
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
@@ -176,25 +179,28 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 根据输入框的 imeOptions 决定右下角动作键的文字与动作
         applyEditorAction(attribute)
         refreshCandidateBar()
-        logv("onStartInput restarting=$restarting action=$actionId")
+        logv { "onStartInput restarting=$restarting action=$actionId" }
     }
 
     override fun onFinishInput() {
         super.onFinishInput()
-        // 离开输入框：丢弃未完成组字并清空候选栏
+        // 离开输入框：丢弃未完成组字、上下文与候选栏
+        contextHistory.setLength(0)
+        lastSelStart = -1
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
+            if (engineReady) NativeBridge.setRescoringContext("")
         }
         refreshCandidateBar()
-        logv("onFinishInput")
+        logv { "onFinishInput" }
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        // 视图已经挂到窗口上，这时才能量到窗口底边和导航栏的真实重叠
-        mainHandler.post { updateBottomPadding() }
-        mainHandler.post { captureClipboard() }
+        // 合并为一条主线程消息：视图挂到窗口后再量底部避让、同步词库与外观（少两次消息调度）
         mainHandler.post {
+            updateBottomPadding()
+            captureClipboard()
             applyUserPhrases()
             applyAppearance()
             keyboardView?.applyPrefs()
@@ -282,7 +288,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 系统请求输入视图时创建「候选栏 + 键盘」 */
     override fun onCreateInputView(): View {
-        logv("onCreateInputView")
+        logv { "onCreateInputView" }
         val bar = CandidateBar(this).also { it.onSelectListener = this }
         candidateBar = bar
 
@@ -448,7 +454,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             }
         }
         glassBlurActive = false
-        logv("透明玻璃面板，准备毛玻璃子窗口")
+        logv { "透明玻璃面板，准备毛玻璃子窗口" }
     }
 
     /**
@@ -486,7 +492,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val active = blur.isActive
         if (active != glassBlurActive) {
             glassBlurActive = active
-            logv("毛玻璃子窗口 active=$active bounds=$bounds")
+            logv { "毛玻璃子窗口 active=$active bounds=$bounds" }
             applyGlassState()
         }
     }
@@ -564,16 +570,16 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val pad = need + lift
         if (container.paddingBottom != pad) {
             container.setPadding(0, 0, 0, pad)
-            logv("底部避让 overlap=$overlap inset=$navInset sysNav=$sysNav navRes=$navRes -> padding=$pad")
+            logv { "底部避让 overlap=$overlap inset=$navInset sysNav=$sysNav navRes=$navRes -> padding=$pad" }
         }
     }
 
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
     override fun onKey(key: String) {
-        logv("onKey key=$key")
+        logv { "onKey key=$key" }
         if (clipboardOpen) closeClipboard()
         if (!NativeBridge.isLoaded || !engineReady) {
-            logv("引擎未就绪，忽略按键")
+            logv { "引擎未就绪，忽略按键" }
             return
         }
 
@@ -701,7 +707,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         lastSelStart = -1
         updateAutoCaps()
         refreshCandidateBar()
-        logv("输入语言: ${if (chineseMode) "中文(全拼)" else "英文"}")
+        logv { "输入语言: ${if (chineseMode) "中文(全拼)" else "英文"}" }
     }
 
     /** 动作键：有未完成拼音先按首选上屏，再触发编辑器动作（搜索/发送等） */
@@ -716,11 +722,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         if (actionId == EditorInfo.IME_NULL) {
             ic.commitText("\n", 1)
-            logv("上屏换行")
+            logv { "上屏换行" }
             return
         }
         ic.performEditorAction(actionId)
-        logv("performEditorAction($actionId)")
+        logv { "performEditorAction($actionId)" }
     }
 
     /** 从 EditorInfo 取动作并同步到键盘右下角按钮 */
@@ -768,7 +774,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 调用 select(index) 并把返回文本上屏，随后刷新候选栏（可能还有剩余字母在组字） */
     private fun selectCandidate(index: Int) {
         val text = NativeBridge.select(index)
-        logv("select($index) -> \"$text\" isComposing=${NativeBridge.isComposing()}")
+        logv { "select($index) -> \"$text\" isComposing=${NativeBridge.isComposing()}" }
         if (text.isNotEmpty()) {
             commitText(text)
         }
@@ -799,17 +805,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             bar.setState("", emptyList())
             return
         }
-        bar.setState(if (composing) preedit else "", s.asList().subList(3, s.size).toList())
+        // 快照数组是一次性的，subList 直接作为视图传入（候选栏只读取不修改），省一次列表复制
+        bar.setState(if (composing) preedit else "", s.asList().subList(3, s.size))
     }
 
-    /** 上屏空白/标点或删除字符后，清掉上一轮联想，避免候选栏留着已经过期的预测 */
-    private fun clearIdlePrediction() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        if (!NativeBridge.isComposing() && NativeBridge.isPrediction()) {
-            NativeBridge.reset()
-            refreshCandidateBar()
-        }
-    }
 
     /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
     private val contextHistory = StringBuilder()
@@ -827,7 +826,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 NativeBridge.setRescoringContext(contextHistory.toString())
             }
         }
-        logv("上屏 \"$text\"")
+        logv { "上屏 \"$text\"" }
     }
 
     /** 无组字时退格：优先删除光标前 1 个字符，个别编辑器不支持时退回发送 DEL 按键 */
@@ -887,7 +886,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         panel.visibility = View.VISIBLE
         clipboardOpen = true
         mainHandler.post { syncGlassBlur() }
-        logv("剪贴板面板打开，共 ${clipHistory.size} 条")
+        logv { "剪贴板面板打开，共 ${clipHistory.size} 条" }
     }
 
     private fun closeClipboard() {
@@ -902,13 +901,13 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 点一条剪贴板内容：收回面板并把文字上屏到当前输入框 */
     private fun pickClipboard(text: String) {
         closeClipboard()
-        val ic = currentInputConnection ?: return
+        if (currentInputConnection == null) return
         if (NativeBridge.isLoaded && NativeBridge.isComposing()) {
             NativeBridge.reset()
             refreshCandidateBar()
         }
-        ic.commitText(text, 1)
-        logv("剪贴板上屏 \"${text.take(30)}\"")
+        commitText(text)
+        logv { "剪贴板上屏 \"${text.take(30)}\"" }
     }
 
     private fun registerClipboardListener() {
@@ -961,25 +960,18 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             // 丢弃会话（写下学习）并停掉引擎后台写线程
             NativeBridge.shutdown()
         }
-        logv("onDestroy")
+        logv { "onDestroy" }
     }
 
     companion object {
         private const val TAG = "MiniIME"
 
-        /** 不透明面板与发丝线（拿不到跨窗口模糊时的兜底） */
+        /** 不透明面板底色 */
         private val COLOR_PANEL_SOLID = 0xFF050505.toInt()
-        private val COLOR_HAIR_SOLID = 0xFF424242.toInt()
 
-        /** 液态玻璃（有模糊）：面板只压一层很淡的暗（18% 黑） */
-        private val COLOR_PANEL_GLASS = 0x2E000000
-
-        /** 透明玻璃（模糊不可用，背后画面清晰）：压 30% 黑，既透又不至于把字冲掉 */
+        /** 透明玻璃（模糊生效时）：面板只压一层很淡的暗 */
         private val COLOR_PANEL_CLEAR = 0x33000000
         private val COLOR_HAIR_GLASS = 0x33FFFFFF
-
-        /** 背景模糊半径（dp）：半径越大越接近 iOS 的磨砂玻璃；仅在窗口成功收缩到键盘区域时生效 */
-        private const val BLUR_RADIUS_DP = 44f
 
         /** 键盘抬高：在导航栏避让之外，再给底部留出的空隙（dp），等同系统的「键盘抬高」 */
         private const val LIFT_DP = 20f

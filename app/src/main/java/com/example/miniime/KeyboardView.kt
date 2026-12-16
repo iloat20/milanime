@@ -68,6 +68,9 @@ class KeyboardView(context: Context) : View(context) {
         val gapBefore: Float = 6f,
     ) {
         val rect = RectF()
+        /** 大写输出缓存（Shift 上屏用），避免每次按下 Shift+字母都 uppercase() 分配 */
+        val upperValue: String? =
+            if (value.length == 1 && value[0] in 'a'..'z') value[0].uppercaseChar().toString() else null
     }
 
     // ---------- 布局数据 ----------
@@ -377,8 +380,12 @@ class KeyboardView(context: Context) : View(context) {
 
     /** 读取偏好（键盘高度、按键预览），在创建与每次弹出键盘时调用 */
     fun applyPrefs() {
-        heightScale = Prefs.heightScale(appCtx)
-        previewEnabled = Prefs.keyPreview(appCtx)
+        val newScale = Prefs.heightScale(appCtx)
+        val newPreview = Prefs.keyPreview(appCtx)
+        // 每次弹出键盘都会调用：参数没变就不触发整键盘重新测量/重绘，加快键盘弹出
+        if (newScale == heightScale && newPreview == previewEnabled) return
+        heightScale = newScale
+        previewEnabled = newPreview
         requestLayout()
         invalidate()
     }
@@ -543,12 +550,8 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawRoundRect(cx - w / 2f, top, cx + w / 2f, top + h, 9f * density, 9f * density, previewBgPaint)
         previewTextPaint.color = 0xFFECECEC.toInt()
         previewTextPaint.textSize = keyH * 0.52f
-        var text = pk.label
-        if (page == PAGE_LETTERS && effectiveShift && text.length == 1 && text[0] in 'a'..'z') {
-            text = text.uppercase()
-        }
         val baseline = top + h / 2f - (previewTextPaint.descent() + previewTextPaint.ascent()) / 2f
-        canvas.drawText(text, cx, baseline, previewTextPaint)
+        canvas.drawText(pk.label, cx, baseline, previewTextPaint)
     }
 
     /** 玻璃层签名：尺寸 / 页面 / Shift 变了就重新烘焙 */
@@ -845,8 +848,8 @@ class KeyboardView(context: Context) : View(context) {
             KEY_LETTERS -> setPage(PAGE_LETTERS)
             else -> {
                 var value = key.value
-                if (page == PAGE_LETTERS && effectiveShift && value.length == 1 && value[0] in 'a'..'z') {
-                    value = value.uppercase()
+                if (page == PAGE_LETTERS && effectiveShift && key.upperValue != null) {
+                    value = key.upperValue
                     if (!capsLocked) {
                         shifted = false
                         autoCaps = false
