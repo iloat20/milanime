@@ -178,7 +178,7 @@ class KeyboardView(context: Context) : View(context) {
     private val keyRadiusDp = 7.5f
 
     /** 玻璃模式的键帽圆角：比微信输入法的 7.5dp 更圆，贴近 iOS 26 键盘 */
-    private val keyGlassRadiusDp = 9f
+    private val keyGlassRadiusDp = 7.5f
 
     /** 键高 / 键宽（参考图 147px / 104px） */
     private val keyAspect = 1.4118f
@@ -192,7 +192,9 @@ class KeyboardView(context: Context) : View(context) {
     // 液态玻璃（对齐 iOS 的 Liquid Glass 观感）：键帽几乎全透明，只剩一层玻璃体
     // + 顶部镜面高光 + 1dp 亮边；面板本体只有极淡的压暗（由 ImeService 的容器负责）
     private val colorKeyGlass = 0x0DFFFFFF        // 5% 白，几乎全透的玻璃体，只靠亮边和高光成形
-    private val colorKeyDownGlass = 0x2EFFFFFF    // 18% 白，按下略亮
+    private val colorKeyDownGlass = 0x2AFFFFFF    // 按下略亮
+    private val colorAction = 0xFF5789DA.toInt()   // 动作键（发送）蓝，取自参考截图
+    private val colorActionGlass = 0xE65789DA.toInt()
     private val colorKeyGlassSolid = 0xE6FFFFFF.toInt()   // Shift 打开时实心白玻璃
     private val colorRimGlass = 0x3DFFFFFF        // 键帽 1dp 亮边
     private val colorGlassShadow = 0x99000000     // 玻璃上的文字投影，保证亮背景下可读
@@ -311,7 +313,7 @@ class KeyboardView(context: Context) : View(context) {
         bgPaint.color = bg
         setBackgroundColor(bg)
         // 玻璃很透，白字在亮背景下会被冲掉，加一层极淡的投影托住
-        val blur = if (on) 2.4f else 0f
+        val blur = if (on) 1.2f else 0f
         letterPaint.setShadowLayer(blur * 0.55f, 0f, 0.6f * density, colorGlassShadow)
         labelPaint.setShadowLayer(blur * 0.55f, 0f, 0.6f * density, colorGlassShadow)
         subPaint.setShadowLayer(if (on) 1f else 0f, 0f, 0.6f * density, colorGlassShadow)
@@ -435,37 +437,20 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     /**
-     * 单颗键的液态玻璃材质：克制的「一块干净半透明玻璃」。
-     * 对照用户正在用的极简键盘（平涂 #2A2A2A、圆角 ~7dp、无描边无高光斑），
-     * 这里只保留玻璃该有的两点：
-     * 1) 半透明玻璃体：白 12%→9% 的极轻竖向渐变（叠在黑色面板上≈#2A2A2A，叠在壁纸上透出背景色）；
-     * 2) 很轻的投影（黑 19%，blur 3dp，下移 1dp），让键浮起来。
-     * 不做内缘亮线、不做底部聚光、不做顶部亮斑——之前那些正是让键看起来像灰色塑料泡的原因。
+     * 单颗键的液态玻璃材质：和参考截图完全一致的干净平涂键帽，只是把实色 #2A2A2A 换成
+     * 等效的半透明白（白 16.5%：叠在深色磨砂底上≈#2A2A2A，叠在壁纸上透出背景）。
+     * 无渐变、无描边、无高光斑、无投影；圆角 7.5dp 对齐参考图实测的 7.2dp。
      */
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
         val radius = keyGlassRadiusDp * density
-        val shiftOn = key.value == KEY_SHIFT && shifted
-        if (shiftOn) {
+        if (key.value == KEY_SHIFT && shifted) {
             keyPaint.color = colorKeyGlassSolid
             canvas.drawRoundRect(r, radius, radius, keyPaint)
             return
         }
-
-        // 1) 轻投影
-        glassShadowPaint.color = 0x30000000
-        glassShadowPaint.maskFilter = BlurMaskFilter(3f * density, BlurMaskFilter.Blur.NORMAL)
-        glassTmp.set(r)
-        glassTmp.offset(0f, 1f * density)
-        canvas.drawRoundRect(glassTmp, radius, radius, glassShadowPaint)
-
-        // 2) 玻璃体：几乎平涂的极轻渐变（上 12.5% 白 → 中 9% → 下 10.5%）
-        glassBodyPaint.shader = LinearGradient(
-            0f, r.top, 0f, r.bottom,
-            intArrayOf(0x20FFFFFF, 0x17FFFFFF, 0x1BFFFFFF),
-            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(r, radius, radius, glassBodyPaint)
+        keyPaint.color = if (key.style == KeyStyle.ACTION) colorActionGlass else 0x2AFFFFFF
+        canvas.drawRoundRect(r, radius, radius, keyPaint)
     }
 
     private fun drawKey(canvas: Canvas, key: Key) {
@@ -485,11 +470,12 @@ class KeyboardView(context: Context) : View(context) {
             // 键帽：纯色圆角矩形，没有渐变/描边/投影
             keyPaint.color = when {
                 shiftOn -> colorText
+                key.style == KeyStyle.ACTION -> if (pressed) 0xFF4B7BCC.toInt() else colorAction
                 pressed -> colorKeyDown
                 else -> colorKey
             }
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
-            if (pressed && !shiftOn) canvas.drawRoundRect(rect, radius, radius, pressPaint)
+            if (pressed && !shiftOn && key.style != KeyStyle.ACTION) canvas.drawRoundRect(rect, radius, radius, pressPaint)
         }
 
         val fg = if (shiftOn) colorOnKeyDark else colorText
