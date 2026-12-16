@@ -32,6 +32,10 @@ fn main() {
     let commit = miniime::engine::select(0);
     println!("select(0) -> {commit:?}");
     println!("is_composing(上屏后) = {}", miniime::engine::is_composing());
+    // 阶段 11：上屏后应立刻进入「联想（下一词预测）」态：无 preedit、有候选、prediction=true
+    println!("is_prediction(上屏后) = {}", miniime::engine::is_prediction());
+    let predicted: Vec<String> = miniime::engine::candidates().into_iter().take(8).collect();
+    println!("联想候选 = {predicted:?}");
 
     // 4) 再输入一组，测试退格与 reset
     for ch in "zhongguo".chars() {

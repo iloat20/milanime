@@ -258,3 +258,50 @@ adb uninstall com.example.miniime
 - insets 回调之前先用 `navigation_bar_height` 系统资源兜底，避免首帧闪一下仍被压住。
 
 结果：最后一排键被整体抬到导航栏上方，8dp 键内留白保留，观感与参考图一致（参考图键盘下方也留了 64dp 的导航栏区）。
+
+---
+
+## 阶段 11：适配系统 + 联想 + 整块面板液态玻璃（v0.5.0）
+
+三条一起改，互相独立：
+
+### 1) 不再自己硬抬高键盘
+
+阶段 10 用 `navigation_bar_height` 系统资源兜底，等于给面板加了一个**常驻**底部内边距。ColorOS 等系统自带「键盘抬高」设置，会把输入法窗口整体上移，两者叠加就变成键盘过高。
+
+现在底部避让改成自适应（`ImeService.updateBottomPadding()`）：
+
+```
+padding = max(窗口底边与屏幕底边的实际重叠量, 窗口 navigationBars 底部 insets)
+```
+
+- 窗口确实压在导航栏下面（edge-to-edge 未处理）→ 有重叠量，让开；
+- 系统已经抬起键盘 / 窗口不含导航栏 → 两者都是 0，**一个像素都不加**。
+- 度量时机：`onStartInputView` 后一帧 + insets 回调，窗口布局变化不会留下过期 padding。
+
+### 2) 联想（下一词预测）
+
+引擎 `msime-engine 0.2.0` 自带，默认关闭：
+
+- `rust/src/engine.rs`：`options.next_word_prediction = true`；
+- 新增 JNI `isPrediction()` / `setPredictionAllowed(bool)`（`rust/src/lib.rs` + `NativeBridge.kt`）；
+- 语义：上屏后**没有预编辑串但快照 `prediction=true`**，候选栏照常显示预测行（最多 8 个），点哪个就上屏哪个，上屏后继续给出下一轮；
+- `ImeService.refreshCandidateBar()`：`composing || predicting` 才显示，拼音行只在组字时出现；
+- 空格 / 标点 / 退格后调用 `clearIdlePrediction()` 丢掉过期联想；
+- 英文模式 `setPredictionAllowed(false)`。
+
+主机端实测（`cargo run --example host_smoke`）：输入 `nihao` 选「你好」后 → `is_prediction=true`，联想候选 `["像","好","多","吗","呀","了嘛","重","啊"]`。
+
+### 3) 液态玻璃 = 整块面板透明 + 真背景模糊
+
+不是给键帽做渐变，而是把**整个输入法窗口**做成玻璃：依据 Android 官方窗口模糊接口（API 31+），`ImeService.setupGlass()`：
+
+- `isCrossWindowBlurEnabled` 为 false → 直接不启用（省电模式/开发者选项关掉模糊时也走这条）；
+- `LayoutParams.FLAG_BLUR_BEHIND` + `setBlurBehindRadius(24dp)`：模糊窗口背后的整屏内容；
+- `Window.setBackgroundBlurRadius(24dp)` + 窗口背景透明：让窗口自身也参与模糊；
+- `addCrossWindowBlurEnabledListener`：系统随时开关模糊，面板透明度跟着切；
+- 配色：玻璃态面板 `#C9050505`（79% 黑）、键帽 `#E62A2A2A`（90%）、发丝线 `#33FFFFFF`；拿不到模糊时仍是原来的 `#050505` / `#2A2A2A` 不透明面板，保证可读性。
+
+API 26–30 没有跨窗口模糊，自动退回不透明面板（零权限、纯离线不变）。
+
+构建：`./scripts/build-rust.sh && ./gradlew :app:assembleDebug`；隐私体检 8 项 OK；`.so` 导出 10 个 JNI 符号。

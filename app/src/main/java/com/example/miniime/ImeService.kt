@@ -1,6 +1,7 @@
 package com.example.miniime
 
 import android.content.Intent
+import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -10,6 +11,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import java.util.concurrent.Executors
@@ -57,6 +59,16 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 当前输入框期望的动作（发送/搜索/完成…），由 onStartInput 的 EditorInfo 决定 */
     private var actionId: Int = EditorInfo.IME_ACTION_DONE
+
+    /** 面板根容器与顶部发丝线，用于玻璃模式换色和底部避让改 padding */
+    private var containerRef: LinearLayout? = null
+    private var hairRef: View? = null
+
+    /** 是否成功开启了整块面板的背景模糊（液态玻璃）；false 时退回不透明面板 */
+    private var glassEnabled = false
+
+    /** 窗口 navigationBars 底部 insets，和窗口实际重叠量一起决定底部避让 */
+    private var navInset = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -122,6 +134,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         Log.i(TAG, "onFinishInput")
     }
 
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        // 视图已经挂到窗口上，这时才能量到窗口底边和导航栏的真实重叠
+        mainHandler.post { updateBottomPadding() }
+    }
+
     /** 系统请求输入视图时创建「候选栏 + 键盘」 */
     override fun onCreateInputView(): View {
         Log.i(TAG, "onCreateInputView")
@@ -136,11 +154,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         keyboardView = keyboard
 
+        // 先尝试打开整块面板的背景模糊（液态玻璃），再按结果决定面板是否半透明
+        setupGlass()
+
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF050505.toInt())
+            setBackgroundColor(panelColor())
             // 面板顶部一根发丝线（候选栏隐藏时也保留，和参考图的键盘上边缘一致）
-            val hair = View(this@ImeService).apply { setBackgroundColor(0xFF424242.toInt()) }
+            val hair = View(this@ImeService).apply { setBackgroundColor(hairColor()) }
             addView(
                 hair,
                 LinearLayout.LayoutParams(
@@ -151,29 +172,107 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(keyboard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
+        containerRef = container
+        hairRef = container.getChildAt(0)
+        keyboard.setGlassMode(glassEnabled)
+        bar.setGlassMode(glassEnabled)
 
-        // 输入法窗口在 Android 15+ 是全屏 edge-to-edge 的，系统导航栏（三键/手势条）会盖在
-        // 键盘最后一行上。这里把导航栏高度作为容器底部内边距，让最后一排键让开导航栏。
-        // 先用系统资源里的导航栏高度兜底，等 insets 回调来了再按真实值校正。
-        val fallbackNav = run {
-            val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-            if (id > 0) resources.getDimensionPixelSize(id) else 0
-        }
-        if (fallbackNav > 0) container.setPadding(0, 0, 0, fallbackNav)
+        // 让最后一排键避开系统导航栏：只认「窗口底边和屏幕底边的实际重叠」和窗口真实 insets，
+        // 两者都为 0 就一点都不加。ColorOS 等系统自带「键盘抬高」时窗口本身已经上移，
+        // 这里再补固定的 navigation_bar_height 就会把键盘整体顶高。
         container.setOnApplyWindowInsetsListener { v, insets ->
-            val navBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            navInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 insets.getInsets(WindowInsets.Type.navigationBars()).bottom
             } else {
                 @Suppress("DEPRECATION")
                 insets.systemWindowInsetBottom
             }
-            if (v.paddingBottom != navBottom) {
-                v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, navBottom)
-            }
+            updateBottomPadding()
             insets
         }
         container.requestApplyInsets()
         return container
+    }
+
+    /** 面板底色：玻璃模式半透明（透出模糊背景），拿不到模糊时用原来的不透明黑 */
+    private fun panelColor(): Int = if (glassEnabled) COLOR_PANEL_GLASS else COLOR_PANEL_SOLID
+
+    /** 面板顶部发丝线颜色 */
+    private fun hairColor(): Int = if (glassEnabled) COLOR_HAIR_GLASS else COLOR_HAIR_SOLID
+
+    /**
+     * 液态玻璃：把整个输入法窗口做成「背后模糊 + 半透明面板」，而不是只给键帽加渐变。
+     *
+     * 依据 Android 官方的窗口模糊接口（API 31+）：
+     * - WindowManager.LayoutParams.FLAG_BLUR_BEHIND + setBlurBehindRadius：模糊窗口后面的整块屏幕；
+     * - Window.setBackgroundBlurRadius：给窗口自身背景做模糊，窗口必须是半透明的；
+     * - WindowManager.isCrossWindowBlurEnabled / addCrossWindowBlurEnabledListener：系统可能因为
+     *   省电模式、开发者选项把跨窗口模糊整体关掉，必须监听并按状态切换 UI。
+     * API 26–30 没有跨窗口模糊，直接退回不透明面板（保证可读性）。
+     */
+    private fun setupGlass() {
+        glassEnabled = false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val wm = getSystemService(WindowManager::class.java)
+        if (wm == null || !wm.isCrossWindowBlurEnabled) {
+            Log.i(TAG, "系统未开启跨窗口模糊，面板用不透明底")
+            return
+        }
+        val win = window?.window ?: return
+        val radius = (BLUR_RADIUS_DP * resources.displayMetrics.density).toInt()
+        try {
+            val lp = win.attributes
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            lp.setBlurBehindRadius(radius)
+            win.attributes = lp
+            win.setBackgroundBlurRadius(radius)
+            // 窗口底必须透明，模糊才画得出来（面板的半透明色由容器自己画）
+            win.setBackgroundDrawable(ColorDrawable(0x00000000))
+            glassEnabled = true
+            wm.addCrossWindowBlurEnabledListener { enabled -> onBlurEnabledChanged(enabled) }
+            Log.i(TAG, "液态玻璃已开启 blurRadius=${radius}px")
+        } catch (t: Throwable) {
+            glassEnabled = false
+            Log.w(TAG, "开启背景模糊失败，退回不透明面板", t)
+        }
+    }
+
+    /** 系统模糊开关变化（省电模式、开发者选项等）时同步面板透明度 */
+    private fun onBlurEnabledChanged(enabled: Boolean) {
+        if (glassEnabled == enabled) return
+        glassEnabled = enabled
+        containerRef?.setBackgroundColor(panelColor())
+        hairRef?.setBackgroundColor(hairColor())
+        keyboardView?.setGlassMode(enabled)
+        candidateBar?.setGlassMode(enabled)
+        Log.i(TAG, "系统模糊开关 -> $enabled")
+    }
+
+    /**
+     * 底部导航栏避让：取「窗口底边与屏幕底边的重叠量」和「窗口 navigationBars insets」的较大值。
+     * 二者都是 0 说明系统已经把输入法窗口抬到导航栏之上（例如 ColorOS 的键盘抬高），此时不加任何内边距。
+     */
+    private fun updateBottomPadding() {
+        val container = containerRef ?: return
+        val decor = window?.window?.decorView
+        var overlap = 0
+        if (decor != null && decor.height > 0 && decor.isAttachedToWindow) {
+            val loc = IntArray(2)
+            decor.getLocationOnScreen(loc)
+            val windowBottom = loc[1] + decor.height
+            val screenBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                getSystemService(WindowManager::class.java)?.currentWindowMetrics?.bounds?.bottom ?: 0
+            } else {
+                @Suppress("DEPRECATION")
+                resources.displayMetrics.heightPixels
+            }
+            if (screenBottom > 0) overlap = (screenBottom - windowBottom).coerceAtLeast(0)
+        }
+        val pad = maxOf(overlap, navInset)
+        if (container.paddingBottom != pad) {
+            container.setPadding(0, 0, 0, pad)
+            Log.i(TAG, "底部避让 overlap=$overlap inset=$navInset -> padding=$pad")
+        }
     }
 
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
@@ -200,6 +299,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 selectCandidate(0)
             } else {
                 commitText(" ")
+                clearIdlePrediction()
             }
             return
         }
@@ -211,6 +311,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 refreshCandidateBar()
             } else {
                 deleteBackward()
+                clearIdlePrediction()
             }
             return
         }
@@ -263,6 +364,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun commitPunctuation(key: String) {
         val text = if (chineseMode) mapChinesePunctuation(key) else key
         commitText(text)
+        clearIdlePrediction()
     }
 
     /** 常见半角标点到中文全角标点的映射（中文模式） */
@@ -284,6 +386,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         chineseMode = !chineseMode
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
+            // 英文模式下关掉下一词预测（预测只对上屏汉字有意义），切回中文再开
+            NativeBridge.setPredictionAllowed(chineseMode)
         }
         keyboardView?.setChineseMode(chineseMode)
         refreshCandidateBar()
@@ -349,11 +453,28 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 用引擎当前快照刷新候选栏；未组字或未就绪时清空（自动隐藏） */
     private fun refreshCandidateBar() {
         val bar = candidateBar ?: return
-        if (!NativeBridge.isLoaded || !engineReady || !chineseMode || !NativeBridge.isComposing()) {
+        if (!NativeBridge.isLoaded || !engineReady || !chineseMode) {
             bar.setState("", emptyList())
             return
         }
-        bar.setState(NativeBridge.preedit(), NativeBridge.candidates().toList())
+        val composing = NativeBridge.isComposing()
+        // 联想态：没有拼音在组，但引擎给出了上屏后的下一词预测（最多 8 行）
+        val predicting = !composing && NativeBridge.isPrediction()
+        if (!composing && !predicting) {
+            bar.setState("", emptyList())
+            return
+        }
+        bar.setState(if (composing) NativeBridge.preedit() else "", NativeBridge.candidates().toList())
+        if (predicting) Log.i(TAG, "联想=[${NativeBridge.candidates().take(4).joinToString(" | ")}]")
+    }
+
+    /** 上屏空白/标点或删除字符后，清掉上一轮联想，避免候选栏留着已经过期的预测 */
+    private fun clearIdlePrediction() {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        if (!NativeBridge.isComposing() && NativeBridge.isPrediction()) {
+            NativeBridge.reset()
+            refreshCandidateBar()
+        }
     }
 
     /** 把文本提交到当前输入框 */
@@ -398,5 +519,16 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     companion object {
         private const val TAG = "MiniIME"
+
+        /** 不透明面板与发丝线（拿不到跨窗口模糊时的兜底） */
+        private val COLOR_PANEL_SOLID = 0xFF050505.toInt()
+        private val COLOR_HAIR_SOLID = 0xFF424242.toInt()
+
+        /** 液态玻璃：面板半透明（约 79% 黑），发丝线也降一点不透明度 */
+        private val COLOR_PANEL_GLASS = 0xC9050505.toInt()
+        private val COLOR_HAIR_GLASS = 0x33FFFFFF
+
+        /** 背景模糊半径（dp） */
+        private const val BLUR_RADIUS_DP = 24f
     }
 }
