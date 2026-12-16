@@ -2,9 +2,11 @@ package com.example.miniime
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
@@ -181,9 +183,14 @@ class KeyboardView(context: Context) : View(context) {
     private val colorKey = 0xFF2A2A2A.toInt()
     private val colorKeyDown = 0xFF3C3C3C.toInt()
 
-    // 液态玻璃：键帽轻微半透明，让窗口背后的模糊画面透出来（面板底色由 ImeService 的容器负责）
-    private val colorKeyGlass = 0xE62A2A2A.toInt()
-    private val colorKeyDownGlass = 0xF23C3C3C.toInt()
+    // 液态玻璃（对齐 iOS 的 Liquid Glass 观感）：键帽几乎全透明，只剩一层玻璃体
+    // + 顶部镜面高光 + 1dp 亮边；面板本体只有极淡的压暗（由 ImeService 的容器负责）
+    private val colorKeyGlass = 0x73000000.toInt()        // 45% 黑，深色玻璃体（透出模糊背景）
+    private val colorKeyDownGlass = 0x8C000000.toInt()    // 55% 黑，按下更实
+    private val colorKeyGlassSolid = 0xE6FFFFFF.toInt()   // Shift 打开时实心白玻璃
+    private val colorRimGlass = 0x4DFFFFFF        // 键帽 1dp 亮边
+    private val colorGlassShadow = 0x59000000     // 玻璃上的文字投影，保证亮背景下可读
+    private val colorSubGlass = 0xD0D0D0.toInt()  // 玻璃上的键顶角标/次要字，比纯色版更亮
 
     /** true = 整块面板透明（窗口在做背景模糊），键帽用半透明版本 */
     private var glassMode = false
@@ -195,6 +202,11 @@ class KeyboardView(context: Context) : View(context) {
 
     private val bgPaint = Paint().apply { color = colorBg }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val glossPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var glossShader: Shader? = null
+    private var glossShaderHeight = 0f
+    private val glassRect = RectF()
     private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF }
 
     private val typefaceRegular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -276,7 +288,29 @@ class KeyboardView(context: Context) : View(context) {
         val bg = if (on) 0x00000000 else colorBg
         bgPaint.color = bg
         setBackgroundColor(bg)
+        // 玻璃很透，白字在亮背景下会被冲掉，加一层极淡的投影托住
+        val blur = if (on) 1.4f else 0f
+        letterPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
+        labelPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
+        subPaint.setShadowLayer(if (on) 1f else 0f, 0f, 0.6f * density, colorGlassShadow)
+        subPaint.color = if (on) colorSubGlass else colorSub
+        glossShader = null
         invalidate()
+    }
+
+    /** 键帽顶部高光：白色渐变在 55% 键高处淡出，模拟玻璃的镜面反射 */
+    private fun glossFor(keyH: Float): Shader {
+        val cached = glossShader
+        if (cached != null && glossShaderHeight == keyH) return cached
+        val shader = LinearGradient(
+            0f, 0f, 0f, keyH,
+            intArrayOf(0x40FFFFFF.toInt(), 0x12FFFFFF.toInt(), 0x00FFFFFF),
+            floatArrayOf(0f, 0.3f, 0.6f),
+            Shader.TileMode.CLAMP
+        )
+        glossShader = shader
+        glossShaderHeight = keyH
+        return shader
     }
 
     fun setChineseMode(chinese: Boolean) {
@@ -359,15 +393,33 @@ class KeyboardView(context: Context) : View(context) {
         val radius = keyRadiusDp * density
         val shiftOn = key.value == KEY_SHIFT && shifted
 
-        // 键帽：纯色圆角矩形，没有渐变/描边/投影
-        keyPaint.color = when {
-            shiftOn -> colorText
-            pressed -> if (glassMode) colorKeyDownGlass else colorKeyDown
-            glassMode -> colorKeyGlass
-            else -> colorKey
+        if (glassMode) {
+            // 玻璃键帽：玻璃体 + 顶部高光 + 1dp 亮边
+            keyPaint.color = when {
+                shiftOn -> colorKeyGlassSolid
+                pressed -> colorKeyDownGlass
+                else -> colorKeyGlass
+            }
+            canvas.drawRoundRect(rect, radius, radius, keyPaint)
+            glossPaint.shader = glossFor(rect.height())
+            canvas.drawRoundRect(rect, radius, radius, glossPaint)
+            val stroke = 1f * density
+            rimPaint.strokeWidth = stroke
+            rimPaint.color = colorRimGlass
+            glassRect.set(rect)
+            glassRect.inset(stroke / 2f, stroke / 2f)
+            canvas.drawRoundRect(glassRect, radius - stroke / 2f, radius - stroke / 2f, rimPaint)
+            if (pressed) canvas.drawRoundRect(rect, radius, radius, pressPaint)
+        } else {
+            // 键帽：纯色圆角矩形，没有渐变/描边/投影
+            keyPaint.color = when {
+                shiftOn -> colorText
+                pressed -> colorKeyDown
+                else -> colorKey
+            }
+            canvas.drawRoundRect(rect, radius, radius, keyPaint)
+            if (pressed && !shiftOn) canvas.drawRoundRect(rect, radius, radius, pressPaint)
         }
-        canvas.drawRoundRect(rect, radius, radius, keyPaint)
-        if (pressed && !shiftOn) canvas.drawRoundRect(rect, radius, radius, pressPaint)
 
         val fg = if (shiftOn) colorOnKeyDark else colorText
         val keyH = rect.height()
@@ -481,7 +533,7 @@ class KeyboardView(context: Context) : View(context) {
         val otherChar = if (chineseMode) "英" else "拼"
 
         // 很淡的弧线（参考图里两个汉字之间的换向弧）
-        iconStrokePaint.color = 0xFF3A3A3A.toInt()
+        iconStrokePaint.color = if (glassMode) 0x66FFFFFF else 0xFF3A3A3A.toInt()
         iconStrokePaint.strokeWidth = 1.3f * density
         val arcR = keyH * 0.150f
         val arcCx = cx + keyH * 0.030f
@@ -495,7 +547,7 @@ class KeyboardView(context: Context) : View(context) {
         labelPaint.textSize = keyH * 0.320f
         canvas.drawText(activeChar, cx - keyH * 0.119f, cy - keyH * 0.098f, labelPaint)
 
-        labelPaint.color = 0xFF8C8C8C.toInt()
+        labelPaint.color = if (glassMode) 0xB0B0B0.toInt() else 0xFF8C8C8C.toInt()
         labelPaint.textSize = keyH * 0.225f
         canvas.drawText(otherChar, cx + keyH * 0.069f, cy + keyH * 0.144f, labelPaint)
     }

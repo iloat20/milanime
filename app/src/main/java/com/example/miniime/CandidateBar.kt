@@ -90,15 +90,20 @@ class CandidateBar(context: Context) : View(context) {
     private val colorChip = 0xFF2A2A2A.toInt()
     private val colorCell = 0xFF2A2A2A.toInt()
 
-    // 液态玻璃：首选胶囊与展开网格同样半透明，底色由 ImeService 的容器画
-    private val colorChipGlass = 0xE62A2A2A.toInt()
-    private val colorCellGlass = 0xE62A2A2A.toInt()
+    // 液态玻璃：首选胶囊与展开网格也是透明玻璃体 + 1dp 亮边，面板底色由 ImeService 的容器画
+    private val colorChipGlass = 0x73000000.toInt()
+    private val colorCellGlass = 0x73000000.toInt()
+    private val colorPressGlass = 0x8C000000.toInt()
+    private val colorRimGlass = 0x4DFFFFFF
+    private val colorAccentGlass = 0xFF8FC2FF.toInt()
+    private val colorGlassShadow = 0x59000000
     private var glassMode = false
 
     // ---------- 画笔 ----------
 
     private val bgPaint = Paint().apply { color = colorBg }
     private val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorChip }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorCell }
     private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1FFFFFFF }
     private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -185,6 +190,15 @@ class CandidateBar(context: Context) : View(context) {
         val bg = if (on) 0x00000000 else colorBg
         bgPaint.color = bg
         setBackgroundColor(bg)
+        // 玻璃上首选词换成更亮的蓝，其余文字加淡投影，保证亮背景可读
+        firstPaint.color = if (on) colorAccentGlass else colorAccent
+        collapsePaint.color = if (on) colorAccentGlass else colorAccent
+        val blur = if (on) 1.4f else 0f
+        candPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
+        firstPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
+        preeditPaint.setShadowLayer(if (on) 1f else 0f, 0f, 0.8f * density, colorGlassShadow)
+        collapsePaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
+        chevronPaint.color = if (on) 0xCCFFFFFF.toInt() else colorChevron
         invalidate()
     }
 
@@ -347,12 +361,22 @@ class CandidateBar(context: Context) : View(context) {
             cx - chipW * density / 2f, cy - chipH * density / 2f,
             cx + chipW * density / 2f, cy + chipH * density / 2f
         )
+        val r = chipRadius * density
         chipPaint.color = when {
-            pressed -> if (glassMode) 0xF23C3C3C.toInt() else 0xFF3C3C3C.toInt()
+            glassMode && pressed -> colorPressGlass
             glassMode -> colorChipGlass
+            pressed -> 0xFF3C3C3C.toInt()
             else -> colorChip
         }
-        canvas.drawRoundRect(chip, chipRadius * density, chipRadius * density, chipPaint)
+        canvas.drawRoundRect(chip, r, r, chipPaint)
+        if (glassMode) {
+            val stroke = 1f * density
+            rimPaint.strokeWidth = stroke
+            rimPaint.color = colorRimGlass
+            val rim = RectF(chip)
+            rim.inset(stroke / 2f, stroke / 2f)
+            canvas.drawRoundRect(rim, r - stroke / 2f, r - stroke / 2f, rimPaint)
+        }
         drawFittedText(canvas, candidates[0], chip, firstPaint, candTextSize * density)
     }
 
@@ -368,12 +392,22 @@ class CandidateBar(context: Context) : View(context) {
 
     /** 展开网格里的一格：首选蓝字，其余白字，全部浅灰圆角块 */
     private fun drawGridCell(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
+        val r = gridRadius * density
         cellPaint.color = when {
-            pressed -> if (glassMode) 0xF23C3C3C.toInt() else 0xFF3C3C3C.toInt()
+            glassMode && pressed -> colorPressGlass
             glassMode -> colorCellGlass
+            pressed -> 0xFF3C3C3C.toInt()
             else -> colorCell
         }
-        canvas.drawRoundRect(slot.rect, gridRadius * density, gridRadius * density, cellPaint)
+        canvas.drawRoundRect(slot.rect, r, r, cellPaint)
+        if (glassMode) {
+            val stroke = 1f * density
+            rimPaint.strokeWidth = stroke
+            rimPaint.color = colorRimGlass
+            val rim = RectF(slot.rect)
+            rim.inset(stroke / 2f, stroke / 2f)
+            canvas.drawRoundRect(rim, r - stroke / 2f, r - stroke / 2f, rimPaint)
+        }
         drawFittedText(
             canvas, candidates[slot.index], slot.rect,
             if (first) firstPaint else candPaint, gridTextSize * density

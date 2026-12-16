@@ -524,11 +524,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         private val COLOR_PANEL_SOLID = 0xFF050505.toInt()
         private val COLOR_HAIR_SOLID = 0xFF424242.toInt()
 
-        /** 液态玻璃：面板半透明（约 79% 黑），发丝线也降一点不透明度 */
-        private val COLOR_PANEL_GLASS = 0xC9050505.toInt()
-        private val COLOR_HAIR_GLASS = 0x33FFFFFF
+        /** 液态玻璃：面板只压一层淡暗（30% 黑），背后内容透过模糊清楚可见 */
+        private val COLOR_PANEL_GLASS = 0x4D000000
+        private val COLOR_HAIR_GLASS = 0x40FFFFFF
 
-        /** 背景模糊半径（dp） */
-        private const val BLUR_RADIUS_DP = 24f
+        /** 背景模糊半径（dp）：半径越大越接近 iOS 的磨砂玻璃 */
+        private const val BLUR_RADIUS_DP = 36f
     }
 }
