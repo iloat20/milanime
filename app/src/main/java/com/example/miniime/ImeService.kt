@@ -216,7 +216,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             if (glassEnabled) {
                 // 玻璃面板：顶部稍透、底部略沉，给整块板一点厚度（不是一块均匀的灰膜）
-                colors = intArrayOf(0x26000000, 0x47000000)
+                colors = intArrayOf(0x38000000, 0x66000000)
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.TOP_BOTTOM
             } else {
@@ -573,6 +573,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         private const val LIFT_DP = 10f
 
         /** 玻璃面板的上圆角（dp），做出悬浮玻璃板的观感 */
-        private const val PANEL_CORNER_DP = 18f
+        private const val PANEL_CORNER_DP = 26f
     }
 }

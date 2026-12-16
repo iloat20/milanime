@@ -59,8 +59,9 @@ class CandidateBar(context: Context) : View(context) {
     /** 底部留白 */
     private val bottomPad = 6f
 
-    /** 候选槽位节距（参考图 129px） */
+    /** 候选槽位节距基准（参考图 129px）；实际按最宽候选动态撑开，保证字号永远不变 */
     private val slotPitch = 42.2f
+    private var dynPitch = 42.2f
 
     /** 首选高亮块尺寸（参考图 113×106px） */
     private val chipW = 37f
@@ -211,6 +212,7 @@ class CandidateBar(context: Context) : View(context) {
         if (shown == this.candidates && preedit == this.preedit) return
         this.preedit = preedit
         this.candidates = shown
+        recomputePitch()
         this.expanded = false
         this.pressedKind = KIND_NONE
         this.pressedIndex = -1
@@ -225,9 +227,22 @@ class CandidateBar(context: Context) : View(context) {
     private val contentTop: Float
         get() = (topPad + preH) * density
 
+    /** 按最宽的候选词撑开槽位节距：候选字永远用同一个字号，靠减显示个数来适配宽度 */
+    private fun recomputePitch() {
+        if (candidates.isEmpty()) {
+            dynPitch = slotPitch
+            return
+        }
+        val probe = Paint(candPaint)
+        probe.textSize = candTextSize * density
+        var maxW = 0f
+        for (c in candidates) maxW = maxOf(maxW, probe.measureText(c))
+        dynPitch = maxOf(slotPitch, maxW / density + 14f)
+    }
+
     private fun collapsedMax(): Int {
-        val usable = width / density - sidePad - chipW / 2f - dividerRight
-        return ((usable / slotPitch).toInt() + 1).coerceIn(3, 8)
+        val usable = width / density - sidePad - dividerRight
+        return (usable / dynPitch).toInt().coerceIn(1, 8)
     }
 
     private fun visibleCount(): Int = minOf(candidates.size, collapsedMax())
@@ -258,8 +273,8 @@ class CandidateBar(context: Context) : View(context) {
         val showChevron = candidates.size > n
 
         for (i in 0 until n) {
-            val cx = sidePad * density + chipW * density / 2f + slotPitch * density * i
-            val halfW = slotPitch * density / 2f - 2f * density
+            val cx = sidePad * density + dynPitch * density * (i + 0.5f)
+            val halfW = dynPitch * density / 2f - 2f * density
             out += Slot(KIND_SELECT, i, RectF(cx - halfW, top, cx + halfW, top + rowH * density))
         }
         if (showChevron) {
@@ -315,11 +330,8 @@ class CandidateBar(context: Context) : View(context) {
             }
         }
 
-        // 没有候选时画一个空的候选框：候选栏常驻，键盘高度就不会因为出现候选而跳动
-        if (candidates.isEmpty()) {
-            drawEmptyChip(canvas)
-            return
-        }
+        // 没有候选时什么都不画（不画框）：候选栏高度仍固定占位，键盘不会跳动
+        if (candidates.isEmpty()) return
 
         val slots = currentSlots()
         if (!expanded) {
@@ -333,11 +345,8 @@ class CandidateBar(context: Context) : View(context) {
             val pressed = slot.kind == pressedKind && slot.index == pressedIndex
             when (slot.kind) {
                 KIND_SELECT -> {
-                    if (!expanded) {
-                        if (slot.index == 0) drawFirstChip(canvas, slot, pressed) else drawPlainCandidate(canvas, slot, pressed)
-                    } else {
-                        drawGridCell(canvas, slot, slot.index == 0, pressed)
-                    }
+                    if (expanded) drawGridCell(canvas, slot, slot.index == 0, pressed)
+                    else drawCandidate(canvas, slot, slot.index == 0, pressed)
                 }
                 KIND_EXPAND -> {
                     chevronPaint.color = if (pressed) 0xFFFFFFFF.toInt() else colorChevron
@@ -356,122 +365,32 @@ class CandidateBar(context: Context) : View(context) {
         }
     }
 
-    /**
-     * 玻璃表面（候选框、首选胶囊、展开网格共用）：和键帽同一套 Liquid Glass 光照——
-     * 玻璃体竖向渐变 + 镜面边缘（顶部最亮、两侧淡出、底部回光）。比之前的 5% 白 + 24% 白边
-     * 更实，浅色 App 背景下也看得清。
-     */
-    private fun drawGlassSurface(canvas: Canvas, rect: RectF, radius: Float, pressed: Boolean) {
-        val top = rect.top
-        val bottom = rect.bottom
-        if (pressed) {
-            chipPaint.shader = null
-            chipPaint.color = colorPressGlass
-        } else {
-            chipPaint.shader = LinearGradient(
-                0f, top, 0f, bottom,
-                intArrayOf(0x38FFFFFF, 0x1CFFFFFF, 0x1FFFFFFF, 0x33FFFFFF),
-                floatArrayOf(0f, 0.42f, 0.82f, 1f), Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRoundRect(rect, radius, radius, chipPaint)
-        chipPaint.shader = null
-
-        val stroke = 1.2f * density
-        rimPaint.strokeWidth = stroke
-        if (pressed) {
-            rimPaint.shader = null
-            rimPaint.color = 0x99FFFFFF.toInt()
-        } else {
-            rimPaint.shader = LinearGradient(
-                0f, top, 0f, bottom,
-                intArrayOf(0xB3FFFFFF.toInt(), 0x66FFFFFF, 0x40FFFFFF, 0x73FFFFFF),
-                floatArrayOf(0f, 0.18f, 0.72f, 1f), Shader.TileMode.CLAMP
-            )
-        }
-        val rim = RectF(rect)
-        rim.inset(stroke / 2f, stroke / 2f)
-        canvas.drawRoundRect(rim, (radius - stroke / 2f).coerceAtLeast(0f), (radius - stroke / 2f).coerceAtLeast(0f), rimPaint)
-        rimPaint.shader = null
-    }
-
-    /** 空候选框：玻璃圆角框，常驻占住首选候选的位置 */
-    private fun drawEmptyChip(canvas: Canvas) {
-        val cx = sidePad * density + chipW * density / 2f
-        val cy = contentTop + rowH * density / 2f
-        val chip = RectF(
-            cx - chipW * density / 2f, cy - chipH * density / 2f,
-            cx + chipW * density / 2f, cy + chipH * density / 2f
-        )
-        val r = chipRadius * density
-        if (glassMode) {
-            drawGlassSurface(canvas, chip, r, false)
-        } else {
-            chipPaint.shader = null
-            chipPaint.color = colorChip
-            canvas.drawRoundRect(chip, r, r, chipPaint)
-            rimPaint.shader = null
-            rimPaint.strokeWidth = 1f * density
-            rimPaint.color = 0xFF3A3A3A.toInt()
-            val rim = RectF(chip)
-            rim.inset(0.5f * density, 0.5f * density)
-            canvas.drawRoundRect(rim, r - 0.5f * density, r - 0.5f * density, rimPaint)
-        }
-    }
-
-    /** 首选：浅灰圆角块 + 蓝字 */
-    private fun drawFirstChip(canvas: Canvas, slot: Slot, pressed: Boolean) {
-        val cx = slot.rect.centerX()
-        val cy = slot.rect.centerY()
-        val chip = RectF(
-            cx - chipW * density / 2f, cy - chipH * density / 2f,
-            cx + chipW * density / 2f, cy + chipH * density / 2f
-        )
-        val r = chipRadius * density
-        if (glassMode) {
-            drawGlassSurface(canvas, chip, r, pressed)
-        } else {
-            chipPaint.shader = null
-            chipPaint.color = if (pressed) 0xFF3C3C3C.toInt() else colorChip
-            canvas.drawRoundRect(chip, r, r, chipPaint)
-        }
-        drawFittedText(canvas, candidates[0], chip, firstPaint, candTextSize * density)
-    }
-
-    /** 普通候选：纯文字，按下时给一层极淡的底 */
-    private fun drawPlainCandidate(canvas: Canvas, slot: Slot, pressed: Boolean) {
+    /** 折叠态候选：固定字号纯文字（不画任何框），首选用亮一点的蓝色，按下给一层极淡的底 */
+    private fun drawCandidate(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
         if (pressed) {
             val bg = RectF(slot.rect)
             bg.inset(2f * density, 2f * density)
-            canvas.drawRoundRect(bg, chipRadius * density, chipRadius * density, pressPaint)
+            canvas.drawRoundRect(bg, 6f * density, 6f * density, pressPaint)
         }
-        drawFittedText(canvas, candidates[slot.index], slot.rect, candPaint, candTextSize * density)
+        drawFixedText(canvas, candidates[slot.index], slot.rect, if (first) firstPaint else candPaint, candTextSize * density)
     }
 
-    /** 展开网格里的一格：首选蓝字，其余白字，全部浅灰圆角块 */
+    /** 展开网格里的一格：固定字号纯文字，不画格子底 */
     private fun drawGridCell(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
-        val r = gridRadius * density
-        if (glassMode) {
-            drawGlassSurface(canvas, slot.rect, r, pressed)
-        } else {
-            cellPaint.shader = null
-            cellPaint.color = if (pressed) 0xFF3C3C3C.toInt() else colorCell
-            canvas.drawRoundRect(slot.rect, r, r, cellPaint)
+        if (pressed) {
+            val bg = RectF(slot.rect)
+            bg.inset(2f * density, 2f * density)
+            canvas.drawRoundRect(bg, 6f * density, 6f * density, pressPaint)
         }
-        drawFittedText(
+        drawFixedText(
             canvas, candidates[slot.index], slot.rect,
             if (first) firstPaint else candPaint, gridTextSize * density
         )
     }
 
-    /** 在 rect 内居中绘制文字；放不下时按比例缩小字号（最小 10dp） */
-    private fun drawFittedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, maxSize: Float) {
-        paint.textSize = maxSize
-        val maxW = rect.width() - 6f * density
-        val rawW = paint.measureText(text)
-        if (rawW > maxW && rawW > 0f) {
-            paint.textSize = (maxSize * maxW / rawW).coerceAtLeast(10f * density)
-        }
+    /** 固定字号居中绘制：所有候选永远同一个大小，放不下由槽位节距负责，不再逐字缩小 */
+    private fun drawFixedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, fixedSize: Float) {
+        paint.textSize = fixedSize
         val baseline = rect.centerY() - (paint.descent() + paint.ascent()) / 2f
         canvas.drawText(text, rect.centerX(), baseline, paint)
     }
