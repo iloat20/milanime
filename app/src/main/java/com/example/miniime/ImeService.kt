@@ -136,6 +136,16 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF050505.toInt())
+            // 面板顶部一根发丝线（候选栏隐藏时也保留，和参考图的键盘上边缘一致）
+            val hair = View(this@ImeService).apply { setBackgroundColor(0xFF424242.toInt()) }
+            addView(
+                hair,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (resources.displayMetrics.density * 0.6f).toInt().coerceAtLeast(1)
+                )
+            )
             addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(keyboard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }

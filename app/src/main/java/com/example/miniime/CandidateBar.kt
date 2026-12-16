@@ -2,23 +2,22 @@ package com.example.miniime
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 
 /**
- * 候选栏（两行结构，对应参考图）：
- *  - 上一行：正在输入的拼音（如 ni'hao），左对齐大字 + 闪烁光标；
- *  - 下一行：候选词。首选是蓝色液态玻璃胶囊（高亮），其余是浅色文字；
- *    候选多于 5 个时右侧出现「∨」，点它把全部候选（最多 30 个）展开成 5 列网格，网格最后一格是「收起」。
+ * 微信输入法「深色」一比一复刻候选栏：
+ *  - 上一行：正在输入的拼音（如 ni'hao），左对齐，15dp 浅色字，末尾一根细光标；
+ *  - 下一行：候选词。首选是 37×33dp 的浅灰圆角块 + 蓝字（#5C89D2），其余候选等距排在 42dp 的槽位上；
+ *    右侧一根 1dp 竖线分隔，再右侧一个「∨」，点它把全部候选（最多 30 个）展开成 5 列网格，最后一格是「收起」。
  *
+ * 尺寸与配色全部取自参考图像素（1256px 宽截图，按 411dp 屏宽折算）。
  * 没有拼音也没有候选时自动隐藏（View.GONE），键盘整体上移。
  * 点击候选通过 OnSelectListener.onSelect(index) 回调，index 与引擎候选列表下标一致。
  */
@@ -37,75 +36,106 @@ class CandidateBar(context: Context) : View(context) {
     private var candidates: List<String> = emptyList()
     private var expanded = false
 
-    /** 当前按下的热点：类型 + 下标（见 KIND_* 常量） */
     private var pressedKind = KIND_NONE
     private var pressedIndex = -1
 
     private class Slot(val kind: Int, val index: Int, val rect: RectF)
 
-    // ---------- 尺寸 ----------
+    // ---------- 尺寸（dp，取自参考图） ----------
 
     private val density = resources.displayMetrics.density
-    private val topPad = 10f * density
-    private val bottomPad = 8f * density
-    private val preH = 32f * density
-    private val rowH = 46f * density
-    private val gridRowH = 38f * density
-    private val gridGap = 6f * density
-    private val sidePad = 12f * density
-    private val chevronW = 36f * density
-    private val pillGap = 6f * density
+
+    /** 候选栏顶部留白 */
+    private val topPad = 5.2f
+
+    /** 拼音行高度 */
+    private val preH = 20f
+
+    /** 候选行高度 */
+    private val rowH = 34f
+
+    /** 底部留白 */
+    private val bottomPad = 6f
+
+    /** 候选槽位节距（参考图 129px） */
+    private val slotPitch = 42.2f
+
+    /** 首选高亮块尺寸（参考图 113×106px） */
+    private val chipW = 37f
+    private val chipH = 34f
+    private val chipRadius = 4f
+
+    /** 左右留白（与键盘同一套：9dp） */
+    private val sidePad = 9f
+
+    /** 拼音文字左边距（参考图 56px） */
+    private val preeditLeft = 18f
+
+    /** 右侧竖线距离屏幕右边 64dp，箭头中心距离右边 36dp */
+    private val dividerRight = 64f
+    private val chevronRight = 36f
+
+    private val gridRowH = 34f
+    private val gridGap = 6f
+    private val gridRadius = 6f
+
+    // ---------- 配色（取自参考图像素） ----------
+
+    private val colorBg = 0xFF050505.toInt()
+    private val colorText = 0xFFE9E9E9.toInt()
+    private val colorPreedit = 0xFFE7E7E7.toInt()
+    private val colorAccent = 0xFF5C89D2.toInt()
+    private val colorDivider = 0xFF686868.toInt()
+    private val colorChevron = 0xFFE7E7E7.toInt()
+    private val colorChip = 0xFF2A2A2A.toInt()
+    private val colorCell = 0xFF2A2A2A.toInt()
 
     // ---------- 画笔 ----------
 
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val hairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x14FFFFFF; strokeWidth = 1f * density }
+    private val bgPaint = Paint().apply { color = colorBg }
+    private val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorChip }
+    private val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorCell }
+    private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1FFFFFFF }
+    private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorDivider
+        strokeWidth = 1f * resources.displayMetrics.density
+    }
+    private val caretPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF808080.toInt() }
+
+    private val typefaceRegular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val typefaceMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
     private val preeditPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFF4F5F7.toInt()
+        color = colorPreedit
         textAlign = Paint.Align.LEFT
+        typeface = typefaceRegular
     }
-    private val caretPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF7FA8FF.toInt() }
-
-    private val pillFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val pillSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val pillStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1f * density
-        color = 0x4DFFFFFF
-    }
-    private val pressOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x2EFFFFFF }
-
-    private val firstTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+    private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorText
         textAlign = Paint.Align.CENTER
-        isFakeBoldText = true
+        typeface = typefaceMedium
     }
-    private val candTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFEDF0F4.toInt()
+    private val firstPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorAccent
         textAlign = Paint.Align.CENTER
-    }
-    private val gridFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val gridStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1f * density
-        color = 0x24FFFFFF
+        typeface = typefaceMedium
     }
     private val chevronPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 2.2f * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        color = 0xFFA9B6CC.toInt()
+        color = colorChevron
     }
-    private val accentTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF8FB4FF.toInt()
+    private val collapsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorAccent
         textAlign = Paint.Align.CENTER
+        typeface = typefaceRegular
     }
 
-    private val firstTextSize = 19f * density
-    private val candTextSize = 19f * density
-    private val gridTextSize = 16f * density
+    /** 候选字号（参考图 58px 字高） */
+    private val candTextSize = 19.5f
+    private val preTextSize = 14.5f
+    private val gridTextSize = 17.5f
 
     // 光标闪烁
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -121,9 +151,8 @@ class CandidateBar(context: Context) : View(context) {
 
     init {
         isClickable = true
-        setBackgroundColor(Color.TRANSPARENT)
+        setBackgroundColor(colorBg)
         visibility = GONE
-        // 明确关闭系统音效与触感反馈
         isSoundEffectsEnabled = false
         isHapticFeedbackEnabled = false
     }
@@ -144,10 +173,7 @@ class CandidateBar(context: Context) : View(context) {
         if (preedit.isNotEmpty()) mainHandler.postDelayed(caretRunnable, CARET_BLINK_MS)
     }
 
-    /**
-     * 更新候选栏内容（拼音 + 全部候选，内部只取前 MAX_CANDIDATES 个）。
-     * 内容变化时自动收起展开网格；纯空态自动隐藏。
-     */
+    /** 更新候选栏内容（拼音 + 全部候选，内部只取前 MAX_CANDIDATES 个） */
     fun setState(preedit: String, candidates: List<String>) {
         val shown = candidates.take(MAX_CANDIDATES)
         if (shown == this.candidates && preedit == this.preedit) return
@@ -165,13 +191,20 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 几何计算 ----------
 
     private val contentTop: Float
-        get() = topPad + (if (preedit.isNotEmpty()) preH else 0f)
+        get() = (topPad + (if (preedit.isNotEmpty()) preH else 0f)) * density
+
+    private fun collapsedMax(): Int {
+        val usable = width / density - sidePad - chipW / 2f - dividerRight
+        return ((usable / slotPitch).toInt() + 1).coerceIn(3, 8)
+    }
+
+    private fun visibleCount(): Int = minOf(candidates.size, collapsedMax())
 
     private fun gridRowCount(): Int = (candidates.size + 1 + GRID_COLS - 1) / GRID_COLS
 
     private fun gridHeight(): Float {
         val rows = gridRowCount()
-        return rows * gridRowH + (rows - 1) * gridGap
+        return (rows * gridRowH + (rows - 1) * gridGap) * density
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -180,42 +213,32 @@ class CandidateBar(context: Context) : View(context) {
         val desired = if (!visible) 0 else {
             var h = topPad + bottomPad
             if (preedit.isNotEmpty()) h += preH
-            h += if (expanded) gridHeight() else rowH
-            h
+            h += if (expanded) gridHeight() / density else rowH
+            (h * density).toInt()
         }
-        setMeasuredDimension(w, resolveSize(desired.toInt(), heightMeasureSpec))
+        setMeasuredDimension(w, resolveSize(desired, heightMeasureSpec))
     }
 
-    /** 折叠态：首选蓝色胶囊 + 其余最多 4 个均分槽位 + 右侧展开箭头 */
+    /** 折叠态：首选带高亮块，其余候选等距排在 42dp 槽位，右侧竖线 + 展开箭头 */
     private fun collapsedSlots(): List<Slot> {
-        val n = candidates.size
-        val out = ArrayList<Slot>(n + 1)
+        val out = ArrayList<Slot>(visibleCount() + 1)
+        val n = visibleCount()
         if (n == 0) return out
         val top = contentTop
-        val bottom = top + rowH
-        val showChevron = n > COLLAPSED_MAX
-        val rightLimit = width - sidePad - (if (showChevron) chevronW else 0f)
+        val rowCenter = top + rowH * density / 2f
+        val chevronCx = width - chevronRight * density
+        val showChevron = candidates.size > n
 
-        // 首选胶囊：宽度按文字量，上下留出一点呼吸空间
-        firstTextPaint.textSize = firstTextSize
-        val firstTextW = firstTextPaint.measureText(candidates[0])
-        val maxFirstW = minOf(rightLimit - sidePad, width * 0.46f).coerceAtLeast(48f * density)
-        val firstW = (firstTextW + 30f * density).coerceIn(48f * density, maxFirstW)
-        val firstRect = RectF(sidePad, top + 2f * density, sidePad + firstW, bottom - 5f * density)
-        out += Slot(KIND_SELECT, 0, firstRect)
-
-        var x = firstRect.right + pillGap
-        val others = minOf(n - 1, COLLAPSED_MAX - 1)
-        if (others > 0) {
-            val slotW = (rightLimit - x) / others
-            for (i in 1..others) {
-                val l = x + (i - 1) * slotW
-                out += Slot(KIND_SELECT, i, RectF(l + 2f * density, top, l + slotW - 2f * density, bottom))
-            }
+        for (i in 0 until n) {
+            val cx = sidePad * density + chipW * density / 2f + slotPitch * density * i
+            val halfW = slotPitch * density / 2f - 2f * density
+            out += Slot(KIND_SELECT, i, RectF(cx - halfW, top, cx + halfW, top + rowH * density))
         }
-
         if (showChevron) {
-            out += Slot(KIND_EXPAND, -1, RectF(rightLimit, top, width - 4f * density, bottom))
+            out += Slot(
+                KIND_EXPAND, -1,
+                RectF(chevronCx - 20f * density, rowCenter - rowH * density / 2f, width.toFloat(), rowCenter + rowH * density / 2f)
+            )
         }
         return out
     }
@@ -224,16 +247,17 @@ class CandidateBar(context: Context) : View(context) {
     private fun gridSlots(): List<Slot> {
         val n = candidates.size
         val totalCells = n + 1
-        val cellW = (width - sidePad * 2 - gridGap * (GRID_COLS - 1)) / GRID_COLS
+        val cellW = (width - sidePad * 2f * density - gridGap * density * (GRID_COLS - 1)) / GRID_COLS
         val out = ArrayList<Slot>(totalCells)
         val top0 = contentTop
         for (cell in 0 until totalCells) {
             val r = cell / GRID_COLS
             val c = cell % GRID_COLS
-            val l = sidePad + c * (cellW + gridGap)
-            val t = top0 + r * (gridRowH + gridGap)
-            val rect = RectF(l, t, l + cellW, t + gridRowH)
-            if (cell < n) out += Slot(KIND_SELECT, cell, rect) else out += Slot(KIND_COLLAPSE, -1, rect)
+            val l = sidePad * density + c * (cellW + gridGap * density)
+            val t = top0 + r * (gridRowH + gridGap) * density
+            val rect = RectF(l, t, l + cellW, t + gridRowH * density)
+            if (cell < n) out += Slot(KIND_SELECT, cell, rect)
+            else out += Slot(KIND_COLLAPSE, -1, rect)
         }
         return out
     }
@@ -243,134 +267,119 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 绘制 ----------
 
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-
-        // 面板底色：与键盘同一套深色液态玻璃渐变，顶部大圆角
-        val r = 22f * density
-        bgPaint.shader = LinearGradient(
-            0f, 0f, 0f, height.toFloat(),
-            0xFF181A20.toInt(), 0xFF0E1013.toInt(), Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(-r, -r, width + r, height + r, r, r, bgPaint)
-        // 底部一根发丝线与键盘分界
-        canvas.drawLine(0f, height - 0.5f * density, width.toFloat(), height - 0.5f * density, hairlinePaint)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
         // ---- 上一行：正在输入的拼音 ----
         if (preedit.isNotEmpty()) {
-            preeditPaint.textSize = 21f * density
-            val rowCenterY = topPad + preH / 2f
-            val baseline = rowCenterY - (preeditPaint.descent() + preeditPaint.ascent()) / 2f
-            val x = 16f * density
-            canvas.save()
+            preeditPaint.textSize = preTextSize * density
+            // 基线固定在 15.7dp（参考图里拼音基线在面板顶下 48px）
+            val baseline = 15.7f * density
+            val x = preeditLeft * density
             canvas.drawText(preedit, x, baseline, preeditPaint)
-            canvas.restore()
-            // 光标：跟在拼音后面的一条细竖线，闪烁
             if (caretOn) {
-                val caretX = (x + preeditPaint.measureText(preedit) + 2.5f * density).coerceAtMost(width * 0.8f)
-                val half = 10f * density
+                val caretX = (x + preeditPaint.measureText(preedit) + 2f * density).coerceAtMost(width * 0.72f)
+                val caretCy = baseline - 3.9f * density
+                val half = 8f * density
                 canvas.drawRoundRect(
-                    caretX, rowCenterY - half, caretX + 2f * density, rowCenterY + half,
-                    1f * density, 1f * density, caretPaint
+                    caretX, caretCy - half, caretX + 1.5f * density, caretCy + half,
+                    0.8f * density, 0.8f * density, caretPaint
                 )
             }
         }
 
         if (candidates.isEmpty()) return
 
-        // ---- 下一行：候选 ----
         val slots = currentSlots()
+        if (!expanded) {
+            // 右侧竖线（候选区与箭头之间的分隔）
+            val dividerX = width - dividerRight * density
+            val rowCenter = contentTop + rowH * density / 2f
+            canvas.drawLine(dividerX, rowCenter - 10f * density, dividerX, rowCenter + 10f * density, dividerPaint)
+        }
+
         for (slot in slots) {
             val pressed = slot.kind == pressedKind && slot.index == pressedIndex
             when (slot.kind) {
                 KIND_SELECT -> {
-                    if (!expanded && slot.index == 0) {
-                        drawAccentPill(canvas, slot.rect, candidates[slot.index], firstTextPaint, firstTextSize, pressed)
-                    } else if (expanded) {
-                        if (slot.index == 0) {
-                            drawAccentPill(canvas, slot.rect, candidates[slot.index], firstTextPaint, gridTextSize + 1f * density, pressed)
-                        } else {
-                            drawGlassCell(canvas, slot.rect, candidates[slot.index], pressed)
-                        }
+                    if (!expanded) {
+                        if (slot.index == 0) drawFirstChip(canvas, slot, pressed) else drawPlainCandidate(canvas, slot, pressed)
                     } else {
-                        // 折叠态的普通候选：纯文字，按下时给一层淡淡的玻璃底
-                        if (pressed) canvas.drawRoundRect(slot.rect, 10f * density, 10f * density, pressOverlayPaint)
-                        candTextPaint.color = 0xFFEDF0F4.toInt()
-                        drawFittedText(canvas, candidates[slot.index], slot.rect, candTextPaint, candTextSize)
+                        drawGridCell(canvas, slot, slot.index == 0, pressed)
                     }
                 }
                 KIND_EXPAND -> {
-                    chevronPaint.color = if (pressed) 0xFFFFFFFF.toInt() else 0xFFA9B6CC.toInt()
-                    drawChevron(canvas, slot.rect.centerX(), slot.rect.centerY(), chevronPaint, down = true)
-                    chevronPaint.color = 0xFFA9B6CC.toInt()
+                    chevronPaint.color = if (pressed) 0xFFFFFFFF.toInt() else colorChevron
+                    drawChevron(canvas, slot.rect.centerX(), slot.rect.centerY())
+                    chevronPaint.color = colorChevron
                 }
                 KIND_COLLAPSE -> {
-                    if (pressed) canvas.drawRoundRect(slot.rect, 10f * density, 10f * density, pressOverlayPaint)
-                    accentTextPaint.textSize = gridTextSize
-                    val baseline = slot.rect.centerY() - (accentTextPaint.descent() + accentTextPaint.ascent()) / 2f
-                    canvas.drawText("收起", slot.rect.centerX(), baseline, accentTextPaint)
+                    if (pressed) {
+                        canvas.drawRoundRect(slot.rect, gridRadius * density, gridRadius * density, pressPaint)
+                    }
+                    collapsePaint.textSize = gridTextSize * density
+                    val baseline = slot.rect.centerY() - (collapsePaint.descent() + collapsePaint.ascent()) / 2f
+                    canvas.drawText("收起", slot.rect.centerX(), baseline, collapsePaint)
                 }
             }
         }
     }
 
-    /** 首选候选 / 展开网格里的首选：蓝色液态玻璃胶囊 */
-    private fun drawAccentPill(canvas: Canvas, rect: RectF, text: String, paint: Paint, maxSize: Float, pressed: Boolean) {
-        val radius = 13f * density
-        pillFillPaint.shader = LinearGradient(
-            rect.left, rect.top, rect.left, rect.bottom,
-            0xFF4C8DFF.toInt(), 0xFF2A63E0.toInt(), Shader.TileMode.CLAMP
+    /** 首选：浅灰圆角块 + 蓝字 */
+    private fun drawFirstChip(canvas: Canvas, slot: Slot, pressed: Boolean) {
+        val cx = slot.rect.centerX()
+        val cy = slot.rect.centerY()
+        val chip = RectF(
+            cx - chipW * density / 2f, cy - chipH * density / 2f,
+            cx + chipW * density / 2f, cy + chipH * density / 2f
         )
-        canvas.drawRoundRect(rect, radius, radius, pillFillPaint)
-        // 顶部反光
-        pillSheenPaint.shader = LinearGradient(
-            rect.left, rect.top, rect.left, rect.top + rect.height() * 0.6f,
-            0x47FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(rect, radius, radius, pillSheenPaint)
-        if (pressed) canvas.drawRoundRect(rect, radius, radius, pressOverlayPaint)
-        // 描边
-        canvas.drawRoundRect(rect, radius, radius, pillStrokePaint)
-        // 文字
-        paint.color = Color.WHITE
-        drawFittedText(canvas, text, rect, paint, maxSize)
+        chipPaint.color = if (pressed) 0xFF3C3C3C.toInt() else colorChip
+        canvas.drawRoundRect(chip, chipRadius * density, chipRadius * density, chipPaint)
+        drawFittedText(canvas, candidates[0], chip, firstPaint, candTextSize * density)
     }
 
-    /** 展开网格里的普通候选：淡白玻璃格 */
-    private fun drawGlassCell(canvas: Canvas, rect: RectF, text: String, pressed: Boolean) {
-        val radius = 11f * density
-        gridFillPaint.shader = LinearGradient(
-            rect.left, rect.top, rect.left, rect.bottom,
-            0x1FFFFFFF, 0x0AFFFFFF, Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(rect, radius, radius, gridFillPaint)
-        if (pressed) canvas.drawRoundRect(rect, radius, radius, pressOverlayPaint)
-        canvas.drawRoundRect(rect, radius, radius, gridStrokePaint)
-        candTextPaint.color = 0xFFEDF0F4.toInt()
-        drawFittedText(canvas, text, rect, candTextPaint, gridTextSize)
+    /** 普通候选：纯文字，按下时给一层极淡的底 */
+    private fun drawPlainCandidate(canvas: Canvas, slot: Slot, pressed: Boolean) {
+        if (pressed) {
+            val bg = RectF(slot.rect)
+            bg.inset(2f * density, 2f * density)
+            canvas.drawRoundRect(bg, chipRadius * density, chipRadius * density, pressPaint)
+        }
+        drawFittedText(canvas, candidates[slot.index], slot.rect, candPaint, candTextSize * density)
     }
 
-    /** 在 rect 内居中绘制文字；放不下时按比例缩小字号（最小 9dp） */
+    /** 展开网格里的一格：首选蓝字，其余白字，全部浅灰圆角块 */
+    private fun drawGridCell(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
+        cellPaint.color = if (pressed) 0xFF3C3C3C.toInt() else colorCell
+        canvas.drawRoundRect(slot.rect, gridRadius * density, gridRadius * density, cellPaint)
+        drawFittedText(
+            canvas, candidates[slot.index], slot.rect,
+            if (first) firstPaint else candPaint, gridTextSize * density
+        )
+    }
+
+    /** 在 rect 内居中绘制文字；放不下时按比例缩小字号（最小 10dp） */
     private fun drawFittedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, maxSize: Float) {
         paint.textSize = maxSize
-        val maxW = rect.width() - 10f * density
+        val maxW = rect.width() - 6f * density
         val rawW = paint.measureText(text)
         if (rawW > maxW && rawW > 0f) {
-            paint.textSize = (maxSize * maxW / rawW).coerceAtLeast(9f * density)
+            paint.textSize = (maxSize * maxW / rawW).coerceAtLeast(10f * density)
         }
         val baseline = rect.centerY() - (paint.descent() + paint.ascent()) / 2f
         canvas.drawText(text, rect.centerX(), baseline, paint)
     }
 
-    /** 画一个「∨」或「∧」箭头 */
-    private fun drawChevron(canvas: Canvas, cx: Float, cy: Float, paint: Paint, down: Boolean) {
-        val half = 5.5f * density
-        val h = 3.4f * density * (if (down) 1f else -1f)
+    /** 「∨」箭头：宽 16dp、高 9dp、线宽 1.15dp（参考图 50×28px） */
+    private fun drawChevron(canvas: Canvas, cx: Float, cy: Float) {
+        val half = 8f * density
+        val h = 4.5f * density
+        chevronPaint.strokeWidth = 1.15f * density
         val path = Path().apply {
             moveTo(cx - half, cy - h)
             lineTo(cx, cy + h)
             lineTo(cx + half, cy - h)
         }
-        canvas.drawPath(path, paint)
+        canvas.drawPath(path, chevronPaint)
     }
 
     // ---------- 触摸 ----------
@@ -437,9 +446,6 @@ class CandidateBar(context: Context) : View(context) {
     companion object {
         /** 一次最多展示并可选中的候选数（与 Rust 侧 MAX_CANDIDATES 对齐） */
         const val MAX_CANDIDATES = 30
-
-        /** 折叠态一行最多显示的候选数（首选 + 4 个） */
-        private const val COLLAPSED_MAX = 5
 
         /** 展开网格的列数 */
         private const val GRID_COLS = 5
