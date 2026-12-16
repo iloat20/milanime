@@ -485,3 +485,21 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
   - `CandidateBar` 的展开箭头 Path、按压高亮 RectF 改为字段复用；
   - `KeyboardView` 的 Shift / 退格图标 Path、空格波形比例数组改为复用，消除按键重绘时的每帧分配。
 - 隐私体检 8 项全 OK；APK versionName 0.7.6 / versionCode 28。
+
+
+## 阶段 14h（v0.7.7）：输入热路径零分配 + 键盘弹出加速 + 上下文健壮性
+
+- 性能（输入/触摸/布局热路径）：
+  - `ImeService.logv` 改为 `inline` lambda：日志关闭时字符串模板不再求值，每次按键不再产生日志字符串分配；
+  - `CandidateBar` 触摸命中改返回打包的 `Long`（kind + index），`ACTION_DOWN/MOVE/UP` 不再每次分配 `Pair`；
+    `setState` 在候选数未超上限时直接复用传入列表，不再 `take()` 新建列表；
+  - `KeyboardView.applyPrefs` 参数未变化时直接返回，不再每次弹出键盘都整键盘 requestLayout + invalidate；
+  - `updateBottomPadding` 复用位置数组、缓存导航栏高度与抬高量像素，布局变化时不再反复 `getIdentifier` 或新建 `IntArray`；
+  - `onStartInputView` 把原来 3 条主线程 post 合并为 1 条，减少键盘弹出时的消息调度；
+  - `applySnapshot` 用 `subList` 视图直接传给候选栏，少一次候选列表复制；
+  - Shift 字母大写结果在 `Key` 构造时预计算；按压预览去掉每帧 `uppercase()` 分配。
+- 修复与健壮性：
+  - 剪贴板选词上屏改走 `commitText`，同步更新最近上屏上下文与重排上下文（原先直接 `commitText` 漏更新）；
+  - 切换输入框 / 结束输入时同时清空上下文历史、`setRescoringContext("")` 并重置选区记录，避免联想上下文串到新输入框；
+  - 修正玻璃模式下展开箭头按下后恢复成非玻璃颜色的问题；清理无用代码（`clearIdlePrediction` 与未使用常量）。
+- 隐私体检 8 项全 OK；APK versionName 0.7.7 / versionCode 29。

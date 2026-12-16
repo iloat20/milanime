@@ -236,7 +236,8 @@ class CandidateBar(context: Context) : View(context) {
 
     /** 更新候选栏内容（拼音 + 全部候选，内部只取前 MAX_CANDIDATES 个） */
     fun setState(preedit: String, candidates: List<String>) {
-        val shown = candidates.take(MAX_CANDIDATES)
+        // 候选数量正常不超过上限，直接复用传入列表视图，避免每次按键都 take() 新建列表
+        val shown = if (candidates.size > MAX_CANDIDATES) candidates.subList(0, MAX_CANDIDATES) else candidates
         if (shown == this.candidates && preedit == this.preedit) return
         this.preedit = preedit
         this.candidates = shown
@@ -376,9 +377,9 @@ class CandidateBar(context: Context) : View(context) {
                     else drawCandidate(canvas, slot, slot.index == 0, pressed)
                 }
                 KIND_EXPAND -> {
-                    chevronPaint.color = if (pressed) 0xFFFFFFFF.toInt() else colorChevron
+                    val normal = if (glassMode) 0xCCFFFFFF.toInt() else colorChevron
+                    chevronPaint.color = if (pressed) 0xFFFFFFFF.toInt() else normal
                     drawChevron(canvas, slot.rect.centerX(), slot.rect.centerY())
-                    chevronPaint.color = colorChevron
                 }
                 KIND_COLLAPSE -> {
                     if (pressed) {
@@ -448,25 +449,34 @@ class CandidateBar(context: Context) : View(context) {
 
     // ---------- 触摸 ----------
 
-    private fun hit(x: Float, y: Float): Pair<Int, Int> {
-        if (candidates.isEmpty()) return KIND_NONE to -1
+    /**
+     * 命中测试：返回打包的 Long（高 32 位 kind，低 32 位 index+1），
+     * 每次 ACTION_DOWN/MOVE/UP 都不再分配 Pair。
+     */
+    private fun hit(x: Float, y: Float): Long {
+        if (candidates.isEmpty()) return packHit(KIND_NONE, -1)
         for (slot in currentSlots()) {
-            if (slot.rect.contains(x, y)) return slot.kind to slot.index
+            if (slot.rect.contains(x, y)) return packHit(slot.kind, slot.index)
         }
-        return KIND_NONE to -1
+        return packHit(KIND_NONE, -1)
     }
+
+    private fun packHit(kind: Int, index: Int): Long =
+        (kind.toLong() shl 32) or ((index + 1).toLong() and 0xFFFFFFFFL)
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val (k, i) = hit(event.x, event.y)
-                pressedKind = k
-                pressedIndex = i
+                val h = hit(event.x, event.y)
+                pressedKind = (h ushr 32).toInt()
+                pressedIndex = (h and 0xFFFFFFFFL).toInt() - 1
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val (k, i) = hit(event.x, event.y)
+                val h = hit(event.x, event.y)
+                val k = (h ushr 32).toInt()
+                val i = (h and 0xFFFFFFFFL).toInt() - 1
                 if (k != pressedKind || i != pressedIndex) {
                     pressedKind = k
                     pressedIndex = i
@@ -477,7 +487,9 @@ class CandidateBar(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 val downK = pressedKind
                 val downI = pressedIndex
-                val (upK, upI) = hit(event.x, event.y)
+                val h = hit(event.x, event.y)
+                val upK = (h ushr 32).toInt()
+                val upI = (h and 0xFFFFFFFFL).toInt() - 1
                 pressedKind = KIND_NONE
                 pressedIndex = -1
                 invalidate()
