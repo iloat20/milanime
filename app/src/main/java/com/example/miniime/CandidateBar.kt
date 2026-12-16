@@ -172,9 +172,11 @@ class CandidateBar(context: Context) : View(context) {
     // 光标闪烁
     private val mainHandler = Handler(Looper.getMainLooper())
     private var caretOn = true
+    /** 窗口是否可见：隐藏键盘期间彻底停掉光标定时器，避免后台空转耗电 */
+    private var windowVisible = true
     private val caretRunnable = object : Runnable {
         override fun run() {
-            if (preedit.isEmpty()) return
+            if (preedit.isEmpty() || !windowVisible || !isAttachedToWindow) return
             caretOn = !caretOn
             invalidate()
             mainHandler.postDelayed(this, CARET_BLINK_MS)
@@ -203,7 +205,22 @@ class CandidateBar(context: Context) : View(context) {
     private fun restartCaretBlink() {
         mainHandler.removeCallbacks(caretRunnable)
         caretOn = true
-        if (preedit.isNotEmpty()) mainHandler.postDelayed(caretRunnable, CARET_BLINK_MS)
+        if (windowVisible && preedit.isNotEmpty()) mainHandler.postDelayed(caretRunnable, CARET_BLINK_MS)
+    }
+
+    /** 由输入法服务在窗口显示/隐藏时调用：隐藏时停止闪烁定时器 */
+    fun setWindowVisible(visible: Boolean) {
+        if (windowVisible == visible) return
+        windowVisible = visible
+        if (visible) {
+            restartCaretBlink()
+        } else {
+            mainHandler.removeCallbacks(caretRunnable)
+            if (!caretOn) {
+                caretOn = true
+                invalidate()
+            }
+        }
     }
 
     /** 切换液态玻璃：候选栏不自己画底，胶囊/格子换半透明色 */

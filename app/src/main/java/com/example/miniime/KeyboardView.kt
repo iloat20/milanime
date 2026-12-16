@@ -368,6 +368,22 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    /** 取消所有按压相关定时器与状态（键盘隐藏/视图移除时调用，防止后台误触发长按或连删） */
+    fun cancelPendingInput() {
+        removeCallbacks(longPressRunnable)
+        removeCallbacks(backspaceRepeatRunnable)
+        if (pressedKey != null) {
+            pressedKey = null
+            invalidate()
+        }
+        longPressConsumed = false
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelPendingInput()
+        super.onDetachedFromWindow()
+    }
+
     init {
         isClickable = true
         setBackgroundColor(colorBg)
