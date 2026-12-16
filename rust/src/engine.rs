@@ -250,6 +250,19 @@ pub fn select(index: usize) -> String {
     })
 }
 
+/// select_snapshot(index)：选中候选并同时返回上屏文本 + 选后快照，避免 Kotlin 侧再发一次 snapshot JNI。
+pub fn select_snapshot(index: usize) -> (String, UiSnapshot) {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return (String::new(), UiSnapshot::default());
+        };
+        let text = engine.session.select(index).commit.unwrap_or_default();
+        let snap = snapshot_of(engine);
+        (text, snap)
+    })
+}
+
 /// reset()：丢弃当前组字（Command::Cancel 的语义与引擎注释一致：“丢弃组字”）。
 /// 不动学习数据，也不重建会话。
 pub fn reset() {

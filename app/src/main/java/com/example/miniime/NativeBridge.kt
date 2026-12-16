@@ -40,6 +40,13 @@ object NativeBridge {
     /** 选中第 index 个候选，返回要上屏的文本；无上屏内容时返回空串 */
     external fun select(index: Int): String
 
+    /**
+     * 一次 JNI 完成「选中候选 + 取选后快照」，返回打包数组：
+     * [上屏文本, composing("1"/"0"), preedit, prediction("1"/"0"), 候选...]。
+     * 替代 select + snapshot 两次往返，点击候选上屏更跟手。
+     */
+    external fun selectSnapshot(index: Int): Array<String>
+
     /** 清空组合状态 */
     external fun reset()
 

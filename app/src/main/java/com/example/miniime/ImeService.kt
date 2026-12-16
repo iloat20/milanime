@@ -783,14 +783,22 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         selectCandidate(index)
     }
 
-    /** 调用 select(index) 并把返回文本上屏，随后刷新候选栏（可能还有剩余字母在组字） */
+    /** 一次 JNI 取出 select 结果与选后快照：把返回文本上屏并刷新候选栏（可能还有剩余字母在组字） */
     private fun selectCandidate(index: Int) {
-        val text = NativeBridge.select(index)
-        logv { "select($index) -> \"$text\" isComposing=${NativeBridge.isComposing()}" }
-        if (text.isNotEmpty()) {
-            commitText(text)
+        val s = try {
+            NativeBridge.selectSnapshot(index)
+        } catch (t: Throwable) {
+            Log.w(TAG, "selectSnapshot 失败", t)
+            refreshCandidateBar()
+            return
         }
-        refreshCandidateBar()
+        if (s.isEmpty()) {
+            refreshCandidateBar()
+            return
+        }
+        val text = s[0]
+        if (text.isNotEmpty()) commitText(text)
+        applySnapshot(s, 1)
     }
 
     /** 用引擎当前快照刷新候选栏；未组字或未就绪时清空（自动隐藏） */
@@ -803,22 +811,22 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         applySnapshot(NativeBridge.snapshot())
     }
 
-    /** 解析 native 打包快照 [composing, preedit, prediction, 候选...] 并推给候选栏 */
-    private fun applySnapshot(s: Array<String>) {
+    /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, 候选...]）并推给候选栏 */
+    private fun applySnapshot(s: Array<String>, offset: Int = 0) {
         val bar = candidateBar ?: return
-        if (s.size < 3) {
+        if (s.size < offset + 3) {
             bar.setState("", emptyList())
             return
         }
-        val composing = s[0] == "1"
-        val preedit = s[1]
-        val predicting = s[2] == "1" && chineseMode
+        val composing = s[offset] == "1"
+        val preedit = s[offset + 1]
+        val predicting = s[offset + 2] == "1" && chineseMode
         if (!composing && !predicting) {
             bar.setState("", emptyList())
             return
         }
         // 快照数组是一次性的，subList 直接作为视图传入（候选栏只读取不修改），省一次列表复制
-        bar.setState(if (composing) preedit else "", s.asList().subList(3, s.size))
+        bar.setState(if (composing) preedit else "", s.asList().subList(offset + 3, s.size))
     }
 
 
