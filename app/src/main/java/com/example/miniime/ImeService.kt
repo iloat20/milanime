@@ -2,12 +2,14 @@ package com.example.miniime
 
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import java.util.concurrent.Executors
@@ -149,6 +151,28 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(keyboard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
+
+        // 输入法窗口在 Android 15+ 是全屏 edge-to-edge 的，系统导航栏（三键/手势条）会盖在
+        // 键盘最后一行上。这里把导航栏高度作为容器底部内边距，让最后一排键让开导航栏。
+        // 先用系统资源里的导航栏高度兜底，等 insets 回调来了再按真实值校正。
+        val fallbackNav = run {
+            val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+            if (id > 0) resources.getDimensionPixelSize(id) else 0
+        }
+        if (fallbackNav > 0) container.setPadding(0, 0, 0, fallbackNav)
+        container.setOnApplyWindowInsetsListener { v, insets ->
+            val navBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            if (v.paddingBottom != navBottom) {
+                v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, navBottom)
+            }
+            insets
+        }
+        container.requestApplyInsets()
         return container
     }
 

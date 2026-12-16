@@ -244,3 +244,17 @@ adb uninstall com.example.miniime
 | 拼音 | 基线距面板顶 48 px | 15.7 dp，15sp，左边距 18 dp |
 
 功能未变：全拼组字、模糊音、首选空格上屏、退格连删、中英切换、动作键跟随输入框、长按空格进关于页；仍为零权限、纯离线、仅 arm64-v8a。
+
+---
+
+## 阶段 10：修「发送/123 与底部图标重叠」（v0.4.1）
+
+**现象**：真机上最后一排键（123 / 发送）上压着灰色图案，看起来像文字被重复绘制。
+
+**原因**：`targetSdk 37` 下输入法窗口是全屏 edge-to-edge 的，系统导航栏（三键导航的返回三角 / 隐藏键盘按钮，或手势条）绘制在键盘之上；我们的键盘只留了 8dp 底部留白，于是最后一排正好落在导航栏区域里。
+
+**修复**：`ImeService.onCreateInputView` 里给根容器加底部内边距 =
+- 优先取 `WindowInsets.Type.navigationBars().bottom`（API 30+，API 26–29 用 `systemWindowInsetBottom`）；
+- insets 回调之前先用 `navigation_bar_height` 系统资源兜底，避免首帧闪一下仍被压住。
+
+结果：最后一排键被整体抬到导航栏上方，8dp 键内留白保留，观感与参考图一致（参考图键盘下方也留了 64dp 的导航栏区）。
