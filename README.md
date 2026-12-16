@@ -427,3 +427,15 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - 键盘抬高：`LIFT_DP` 10→20（最后一排键与三键导航的间距从 ~9dp 增到 ~19dp）。
 - 收紧整体高度：候选栏 topPad 4 / preH 18 / rowH 32 / bottomPad 4（总高 65→54dp），工具栏行 38→34dp，网格行高 32dp。
 - 按键按空：`KeyboardView.findKey()` 改为「精确命中优先，键缝/行缝按最近邻 + 半缝容差（gap/2、rowGap/2）归给最近的键」，整块键区无死区。
+
+
+## 阶段 14c（v0.7.2）：跟随系统键盘位置 + 输入流畅度优化
+
+- 键盘位置：`updateBottomPadding()` 改成按 `overlap = 屏幕底 - 窗口底` 识别系统对输入法窗口的抬高量，
+  底部内边距 = `max(0, 系统底部占用 - raise) + LIFT_DP`，并在 decor 的 LayoutChangeListener 里重算——
+  ColorOS「键盘位置=抬高」移动窗口时不再重复叠加导航栏高度，「默认」时仍按导航栏 + 20dp 避让。
+- 流畅度：
+  - 全部 `Log.i(TAG, …)` 改为 `logv()`（`VERBOSE=false`），去掉每次按键的字符串拼接与 logcat 写入；
+  - `pushLetter()` 不再额外调用 `isComposing/predit/candidates` 打日志，`refreshCandidateBar()` 每次刷新只查一次 JNI；
+  - `onUpdateSelection` 的英文自动大写：中文模式不查，英文只在光标位置变化时合并到下一帧再 `getTextBeforeCursor(1)`（去掉每帧 IPC）；
+  - `CandidateBar.setState()` 去掉恒定高度下的 `requestLayout()`，只 `invalidate()`；`recomputePitch()` 复用画笔不再每次 new Paint。
