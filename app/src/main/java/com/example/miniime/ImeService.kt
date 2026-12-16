@@ -502,13 +502,20 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
+    private val syncGlassRunnable = Runnable { syncGlassBlur() }
+
     override fun onWindowShown() {
         super.onWindowShown()
+        candidateBar?.setWindowVisible(true)
         // 窗口刚显示时子窗口的 token 才可用；稍等一帧让布局稳定
-        mainHandler.postDelayed({ syncGlassBlur() }, 60L)
+        mainHandler.removeCallbacks(syncGlassRunnable)
+        mainHandler.postDelayed(syncGlassRunnable, 60L)
     }
 
     override fun onWindowHidden() {
+        mainHandler.removeCallbacks(syncGlassRunnable)
+        candidateBar?.setWindowVisible(false)
+        keyboardView?.cancelPendingInput()
         closeClipboard()
         glassBlurWindow?.setVisible(false)
         super.onWindowHidden()

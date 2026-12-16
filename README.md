@@ -514,3 +514,12 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - 剪贴板历史：`ClipboardStore` 增加写入代次，设置页「清空剪贴板历史」后输入法下次弹出时自动重载内存副本，不再残留旧数据。
 - 设置页滑条拖动时只刷新文字标签，松手才写入 SharedPreferences，避免拖动过程高频写盘。
 - 隐私体检 8 项全 OK；APK versionName 0.7.8 / versionCode 30。
+
+
+## 阶段 14j（v0.7.9）：隐藏态定时器与按压状态清理（省电/稳定性）
+
+- 修掉键盘隐藏后后台空转：候选栏光标闪烁定时器原先在窗口隐藏期间仍每 530ms 触发重绘；
+  现在 `CandidateBar.setWindowVisible()` 在窗口隐藏时彻底停掉定时器并复位光标，显示时再恢复，闪烁循环里也加了「已附加窗口且窗口可见」双重守卫。
+- 修掉按压残留状态：`KeyboardView` 新增 `cancelPendingInput()`，窗口隐藏/视图移除时取消长按与退格连删定时器并清空按压状态，避免隐藏瞬间误触发剪贴板或继续删字。
+- `onWindowShown/onWindowHidden` 中的玻璃同步延时任务改为可取消的具名字段，隐藏与销毁时 `removeCallbacks`，不再留下悬挂消息。
+- 隐私体检 8 项全 OK；APK versionName 0.7.9 / versionCode 31。
