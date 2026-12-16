@@ -228,7 +228,7 @@ class CandidateBar(context: Context) : View(context) {
         this.pressedKind = KIND_NONE
         this.pressedIndex = -1
         restartCaretBlink()
-        requestLayout()
+        // 高度恒定（未展开时与候选数量无关），内容更新只重绘不重新布局
         invalidate()
     }
 
@@ -238,16 +238,18 @@ class CandidateBar(context: Context) : View(context) {
     private val contentTop: Float
         get() = (topPad + preH) * density
 
+    private val probePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
     /** 按最宽的候选词撑开槽位节距：候选字永远用同一个字号，靠减显示个数来适配宽度 */
     private fun recomputePitch() {
         if (candidates.isEmpty()) {
             dynPitch = slotPitch
             return
         }
-        val probe = Paint(candPaint)
-        probe.textSize = candTextSize * density
+        probePaint.typeface = typefaceMedium
+        probePaint.textSize = candTextSize * density
         var maxW = 0f
-        for (c in candidates) maxW = maxOf(maxW, probe.measureText(c))
+        for (c in candidates) maxW = maxOf(maxW, probePaint.measureText(c))
         dynPitch = maxOf(slotPitch, maxW / density + 14f)
     }
 
