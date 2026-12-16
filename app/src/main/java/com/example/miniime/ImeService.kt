@@ -66,8 +66,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private var containerRef: LinearLayout? = null
     private var hairRef: View? = null
 
-    /** 是否成功开启了整块面板的背景模糊（液态玻璃）；false 时退回不透明面板 */
+    /** 是否处于透明玻璃外观（API 31+ 且系统没关掉模糊时开启） */
     private var glassEnabled = false
+
+    /** 窗口模糊是否真的生效（窗口是全屏时会被关掉，只留透明玻璃） */
+    private var blurEnabled = false
 
     /** 窗口 navigationBars 底部 insets，和窗口实际重叠量一起决定底部避让 */
     private var navInset = 0
@@ -196,8 +199,17 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         return container
     }
 
-    /** 面板底色：玻璃模式半透明（透出模糊背景），拿不到模糊时用原来的不透明黑 */
-    private fun panelColor(): Int = if (glassEnabled) COLOR_PANEL_GLASS else COLOR_PANEL_SOLID
+    /**
+     * 面板底色三种状态：
+     * - 拿不到跨窗口模糊 → 不透明黑（保证可读）；
+     * - 有模糊 → 只压 18% 黑（磨砂玻璃）；
+     * - 窗口是全屏、模糊会把整屏糊掉 → 关掉模糊，用 30% 黑的透明玻璃（背后画面是清晰的）。
+     */
+    private fun panelColor(): Int = when {
+        !glassEnabled -> COLOR_PANEL_SOLID
+        blurEnabled -> COLOR_PANEL_GLASS
+        else -> COLOR_PANEL_CLEAR
+    }
 
     /** 面板背景：玻璃模式是「上圆角的悬浮玻璃板」（下方露出背后 App 内容），不透明模式仍是整块方底 */
     private fun panelDrawable(): GradientDrawable {
@@ -241,7 +253,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             // 窗口底必须透明，模糊才画得出来（面板的半透明色由容器自己画）
             win.setBackgroundDrawable(ColorDrawable(0x00000000))
             glassEnabled = true
+            blurEnabled = true
             wm.addCrossWindowBlurEnabledListener { enabled -> onBlurEnabledChanged(enabled) }
+            // 布局完成后再校验模糊范围：输入法窗口若是全屏的，窗口模糊会把整块屏幕都糊掉
+            mainHandler.postDelayed({ verifyBlurRegion() }, 260)
             Log.i(TAG, "液态玻璃已开启 blurRadius=${radius}px")
         } catch (t: Throwable) {
             glassEnabled = false
@@ -251,13 +266,47 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 系统模糊开关变化（省电模式、开发者选项等）时同步面板透明度 */
     private fun onBlurEnabledChanged(enabled: Boolean) {
-        if (glassEnabled == enabled) return
-        glassEnabled = enabled
+        if (blurEnabled == enabled) return
+        blurEnabled = enabled
+        applyGlassState()
+        Log.i(TAG, "系统模糊开关 -> $enabled")
+    }
+
+    /** 把「玻璃/模糊」状态推到面板与两个自绘 View 上 */
+    private fun applyGlassState() {
         containerRef?.background = panelDrawable()
         hairRef?.setBackgroundColor(hairColor())
-        keyboardView?.setGlassMode(enabled)
-        candidateBar?.setGlassMode(enabled)
-        Log.i(TAG, "系统模糊开关 -> $enabled")
+        keyboardView?.setGlassMode(glassEnabled)
+        candidateBar?.setGlassMode(glassEnabled)
+    }
+
+    /**
+     * 校验模糊范围：系统的窗口模糊是按「整个窗口」算的。
+     * 输入法窗口在 Android 15+ 上是全屏的，FLAG_BLUR_BEHIND 会把键盘上方整块屏幕一起糊掉；
+     * 一旦发现窗口明显高于我们自己的视图，就撤掉模糊标志，只保留透明玻璃面板（背后画面清晰）。
+     */
+    private fun verifyBlurRegion() {
+        if (!blurEnabled) return
+        val win = window?.window ?: return
+        val decorH = win.decorView.height
+        val viewH = containerRef?.height ?: 0
+        if (decorH <= 0 || viewH <= 0) return
+        if (decorH <= viewH * 1.25f) {
+            Log.i(TAG, "窗口高度 $decorH ≈ 视图 $viewH，保留窗口模糊")
+            return
+        }
+        try {
+            val lp = win.attributes
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            lp.setBlurBehindRadius(0)
+            win.attributes = lp
+            win.setBackgroundBlurRadius(0)
+        } catch (t: Throwable) {
+            Log.w(TAG, "撤掉窗口模糊失败", t)
+        }
+        blurEnabled = false
+        applyGlassState()
+        Log.i(TAG, "窗口是全屏的（decor=$decorH, view=$viewH），已关闭窗口模糊，只保留透明玻璃")
     }
 
     /**
@@ -280,12 +329,22 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             }
             if (screenBottom > 0) overlap = (screenBottom - windowBottom).coerceAtLeast(0)
         }
+        // 系统导航栏高度（忽略可见性）：窗口是全屏时视图 inset 可能拿不到，这里直接读 WindowMetrics
+        val sysNav = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getSystemService(WindowManager::class.java)
+                ?.currentWindowMetrics
+                ?.windowInsets
+                ?.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+                ?.bottom ?: 0
+        } else {
+            navInset
+        }
         // 先让开系统导航栏，再额外抬高一段：键盘整体浮在屏幕底部之上（等同于 ColorOS 的「键盘抬高」）
         val lift = (LIFT_DP * resources.displayMetrics.density).toInt()
-        val pad = maxOf(overlap, navInset) + lift
+        val pad = maxOf(overlap, navInset, sysNav) + lift
         if (container.paddingBottom != pad) {
             container.setPadding(0, 0, 0, pad)
-            Log.i(TAG, "底部避让 overlap=$overlap inset=$navInset -> padding=$pad")
+            Log.i(TAG, "底部避让 overlap=$overlap inset=$navInset sysNav=$sysNav -> padding=$pad")
         }
     }
 
@@ -538,15 +597,18 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         private val COLOR_PANEL_SOLID = 0xFF050505.toInt()
         private val COLOR_HAIR_SOLID = 0xFF424242.toInt()
 
-        /** 液态玻璃：面板只压一层很淡的暗（18% 黑），背后内容透过模糊清楚可见 */
+        /** 液态玻璃（有模糊）：面板只压一层很淡的暗（18% 黑） */
         private val COLOR_PANEL_GLASS = 0x2E000000
+
+        /** 透明玻璃（模糊不可用，背后画面清晰）：压 30% 黑，既透又不至于把字冲掉 */
+        private val COLOR_PANEL_CLEAR = 0x4D000000
         private val COLOR_HAIR_GLASS = 0x40FFFFFF
 
         /** 背景模糊半径（dp）：半径越大越接近 iOS 的磨砂玻璃 */
         private const val BLUR_RADIUS_DP = 40f
 
         /** 键盘抬高：在导航栏避让之外，再给底部留出的空隙（dp），等同系统的「键盘抬高」 */
-        private const val LIFT_DP = 14f
+        private const val LIFT_DP = 10f
 
         /** 玻璃面板的上圆角（dp），做出悬浮玻璃板的观感 */
         private const val PANEL_CORNER_DP = 18f
