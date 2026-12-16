@@ -45,6 +45,8 @@ struct Engine {
     /// 会话期间持有共享租约（与“重置学习”等维护操作互斥）；必须比 session 后释放
     _access: DictionaryAccess,
     session: Session,
+    /// 最近一次写入的宿主短语表：重置学习会重建会话，这里保留一份以便自动恢复
+    phrases: Vec<(String, String)>,
 }
 
 thread_local! {
@@ -114,6 +116,7 @@ pub fn init(dict_dir: &str) -> bool {
             paths,
             _access: access,
             session,
+            phrases: Vec::new(),
         });
     });
     true
@@ -299,6 +302,7 @@ pub fn set_rescoring_context(context: &str) {
 /// 只接受 1..=32 个小写 ASCII 字母的编码与非空文本，其余条目由引擎自行过滤。
 pub fn set_user_phrases(keys: &[String], texts: &[String]) -> bool {
     let mut entries = Vec::with_capacity(keys.len().min(texts.len()));
+    let mut pairs = Vec::with_capacity(keys.len().min(texts.len()));
     for (key, text) in keys.iter().zip(texts.iter()) {
         let k = key.trim();
         let t = text.trim();
@@ -312,9 +316,11 @@ pub fn set_user_phrases(keys: &[String], texts: &[String]) -> bool {
             key: k.to_owned(),
             text: t.to_owned(),
         });
+        pairs.push((k.to_owned(), t.to_owned()));
     }
     ENGINE.with(|cell| match cell.borrow_mut().as_mut() {
         Some(engine) => {
+            engine.phrases = pairs;
             engine.session.set_quick_phrase_table(&entries);
             true
         }
@@ -322,19 +328,48 @@ pub fn set_user_phrases(keys: &[String], texts: &[String]) -> bool {
     })
 }
 
+/// 把保存下来的宿主短语表重新写入当前会话（重置学习重建会话后调用）
+fn restore_phrases(pairs: &[(String, String)]) {
+    if pairs.is_empty() {
+        return;
+    }
+    let entries: Vec<QuickPhraseEntry> = pairs
+        .iter()
+        .map(|(key, text)| QuickPhraseEntry {
+            key: key.clone(),
+            text: text.clone(),
+        })
+        .collect();
+    ENGINE.with(|cell| {
+        if let Some(engine) = cell.borrow_mut().as_mut() {
+            engine.session.set_quick_phrase_table(&entries);
+        }
+    });
+}
+
 /// resetLearning()：清空学习数据（个人词频、联想 ngram、已学习惯）并重建会话。
 /// 先丢弃当前会话与租约（重置需要独占维护租约），重置后再按原词典目录重新 init。
 pub fn reset_learning() -> bool {
     let taken = ENGINE.with(|cell| cell.borrow_mut().take());
-    let Some(engine) = taken else {
+    let Some(mut engine) = taken else {
         return false;
     };
     let dict_dir = engine.dict_dir.clone();
     let paths = engine.paths.clone();
+    // 自定义词库不随学习数据重置：先取出短语表，重建会话后自动写回
+    let phrases = std::mem::take(&mut engine.phrases);
     // 显式 drop 会话与共享租约，释放 sqlite 连接并交还租约
     drop(engine);
     let reset_ok = reset_learned_data(&paths).is_ok();
     let reinit_ok = init(&dict_dir);
+    if reinit_ok {
+        restore_phrases(&phrases);
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.phrases = phrases;
+            }
+        });
+    }
     reset_ok && reinit_ok
 }
 

@@ -46,7 +46,24 @@ fn main() {
     miniime::engine::reset();
     println!("reset 后 is_composing = {}", miniime::engine::is_composing());
 
-    // 5) 释放引擎
+    // 5) 个人词库 + 重置学习后短语表自动恢复（阶段 14i 验证）
+    let keys = vec!["woshiceshi".to_owned()];
+    let texts = vec!["我是测试短语".to_owned()];
+    let set_ok = miniime::engine::set_user_phrases(&keys, &texts);
+    let reset_ok = miniime::engine::reset_learning();
+    let mut found_after_reset = String::new();
+    for ch in "woshiceshi".chars() {
+        miniime::engine::push_key(&ch.to_string());
+    }
+    let after_reset = miniime::engine::candidates();
+    if let Some(pos) = after_reset.iter().position(|s| s == "我是测试短语") {
+        found_after_reset = format!("pos={pos}");
+    }
+    miniime::engine::reset();
+    println!("setUserPhrases={set_ok} resetLearning={reset_ok} 短语恢复={found_after_reset:?}");
+    assert!(set_ok && reset_ok && !found_after_reset.is_empty(), "重置学习后短语表未恢复");
+
+    // 6) 释放引擎
     miniime::engine::shutdown();
     println!("shutdown 完成");
 }

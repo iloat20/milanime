@@ -12,6 +12,11 @@ object ClipboardStore {
     private const val KEY = "items"
     private const val MAX = 30
 
+    /** 每次写入递增：输入法服务据此发现设置页/其他入口已修改历史，及时重载内存副本 */
+    @Volatile
+    var generation: Int = 0
+        private set
+
     fun load(context: Context): MutableList<String> {
         val out = ArrayList<String>()
         try {
@@ -34,6 +39,7 @@ object ClipboardStore {
             for (s in items.take(MAX)) arr.put(s)
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY, arr.toString()).apply()
+            generation++
         } catch (_: Throwable) {
         }
     }

@@ -92,6 +92,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 剪贴板面板与历史 */
     private var clipboardPanel: ClipboardPanel? = null
     private val clipHistory = ArrayList<String>()
+    private var clipGen = -1
     private var clipboardOpen = false
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var clipboardManager: ClipboardManager? = null
@@ -110,6 +111,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         logv { "onCreate" }
         // 剪贴板历史：本地读取 + 监听系统复制
         clipHistory.addAll(ClipboardStore.load(this))
+        clipGen = ClipboardStore.generation
         registerClipboardListener()
 
         if (!NativeBridge.isLoaded) {
@@ -200,6 +202,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 合并为一条主线程消息：视图挂到窗口后再量底部避让、同步词库与外观（少两次消息调度）
         mainHandler.post {
             updateBottomPadding()
+            syncClipboardFromStore()
             captureClipboard()
             applyUserPhrases()
             applyAppearance()
@@ -299,12 +302,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             onClear = {
                 clipHistory.clear()
                 ClipboardStore.save(this@ImeService, clipHistory)
+                clipGen = ClipboardStore.generation
                 refreshClipboardPanel()
             }
             onDelete = { idx ->
                 if (idx in clipHistory.indices) {
                     clipHistory.removeAt(idx)
                     ClipboardStore.save(this@ImeService, clipHistory)
+                    clipGen = ClipboardStore.generation
                     refreshClipboardPanel()
                 }
             }
@@ -856,11 +861,21 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             if (text.isEmpty() || text.length > 20000) return
             if (ClipboardStore.add(clipHistory, text)) {
                 ClipboardStore.save(this, clipHistory)
+                clipGen = ClipboardStore.generation
                 if (clipboardOpen) refreshClipboardPanel()
             }
         } catch (t: Throwable) {
             Log.w(TAG, "读取剪贴板失败", t)
         }
+    }
+
+    /** 设置页清空剪贴板历史后，重新弹出键盘时把内存副本与本地存储对齐 */
+    private fun syncClipboardFromStore() {
+        if (clipGen == ClipboardStore.generation) return
+        clipHistory.clear()
+        clipHistory.addAll(ClipboardStore.load(this))
+        clipGen = ClipboardStore.generation
+        if (clipboardOpen) refreshClipboardPanel()
     }
 
     private fun refreshClipboardPanel() {
