@@ -39,10 +39,10 @@ class CandidateBar(context: Context) : View(context) {
     /** 长按候选回调（用于删除个人词条 / 不再推荐），index 为引擎候选下标 */
     var onLongPressListener: ((Int) -> Unit)? = null
 
-    /** 折叠态固定显示几个候选（4 或 5，固定槽位宽度，不随候选长度伸缩） */
-    private var maxVisible = 5
+    /** 折叠态固定显示几个候选（4~6，固定槽位宽度，不随候选长度伸缩） */
+    private var maxVisible = 6
     fun setMaxVisible(n: Int) {
-        val v = if (n <= 4) 4 else 5
+        val v = n.coerceIn(4, 6)
         if (maxVisible == v) return
         maxVisible = v
         invalidateSlots()
@@ -159,6 +159,7 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 画笔 ----------
 
     private val bgPaint = Paint().apply { color = colorBg }
+    private val expandedBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val chevronPath = Path()
     private val pressRect = RectF()
     private val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorChip }
@@ -375,11 +376,11 @@ class CandidateBar(context: Context) : View(context) {
     private fun isIdle(): Boolean = preedit.isEmpty() && candidates.isEmpty()
 
     /**
-     * 折叠态实际使用的槽位数：默认 4 或 5；字号固定不变，放不下 5 个时改为 4 个更宽的槽位，
+     * 折叠态实际使用的槽位数：默认 4~6；字号固定不变，放不下时减少槽位，
      * 绝不压缩候选文字。
      */
     private fun effectiveSlotCount(): Int {
-        val limit = if (maxVisible <= 4) 4 else 5
+        val limit = maxVisible.coerceIn(4, 6)
         val n = minOf(candidates.size, limit)
         if (n == 0) return limit
         val usable = usableWidthDp() * density
@@ -401,7 +402,7 @@ class CandidateBar(context: Context) : View(context) {
     /** 当前行是否需要右侧箭头/竖线位置：候选数超过槽位上限，或长词会挤掉槽位时预留右侧 42dp */
     private fun needsChevronSpace(): Boolean {
         if (candidates.isEmpty()) return false
-        val slotLimit = if (maxVisible <= 4) 4 else 5
+        val slotLimit = maxVisible.coerceIn(4, 6)
         if (candidates.size > slotLimit) return true
         val fullDp = (width / density - sidePad * 2f).coerceAtLeast(80f)
         val widths = ensureCandidateWidths()
@@ -448,26 +449,12 @@ class CandidateBar(context: Context) : View(context) {
         return out
     }
 
-    /** 展开网格列数：普通候选 5 列；出现 4 字词改用 4 列保证字号不变也能完整显示 */
-    private fun gridColumns(): Int {
-        if (candidates.isEmpty()) return GRID_COLS
-        val sameSize = gridTextSize == candTextSize
-        val widths = if (sameSize) {
-            ensureCandidateWidths()
-        } else {
-            candPaint.textSize = gridTextSize * density
-            FloatArray(candidates.size) { candPaint.measureText(candidates[it]) }
-        }
-        var maxW = 0f
-        for (i in candidates.indices) {
-            val w = widths[i]
-            if (w > maxW) maxW = w
-        }
-        val usable = width - sidePad * 2f * density
-        val gap = gridGap * density
-        val cell5 = (usable - gap * (GRID_COLS - 1)) / GRID_COLS
-        return if (maxW <= cell5 + 2f * density) GRID_COLS else 4
-    }
+    /**
+     * 展开网格列数固定为 5：不再随本批候选里有没有长词在 5 列/4 列之间切换，
+     * 避免展开时格子宽度和文字位置整批跳动（「有些候选字会偏移」）。
+     * 个别超长候选只在格内做水平压缩，字号高度不变。
+     */
+    private fun gridColumns(): Int = GRID_COLS
 
     private fun gridRowCount(): Int {
         val cols = gridColumns()
@@ -481,7 +468,7 @@ class CandidateBar(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        // 高度恒定：拼音行 + 候选行 + 上下留白；展开网格时按行数变高（这是用户主动点击的结果）
+        // 折叠态高度恒定；展开时自身按网格行数变高，作为覆盖层向下盖住键盘（键盘位置不变）
         var h = topPad + preH + bottomPad
         h += if (expanded && candidates.isNotEmpty()) gridHeight() / density else rowH
         setMeasuredDimension(w, resolveSize((h * density).toInt(), heightMeasureSpec))
@@ -546,7 +533,14 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 绘制 ----------
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        if (expanded && candidates.isNotEmpty()) {
+            // 展开网格是覆盖在键盘上方的独立一层：自身铺一块不透明底色，避免下面键帽文字透出来
+            expandedBgPaint.color = if (glassMode) 0xFFF6F6F3.toInt()
+            else if ((bgPaint.color ushr 24) == 0xFF) bgPaint.color else 0xFF050505.toInt()
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), expandedBgPaint)
+        } else {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        }
 
         // ---- 上一行：正在输入的拼音 ----
         if (preedit.isNotEmpty()) {
@@ -961,8 +955,11 @@ class CandidateBar(context: Context) : View(context) {
         /** 一次最多展示并可选中的候选数（与 Rust 侧 MAX_CANDIDATES 对齐） */
         const val MAX_CANDIDATES = 30
 
-        /** 展开网格的列数 */
+        /** 展开网格的列数（固定，不随候选长度切换） */
         private const val GRID_COLS = 5
+
+        /** 折叠态候选栏总高度（dp）：顶部发丝线下方固定占位，展开覆盖时不推动键盘 */
+        const val FOLDED_HEIGHT_DP = 56.14f
 
         private const val CARET_BLINK_MS = 530L
         private const val LONG_PRESS_MS = 380L
