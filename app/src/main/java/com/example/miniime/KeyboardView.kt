@@ -1213,6 +1213,40 @@ class KeyboardView(context: Context) : View(context) {
             val x = event.getX(pi)
             val y = event.getY(pi)
             val current = findKey(x, y)
+            // 退格键左滑删除：按住退格向左滑，每 14dp 删一个字符（组字时删一个拼音字母）
+            val downKey = ptrDownKeys[slot]
+            if (downKey?.value == KEY_BACKSPACE) {
+                val step = 14f * density
+                var dx = x - ptrAnchorX[slot]
+                if (!ptrConsumed[slot]) {
+                    if (dx <= -step) {
+                        cancelSlotTimers(slot)
+                        ptrConsumed[slot] = true
+                        ptrKeys[slot] = downKey
+                        if (slot == primarySlot) pressedKey = downKey
+                        while (dx <= -step) {
+                            onKeyListener?.onKey(KEY_BACKSPACE)
+                            ptrAnchorX[slot] -= step
+                            dx += step
+                        }
+                        invalidate()
+                        continue
+                    } else if (dx < 0f && current !== downKey) {
+                        // 已向左滑出退格键但还没到删除步长：保持退格键，不被邻键抢走
+                        continue
+                    }
+                } else {
+                    var changed = false
+                    while (dx <= -step) {
+                        onKeyListener?.onKey(KEY_BACKSPACE)
+                        ptrAnchorX[slot] -= step
+                        dx += step
+                        changed = true
+                    }
+                    if (changed) invalidate()
+                    continue
+                }
+            }
             if (current !== ptrKeys[slot]) {
                 cancelSlotTimers(slot)
                 ptrKeys[slot] = current
@@ -1268,6 +1302,8 @@ class KeyboardView(context: Context) : View(context) {
         var toDispatch: Key? = null
         if (!consumed) {
             val chosen = when {
+                // 从退格键向左滑（未达到删除步长）：仍按退格处理，避免落到左侧邻键
+                downKey != null && downKey.value == KEY_BACKSPACE && dx < 0f -> downKey
                 // 指尖位移在容错半径内：始终按最开始的按下键生效，防止快速点击时指腹轻微滚到邻键导致错键/漏键
                 downKey != null && nearDown -> downKey
                 releaseKey != null -> releaseKey

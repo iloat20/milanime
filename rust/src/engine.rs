@@ -12,8 +12,9 @@ use std::cell::{Cell, RefCell};
 use std::path::Path;
 
 use msime_engine::{
-    Command, DictionaryAccess, FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session,
-    SessionOptions, fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask, reset_learned_data,
+    Command, DictionaryAccess, FrequencyAdjustmentMode, FrequencyAdjustmentOptions,
+    FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session, SessionOptions, fuzzy_rule,
+    prepare_runtime_paths, request_autocorrect_mask, reset_learned_data,
 };
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
@@ -189,6 +190,18 @@ pub fn init(dict_dir: &str) -> bool {
     options.autocorrect_types = request_autocorrect_mask(true, true);
     // 个人语境：上屏后把上下文交给引擎，配合个人 ngram 提高下一词联想命中率
     options.personal_context = true;
+    // 个人词频调频：用户点选非首选候选后把它钉到该拼音的首位（Pin，触发次数 1），
+    // 下次输入同一编码直接出用户选过的词；可在设置「重置学习数据」里清空。
+    options.frequency = FrequencyAdjustmentOptions {
+        mode: FrequencyAdjustmentMode::Pin,
+        trigger_count: 1,
+        linear_step: 1,
+    };
+    // 中英混输：中文组字时把英文词并入候选（如 meeting / wifi / PDF），不要求先切英文模式。
+    options.mixed_candidates = true;
+    options.english.mixed_candidates = true;
+    options.english.minimum_prefix = 2;
+    options.english.first_page_count = 1;
     // 个人词库：用户在设置里添加的「编码 → 词语/短语」按完整编码并入候选。
     // 首页行数设为 4：短语默认落在第 4 个候选位置，4 槽 / 5 槽候选栏都能直接看到（引擎默认 6 会排到第 6 位被挡住）。
     options.quick_phrase_candidates = true;

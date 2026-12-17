@@ -1069,6 +1069,37 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         applySnapshot(NativeBridge.snapshot())
     }
 
+    /** 引擎全拼预编辑串按音节分隔（zhong'guo），返回音节数；无法可靠判断时返回 0 表示不过滤 */
+    private fun countPinyinSyllables(preedit: String): Int {
+        if (preedit.isEmpty()) return 0
+        var count = 0
+        var segLen = 0
+        for (ch in preedit) {
+            when {
+                ch == '\'' -> {
+                    if (segLen > 0) count++
+                    segLen = 0
+                }
+                ch in 'a'..'z' -> segLen++
+                ch in 'A'..'Z' -> segLen++
+                else -> return 0
+            }
+        }
+        if (segLen > 0) count++
+        // 单个音节最长 6 个字母（zhuang/shuang）；超长且没有分词说明是纠错/未切分原文，不过滤
+        if (count <= 1 && preedit.count { it in 'a'..'z' || it in 'A'..'Z' } > 6) return 0
+        return count
+    }
+
+    /** 候选是否全部由常用区间汉字组成（纯英文/符号/混合候选不参与音节数过滤） */
+    private fun isPureHan(text: String): Boolean {
+        if (text.isEmpty()) return false
+        for (ch in text) {
+            if (ch !in '\u4e00'..'\u9fff') return false
+        }
+        return true
+    }
+
     /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, 候选...]）并推给候选栏 */
     private fun applySnapshot(s: Array<String>, offset: Int = 0) {
         val bar = candidateBar ?: return
@@ -1092,27 +1123,38 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             bar.setState("", emptyList())
             return
         }
-        // 快照数组是一次性的，无隐藏词时 subList 直接作为视图传入零复制；有隐藏词才过滤并记录下标映射
+        // 组字态：纯汉字候选的字数必须等于拼音音节数（nihao 只留你好/拟好，不再混入「你好像」等 3 字短语）；
+        // 英文/符号/混合候选放行。联想态不按音节数过滤。
+        val syllableCount = if (composing) countPinyinSyllables(preedit) else 0
+        // 快照数组是一次性的，无过滤条件时 subList 直接作为视图传入零复制；需要过滤时记录原下标映射
         val start = offset + 3
+        val total = s.size - start
         val list: List<String>
         val baseMap: IntArray?
-        if (hiddenWords.isEmpty()) {
+        if (hiddenWords.isEmpty() && syllableCount <= 0) {
             list = s.asList().subList(start, s.size)
             baseMap = null
         } else {
-            val filtered = ArrayList<String>(s.size - start)
+            val filtered = ArrayList<String>(total)
             var map: IntArray? = null
             for (i in start until s.size) {
                 val w = s[i]
-                if (w !in hiddenWords) {
-                    if (map == null) map = IntArray(s.size - start)
-                    map[filtered.size] = i - start
-                    filtered.add(w)
+                val hidden = w in hiddenWords
+                val syllableMismatch = syllableCount > 0 && isPureHan(w) && w.length != syllableCount
+                if (hidden || syllableMismatch) {
+                    // 第一次发生过滤：把此前已保留的候选下标（恒等）补进映射
+                    if (map == null) {
+                        map = IntArray(total)
+                        for (k in filtered.indices) map[k] = k
+                    }
+                    continue
                 }
+                if (map != null) map[filtered.size] = i - start
+                filtered.add(w)
             }
             list = filtered
-            // 实际过滤掉候选时才需要下标映射；未过滤则保持恒等（null），避免无谓判断
-            baseMap = if (filtered.size != s.size - start) map else null
+            // 没有任何候选被过滤时保持恒等映射（null），避免无谓的间接访问
+            baseMap = if (filtered.size != total) map else null
         }
         // 联想态：把本地学到的下一词排到前面；纯本地词用 map=-1 + localWordsByDisplay 记录，点选时直接上屏
         if (!composing && localPreds.isNotEmpty()) {
