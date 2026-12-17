@@ -633,6 +633,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
     override fun onKey(key: String) {
         logv { "onKey key=$key" }
+        val wasSpace = key == KeyboardView.KEY_SPACE
+        if (!wasSpace) lastSpaceAt = 0L
         if (clipboardOpen) closeClipboard()
         if (!NativeBridge.isLoaded || !engineReady) {
             logv { "引擎未就绪，忽略按键" }
@@ -649,12 +651,27 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             performActionKey()
             return
         }
-        // 空格：中文且组字中 = 首选上屏；否则上屏一个半角空格
+        // 空格：中文且组字中 = 首选上屏；英文连续两次空格（700ms 内）= 补句号，其余上屏半角空格
         if (key == KeyboardView.KEY_SPACE) {
             if (chineseMode && NativeBridge.isComposing()) {
+                lastSpaceAt = 0L
                 selectCandidate(0)
             } else {
-                commitText(" ")
+                val now = SystemClock.uptimeMillis()
+                val before = if (!chineseMode && lastSpaceAt > 0L && now - lastSpaceAt <= 700L)
+                    currentInputConnection?.getTextBeforeCursor(1, 0) else null
+                val doubleSpace = before == " "
+                if (doubleSpace) {
+                    lastSpaceAt = 0L
+                    currentInputConnection?.deleteSurroundingText(1, 0)
+                    if (!privateInput && contextHistory.isNotEmpty() && contextHistory[contextHistory.length - 1] == ' ') {
+                        contextHistory.setLength(contextHistory.length - 1)
+                    }
+                    commitText(". ")
+                } else {
+                    lastSpaceAt = now
+                    commitText(" ")
+                }
             }
             return
         }
@@ -943,6 +960,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 引擎不支持删除的候选（联想词/静态词）长按「不再推荐」时在当前进程内本地隐藏 */
     private val hiddenWords = HashSet<String>()
+
+    /** 英文模式下上一次空格键的按下时刻（用于双击空格补句号） */
+    private var lastSpaceAt = 0L
 
     /** 「不再推荐」的本地持久化：仅存用户主动长按的词语，读取/写入均本地 SharedPreferences */
     private fun loadHiddenWords() {
