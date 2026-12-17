@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# 一键自动化门禁：零网络源码扫描 + JNI 声明/导出对齐 + 词典数据版本一致 + Rust 单测 + JVM 逻辑自测
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+export JAVA_HOME="${JAVA_HOME:-/home/user/.andtools/jdk-17.0.21.1+2}"
+export PATH="$JAVA_HOME/bin:$PATH"
+fail=0
+ok(){ printf '[ OK ] %s\n' "$1"; }
+bad(){ printf '[FAIL] %s\n' "$1"; fail=1; }
+
+# 1) 零网络/遥测/广告静态门禁
+if grep -RInE 'https?://|okhttp|retrofit|firebase|analytics|telemetry|umeng|admob|crashlytics|android\.permission\.INTERNET' \
+    app/src/main/java app/src/main/res/values/strings.xml | grep -vE 'github\.com|feishu\.cn' >/tmp/miniime_net_gate.txt; then
+  bad "发现网络/遥测/广告线索：$(head -3 /tmp/miniime_net_gate.txt | tr '\n' ' ')"
+else
+  ok "零网络/遥测/广告源码门禁"
+fi
+perms=$(grep -oE 'android\.permission\.[A-Z_]+' app/src/main/AndroidManifest.xml | sort -u | tr '\n' ' ')
+if [ "$perms" = "android.permission.BIND_INPUT_METHOD android.permission.RECORD_AUDIO " ] || [ "$perms" = "android.permission.RECORD_AUDIO " ] || [ -z "$perms" ]; then
+  ok "权限最小化（仅可选 RECORD_AUDIO，无 INTERNET）"
+else
+  bad "Manifest 权限超出白名单: $perms"
+fi
+if grep -nE 'com\.microsoft\.onnxruntime|onnxruntime-android|ai\.onnxruntime' app/build.gradle.kts >/dev/null; then
+  bad "Gradle 仍依赖 ONNX Runtime"
+else
+  ok "无 ONNX Runtime 依赖"
+fi
+
+# 2) Kotlin NativeBridge external 声明 ↔ Rust JNI 导出一致
+missing=""
+while read -r fn; do
+  [ -z "$fn" ] && continue
+  grep -q "Java_com_example_miniime_NativeBridge_${fn}<" rust/src/lib.rs || missing="$missing $fn"
+done < <(grep -oE 'external fun [a-zA-Z0-9_]+' app/src/main/java/com/example/miniime/NativeBridge.kt | awk '{print $3}')
+if [ -n "$missing" ]; then bad "JNI 未导出声明:$missing"; else ok "JNI Kotlin 声明与 Rust 导出对齐"; fi
+
+# 3) 词典数据版本 ↔ Rust DICT_CONTENT_ID 一致
+kv=$(grep -oE 'DATA_VERSION = "[^"]+"' app/src/main/java/com/example/miniime/DictInstaller.kt | cut -d'"' -f2)
+rv=$(grep -oE 'DICT_CONTENT_ID: &str = "dict-v[^"]+"' rust/src/engine.rs | cut -d'"' -f2)
+expect="dict-v${kv//./_}"
+if [ "$rv" = "$expect" ]; then ok "词典数据版本一致 ($kv ↔ $rv)"; else bad "数据版本漂移: Kotlin=$kv Rust=$rv 期望=$expect"; fi
+
+# 4) Rust 单测
+if (cd rust && PATH=/home/user/.cargo/bin:$PATH cargo test --offline --quiet); then ok "Rust 单元测试"; else bad "Rust 单元测试"; fi
+
+# 5) JVM 自测（需先完成 release Kotlin 编译）
+if [ -d app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes ]; then
+  if ./scripts/run-selftest.sh; then ok "JVM 逻辑自测"; else bad "JVM 逻辑自测"; fi
+else
+  printf '[SKIP] JVM 自测：尚未编译 release Kotlin classes\n'
+fi
+exit $fail

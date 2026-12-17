@@ -173,7 +173,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         mainHandler.postDelayed(engineEnsureRunnable, ENGINE_START_FALLBACK_MS)
     }
 
-    /** 启动引擎（主线程调用）：已安装则直接建会话；未安装则后台解压词典后再回主线程建会话 */
+    /**
+     * 启动引擎（主线程调用）：
+     * 1. 词典安装/版本校验与原生运行目录准备（代次复制、日志回放、索引）全部放到 initWorker，
+     *    避免首次启用时 64 MB 级文件 IO 落在主线程；
+     * 2. 准备完成后回主线程做轻量 Session::new 并刷新候选栏。
+     */
     private fun ensureEngineStarted() {
         engineEnsurePosted = false
         mainHandler.removeCallbacks(engineEnsureRunnable)
@@ -184,23 +189,31 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         engineStarting = true
         val start = SystemClock.elapsedRealtime()
-        if (DictInstaller.isInstalled(this)) {
-            doInit(start)
-        } else {
-            // 首次或数据版本变化：后台解压，完成后回主线程 init（首帧已经显示，不阻塞弹键盘）
-            initWorker.execute {
-                val t0 = SystemClock.elapsedRealtime()
-                val installed = DictInstaller.install(applicationContext)
+        initWorker.execute {
+            val t0 = SystemClock.elapsedRealtime()
+            var installed = DictInstaller.isInstalled(applicationContext)
+            if (!installed) {
+                installed = DictInstaller.install(applicationContext)
                 logv { "词典解压 ok=$installed 用时 ${SystemClock.elapsedRealtime() - t0} ms" }
+            }
+            if (!installed) {
                 mainHandler.post {
-                    if (destroyed) return@post
-                    if (installed) {
-                        doInit(t0)
-                    } else {
-                        engineStarting = false
-                        Log.e(TAG, "词典安装失败，引擎未初始化")
-                    }
+                    engineStarting = false
+                    Log.e(TAG, "词典安装失败，引擎未初始化")
                 }
+                return@execute
+            }
+            if (destroyed) return@execute
+            val dictDir = DictInstaller.targetDir(applicationContext).absolutePath
+            val prepared = try {
+                NativeBridge.prepare(dictDir)
+            } catch (t: Throwable) {
+                Log.w(TAG, "后台准备运行目录失败", t); false
+            }
+            logv { "后台准备运行目录 ok=$prepared 用时 ${SystemClock.elapsedRealtime() - t0} ms" }
+            mainHandler.post {
+                if (destroyed) return@post
+                doInit(t0)
             }
         }
     }
@@ -1179,37 +1192,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         applySnapshot(NativeBridge.snapshot())
     }
 
-    /** 引擎全拼预编辑串按音节分隔（zhong'guo），返回音节数；无法可靠判断时返回 0 表示不过滤 */
-    private fun countPinyinSyllables(preedit: String): Int {
-        if (preedit.isEmpty()) return 0
-        var count = 0
-        var segLen = 0
-        for (ch in preedit) {
-            when {
-                ch == '\'' -> {
-                    if (segLen > 0) count++
-                    segLen = 0
-                }
-                ch in 'a'..'z' -> segLen++
-                ch in 'A'..'Z' -> segLen++
-                else -> return 0
-            }
-        }
-        if (segLen > 0) count++
-        // 单个音节最长 6 个字母（zhuang/shuang）；超长且没有分词说明是纠错/未切分原文，不过滤
-        if (count <= 1 && preedit.count { it in 'a'..'z' || it in 'A'..'Z' } > 6) return 0
-        return count
-    }
-
-    /** 候选是否全部由常用区间汉字组成（纯英文/符号/混合候选不参与音节数过滤） */
-    private fun isPureHan(text: String): Boolean {
-        if (text.isEmpty()) return false
-        for (ch in text) {
-            if (ch !in '\u4e00'..'\u9fff') return false
-        }
-        return true
-    }
-
     /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, 候选...]）并推给候选栏 */
     private fun applySnapshot(s: Array<String>, offset: Int = 0) {
         val bar = candidateBar ?: return
@@ -1233,41 +1215,13 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             bar.setState("", emptyList())
             return
         }
-        // 组字态：纯汉字候选字数默认必须等于音节数（nihao 只留 你好/拟好，不混入 你好像）；
-        // 但中英混输末尾英文词（wo'yao'meeting）与末尾重复字母笔误（zhong'guoo）需要放宽，否则正确候选会被误删。
-        val syllableCount = if (composing) countPinyinSyllables(preedit) else 0
+        // 组字态：只过滤用户主动隐藏的词，不再按音节数硬删合理长词/短语；
+        // 中英混输、重复尾字母纠错与搭配提升统一交给 CandidateRanker 排序。
         val plan = if (composing) CandidateRanker.plan(preedit) else null
-        val tail = plan?.tail
-        val doubleTail = plan?.doubleTail == true
         val start = offset + 3
-        val total = s.size - start
-        val list: List<String>
-        val baseMap: IntArray?
-        if (hiddenWords.isEmpty() && syllableCount <= 0 && tail == null) {
-            list = s.asList().subList(start, s.size)
-            baseMap = null
-        } else {
-            val filtered = ArrayList<String>(total)
-            var map: IntArray? = null
-            for (i in start until s.size) {
-                val w = s[i]
-                val hidden = w in hiddenWords
-                val syllableMismatch = syllableCount > 0 && isPureHan(w) && w.length != syllableCount &&
-                    !(tail != null && w.length == tail.prefixSyllables) &&
-                    !(doubleTail && w.length == syllableCount - 1)
-                if (hidden || syllableMismatch) {
-                    if (map == null) {
-                        map = IntArray(total)
-                        for (k in filtered.indices) map[k] = k
-                    }
-                    continue
-                }
-                if (map != null) map[filtered.size] = i - start
-                filtered.add(w)
-            }
-            list = filtered
-            baseMap = if (filtered.size != total) map else null
-        }
+        val filtered = CandidateFilter.filter(s.asList().subList(start, s.size), hiddenWords)
+        val list = filtered.words
+        val baseMap = filtered.baseMap
         // 组字态候选重排：整词英文置顶、中英混输补全、笔误纠错提升、本机上下文搭配提升
         if (composing && list.isNotEmpty()) {
             val engineIds = IntArray(list.size) { baseMap?.get(it) ?: it }
@@ -1398,13 +1352,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             try {
                 NativeBridge.reset()
                 composingNow = false
-                // 滑行轨迹整串喂给引擎，只在最后一个字母后渲染一次候选：
-                // 避免每个字母都触发候选过滤/重排/重绘造成滑行抬手时掉帧或候选闪动
-                var lastSnap: Array<String>? = null
-                for (ch in trace) {
-                    if (ch in 'a'..'z') lastSnap = NativeBridge.pushKeySnapshot(LETTER_KEYS[ch - 'a'])
+                // 滑行轨迹整串一次性过 JNI，Rust 内部只喂字母、末尾取一次展示快照
+                val letters = StringBuilder(trace.length)
+                for (ch in trace) if (ch in 'a'..'z') letters.append(ch)
+                if (letters.isNotEmpty()) {
+                    applySnapshot(NativeBridge.pushSequenceSnapshot(letters.toString()))
+                } else {
+                    refreshCandidateBar()
                 }
-                if (lastSnap != null) applySnapshot(lastSnap) else refreshCandidateBar()
             } catch (t: Throwable) {
                 Log.w(TAG, "中文滑行输入失败", t)
             }

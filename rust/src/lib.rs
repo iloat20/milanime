@@ -13,7 +13,7 @@ pub mod engine;
 use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
 use jni::objects::{JClass, JObjectArray, JString};
 use jni::refs::Reference;
-use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jobjectArray, jstring};
+use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jobjectArray};
 use jni::{Env, EnvUnowned};
 
 /// 把 Rust 字符串数组转成 Java 的 String[]（UTF-8 / MUTF-8 由 jni 负责编码转换）。
@@ -50,39 +50,18 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_init<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// pushKey(key: String) -> Array<String>
+/// prepare(dict_dir: String) -> Boolean：后台准备运行目录/代次（不创建会话）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_pushKey<'local>(
+pub extern "system" fn Java_com_example_miniime_NativeBridge_prepare<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
-    key: JString<'local>,
-) -> jobjectArray {
+    dict_dir: JString<'local>,
+) -> jboolean {
     unowned_env
-        .with_env(|env| -> JniResult<jobjectArray> {
-            let k = key.try_to_string(env)?;
-            let candidates = engine::push_key(&k);
-            to_string_array(env, &candidates)
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-/// select(index: Int) -> String
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_select<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    index: jint,
-) -> jstring {
-    unowned_env
-        .with_env(|env| -> JniResult<jstring> {
-            // 负数或越界索引由上层拦下，返回空串
-            let text = if index < 0 {
-                String::new()
-            } else {
-                engine::select(index as usize)
-            };
-            let result = JString::from_str(env, text)?;
-            Ok(result.as_raw() as jstring)
+        .with_env(|env| -> JniResult<jboolean> {
+            let dir = dict_dir.try_to_string(env)?;
+            let ok = engine::prepare(&dir);
+            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -97,69 +76,6 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_reset<'local>(
         .with_env(|_env| -> JniResult<()> {
             engine::reset();
             Ok(())
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-/// isComposing() -> Boolean
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_isComposing<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) -> jboolean {
-    unowned_env
-        .with_env(|_env| -> JniResult<jboolean> {
-            Ok(if engine::is_composing() {
-                JNI_TRUE
-            } else {
-                JNI_FALSE
-            })
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-/// candidates()：阶段 6 补充接口，只读当前候选快照（不改变状态），供 select 后刷新候选栏
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_candidates<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) -> jobjectArray {
-    unowned_env
-        .with_env(|env| -> JniResult<jobjectArray> {
-            let candidates = engine::candidates();
-            to_string_array(env, &candidates)
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-/// preedit()：阶段 6 补充接口，返回当前组字的拼音串（UTF-8 字符串），无组字时为空串
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_preedit<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) -> jstring {
-    unowned_env
-        .with_env(|env| -> JniResult<jstring> {
-            let text = engine::preedit();
-            let result = JString::from_str(env, text)?;
-            Ok(result.as_raw() as jstring)
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-/// isPrediction() -> Boolean：当前是否处于联想（下一词预测）态
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_isPrediction<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-) -> jboolean {
-    unowned_env
-        .with_env(|_env| -> JniResult<jboolean> {
-            Ok(if engine::is_prediction() {
-                JNI_TRUE
-            } else {
-                JNI_FALSE
-            })
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -279,6 +195,22 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_pushKeySnapshot<'lo
         .with_env(|env| -> JniResult<jobjectArray> {
             let k = key.try_to_string(env)?;
             let snap = engine::push_key_snapshot(&k);
+            snapshot_to_array(env, snap)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// pushSequenceSnapshot(keys: String) -> Array<String>：滑行批量推入字母并取一次快照
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_pushSequenceSnapshot<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    keys: JString<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let k = keys.try_to_string(env)?;
+            let snap = engine::push_sequence_snapshot(&k);
             snapshot_to_array(env, snap)
         })
         .resolve::<ThrowRuntimeExAndDefault>()

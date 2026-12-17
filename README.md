@@ -1,14 +1,14 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 离线语音的安卓拼音输入法（`v0.9.36` / `versionCode 78`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 离线语音的安卓拼音输入法（`v0.9.37` / `versionCode 79`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + 自绘 Canvas 键盘 + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
 - **权限最小化**：仅声明可选 `RECORD_AUDIO`（用户点工具栏麦克风时才通过透明页申请，供系统 Android 12+ 离线语音使用）；**永不声明 INTERNET / 网络状态 / 存储 / 震动等权限**，`allowBackup=false`、`usesCleartextTraffic=false`
-- **完全离线**：中文词库、bigram/trigram 整句模型、英文滑行词表、ONNX 神经校对、下一词联想、学习与个人词库全部在本机运行；无账号、无遥测、无广告 SDK
+- **完全离线**：中文词库、bigram/trigram 整句模型、英文滑行词表、纯 Kotlin 端侧神经校对、下一词联想、学习与个人词库全部在本机运行；无账号、无遥测、无广告 SDK
 - **仅 arm64-v8a**
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象
-- **依赖白名单**：Compose BOM / activity-compose + Vitro（仅设置页玻璃预览）、ONNX Runtime Android（本地英文校对）；Rust 仅 `jni` 与 `msime-engine`
+- **依赖白名单**：Compose BOM / activity-compose + Vitro（仅设置页玻璃预览）；Rust 仅 `jni` 与 `msime-engine`（无 ONNX Runtime、无网络库）
 
 ## 已实现能力
 
@@ -18,7 +18,7 @@
 | 候选栏 | 固定高度两行（上拼音/下候选），默认显示 **8 个**候选（设置页 4/6/8），首选高亮块 + 展开网格（最多 30 个），只测量可见候选宽度、状态切换 120ms 缓出动效 |
 | 候选重排 | `CandidateRanker`：纯英文精确匹配置顶、末尾英文混输补全（`wo'yao'meeting` → `我要meeting`）、末尾重复字母纠错（`zhong'guoo`/`shijiee` → 中国/世界）、本地搭配前置、重复候选去重 |
 | 本地学习 | 个人词频 Pin、引擎 next-word prediction、`LocalPredictor` 本地词对（最多 600 对，1.2s 防抖落盘，重置后缓存立即失效）；密码 / `IME_FLAG_NO_PERSONALIZED_LEARNING` 输入框关闭学习、联想、上下文、校对与语音 |
-| 中英混输 / 英文 | 中文组字时并入英文词；`拼/英` 切换直接英文上屏；英文空格前经 ONNX 小模型校对（编辑距离 ≤2 候选 + 有界 DP + 复用缓冲，模型缺失静默降级） |
+| 中英混输 / 英文 | 中文组字时并入英文词；`拼/英` 切换直接英文上屏；英文空格前经纯 Kotlin 端侧小模型校对（权重由 ONNX 模型离线导出并做 parity 校验）（编辑距离 ≤2 候选 + 有界 DP + 复用缓冲，模型缺失静默降级） |
 | 滑行输入 | 中文把轨迹整串喂引擎一次刷新；英文由 `SwipeDecoder` 用本地 SCOWL 前 12000 高频词打分（按真实 QWERTY 三行邻键，Top-8 插入、零分配 LCS）；滑行词表与校对器在引擎就绪后后台预热 |
 | 离线语音 | Android 12+ `createOnDeviceSpeechRecognizer()` + `zh-CN` + `EXTRA_PREFER_OFFLINE=true`；无离线语音包时明确提示，绝不回退联网识别 |
 | 个人词库 | 设置页增删 / 文本导入导出（系统文件选择器，Activity Result API，最多 200 条，自动推导声母简拼） |
@@ -45,7 +45,7 @@ MiniIME/
 │       │   ├── PreferenceRules.kt     # 偏好归一化（纯 Kotlin，可 JVM 自测）
 │       │   ├── Prefs.kt               # SharedPreferences 偏好
 │       │   ├── LocalPredictor.kt      # 本地词对联想与防抖持久化
-│       │   ├── NeuralProofreader.kt   # ONNX 端侧英文校对
+│       │   ├── NeuralProofreader.kt   # 端侧英文校对（纯 Kotlin MLP）
 │       │   ├── SwipeDecoder.kt        # 英文滑行解码
 │       │   ├── OfflineVoiceInput.kt   # 系统离线语音封装
 │       │   ├── VoicePermissionActivity.kt
@@ -62,14 +62,17 @@ MiniIME/
 ├── scripts/
 │   ├── build-rust.sh
 │   ├── check-privacy.sh               # 9 项隐私/行为体检
-│   ├── run-selftest.sh                # 纯 JVM 逻辑回归（32 项断言）
+│   ├── run-selftest.sh                # 纯 JVM 逻辑回归（42 项断言）
 │   ├── selftest/RankerSelfTest.java
 │   ├── bench-host.sh
+│   ├── export_proofreader_weights.py  # ONNX 权重 → 纯 Kotlin 模型
+│   ├── verify-all.sh                  # 零网络/JNI/数据版本/Rust/JVM 一键门禁
 │   └── train_proofreader_onnx.py
 ├── README.md
 ├── OFFLINE_ARCHITECTURE_AUDIT.md
 ├── BENCHMARK.md
-└── V0.9.36_ENGINEERING_POLISH_REPORT.md
+├── V0.9.36_ENGINEERING_POLISH_REPORT.md
+└── V0.9.37_W0_W1_ENGINEERING_REPORT.md
 ```
 
 ## 构建与验证
@@ -104,7 +107,7 @@ adb shell ime set com.example.miniime/.ImeService
 
 - 词典来源：`msime-engine-data-quanpin-2.0.41` 合并 rime-ice；许可证（MPL-2.0 / GPL-3.0 / CC-BY-SA-4.0）随 `assets/dict/licenses/` 打包。
 - 整句模型：`msime-bigram.bin` + `msime-trigram.bin`（各约 12 MB，中文维基词序列统计，CC BY-SA 4.0）；缺失时引擎自动降级。
-- 英文校对模型：`english_proofreader.onnx`（1,051 字节，单线程 CPU，`MIN_SCORE=0.88` 且需领先次优）。
+- 英文校对模型：`english_proofreader.onnx`（1,051 字节，仅作权重来源与 parity 基准；运行时由 `EnglishProofreaderModel` 纯 Kotlin 推理，`MIN_SCORE=0.88` 且需领先次优）。
 - 首次启用会后台解压 `assets/dict` 到 `filesDir/dict`，随后引擎复制代次词库到 `filesDir/msime/user/dictionaries/`；之后启动零拷贝。
 - 当前 release APK 约 **65 MB**（arm64-v8a 单 ABI；R8 压缩后）。
 

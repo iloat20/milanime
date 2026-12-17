@@ -53,7 +53,6 @@ ALLOWED_GRADLE_DEPS=(
   'implementation("androidx.compose.foundation:foundation")'
   'implementation("androidx.activity:activity-compose:1.13.0")'
   'implementation("io.github.itshedimisawi:vitro:0.1.0")'
-  'implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")'
 )
 
 # 禁止的 Rust 依赖关键词
@@ -153,7 +152,7 @@ if [[ -f "$GRADLE" ]]; then
     fi
   done < <(grep -E '^\s*(implementation|api|compileOnly|runtimeOnly|kapt)' "$GRADLE" | sed -E 's/^\s+//; s/\s+$//' | sort -u)
   if [[ $unlisted -eq 0 ]]; then
-    ok "Gradle 依赖白名单核对通过：Compose + Vitro + 本地 ONNX Runtime（无网络/统计/广告库）"
+    ok "Gradle 依赖白名单核对通过：Compose + Vitro（无网络/统计/广告库/ONNX Runtime）"
   fi
 else
   bad "找不到 app/build.gradle.kts"

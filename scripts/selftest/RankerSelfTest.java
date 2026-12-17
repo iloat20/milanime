@@ -1,4 +1,6 @@
+import com.example.miniime.CandidateFilter;
 import com.example.miniime.CandidateRanker;
+import com.example.miniime.EnglishProofreaderModel;
 import com.example.miniime.PreferenceRules;
 
 import java.util.ArrayList;
@@ -78,6 +80,37 @@ public class RankerSelfTest {
         check(dedup != null && dedup.getWords().equals(list("你好", "拟好")),
                 "duplicate candidates dedup");
         check(Arrays.equals(dedup.getMap(), ids(0, 2)), "duplicate ids keep first");
+
+        // 候选过滤：只隐藏用户主动移除的词，不按音节数硬删合理长词
+        CandidateFilter.Result all = CandidateFilter.INSTANCE.filter(
+                list("你好", "你好像", "你好好", "你好多", "拟好"), Collections.emptySet());
+        check(all.getWords().equals(list("你好", "你好像", "你好好", "你好多", "拟好")), "filter keeps longer candidates");
+        check(all.getBaseMap() == null, "filter empty hidden map null");
+        CandidateFilter.Result hidden = CandidateFilter.INSTANCE.filter(
+                list("你好", "你好像", "你好好", "你好多", "拟好"), Collections.singleton("你好像"));
+        check(hidden.getWords().equals(list("你好", "你好好", "你好多", "拟好")), "filter hidden words");
+        check(Arrays.equals(hidden.getBaseMap(), ids(0, 2, 3, 4)), "filter base map skips hidden");
+        CandidateFilter.Result missing = CandidateFilter.INSTANCE.filter(
+                list("你好", "拟好"), Collections.singleton("不存在"));
+        check(missing.getWords().equals(list("你好", "拟好")) && missing.getBaseMap() == null,
+                "filter nonmatching hidden leaves identity map null");
+
+        // 纯 Kotlin MLP 与原始 ONNX 模型参考输出 parity（容差 1e-5）
+        float[][] vectors = {
+                {0.5f, 1.0f, 1.0f, 0.0f, 0.0f, 0.9f, 0.8f, 0.8f, 0.6f, 1.0f},
+                {0.3f, 0.0f, 0.0f, 0.2f, 0.2f, 0.7f, 0.4f, 0.3f, 0.4f, 0.8f},
+                {0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f},
+                {1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f},
+                {0.25f, 0.0f, 1.0f, 0.25f, 0.5f, 0.75f, 0.5f, 0.25f, 0.125f, 0.6f},
+        };
+        float[] expected = {
+                0.99718964f, 0.98964286f, 0.0015411079f, 0.99997240f, 0.99952579f,
+        };
+        for (int i = 0; i < vectors.length; i++) {
+            float got = EnglishProofreaderModel.INSTANCE.score(vectors[i]);
+            check(Math.abs(got - expected[i]) < 1e-5f,
+                    "proofreader parity #" + i + " got=" + got + " expected=" + expected[i]);
+        }
 
         System.out.println("MiniIME logic selftest: " + passed + " checks passed.");
     }
