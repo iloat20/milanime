@@ -552,3 +552,11 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
   现在新增 `commitAuxiliaryText()`，先在单次 JNI（`selectSnapshot(0)`）中把首选上屏并收拢组字，再提交标点/数字/表情，顺序正确且不残留拼音；
   选首选后若仍有剩余字母，重置丢弃余下拼音避免悬挂。
 - 隐私体检 8 项全 OK；APK versionName 0.8.3 / versionCode 35。
+
+
+## 阶段 14o（v0.8.4）：设置页深色主题与 Android 17 边到边安全区适配
+
+- 修复设置页可读性与遮挡问题：原先使用 `Theme.DeviceDefault.Light` 但在白底上绘制浅色文字（#ECECEC）、深色输入框，且目标 SDK 强制边到边后内容被状态栏/导航栏压住；
+  现在新增深色 `SettingsTheme`（背景 #050505）并在页面顶部自绘「MiniIME 设置」标题。
+- `ScrollView` 监听窗口 Insets，按系统栏 + 输入法安全区设置上下 padding（API 30+ 用 `WindowInsets.Type.systemBars()/ime()`，旧系统回退 deprecated 值），弹出键盘滚动到底部控件不再被遮挡。
+- 隐私体检 8 项全 OK；APK versionName 0.8.4 / versionCode 36。
