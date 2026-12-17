@@ -209,10 +209,17 @@ class SettingsActivity : Activity() {
             }
             AlertDialog.Builder(this)
                 .setTitle("重置学习数据")
-                .setMessage("将清空个人词频与联想学习记录（自定义词条保留），确定继续？")
+                .setMessage("将清空个人词频、联想学习记录与「不再推荐」词表（自定义词条保留），确定继续？")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重置") { _, _ ->
                     val ok = NativeBridge.resetLearning()
+                    if (ok) {
+                        val sp = getSharedPreferences("miniime_prefs", MODE_PRIVATE)
+                        sp.edit()
+                            .remove("hidden_words")
+                            .putInt("hidden_words_ver", sp.getInt("hidden_words_ver", 0) + 1)
+                            .apply()
+                    }
                     Toast.makeText(
                         this,
                         if (ok) "已清空学习数据（个人词库保留）" else "重置失败，请稍后再试",
@@ -444,7 +451,11 @@ class SettingsActivity : Activity() {
             } catch (_: Throwable) {
             }
             val text = if (bytes >= 1024 * 1024) {
-                "学习数据占用：%.2f MB".format(bytes / 1048576f)
+                if (bytes >= 20L * 1024 * 1024) {
+                    "学习数据占用：%.2f MB（体积偏大，建议重置学习数据）".format(bytes / 1048576f)
+                } else {
+                    "学习数据占用：%.2f MB".format(bytes / 1048576f)
+                }
             } else {
                 "学习数据占用：%.1f KB".format(bytes / 1024f)
             }
