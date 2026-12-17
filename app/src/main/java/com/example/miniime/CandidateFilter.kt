@@ -19,58 +19,48 @@ object CandidateFilter {
     fun filter(candidates: List<String>, hiddenWords: Set<String>, preedit: String): Result {
         val n = candidates.size
         if (n == 0) return Result(candidates, null)
-        // 常见逐键输入已是小写且无分隔符，跳过 replace/lowercase 的临时字符串
         var clean = true
         for (ch in preedit) {
             if (ch == '\'' || ch in 'A'..'Z') { clean = false; break }
         }
         val raw = if (clean) preedit else preedit.replace("'", "").lowercase(Locale.ROOT)
-        var asciiLetters = raw.length >= 2
-        if (asciiLetters) {
-            for (ch in raw) if (ch !in 'a'..'z') { asciiLetters = false; break }
-        }
-        val completePinyin = asciiLetters && CandidateRanker.segmentCount(raw) >= 0
-        if (!completePinyin && hiddenWords.isEmpty()) return Result(candidates, null)
-
-        // 零分配预扫描：绝大多数按键既不命中隐藏词、也没有英文候选可后移，
-        // 直接复用原候选列表（同时让 CandidateBar 的引用相等缓存命中，避免重复测宽/重排）。
+        val hasPreedit = preedit.isNotEmpty() && raw.isNotEmpty()
+        // 预扫描：是否含中文/非 ASCII 候选、是否存在纯英文候选（含原始拼音串）
         var hasHidden = false
         var hasAscii = false
+        var hasNonAscii = false
         for (i in 0 until n) {
             val w = candidates[i]
             if (hiddenWords.isNotEmpty() && w in hiddenWords) hasHidden = true
-            if (completePinyin && !hasAscii && isPureAsciiWord(w)) hasAscii = true
-            if ((hiddenWords.isEmpty() || hasHidden) && (!completePinyin || hasAscii)) break
+            if (isPureAsciiWord(w)) hasAscii = true else if (w.isNotEmpty()) hasNonAscii = true
+            if ((hiddenWords.isEmpty() || hasHidden) && (!hasPreedit || !hasAscii || hasNonAscii)) {
+                // 仍需扫完才能确定 hasNonAscii 与 hidden
+            }
         }
-        if (!hasHidden && !hasAscii) return Result(candidates, null)
+        if (!hasHidden && (!hasPreedit || !hasAscii)) return Result(candidates, null)
 
+        // 候选过滤规则：
+        // 1) 用户主动隐藏的词一律剔除；
+        // 2) 组字态里混入的纯英文/拼音候选（如 nih 的 nihilism、ni'hao）不推荐：
+        //    有中文等非英文候选时全部剔除；没有任何中文候选时才保留与原始输入完全一致的英文词。
         val out = ArrayList<String>(n)
         val ids = IntArray(n)
         var count = 0
-        fun add(i: Int) {
-            out.add(candidates[i])
+        for (i in 0 until n) {
+            val w = candidates[i]
+            if (hiddenWords.isNotEmpty() && w in hiddenWords) continue
+            if (hasPreedit && isPureAsciiWord(w)) {
+                if (hasNonAscii) continue
+                if (!w.equals(raw, ignoreCase = true) || w.indexOf('\'') >= 0) continue
+            }
+            out.add(w)
             ids[count++] = i
         }
-        if (hasAscii) {
-            // 两趟稳定分区：先汉字/非纯英文，再纯英文，保持各自原有相对顺序
-            for (i in 0 until n) {
-                val w = candidates[i]
-                if (w !in hiddenWords && !isPureAsciiWord(w)) add(i)
-            }
-            for (i in 0 until n) {
-                val w = candidates[i]
-                if (w !in hiddenWords && isPureAsciiWord(w)) add(i)
-            }
-        } else {
-            for (i in 0 until n) {
-                if (candidates[i] !in hiddenWords) add(i)
-            }
-        }
+        // 顺序/元素都没变时返回原列表引用，配合上游 CandidateBar 引用缓存
         var identity = count == n
         if (identity) {
             for (i in 0 until n) if (ids[i] != i) { identity = false; break }
         }
-        // 顺序/元素都没变时返回原列表引用，配合上游 CandidateBar 引用缓存
         return if (identity) Result(candidates, null) else Result(out, ids.copyOf(count))
     }
 

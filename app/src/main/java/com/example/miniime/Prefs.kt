@@ -52,7 +52,8 @@ object Prefs {
     fun heightScale(ctx: Context): Float {
         val v = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .getFloat(KEY_HEIGHT, PreferenceRules.HEIGHT_DEFAULT)
-        // 旧版「紧凑 0.9 / 标准 1.0 / 高 1.08」统一迁移到更易按的大键盘默认 1.18
+        
+        // 旧版「紧凑 0.9 / 标准 1.0 / 高 1.08」与旧默认 1.18 统一迁移到当前默认 1.10
         return PreferenceRules.normalizeHeightScale(v)
     }
 

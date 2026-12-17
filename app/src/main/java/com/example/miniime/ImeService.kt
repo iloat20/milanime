@@ -558,14 +558,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             it.onLongPressListener = { idx -> handleCandidateLongPress(idx) }
             it.onToolbarListener = { tool ->
                 when (tool) {
-                    CandidateBar.TOOL_EMOJI -> {
-                        closeClipboard()
-                        keyboardView?.let { kb ->
-                            kb.setPage(if (kb.currentPage() == KeyboardView.PAGE_EMOJI) KeyboardView.PAGE_LETTERS else KeyboardView.PAGE_EMOJI)
-                        }
+                    CandidateBar.TOOL_SETTINGS -> {
+                        if (clipboardOpen) closeClipboard()
+                        openSettings()
                     }
                     CandidateBar.TOOL_CLIPBOARD -> toggleClipboard()
-                    CandidateBar.TOOL_VOICE -> startVoiceInput()
                     CandidateBar.TOOL_HIDE -> requestHideSelf(0)
                 }
             }

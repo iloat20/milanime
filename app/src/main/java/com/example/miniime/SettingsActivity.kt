@@ -368,7 +368,7 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun refreshChips() {
-        val heights = listOf("标准" to 1.18f, "大" to 1.30f, "超大" to 1.40f)
+        val heights = listOf("标准" to 1.10f, "大" to 1.24f, "超大" to 1.38f)
         val curH = Prefs.heightScale(this)
         fillChips(heightRow, heights.map { it.first }, heights.indexOfFirst { kotlin.math.abs(it.second - curH) < 0.01f }) { idx ->
             Prefs.setHeightScale(this, heights[idx].second)
