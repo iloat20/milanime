@@ -291,6 +291,16 @@ class KeyboardView(context: Context) : View(context) {
 
     // ---- Liquid Glass 光照层（软件位图缓存：每颗键的投影/玻璃体/镜面边缘/斜向光泽/高光斑一次烘焙） ----
     private var glassLayer: Bitmap? = null
+    // 非玻璃（深色/实色）键盘静态底图缓存：按键抬起只重绘按下键与预览，跟手更稳、单帧 draw 调用更少
+    private var baseLayer: Bitmap? = null
+    private var baseSigW = -1
+    private var baseSigH = -1
+    private var baseSigPage = -1
+    private var baseSigBg = 0
+    private var baseSigShift = false
+    private var baseSigCaps = false
+    private var baseSigAction = false
+    private var baseSigChinese = false
     // 玻璃层缓存签名（用基础字段比较，避免 onDraw 每帧拼接字符串产生分配）
     private var glassSigW = -1
     private var glassSigH = -1
@@ -603,6 +613,9 @@ class KeyboardView(context: Context) : View(context) {
         // 输入视图销毁时回收玻璃层整键盘位图，避免残留数 MB 显存/内存
         glassLayer?.let { if (!it.isRecycled) it.recycle() }
         glassLayer = null
+        baseLayer?.let { if (!it.isRecycled) it.recycle() }
+        baseLayer = null
+        baseSigW = -1
         glassSigW = -1
         glassSigH = -1
         glassSigPage = -1
@@ -758,7 +771,11 @@ class KeyboardView(context: Context) : View(context) {
                 changed = true
             }
         }
-        if (changed) invalidate()
+        if (changed) {
+            baseLayer?.let { if (!it.isRecycled) it.recycle() }
+            baseLayer = null
+            invalidate()
+        }
     }
 
     /** 同步动作键可用状态（发送键在空输入框呈灰色禁用态） */
@@ -841,9 +858,49 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
         } else {
-            rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
+            val base = ensureBaseLayer()
+            if (base != null) {
+                canvas.drawBitmap(base, 0f, 0f, null)
+                // 只补画当前按下的键，静态键帽/文字直接复用底图
+                val pk = pressedKey
+                if (pk != null && pk.rect.width() > 0f) {
+                    drawKey(canvas, pk)
+                } else {
+                    rows.forEach { row -> row.forEach { key ->
+                        if (key.rect.width() > 0f && isKeyPressed(key)) drawKey(canvas, key)
+                    } }
+                }
+            } else {
+                rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
+            }
         }
         drawPressedPreview(canvas)
+    }
+
+    /** 实色键盘静态底图：尺寸/页面/Shift/Caps/动作键/配色变化才重烘焙，普通按键不重画整键盘 */
+    private fun ensureBaseLayer(): Bitmap? {
+        if (glassMode || width <= 0 || height <= 0) return null
+        val cached = baseLayer
+        val same = cached != null && !cached.isRecycled &&
+            baseSigW == width && baseSigH == height && baseSigPage == page &&
+            baseSigBg == bgPaint.color && baseSigShift == effectiveShift &&
+            baseSigCaps == capsLocked && baseSigAction == actionEnabled &&
+            baseSigChinese == chineseMode
+        if (same) return cached
+        val bmp = try { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) } catch (t: Throwable) { return cached }
+        val c = Canvas(bmp)
+        rows.forEach { row -> row.forEach { key -> if (key.rect.width() > 0f) drawKey(c, key, staticBake = true) } }
+        if (cached != null && cached !== bmp) cached.recycle()
+        baseLayer = bmp
+        baseSigW = width
+        baseSigH = height
+        baseSigPage = page
+        baseSigBg = bgPaint.color
+        baseSigShift = effectiveShift
+        baseSigCaps = capsLocked
+        baseSigAction = actionEnabled
+        baseSigChinese = chineseMode
+        return bmp
     }
 
     /** 按下按键时的放大预览（浮在键上方的小圆角气泡，可在设置里关闭） */

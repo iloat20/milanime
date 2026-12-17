@@ -1,6 +1,6 @@
 # MiniIME 离线架构评估（对照「顶级本地离线输入法」蓝图）
 
-版本基准：v0.9.31 / versionCode 73。本报告只记录可由源码、构建产物或实测脚本复核的事实。
+版本基准：v0.9.32 / versionCode 74（输入体验：候选重排器 CandidateRanker + 实色键盘底图缓存，见 `V0.9.32_INPUT_EXPERIENCE_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
 
 ## 结论速览
 
