@@ -438,7 +438,12 @@ class CandidateBar(context: Context) : View(context) {
         // 候选数量正常不超过上限，直接复用传入列表视图，避免每次按键都 take() 新建列表
         val shown = if (candidates.size > MAX_CANDIDATES) candidates.subList(0, MAX_CANDIDATES) else candidates
         val pred = prediction && preedit.isEmpty()
-        if (shown == this.candidates && preedit == this.preedit && pred == this.prediction) return
+        // 传入列表常是每次快照新建的 subList 视图，引用相等很难命中；逐项比较最多 8 个字符串避免无效重绘
+        if (preedit == this.preedit && pred == this.prediction && shown.size == this.candidates.size) {
+            var same = true
+            for (i in shown.indices) if (shown[i] != this.candidates[i]) { same = false; break }
+            if (same) return
+        }
         val wasExpanded = expanded
         val wasIdle = isIdle()
         val wasComposing = this.preedit.isNotEmpty()

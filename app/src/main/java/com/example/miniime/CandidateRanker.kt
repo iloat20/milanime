@@ -12,10 +12,41 @@ import java.util.Locale
  */
 object CandidateRanker {
     private const val SYLLABLES = "a ai an ang ao ba bai ban bang bao bei ben beng bi bian biang biao bie bin bing bo bu ca cai can cang cao ce cei cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui chun chuo ci cong cou cu cuan cui cun cuo da dai dan dang dao de dei den deng di dia dian diao die ding diu dong dou du duan dui dun duo e ei en er fa fan fang fei fen feng fo fou fu ga gai gan gang gao ge gei gen geng gong gou gu gua guai guan guang gui gun guo ha hai han hang hao he hei hen heng hong hou hu hua huai huan huang hui hun huo ji jia jian jiang jiao jie jin jing jiong jiu ju juan jue jun ka kai kan kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo la lai lan lang lao le lei leng li lia lian liang liao lie lin ling liu lo long lou lu luan lun luo lv lve ma mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu na nai nan nang nao ne nei nen neng ni nian niang niao nie nin ning niu nong nu nuan nuo nv nve o ou pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu qi qia qian qiang qiao qie qin qing qiong qiu qu quan que qun ran rang rao re ren reng ri rong rou ru ruan rui run ruo sa sai san sang sao se sen seng sha shai shan shang shao she shei shen sheng shi shou shu shua shuai shuan shuang shui shun shuo si song sou su suan sui sun suo ta tai tan tang tao te tei teng ti tian tiao tie ting tong tou tu tuan tui tun tuo wa wai wan wang wei wen weng wo wu xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun ya yan yang yao ye yi yin ying yo yong you yu yuan yue yun za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi zong zou zu zuan zui zun zuo"
-    private val SYL_SET: HashSet<String> = SYLLABLES.split(' ').toHashSet()
+    /** 拼音音节前缀树（26 字母扁平数组）：音节匹配全程零 substring 分配 */
+    private val SYL_NEXT: IntArray
+    private val SYL_END: BooleanArray
+
+    init {
+        val words = SYLLABLES.split(' ')
+        var maxNodes = 1 + words.sumOf { it.length }
+        val next = IntArray(maxNodes * 26)
+        val end = BooleanArray(maxNodes)
+        var nodes = 1
+        for (w in words) {
+            var node = 0
+            for (ch in w) {
+                val idx = ch - 'a'
+                var child = next[node * 26 + idx]
+                if (child == 0) {
+                    child = nodes++
+                    next[node * 26 + idx] = child
+                }
+                node = child
+            }
+            end[node] = true
+        }
+        SYL_NEXT = next.copyOf(nodes * 26)
+        SYL_END = end.copyOf(nodes)
+    }
 
     data class Tail(val prefix: String, val tail: String, val prefixSyllables: Int)
-    data class Plan(val totalSyllables: Int, val tail: Tail?, val doubleTail: Boolean)
+    data class Plan(
+        val totalSyllables: Int,
+        val tail: Tail?,
+        val doubleTail: Boolean,
+        val lower: String = "",
+        val raw: String = ""
+    )
     data class Ranked(val words: List<String>, val map: IntArray)
 
     fun isPureHan(text: String): Boolean {
@@ -24,22 +55,81 @@ object CandidateRanker {
         return true
     }
 
-    /** 最少拼音音节数；无法完整切分为合法音节时返回 -1 */
-    fun segmentCount(s: String): Int {
-        if (s.isEmpty()) return 0
-        val n = s.length
+    /** 区间 [from, to) 内的最少拼音音节数；无法完整切分返回 -1（零 substring 分配） */
+    private fun segmentCountRange(s: String, from: Int, to: Int): Int {
+        val n = to - from
+        if (n <= 0) return 0
         val inf = 99
         val dp = IntArray(n + 1) { inf }
         dp[0] = 0
-        for (i in 1..n) {
-            var j = maxOf(0, i - 6)
-            while (j < i) {
-                if (dp[j] + 1 < dp[i] && SYL_SET.contains(s.substring(j, i))) dp[i] = dp[j] + 1
-                j++
+        val next = SYL_NEXT
+        val end = SYL_END
+        var j = 0
+        while (j < n) {
+            val cur = dp[j]
+            if (cur < inf && cur + 1 < inf) {
+                var node = 0
+                var k = j
+                val limit = minOf(n, j + 6)
+                while (k < limit) {
+                    val ch = s[from + k]
+                    if (ch !in 'a'..'z') break
+                    node = next[node * 26 + (ch - 'a')]
+                    if (node == 0) break
+                    k++
+                    if (end[node]) {
+                        val v = cur + 1
+                        if (v < dp[k]) dp[k] = v
+                    }
+                }
             }
+            j++
         }
         return if (dp[n] >= inf) -1 else dp[n]
     }
+
+    /** 忽略分隔符 `'` 统计 [from, to) 的拼音音节数（供前缀计算，避免拼接字符串） */
+    private fun segmentCountIgnoringApos(s: String, from: Int, to: Int): Int {
+        val n = to - from
+        if (n <= 0) return 0
+        val inf = 99
+        val dp = IntArray(n + 1) { inf }
+        dp[0] = 0
+        val next = SYL_NEXT
+        val end = SYL_END
+        var j = 0
+        while (j < n) {
+            val ch0 = s[from + j]
+            if (ch0 == '\'') {
+                val cur = dp[j]
+                if (cur < dp[j + 1]) dp[j + 1] = cur
+                j++
+                continue
+            }
+            val cur = dp[j]
+            if (cur < inf) {
+                var node = 0
+                var k = j
+                val limit = minOf(n, j + 6)
+                while (k < limit) {
+                    val ch = s[from + k]
+                    if (ch !in 'a'..'z') break
+                    node = next[node * 26 + (ch - 'a')]
+                    if (node == 0) break
+                    k++
+                    if (end[node]) {
+                        val v = cur + 1
+                        if (v < dp[k]) dp[k] = v
+                    }
+                }
+            }
+            j++
+        }
+        return if (dp[n] >= inf) -1 else dp[n]
+    }
+
+    /** 最少拼音音节数；无法完整切分为合法音节时返回 -1 */
+    fun segmentCount(s: String): Int = segmentCountRange(s, 0, s.length)
 
     private fun letterCount(s: String): Int {
         var c = 0
@@ -54,27 +144,41 @@ object CandidateRanker {
         for (ch in lower) if (!(ch in 'a'..'z' || ch == '\'')) return null
         // 1) 引擎已按音节分段：最后一段本身不能完整切分为拼音，且前面至少 2 个音节
         if (lower.contains('\'')) {
-            val parts = lower.split('\'').filter { it.isNotEmpty() }
-            if (parts.size >= 2) {
-                val tail = parts.last()
-                // 单个拼音音节最长 6 个字母（zhuang/shuang）：分段预编辑里末段超过 6 个字母必为英文词
-                if (tail.length >= 2 && (tail.length > 6 || segmentCount(tail) < 0)) {
-                    val prefixRaw = parts.dropLast(1).joinToString("")
-                    val ps = segmentCount(prefixRaw)
-                    if (ps >= 2) return Tail(prefixRaw, tail, ps)
+            var end = lower.length
+            while (end > 0 && lower[end - 1] == '\'') end--
+            if (end > 0) {
+                var lastSep = -1
+                var i = end - 1
+                while (i >= 0) {
+                    if (lower[i] == '\'') { lastSep = i; break }
+                    i--
+                }
+                if (lastSep >= 0) {
+                    val tailStart = lastSep + 1
+                    val tailLen = end - tailStart
+                    // 单个拼音音节最长 6 个字母（zhuang/shuang）：分段预编辑里末段超过 6 个字母必为英文词
+                    if (tailLen >= 2 && (tailLen > 6 || segmentCountRange(lower, tailStart, end) < 0)) {
+                        val ps = segmentCountIgnoringApos(lower, 0, lastSep)
+                        if (ps >= 2) {
+                            return Tail(
+                                lower.substring(0, lastSep).replace("'", ""),
+                                lower.substring(tailStart, end),
+                                ps
+                            )
+                        }
+                    }
                 }
             }
         }
         // 2) 原始未分段输入：从尾部尝试切出英文词，前缀必须能完整切成至少 2 个拼音音节
-        val raw = lower.replace("'", "")
+        val raw = if (lower.indexOf('\'') >= 0) lower.replace("'", "") else lower
         if (raw.length < 4) return null
         val maxTail = minOf(12, raw.length - 2)
         for (tl in maxTail downTo 2) {
-            val tail = raw.substring(raw.length - tl)
-            if (tail.length <= 6 && segmentCount(tail) >= 0) continue
-            val prefixRaw = raw.substring(0, raw.length - tl)
-            val ps = segmentCount(prefixRaw)
-            if (ps >= 2) return Tail(prefixRaw, tail, ps)
+            val tailStart = raw.length - tl
+            if (tl <= 6 && segmentCountRange(raw, tailStart, raw.length) >= 0) continue
+            val ps = segmentCountRange(raw, 0, tailStart)
+            if (ps >= 2) return Tail(raw.substring(0, tailStart), raw.substring(tailStart), ps)
         }
         return null
     }
@@ -94,9 +198,9 @@ object CandidateRanker {
         if (ok && seg > 0) count++
         var total = if (!ok) 0 else count
         if (total <= 1 && letterCount(lower) > 6) total = 0
-        val raw = lower.replace("'", "")
+        val raw = if (lower.indexOf('\'') >= 0) lower.replace("'", "") else lower
         val doubleTail = ok && raw.length >= 2 && raw[raw.length - 1] == raw[raw.length - 2]
-        return Plan(total, englishTail(lower), doubleTail)
+        return Plan(total, englishTail(lower), doubleTail, lower, raw)
     }
 
     /**
@@ -119,8 +223,9 @@ object CandidateRanker {
     ): Ranked? {
         val n = words.size
         if (n == 0) return null
-        val lower = preedit.lowercase(Locale.ROOT)
-        val raw = lower.replace("'", "")
+        val lower = if (plan.lower.isNotEmpty()) plan.lower else preedit.lowercase(Locale.ROOT)
+        val raw = if (plan.raw.isNotEmpty()) plan.raw
+            else if (lower.indexOf('\'') >= 0) lower.replace("'", "") else lower
         val tail = plan.tail
         val hasTail = tail != null && tail.tail.length >= 3
 

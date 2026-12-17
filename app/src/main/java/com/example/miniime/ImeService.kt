@@ -1230,19 +1230,26 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val baseMap = filtered.baseMap
         // 组字态候选重排：整词英文置顶、中英混输补全、笔误纠错提升、本机上下文搭配提升
         if (composing && list.isNotEmpty()) {
-            val engineIds = IntArray(list.size) { baseMap?.get(it) ?: it }
+            // 复用逐键草稿数组：CandidateRanker 只读取前 list.size 个引擎下标，避免每键分配 IntArray
+            if (rankEngineIds.size < list.size) rankEngineIds = IntArray(list.size)
+            val engineIds = rankEngineIds
+            for (i in list.indices) engineIds[i] = baseMap?.get(i) ?: i
             val predicted = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
                 localPredictor.predict(lastCommittedToken, 8)
             } else emptyList()
             val ranked = if (plan != null) CandidateRanker.rerank(plan, preedit, list, engineIds, predicted)
                 else CandidateRanker.rerank(preedit, list, engineIds, predicted)
             if (ranked != null) {
-                var identity = ranked.words.size == engineIds.size
+                var identity = ranked.words.size == list.size
                 if (identity) {
                     for (i in ranked.words.indices) if (ranked.map[i] != i) { identity = false; break }
                 }
                 displayMap = if (identity) null else ranked.map
-                localWordsByDisplay = Array(ranked.words.size) { if (ranked.map[it] < 0) ranked.words[it] else null }
+                var hasSynthetic = false
+                for (id in ranked.map) if (id < 0) { hasSynthetic = true; break }
+                localWordsByDisplay = if (hasSynthetic) {
+                    Array(ranked.words.size) { if (ranked.map[it] < 0) ranked.words[it] else null }
+                } else null
                 bar.setState(preedit, ranked.words, false)
                 return
             }
@@ -1299,6 +1306,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * 否则过滤后的候选栏下标会与引擎下标错位，点选会选中被隐藏的词或错词。
      */
     private var displayMap: IntArray? = null
+    /** 热路径复用：display 下标 → 引擎候选下标，避免逐键构造 IntArray */
+    private var rankEngineIds = IntArray(0)
 
     /** 本地联想专属候选（不在引擎列表里）：display 下标 → 词；引擎候选位置为 null */
     private var localWordsByDisplay: Array<String?>? = null
