@@ -320,27 +320,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
-    /** 键盘顶部工具栏：表情 / 剪贴板 / 设置（线稿矢量图标，圆形小按钮） */
-    private fun buildToolbar(): LinearLayout {
-        val d = resources.displayMetrics.density
-        fun dp(v: Int) = (v * d + 0.5f).toInt()
-        fun btn(icon: Int, desc: String, onClick: () -> Unit) = ToolbarIconView(this, icon, desc, onClick).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(8) }
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(9), dp(3), dp(9), dp(3))
-            addView(btn(ToolbarIconView.ICON_SMILE, "表情") {
-                closeClipboard()
-                val kb = keyboardView ?: return@btn
-                kb.setPage(if (kb.currentPage() == KeyboardView.PAGE_EMOJI) KeyboardView.PAGE_LETTERS else KeyboardView.PAGE_EMOJI)
-            })
-            addView(btn(ToolbarIconView.ICON_CLIPBOARD, "剪贴板") { toggleClipboard() })
-            addView(btn(ToolbarIconView.ICON_GEAR, "设置") { openSettings() })
-        }
-    }
-
     /** 系统请求输入视图时创建「候选栏 + 键盘」 */
     override fun onCreateInputView(): View {
         logv { "onCreateInputView" }
