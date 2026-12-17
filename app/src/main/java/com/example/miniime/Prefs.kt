@@ -13,9 +13,9 @@ object Prefs {
     private const val KEY_CORNERS = "kb_corners"
     private const val KEY_PREDICTION = "prediction_enabled"
 
-    /** 液态玻璃面板不透明度：0（更通透）~ 100（更实），默认 62 呈现轻盈的半透明玻璃 */
+    /** 液态玻璃面板不透明度：0（更通透）~ 100（更实），默认 50 呈现高透明 Liquid Glass */
     fun bgOpacity(ctx: Context): Int =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_BG_OPACITY, 62).coerceIn(0, 100)
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_BG_OPACITY, 50).coerceIn(0, 100)
 
     fun setBgOpacity(ctx: Context, v: Int) {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_BG_OPACITY, v.coerceIn(0, 100)).apply()
@@ -40,7 +40,7 @@ object Prefs {
     /** 恢复通透/透明度设置默认值（不动其他设置） */
     fun resetAppearance(ctx: Context) {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_BG_OPACITY, 62)
+            .putInt(KEY_BG_OPACITY, 50)
             .putInt(KEY_BLUR_DP, 44)
             .putBoolean(KEY_CORNERS, false)
             .apply()

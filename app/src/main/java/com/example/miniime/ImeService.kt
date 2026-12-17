@@ -491,9 +491,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             if (glass) {
                 val t = Prefs.bgOpacity(this@ImeService) / 100f
-                val topA = ((0.44f + 0.36f * t) * 255f).toInt().coerceIn(0, 255)
-                val botA = ((0.36f + 0.32f * t) * 255f).toInt().coerceIn(0, 255)
-                colors = intArrayOf((topA shl 24) or 0xF7F8FC, (botA shl 24) or 0xEDEFF6)
+                // 更高透明的 Liquid Glass 底板：默认 50 档时顶约 44%、底约 36% 白，
+                // 背景色彩与光线能清晰透出，键帽再叠一层统一 45% 白玻璃保证文字可读
+                val topA = ((0.20f + 0.48f * t) * 255f).toInt().coerceIn(0, 255)
+                val botA = ((0.16f + 0.40f * t) * 255f).toInt().coerceIn(0, 255)
+                colors = intArrayOf((topA shl 24) or 0xF8F9FD, (botA shl 24) or 0xECEFF7)
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.TOP_BOTTOM
             } else {

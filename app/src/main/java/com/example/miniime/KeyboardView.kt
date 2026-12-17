@@ -6,6 +6,8 @@ import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Path
 import android.graphics.RectF
@@ -233,8 +235,8 @@ class KeyboardView(context: Context) : View(context) {
     /** 键帽圆角：7.5dp（参考图 22px） */
     private val keyRadiusDp = 7.5f
 
-    /** 玻璃模式的键帽圆角：比微信输入法的 7.5dp 更圆，贴近 iOS 26 键盘 */
-    private val keyGlassRadiusDp = 7.5f
+    /** 玻璃模式的键帽圆角：对齐 iOS 26 Liquid Glass 的 6pt 统一圆角 */
+    private val keyGlassRadiusDp = 6f
 
     /** 键高 / 键宽（参考图 147px / 104px） */
     private val keyAspect = 1.4118f
@@ -245,15 +247,16 @@ class KeyboardView(context: Context) : View(context) {
     private val colorKey = 0xFF2A2A2A.toInt()
     private val colorKeyDown = 0xFF3C3C3C.toInt()
 
-    // 液态玻璃（对齐 iOS Liquid Glass 浅色观感）：半透明白色玻璃键帽 + 透出背景色，
-    // 文字用深色保证在浅色磨砂背景上清晰；无亮边框、无投影，贴近截图的干净玻璃块
-    private val colorKeyGlass = 0xB8FFFFFF.toInt()        // 字母键：72% 白半透玻璃体
-    private val colorKeyGlassFn = 0x8CFFFFFF.toInt()      // 功能键：55% 白，比字母键更透
-    private val colorKeyGlassSpace = 0x99FFFFFF.toInt()   // 空格：60% 白
-    private val colorKeyDownGlass = 0x26000000    // 按下：叠一层轻微压暗，即时响应不靠动画
+    // 液态玻璃（iOS 26 Liquid Glass）：高透明、无影、统一材质——字母键/功能键/空格共用
+    // 同一层半透明白玻璃（45%），背景光线与色彩直接透上来；无描边、无投影、无渐变；
+    // 按下时提亮（光泽捕捉）并跟随手指位置叠加动态高光；圆角统一 6dp。
+    private val colorKeyGlass = 0x73FFFFFF.toInt()        // 统一透明玻璃体：45% 白
+    private val colorKeyGlassFn = colorKeyGlass           // 与字母键同一材质
+    private val colorKeyGlassSpace = colorKeyGlass        // 与字母键同一材质
+    private val colorKeyDownGlass = 0x40FFFFFF.toInt()    // 按下：玻璃捕捉光线后的提亮
     private val colorAction = 0xFF5789DA.toInt()   // 动作键（发送）蓝，取自参考截图
-    private val colorActionGlass = 0xD95789DA.toInt()
-    private val colorKeyGlassSolid = 0xD95789DA.toInt()   // Shift 打开时实心蓝玻璃
+    private val colorActionGlass = 0xB35789DA.toInt()     // 半透明蓝玻璃（动作键）
+    private val colorKeyGlassSolid = 0xB35789DA.toInt()   // Shift 打开时半透明蓝玻璃
     private val colorGlassText = 0xFF17171A.toInt()       // 玻璃上的主文字：深色
     private val colorSubGlass = 0x99000000.toInt()        // 玻璃上的键顶角标：半透明深灰
 
@@ -288,6 +291,15 @@ class KeyboardView(context: Context) : View(context) {
     private val glassRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val glassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassHotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassSrcAtop = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+    // 触摸驱动的实时高光（模拟玻璃表面捕捉光线）：跟随手指在键面移动，无权限、无传感器、无定时器
+    private val specPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var specActive = false
+    private var specX = 0f
+    private var specY = 0f
+    private var specLastX = -999f
+    private var specLastY = -999f
+    private val specRadius = 150f * density
     private val glassClip = Path()
     private val iconPath = Path()
     private val waveRatios = floatArrayOf(12f, 32f, 64f, 40f, 18f, 32f, 12f)
@@ -394,6 +406,8 @@ class KeyboardView(context: Context) : View(context) {
         glassSigW = -1
         glassSigH = -1
         glassSigPage = -1
+        specActive = false
+        specPaint.shader = null
         super.onDetachedFromWindow()
     }
 
@@ -461,6 +475,7 @@ class KeyboardView(context: Context) : View(context) {
         subPaint.setShadowLayer(0f, 0f, 0f, 0)
         subPaint.color = if (on) colorSubGlass else colorSub
         glossShader = null
+        if (!on) { specActive = false; specPaint.shader = null }
         invalidate()
     }
 
@@ -559,6 +574,7 @@ class KeyboardView(context: Context) : View(context) {
             ensureGlassLayer()?.let { canvas.drawBitmap(it, 0f, 0f, null) }
         }
         rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
+        if (glassMode && specActive) drawSpecular(canvas)
         drawPressedPreview(canvas)
     }
 
@@ -582,6 +598,30 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawText(pk.label, cx, baseline, previewTextPaint)
     }
 
+    /** 指尖附近的柔和光斑：随触点移动实时重绘，模拟玻璃表面的动态反光 */
+    private fun drawSpecular(canvas: Canvas) {
+        val p = specPaint
+        if (p.shader == null) return
+        canvas.drawCircle(specX, specY, specRadius, p)
+    }
+
+    private fun updateSpecular(x: Float, y: Float) {
+        specX = x
+        specY = y
+        val dx = x - specLastX
+        val dy = y - specLastY
+        if (dx * dx + dy * dy < 36f * density * density) return
+        specLastX = x
+        specLastY = y
+        val r = specRadius
+        specPaint.shader = RadialGradient(
+            x, y, r,
+            intArrayOf(0x30FFFFFF, 0x14FFFFFF, 0x00FFFFFF),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
     /** 玻璃层签名：尺寸 / 页面 / Shift 变了就重新烘焙 */
     private fun ensureGlassLayer(): Bitmap? {
         if (width <= 0 || height <= 0) return null
@@ -598,6 +638,17 @@ class KeyboardView(context: Context) : View(context) {
         }
         val c = Canvas(bmp)
         rows.forEach { row -> row.forEach { key -> if (key.rect.width() > 0f) drawGlassBody(c, key) } }
+        // 斜向环境光反射：只叠在已有的玻璃键帽像素上（SRC_ATOP），不改变键帽形状
+        glassSheenPaint.shader = LinearGradient(
+            0f, 0f, width.toFloat(), height * 0.85f,
+            intArrayOf(0x1CFFFFFF, 0x00FFFFFF, 0x0CFFFFFF),
+            floatArrayOf(0f, 0.42f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        glassSheenPaint.xfermode = glassSrcAtop
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glassSheenPaint)
+        glassSheenPaint.xfermode = null
+        glassSheenPaint.shader = null
         if (cached != null && cached !== bmp) cached.recycle()
         glassLayer = bmp
         glassSigW = width
@@ -610,9 +661,8 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     /**
-     * 单颗键的液态玻璃材质：和参考截图完全一致的干净平涂键帽，只是把实色 #2A2A2A 换成
-     * 等效的半透明白（白 16.5%：叠在深色磨砂底上≈#2A2A2A，叠在壁纸上透出背景）。
-     * 无渐变、无描边、无高光斑、无投影；圆角 7.5dp 对齐参考图实测的 7.2dp。
+     * 单颗键的液态玻璃材质：高透明、无影、统一材质。字母键/功能键/空格同一层 45% 白玻璃，
+     * 背景色彩透出；动作键为半透明蓝玻璃；无描边、无投影；圆角统一 6dp。
      */
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
@@ -639,7 +689,7 @@ class KeyboardView(context: Context) : View(context) {
         val shiftOn = key.value == KEY_SHIFT && effectiveShift
 
         if (glassMode) {
-            // 玻璃键帽的材质已烘焙在 glassLayer 里；这里只叠按下时的提亮
+            // 玻璃键帽的材质已烘焙在 glassLayer 里；按下时提亮（捕捉光线），无阴影
             if (pressed && !shiftOn) {
                 keyPaint.color = colorKeyDownGlass
                 canvas.drawRoundRect(rect, radius, radius, keyPaint)
@@ -800,6 +850,12 @@ class KeyboardView(context: Context) : View(context) {
                 pressedKey = findKey(event.x, event.y)
                 longPressConsumed = false
                 spaceMoved = false
+                if (glassMode) {
+                    specActive = true
+                    specLastX = -999f
+                    specLastY = -999f
+                    updateSpecular(event.x, event.y)
+                }
                 val key = pressedKey
                 if (key?.value == KEY_SPACE && onLongPressListener != null) {
                     spaceMoveAnchor = event.x
@@ -813,6 +869,11 @@ class KeyboardView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (glassMode && specActive) {
+                    val beforeShader = specPaint.shader
+                    updateSpecular(event.x, event.y)
+                    if (specPaint.shader !== beforeShader) invalidate()
+                }
                 val current = findKey(event.x, event.y)
                 if (current !== pressedKey) {
                     removeCallbacks(longPressRunnable)
@@ -847,6 +908,10 @@ class KeyboardView(context: Context) : View(context) {
                 val wasLongPress = longPressConsumed
                 pressedKey = null
                 longPressConsumed = false
+                if (glassMode && specActive) {
+                    specActive = false
+                    specPaint.shader = null
+                }
                 invalidate()
                 if (wasLongPress) return true
                 if (key != null && key.rect.contains(event.x, event.y) && !(key.value == KEY_SPACE && spaceMoved)) dispatchKey(key)
@@ -858,6 +923,10 @@ class KeyboardView(context: Context) : View(context) {
                 removeCallbacks(backspaceRepeatRunnable)
                 pressedKey = null
                 longPressConsumed = false
+                if (glassMode && specActive) {
+                    specActive = false
+                    specPaint.shader = null
+                }
                 invalidate()
                 return true
             }
