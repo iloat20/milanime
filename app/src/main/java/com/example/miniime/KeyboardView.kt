@@ -13,6 +13,10 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.view.MotionEvent
 import android.view.View
 
@@ -292,7 +296,8 @@ class KeyboardView(context: Context) : View(context) {
     private val glassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassHotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassSrcAtop = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
-    // 触摸驱动的实时高光（模拟玻璃表面捕捉光线）：跟随手指在键面移动，无权限、无传感器、无定时器
+    // 实时高光（模拟玻璃表面捕捉光线）：触摸时跟随指尖；静止时随设备倾斜移动。
+    // 加速度计不需要任何权限、只读取重力方向用于光影位置，不存储/不上传；键盘隐藏即注销。
     private val specPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var specActive = false
     private var specX = 0f
@@ -300,6 +305,41 @@ class KeyboardView(context: Context) : View(context) {
     private var specLastX = -999f
     private var specLastY = -999f
     private val specRadius = 150f * density
+    private var sensorManager: SensorManager? = null
+    private var tiltRegistered = false
+    private var tiltFirst = true
+    private var tiltX = 0f
+    private var tiltY = 0f
+    private val tiltListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent?) {
+            val v = event?.values ?: return
+            if (v.size < 2 || width <= 0 || height <= 0) return
+            val g = SensorManager.GRAVITY_EARTH
+            // 竖持时 y≈+g、平放时 z≈+g；把倾斜量映射为玻璃表面的反光位置
+            val ax = (-v[0] / g).coerceIn(-1f, 1f)
+            val ay = ((v[1] - g) / g).coerceIn(-1f, 1f)
+            val targetX = width * (0.5f + ax * 0.42f)
+            val targetY = height * (0.5f + ay * 0.34f)
+            if (tiltFirst) {
+                tiltFirst = false
+                tiltX = targetX
+                tiltY = targetY
+            } else {
+                tiltX += (targetX - tiltX) * 0.35f
+                tiltY += (targetY - tiltY) * 0.35f
+            }
+            // 触摸期间由指尖高光接管；静止时不触发重绘（只有光斑位置明显变化才更新）
+            if (!specActive && glassMode) {
+                val dx = tiltX - specX
+                val dy = tiltY - specY
+                if (specPaint.shader == null || dx * dx + dy * dy > 9f * density * density) {
+                    updateSpecular(tiltX, tiltY, false)
+                    invalidate()
+                }
+            }
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
     private val glassClip = Path()
     private val iconPath = Path()
     private val waveRatios = floatArrayOf(12f, 32f, 64f, 40f, 18f, 32f, 12f)
@@ -408,7 +448,35 @@ class KeyboardView(context: Context) : View(context) {
         glassSigPage = -1
         specActive = false
         specPaint.shader = null
+        setTiltActive(false)
         super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        // 只在键盘真正可见时监听倾斜，隐藏/切后台立即注销，避免耗电
+        setTiltActive(glassMode && visibility == View.VISIBLE)
+    }
+
+    private fun setTiltActive(active: Boolean) {
+        if (active == tiltRegistered) return
+        if (active) {
+            val sm = sensorManager ?: (context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)
+                .also { sensorManager = it }
+            val sensor = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            if (sm != null && sensor != null) {
+                tiltFirst = true
+                tiltRegistered = sm.registerListener(tiltListener, sensor, SensorManager.SENSOR_DELAY_UI)
+                if (tiltRegistered) return
+            }
+        } else {
+            if (tiltRegistered) sensorManager?.unregisterListener(tiltListener)
+            tiltRegistered = false
+            if (!specActive && specPaint.shader != null) {
+                specPaint.shader = null
+                invalidate()
+            }
+        }
     }
 
     init {
@@ -475,7 +543,13 @@ class KeyboardView(context: Context) : View(context) {
         subPaint.setShadowLayer(0f, 0f, 0f, 0)
         subPaint.color = if (on) colorSubGlass else colorSub
         glossShader = null
-        if (!on) { specActive = false; specPaint.shader = null }
+        if (on) {
+            if (windowVisibility == View.VISIBLE) setTiltActive(true)
+        } else {
+            specActive = false
+            specPaint.shader = null
+            setTiltActive(false)
+        }
         invalidate()
     }
 
@@ -574,7 +648,7 @@ class KeyboardView(context: Context) : View(context) {
             ensureGlassLayer()?.let { canvas.drawBitmap(it, 0f, 0f, null) }
         }
         rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
-        if (glassMode && specActive) drawSpecular(canvas)
+        if (glassMode && specPaint.shader != null) drawSpecular(canvas)
         drawPressedPreview(canvas)
     }
 
@@ -605,18 +679,19 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawCircle(specX, specY, specRadius, p)
     }
 
-    private fun updateSpecular(x: Float, y: Float) {
-        specX = x
-        specY = y
+    private fun updateSpecular(x: Float, y: Float, strong: Boolean) {
         val dx = x - specLastX
         val dy = y - specLastY
-        if (dx * dx + dy * dy < 36f * density * density) return
+        if (specPaint.shader != null && dx * dx + dy * dy < 25f * density * density) return
+        specX = x
+        specY = y
         specLastX = x
         specLastY = y
-        val r = specRadius
+        val c0 = if (strong) 0x30FFFFFF else 0x22FFFFFF
+        val c1 = if (strong) 0x14FFFFFF else 0x0EFFFFFF
         specPaint.shader = RadialGradient(
-            x, y, r,
-            intArrayOf(0x30FFFFFF, 0x14FFFFFF, 0x00FFFFFF),
+            x, y, specRadius,
+            intArrayOf(c0, c1, 0x00FFFFFF),
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -691,8 +766,11 @@ class KeyboardView(context: Context) : View(context) {
         if (glassMode) {
             // 玻璃键帽的材质已烘焙在 glassLayer 里；按下时提亮（捕捉光线），无阴影
             if (pressed && !shiftOn) {
+                // 动态变形：按下时键帽轻微放大并提亮（捕捉光线），无阴影，松开立即恢复
+                val grow = 1.2f * density
+                glassTmp.set(rect.left - grow, rect.top - grow, rect.right + grow, rect.bottom + grow)
                 keyPaint.color = colorKeyDownGlass
-                canvas.drawRoundRect(rect, radius, radius, keyPaint)
+                canvas.drawRoundRect(glassTmp, radius + grow, radius + grow, keyPaint)
             }
         } else {
             // 键帽：纯色圆角矩形，没有渐变/描边/投影
@@ -854,7 +932,7 @@ class KeyboardView(context: Context) : View(context) {
                     specActive = true
                     specLastX = -999f
                     specLastY = -999f
-                    updateSpecular(event.x, event.y)
+                    updateSpecular(event.x, event.y, true)
                 }
                 val key = pressedKey
                 if (key?.value == KEY_SPACE && onLongPressListener != null) {
@@ -871,7 +949,7 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 if (glassMode && specActive) {
                     val beforeShader = specPaint.shader
-                    updateSpecular(event.x, event.y)
+                    updateSpecular(event.x, event.y, true)
                     if (specPaint.shader !== beforeShader) invalidate()
                 }
                 val current = findKey(event.x, event.y)
@@ -910,7 +988,13 @@ class KeyboardView(context: Context) : View(context) {
                 longPressConsumed = false
                 if (glassMode && specActive) {
                     specActive = false
-                    specPaint.shader = null
+                    if (tiltRegistered) {
+                        specLastX = -999f
+                        specLastY = -999f
+                        updateSpecular(tiltX, tiltY, false)
+                    } else {
+                        specPaint.shader = null
+                    }
                 }
                 invalidate()
                 if (wasLongPress) return true
@@ -925,7 +1009,13 @@ class KeyboardView(context: Context) : View(context) {
                 longPressConsumed = false
                 if (glassMode && specActive) {
                     specActive = false
-                    specPaint.shader = null
+                    if (tiltRegistered) {
+                        specLastX = -999f
+                        specLastY = -999f
+                        updateSpecular(tiltX, tiltY, false)
+                    } else {
+                        specPaint.shader = null
+                    }
                 }
                 invalidate()
                 return true
