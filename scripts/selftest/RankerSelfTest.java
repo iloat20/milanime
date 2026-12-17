@@ -99,6 +99,16 @@ public class RankerSelfTest {
                 new String[]{"世界", "师姐们"}, new int[]{1, 0});
 
         // 正常拼音保持引擎顺序
+        CandidateRanker.Ranked cleanNiHao = CandidateRanker.INSTANCE.rerank("ni'hao",
+                list("你好", "你好像", "你好好", "你好多", "拟好", "你哈哦"), ids(0, 1, 2, 3, 4, 5),
+                Collections.emptyList());
+        check(cleanNiHao != null && cleanNiHao.getWords().equals(list("你好", "拟好", "你好像", "你好多")),
+                "ni'hao quality clean: " + cleanNiHao);
+        CandidateRanker.Ranked cleanOoy = CandidateRanker.INSTANCE.rerank("o'o'y",
+                list("哦哦呀", "哦哟", "哦哦有", "哦哦耶", "哦"), ids(0, 1, 2, 3, 4),
+                Collections.emptyList());
+        check(cleanOoy != null && cleanOoy.getWords().equals(list("哦哟", "哦")),
+                "o'o'y quality clean: " + cleanOoy);
         check(CandidateRanker.INSTANCE.rerank("ni'hao", list("你好", "拟好"), ids(0, 1), Collections.emptyList()) == null,
                 "ni'hao keeps engine order");
 

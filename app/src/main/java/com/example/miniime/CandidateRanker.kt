@@ -260,6 +260,14 @@ object CandidateRanker {
             if (plan.totalSyllables > 0) plan.totalSyllables else segmentCount(raw)
         } else 0
         val hasDoubleTail = plan.doubleTail && totalForTypo > 1
+        // 完整拼音的目标音节数：优先按无分隔字母串切分（ni'hao → nihao = 2），
+        // 切分失败（如 o'o'y 含不完整音节 y）时退回预编辑分段数。
+        val rawSyllables = if (raw.isNotEmpty()) segmentCount(raw) else 0
+        val targetSyllables = when {
+            rawSyllables > 0 -> rawSyllables
+            plan.totalSyllables > 1 -> plan.totalSyllables
+            else -> 0
+        }
 
         // 热路径快速返回：中英混输尾词 / 英文完全匹配 / 重复尾字母 / 命中本机搭配 / 重复候选都不存在时，
         // 直接返回 null，不分配 ArrayList / BooleanArray / HashSet（绝大多数逐键刷新走这里）。
@@ -277,7 +285,7 @@ object CandidateRanker {
                     val w = words[i]
                     for (j in 0 until i) if (words[j] == w) { dup = true; break@dupCheck }
                 }
-                if (!dup) return null
+                if (!dup && !needsQualityPass(words, targetSyllables)) return null
             }
         }
 
@@ -345,12 +353,85 @@ object CandidateRanker {
             }
         }
 
-        for (i in 0 until n) addExisting(i)
-        if (!changed) {
-            var identity = outWords.size == n
-            if (identity) for (i in 0 until n) if (outIds[i] != engineIds[i]) { identity = false; break }
-            if (identity) return null
+        // 5) 候选质量治理：完整拼音输入时优先词长与音节数一致的整词候选，
+        //    隐藏明显错切的拼凑候选（如 ni'hao 的「你哈哦」、o'o'y 的「哦哦呀」）。
+        val exactLen = targetSyllables
+        val qualityManaged = exactLen >= 2 && !hasTail && exactAsciiIndex < 0 && !hasDoubleTail
+        if (qualityManaged) {
+            // 5a) 精确长度候选：纯汉字且字数 == 音节数（排除感叹词口吃垃圾）
+            var exactCount = 0
+            for (i in 0 until n) {
+                if (usedIdx[i]) continue
+                val w = words[i]
+                if (isPureHan(w) && w.length == exactLen && !isInterjectionSpam(w)) exactCount++
+            }
+            val drop = BooleanArray(n)
+            // 5b) 超长纯汉字候选必须是某个精确候选的合法补全（前缀匹配且补全首字不与词尾重复，排除「你好好」）
+            if (exactCount > 0) {
+                for (i in 0 until n) {
+                    if (usedIdx[i]) continue
+                    val w = words[i]
+                    if (!isPureHan(w) || w.length <= exactLen) continue
+                    var plausible = false
+                    for (j in 0 until n) {
+                        if (usedIdx[j] || j == i) continue
+                        val p = words[j]
+                        if (!isPureHan(p) || p.length != exactLen || isInterjectionSpam(p)) continue
+                        if (w.startsWith(p) && w[p.length] != p[p.length - 1]) {
+                            plausible = true
+                            break
+                        }
+                    }
+                    if (!plausible) drop[i] = true
+                }
+            }
+            // 5c) 感叹词口吃垃圾（3 字及以上且以「哦哦/嗯嗯…」开头）：有其他候选时隐藏
+            var nonSpam = 0
+            for (i in 0 until n) if (!usedIdx[i] && !drop[i] && !isInterjectionSpam(words[i])) nonSpam++
+            if (nonSpam > 0) {
+                for (i in 0 until n) {
+                    if (!usedIdx[i] && !drop[i] && isInterjectionSpam(words[i])) drop[i] = true
+                }
+            }
+            // 5d) 两趟稳定排列：精确长度整词优先，其余候选保持原顺序
+            for (pass in 0 until 2) {
+                for (i in 0 until n) {
+                    if (usedIdx[i] || drop[i]) continue
+                    val w = words[i]
+                    val exact = isPureHan(w) && w.length == exactLen && !isInterjectionSpam(w)
+                    if ((pass == 0) == exact) addExisting(i)
+                }
+            }
+        } else {
+            for (i in 0 until n) addExisting(i)
         }
+        var identity = outWords.size == n
+        if (identity) {
+            for (i in 0 until n) {
+                if (outIds[i] != engineIds[i] || outWords[i] != words[i]) { identity = false; break }
+            }
+        }
+        if (identity) return null
         return Ranked(outWords, outIds.toIntArray())
+    }
+
+    private const val INTERJECTION_CHARS = "哦噢喔嗯呃啊呀哈嘿喂哎诶唉"
+
+    /** 3 字及以上且以同一感叹词重复开头（如 哦哦呀/哦哦有/嗯嗯嗯）的候选，通常是 ngram 口吃垃圾。 */
+    private fun isInterjectionSpam(w: String): Boolean {
+        if (w.length < 3 || !isPureHan(w)) return false
+        val c = w[0]
+        return w[1] == c && INTERJECTION_CHARS.indexOf(c) >= 0
+    }
+
+    /** 热路径快速判断是否需要进入候选质量治理（完整拼音且存在词长 != 音节数的纯汉字候选或口吃垃圾）。 */
+    private fun needsQualityPass(words: List<String>, exactLen: Int): Boolean {
+        if (exactLen < 2) return false
+        for (i in words.indices) {
+            val w = words[i]
+            if (isInterjectionSpam(w)) return true
+            if (isPureHan(w) && w.length != exactLen) return true
+        }
+        return false
     }
 }
