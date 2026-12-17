@@ -102,6 +102,32 @@ class SettingsActivity : ComponentActivity() {
         root.addView(sectionTitle("候选固定显示个数"))
         candRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(candRow)
+        root.addView(hintText("默认 8 个（与参考截图一致）：每行固定等宽槽位，长候选仅水平方向轻微收缩，不再把本行候选挤少。"))
+
+        // ---- 候选字号 ----
+        root.addView(sectionTitle("候选字号"))
+        val fontLabel = TextView(this).apply {
+            text = String.format(Locale.ROOT, "候选字号：%.1f sp", Prefs.candFontSp(this@SettingsActivity))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(0xFFECECEC.toInt())
+        }
+        root.addView(fontLabel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        val fontSeek = SeekBar(this).apply {
+            max = 12
+            progress = ((Prefs.candFontSp(this@SettingsActivity) - 12f) * 2f).toInt().coerceIn(0, 12)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val v = 12f + progress * 0.5f
+                    fontLabel.text = String.format(Locale.ROOT, "候选字号：%.1f sp", v)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    Prefs.setCandFontSp(this@SettingsActivity, 12f + (sb?.progress ?: 0) * 0.5f)
+                }
+            })
+        }
+        root.addView(fontSeek, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(hintText("默认 14.5 sp（与参考截图一致），可调 12~18 sp；全行统一字号，返回键盘后生效。"))
 
         // ---- 按键预览 ----
         val sw = Switch(this).apply {
