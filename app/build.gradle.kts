@@ -8,14 +8,19 @@ plugins {
 
 android {
     namespace = "com.example.miniime"
-    compileSdk = 37
+    // Android 17 QPR2（SDK 37.2）：启用 RenderNode/View.setBackdropRenderEffect 原生 Backdrop API
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.example.miniime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 80
-        versionName = "0.9.38"
+        versionCode = 81
+        versionName = "0.9.39"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         ndk {

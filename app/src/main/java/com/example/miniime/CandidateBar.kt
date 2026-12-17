@@ -56,6 +56,31 @@ class CandidateBar(context: Context) : View(context) {
         invalidate()
     }
 
+    /**
+     * 设置展开网格的原生 Backdrop 模糊半径（px）。仅在 Android 17 QPR2+ 且液态玻璃开启时生效，
+     * 覆盖在键盘上时实时模糊下方键帽；不支持的设备自动回退为不透明玻璃底色。
+     */
+    fun setBackdropBlur(radiusPx: Float) {
+        val r = radiusPx.coerceAtLeast(0f)
+        if (backdropRadiusPx == r) return
+        backdropRadiusPx = r
+        updateNativeBackdrop()
+        invalidate()
+    }
+
+    private fun updateNativeBackdrop() {
+        val want = glassMode && expanded && candidates.isNotEmpty() &&
+            backdropRadiusPx > 0f && NativeBackdrop.isSupported()
+        if (want) {
+            val ok = NativeBackdrop.applyLiquidGlass(this, backdropRadiusPx, 1.18f)
+            backdropApplied = ok
+            if (!ok) NativeBackdrop.clear(this)
+        } else {
+            if (backdropApplied || NativeBackdrop.isSupported()) NativeBackdrop.clear(this)
+            backdropApplied = false
+        }
+    }
+
 
     // ---------- 状态 ----------
 
@@ -180,6 +205,9 @@ class CandidateBar(context: Context) : View(context) {
     private val colorChevronGlass = 0xCC17171A.toInt()
     private val colorGlassShadow = 0x00000000
     private var glassMode = false
+    /** 原生 Backdrop 模糊半径（px）与当前是否已生效 */
+    private var backdropRadiusPx = 0f
+    private var backdropApplied = false
 
     // ---------- 画笔 ----------
 
@@ -311,6 +339,8 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        if (backdropApplied || NativeBackdrop.isSupported()) NativeBackdrop.clear(this)
+        backdropApplied = false
         super.onDetachedFromWindow()
         mainHandler.removeCallbacks(caretRunnable)
         mainHandler.removeCallbacks(longPressRunnable)
@@ -377,6 +407,7 @@ class CandidateBar(context: Context) : View(context) {
         toolBgPressPaint.color = if (on) 0xFFFFFFFF.toInt() else 0xFF3E3E3E.toInt()
         toolStrokePaint.color = if (on) 0xFF181818.toInt() else 0xFFDEDEDE.toInt()
         toolFillPaint.color = if (on) 0xFF181818.toInt() else 0xFFDEDEDE.toInt()
+        updateNativeBackdrop()
         invalidate()
     }
 
@@ -398,6 +429,7 @@ class CandidateBar(context: Context) : View(context) {
         // 折叠态槽位几何只取决于宽度/槽位数/是否显示箭头；普通逐键输入时直接复用旧槽位，避免每键分配一组 RectF
         if (wasExpanded) invalidateSlots()
         this.expanded = false
+        updateNativeBackdrop()
         this.pressedKind = KIND_NONE
         this.pressedIndex = -1
         this.downKind = KIND_NONE
@@ -614,9 +646,14 @@ class CandidateBar(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (expanded && candidates.isNotEmpty()) {
-            // 展开网格是覆盖在键盘上方的独立一层：自身铺一块不透明底色，避免下面键帽文字透出来
-            expandedBgPaint.color = if (glassMode) 0xFFF6F6F3.toInt()
-            else if ((bgPaint.color ushr 24) == 0xFF) bgPaint.color else 0xFF050505.toInt()
+            // 展开网格覆盖在键盘上方：QPR2+ 用原生 Backdrop 实时模糊下方键帽，再叠半透明磨砂色；
+            // 老系统或非玻璃模式回退不透明底色，保证候选文字可读。
+            expandedBgPaint.color = when {
+                glassMode && backdropApplied -> 0xB8F7F7F5.toInt()
+                glassMode -> 0xFFF6F6F3.toInt()
+                (bgPaint.color ushr 24) == 0xFF -> bgPaint.color
+                else -> 0xFF050505.toInt()
+            }
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), expandedBgPaint)
         } else {
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
@@ -1072,6 +1109,7 @@ class CandidateBar(context: Context) : View(context) {
     private fun setExpanded(value: Boolean) {
         if (expanded == value) return
         expanded = value
+        updateNativeBackdrop()
         invalidateSlots()
         requestLayout()
         notifyAccessibilityChanged()

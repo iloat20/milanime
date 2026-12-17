@@ -83,7 +83,7 @@ class SettingsActivity : ComponentActivity() {
 
         // ---- 液态玻璃预览（Vitro）----
         root.addView(sectionTitle("液态玻璃预览 · Vitro"))
-        root.addView(hintText("由 Vitro 库在 Compose 中渲染的边缘折射、色散与高光（Android 13+ 完整效果，低版本自动降级）。输入法窗口无法读取背后 App 的像素，所以键盘本体使用透明窗口 + 自绘 Canvas；这里用于展示与验证 Vitro 的实际效果。"))
+        root.addView(hintText("由 Vitro 库在 Compose 中渲染的边缘折射、色散与高光（Android 13+ 完整效果，低版本自动降级）。键盘面板背景由跨窗口背景模糊负责；Android 17 QPR2（SDK 37.2）+ 的展开候选网格还会使用系统原生 View.setBackdropRenderEffect 实时模糊下方键帽，低版本自动回退实色底。"))
         val vitroView = ComposeView(this).apply {
             // ComponentActivity 会自动向 decor 注入 Lifecycle/SavedState/ViewModelStore 宿主
             setContent { LiquidGlassPreview() }
