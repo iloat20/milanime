@@ -73,6 +73,12 @@ class CandidateBar(context: Context) : View(context) {
     /** 槽位矩形缓存：只在候选/宽度/展开态变化时重建，onDraw 与触摸命中不再每帧分配 ArrayList/RectF */
     private var cachedSlots: List<Slot>? = null
     private var cachedSlotsWidth = -1
+    private var cachedSlotMode = -1          // 0 折叠 1 展开
+    private var cachedSlotCount = -1         // 折叠态槽位数
+    private var cachedSlotVisible = -1       // 折叠态候选数
+    private var cachedSlotChevron = false    // 折叠态是否显示展开箭头
+    private var cachedSlotTotal = -1         // 展开态候选总数
+    private var cachedPreeditWidth = -1f
 
     /** 候选文字宽度缓存：每批候选只 measureText 一次，供槽位数/箭头判定/网格列数复用 */
     private var cachedCandidateWidths = FloatArray(0)
@@ -84,9 +90,11 @@ class CandidateBar(context: Context) : View(context) {
         if (cachedWidthsSource === candidates && cachedWidthsTextSize == sizePx) return cachedCandidateWidths
         val n = candidates.size
         if (cachedCandidateWidths.size < n) cachedCandidateWidths = FloatArray(n)
-        if (n > 0) {
+        // 折叠态只用到前 maxVisible 个候选的宽度；展开网格不依赖这份宽度缓存
+        val measureCount = minOf(n, maxVisible.coerceIn(4, 8))
+        if (measureCount > 0) {
             candPaint.textSize = sizePx
-            for (i in 0 until n) cachedCandidateWidths[i] = candPaint.measureText(candidates[i])
+            for (i in 0 until measureCount) cachedCandidateWidths[i] = candPaint.measureText(candidates[i])
         }
         cachedWidthsSource = candidates
         cachedWidthsTextSize = sizePx
@@ -350,7 +358,11 @@ class CandidateBar(context: Context) : View(context) {
         this.preedit = preedit
         this.candidates = shown
         this.prediction = pred
-        invalidateSlots()
+        // 拼音宽度只在内容变化时量一次，光标绘制不再每帧 measureText
+        preeditPaint.textSize = preTextSize * density
+        cachedPreeditWidth = if (preedit.isEmpty()) 0f else preeditPaint.measureText(preedit)
+        // 折叠态槽位几何只取决于宽度/槽位数/是否显示箭头；普通逐键输入时直接复用旧槽位，避免每键分配一组 RectF
+        if (wasExpanded) invalidateSlots()
         this.expanded = false
         this.pressedKind = KIND_NONE
         this.pressedIndex = -1
@@ -477,10 +489,7 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     /** 折叠态：首选带高亮块，其余候选等距排在 42dp 槽位，右侧竖线 + 展开箭头 */
-    private fun collapsedSlots(): List<Slot> {
-        if (isIdle()) return toolbarSlots()
-        val slotsCount = effectiveSlotCount()
-        val n = minOf(candidates.size, slotsCount)
+    private fun collapsedSlots(slotsCount: Int, n: Int): List<Slot> {
         val out = ArrayList<Slot>(n + 1)
         if (n == 0) return out
         val top = contentTop
@@ -524,11 +533,33 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     private fun currentSlots(): List<Slot> {
+        if (!expanded && isIdle()) return toolbarSlots()
         val cached = cachedSlots
-        if (cached != null && cachedSlotsWidth == width) return cached
-        val built = if (expanded) gridSlots() else collapsedSlots()
+        if (!expanded) {
+            val slotsCount = effectiveSlotCount()
+            val n = minOf(candidates.size, slotsCount)
+            val chevron = candidates.size > n
+            if (cached != null && cachedSlotsWidth == width && cachedSlotMode == 0 &&
+                cachedSlotCount == slotsCount && cachedSlotVisible == n && cachedSlotChevron == chevron) {
+                return cached
+            }
+            val built = collapsedSlots(slotsCount, n)
+            cachedSlots = built
+            cachedSlotsWidth = width
+            cachedSlotMode = 0
+            cachedSlotCount = slotsCount
+            cachedSlotVisible = n
+            cachedSlotChevron = chevron
+            return built
+        }
+        if (cached != null && cachedSlotsWidth == width && cachedSlotMode == 1 && cachedSlotTotal == candidates.size) {
+            return cached
+        }
+        val built = gridSlots()
         cachedSlots = built
         cachedSlotsWidth = width
+        cachedSlotMode = 1
+        cachedSlotTotal = candidates.size
         return built
     }
 
@@ -552,7 +583,8 @@ class CandidateBar(context: Context) : View(context) {
             val x = preeditLeft * density
             canvas.drawText(preedit, x, baseline, preeditPaint)
             if (caretOn) {
-                val caretX = (x + preeditPaint.measureText(preedit) + 2f * density).coerceAtMost(width * 0.72f)
+                val pw = if (cachedPreeditWidth >= 0f) cachedPreeditWidth else preeditPaint.measureText(preedit)
+                val caretX = (x + pw + 2f * density).coerceAtMost(width * 0.72f)
                 val caretCy = baseline - 3.9f * density
                 val half = 8f * density
                 canvas.drawRoundRect(
