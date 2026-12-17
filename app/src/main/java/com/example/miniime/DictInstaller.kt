@@ -1,16 +1,26 @@
 package com.example.miniime
 
 import android.content.Context
+import android.content.res.AssetManager
 import android.os.SystemClock
 import android.util.Log
+import java.io.BufferedOutputStream
 import java.io.File
-import java.io.IOException
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * 词典安装器：把 assets/dict 下的运行时文件首次拷贝到 filesDir/dict，之后直接复用。
  *
- * 完成判定：filesDir/dict/.ready 文件内容等于 DATA_VERSION 且所有运行时文件存在。
+ * 完成判定：filesDir/dict/.ready 文件内容等于 DATA_VERSION 且所有运行时文件存在且非空。
  * 这样只有首次启动（或换数据版本后）才会拷贝，二次启动零拷贝。
+ *
+ * 健壮性：
+ * - 每个文件先写 .tmp，flush + fsync 落盘后再原子替换目标文件，避免断电/闪退留下半截词典；
+ * - 所有运行时文件就绪后才以同样原子方式写入 .ready 标记；
+ * - 标记读取失败或文件损坏时安全回退为“未安装”，下次启动重新拷贝而不会崩溃。
  */
 object DictInstaller {
     private const val TAG = "MiniIME"
@@ -40,17 +50,29 @@ object DictInstaller {
     /** 词典安装目标目录：filesDir/dict */
     fun targetDir(context: Context): File = File(context.filesDir, ASSET_DIR)
 
-    /** 是否已安装且版本匹配（轻量检查，可在主线程调用） */
+    /**
+     * 是否已安装且版本匹配（轻量检查，可在主线程调用；内部吞掉损坏文件的读取异常）。
+     */
     fun isInstalled(context: Context): Boolean {
         val dir = targetDir(context)
         val marker = File(dir, MARKER_NAME)
-        if (!marker.isFile || marker.readText().trim() != DATA_VERSION) return false
-        return RUNTIME_FILES.all { File(dir, it).isFile }
+        if (!marker.isFile) return false
+        val markerVersion = try {
+            marker.readText().trim()
+        } catch (e: Exception) {
+            Log.w(TAG, "读取词典标记失败，将重新安装", e)
+            return false
+        }
+        if (markerVersion != DATA_VERSION) return false
+        return RUNTIME_FILES.all { name ->
+            val f = File(dir, name)
+            f.isFile && f.length() > 0L
+        }
     }
 
     /**
      * 同步拷贝 assets/dict 到 filesDir/dict。耗时较长，调用方必须放在后台线程。
-     * 每个文件先写 .tmp 再改名，全部成功后才写 .ready 标记；中途失败下次会整体重来。
+     * 每个文件先写 .tmp 并 fsync，再原子改名；全部成功后才写 .ready 标记；中途失败下次会整体重来。
      */
     fun install(context: Context): Boolean {
         val dir = targetDir(context)
@@ -70,38 +92,94 @@ object DictInstaller {
                 val start = SystemClock.elapsedRealtime()
                 val target = File(dir, name)
                 val tmp = File(dir, "$name.tmp")
-                assets.open("$ASSET_DIR/$name").use { input ->
-                    tmp.outputStream().buffered(64 * 1024).use { output ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            output.write(buf, 0, n)
-                            totalBytes += n
-                        }
-                    }
-                }
-                if (!tmp.renameTo(target)) {
+                val copied = copyAssetToTmp(assets, name, tmp)
+                if (!replaceAtomically(tmp, target)) {
                     tmp.delete()
-                    Log.e(TAG, "重命名失败: $tmp -> $target")
+                    Log.e(TAG, "替换词典文件失败: $tmp -> $target")
                     return false
                 }
+                totalBytes += copied
                 Log.i(
                     TAG,
                     "解压 $name -> ${target.length() / 1024} KB，用时 ${SystemClock.elapsedRealtime() - start} ms"
                 )
             }
-        } catch (e: IOException) {
+        } catch (e: Exception) {
             Log.e(TAG, "解压词典失败", e)
             return false
         }
 
-        // 所有运行时文件就绪后才写标记
-        File(dir, MARKER_NAME).writeText(DATA_VERSION)
+        // 所有运行时文件就绪后，以“写临时文件 + fsync + 原子改名”方式写标记
+        val markerTmp = File(dir, "$MARKER_NAME.tmp")
+        try {
+            writeStringSync(markerTmp, DATA_VERSION)
+            if (!replaceAtomically(markerTmp, File(dir, MARKER_NAME))) {
+                markerTmp.delete()
+                Log.e(TAG, "写入词典标记失败")
+                return false
+            }
+        } catch (e: Exception) {
+            markerTmp.delete()
+            Log.e(TAG, "写入词典标记失败", e)
+            return false
+        }
         Log.i(
             TAG,
             "词典安装完成: ${totalBytes / 1024} KB，总用时 ${SystemClock.elapsedRealtime() - totalStart} ms"
         )
         return true
+    }
+
+    private fun copyAssetToTmp(assets: AssetManager, name: String, tmp: File): Long {
+        var copied = 0L
+        val buf = ByteArray(64 * 1024)
+        FileOutputStream(tmp).use { fos ->
+            BufferedOutputStream(fos, 64 * 1024).use { out ->
+                assets.open("$ASSET_DIR/$name").use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        copied += n
+                    }
+                }
+                out.flush()
+                fos.fd.sync()
+            }
+        }
+        return copied
+    }
+
+    private fun writeStringSync(file: File, text: String) {
+        FileOutputStream(file).use { fos ->
+            fos.write(text.toByteArray(Charsets.UTF_8))
+            fos.flush()
+            fos.fd.sync()
+        }
+    }
+
+    /** 同目录原子替换；极少数不支持 ATOMIC_MOVE 的文件系统降级为普通替换。 */
+    private fun replaceAtomically(src: File, dst: File): Boolean {
+        return try {
+            try {
+                Files.move(
+                    src.toPath(),
+                    dst.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "原子替换失败，尝试 renameTo: $src -> $dst", e)
+            try {
+                if (dst.exists()) dst.delete()
+                src.renameTo(dst)
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 }

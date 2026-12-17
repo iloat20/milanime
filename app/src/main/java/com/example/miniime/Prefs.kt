@@ -47,25 +47,25 @@ object Prefs {
     }
 
     fun heightScale(ctx: Context): Float {
-        val v = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getFloat(KEY_HEIGHT, 1.18f)
-        // 旧版「紧凑 0.9 / 标准 1.0 / 高 1.08」统一迁移到更易按的大键盘默认 1.18，避免设置页没有对应档位
-        if (v < 1.1f) return 1.18f
-        return v.coerceIn(1.18f, 1.4f)
+        val v = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .getFloat(KEY_HEIGHT, PreferenceRules.HEIGHT_DEFAULT)
+        // 旧版「紧凑 0.9 / 标准 1.0 / 高 1.08」统一迁移到更易按的大键盘默认 1.18
+        return PreferenceRules.normalizeHeightScale(v)
     }
 
     fun setHeightScale(ctx: Context, v: Float) {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat(KEY_HEIGHT, v.coerceIn(0.9f, 1.4f)).apply()
     }
 
-    /** 候选栏固定显示个数：4~8（默认 8；旧版默认 6 迁移为 8，手选 4/5 保留） */
+    /**
+     * 候选栏固定显示个数：4~8（默认 8）。
+     * 修正：旧实现把用户手选的 6 误判为旧默认并强制成 8，导致设置页选「6 个」永远不生效；
+     * 现在 4~8 原样保留，只有损坏/越界值回退默认 8。
+     */
     fun candMax(ctx: Context): Int {
-        val raw = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_CAND_MAX, 8)
-        // 与设置页 4 / 6 / 8 档位对齐，同时把旧默认 6 升级到 8
-        return when {
-            raw <= 4 -> 4
-            raw <= 6 -> if (raw == 6) 8 else 6
-            else -> 8
-        }
+        val raw = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .getInt(KEY_CAND_MAX, PreferenceRules.CAND_DEFAULT)
+        return PreferenceRules.normalizeCandMax(raw)
     }
 
     fun setCandMax(ctx: Context, v: Int) {

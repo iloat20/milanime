@@ -1,5 +1,7 @@
 package com.example.miniime
 
+import java.util.Locale
+
 /**
  * 本地候选重排与中英混输补全（纯 Kotlin，无网络、无额外依赖）：
  * 1. 纯英文输入时把与输入完全一致的英文候选提到首位（如 meeting / AI）；
@@ -47,7 +49,7 @@ object CandidateRanker {
 
     /** 识别末尾英文词：例如 wo'yao'meeting → prefix=woyao(2 音节), tail=meeting */
     fun englishTail(preedit: String): Tail? {
-        val lower = preedit.lowercase()
+        val lower = preedit.lowercase(Locale.ROOT)
         if (lower.isEmpty()) return null
         for (ch in lower) if (!(ch in 'a'..'z' || ch == '\'')) return null
         // 1) 引擎已按音节分段：最后一段本身不能完整切分为拼音，且前面至少 2 个音节
@@ -78,7 +80,7 @@ object CandidateRanker {
     }
 
     fun plan(preedit: String): Plan {
-        val lower = preedit.lowercase()
+        val lower = preedit.lowercase(Locale.ROOT)
         var count = 0
         var seg = 0
         var ok = true
@@ -135,7 +137,7 @@ object CandidateRanker {
             outWords.add(w); outIds.add(-1); changed = true
         }
 
-        val lower = preedit.lowercase()
+        val lower = preedit.lowercase(Locale.ROOT)
         val raw = lower.replace("'", "")
 
         // 1) 中英混输：汉字候选 + 末尾英文词，置顶最多 2 条
@@ -168,7 +170,12 @@ object CandidateRanker {
         // 3) 末尾重复字母笔误（zhongguoo → 中国）：优先较短的纯汉字纠错候选
         val totalForTypo = if (plan.totalSyllables > 0) plan.totalSyllables else segmentCount(raw)
         if (plan.doubleTail && totalForTypo > 1) {
-            val targetLen = totalForTypo - 1
+            // 末尾重复字母多为多打了一个键：先去掉一个末尾字母再按音节数推算目标汉字长度。
+            // 旧实现用 totalForTypo-1，在带分隔符的 zhong'guoo（引擎给 2 段）上得到 1，
+            // 永远匹配不到 2 字候选「中国」；未分隔输入的 segmentCount 会把多余字母算成一个音节。
+            val corrected = if (raw.length > 1) raw.dropLast(1) else raw
+            val segmented = segmentCount(corrected)
+            val targetLen = if (segmented > 0) segmented else totalForTypo - 1
             for (i in 0 until n) {
                 val w = words[i]
                 if (isPureHan(w) && w.length == targetLen) {

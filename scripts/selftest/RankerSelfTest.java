@@ -1,0 +1,84 @@
+import com.example.miniime.CandidateRanker;
+import com.example.miniime.PreferenceRules;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/** 纯 JVM 逻辑回归自测：不依赖 Android 运行时与设备。 */
+public class RankerSelfTest {
+    private static int passed = 0;
+
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError("FAIL: " + msg);
+        passed++;
+    }
+
+    private static List<String> list(String... items) {
+        return new ArrayList<>(Arrays.asList(items));
+    }
+
+    private static int[] ids(int... items) {
+        return items;
+    }
+
+    private static void checkRanked(
+            String preedit, List<String> words, int[] engineIds, List<String> predicted,
+            String[] expectedWords, int[] expectedIds) {
+        CandidateRanker.Ranked r = CandidateRanker.INSTANCE.rerank(preedit, words, engineIds, predicted);
+        check(r != null, preedit + " should rerank");
+        check(r.getWords().equals(Arrays.asList(expectedWords)),
+                preedit + " words=" + r.getWords() + " expected=" + Arrays.asList(expectedWords));
+        check(Arrays.equals(r.getMap(), expectedIds),
+                preedit + " map=" + Arrays.toString(r.getMap()) + " expected=" + Arrays.toString(expectedIds));
+    }
+
+    public static void main(String[] args) {
+        // 偏好归一化：手选 6 必须保留，越界/损坏值回退默认 8
+        check(PreferenceRules.INSTANCE.normalizeCandMax(4) == 4, "cand 4");
+        check(PreferenceRules.INSTANCE.normalizeCandMax(6) == 6, "cand 6 must stay 6");
+        check(PreferenceRules.INSTANCE.normalizeCandMax(8) == 8, "cand 8");
+        check(PreferenceRules.INSTANCE.normalizeCandMax(5) == 5, "cand 5");
+        check(PreferenceRules.INSTANCE.normalizeCandMax(3) == 8, "cand 3 -> 8");
+        check(PreferenceRules.INSTANCE.normalizeCandMax(9) == 8, "cand 9 -> 8");
+        check(Math.abs(PreferenceRules.INSTANCE.normalizeHeightScale(0.9f) - 1.18f) < 1e-6f, "height migrate");
+        check(Math.abs(PreferenceRules.INSTANCE.normalizeHeightScale(1.3f) - 1.3f) < 1e-6f, "height keep");
+        check(Math.abs(PreferenceRules.INSTANCE.normalizeHeightScale(2.0f) - 1.4f) < 1e-6f, "height clamp");
+
+        // 音节切分
+        check(CandidateRanker.INSTANCE.segmentCount("nihao") == 2, "segment nihao");
+        check(CandidateRanker.INSTANCE.segmentCount("zhongguo") == 2, "segment zhongguo");
+
+        // 中英混输补全：wo'yao'meeting -> 我要meeting / 窝腰meeting
+        checkRanked("wo'yao'meeting", list("我要", "窝腰"), ids(0, 1), Collections.emptyList(),
+                new String[]{"我要meeting", "窝腰meeting", "我要", "窝腰"}, new int[]{-1, -1, 0, 1});
+
+        // 纯英文精确匹配置顶
+        checkRanked("meeting", list("meet", "meeting"), ids(0, 1), Collections.emptyList(),
+                new String[]{"meeting", "meet"}, new int[]{1, 0});
+        checkRanked("ai", list("爱", "AI"), ids(0, 1), Collections.emptyList(),
+                new String[]{"AI", "爱"}, new int[]{1, 0});
+
+        // 末尾重复字母：带分隔符与不带分隔符都应命中原汉字长度
+        checkRanked("zhong'guoo", list("中规局", "中国"), ids(0, 1), Collections.emptyList(),
+                new String[]{"中国", "中规局"}, new int[]{1, 0});
+        checkRanked("zhongguoo", list("中规局", "中国"), ids(0, 1), Collections.emptyList(),
+                new String[]{"中国", "中规局"}, new int[]{1, 0});
+        checkRanked("shi'jiee", list("师姐们", "世界"), ids(0, 1), Collections.emptyList(),
+                new String[]{"世界", "师姐们"}, new int[]{1, 0});
+
+        // 正常拼音保持引擎顺序
+        check(CandidateRanker.INSTANCE.rerank("ni'hao", list("你好", "拟好"), ids(0, 1), Collections.emptyList()) == null,
+                "ni'hao keeps engine order");
+
+        // 重复候选去重
+        CandidateRanker.Ranked dedup = CandidateRanker.INSTANCE.rerank(
+                "ni'hao", list("你好", "你好", "拟好"), ids(0, 1, 2), Collections.emptyList());
+        check(dedup != null && dedup.getWords().equals(list("你好", "拟好")),
+                "duplicate candidates dedup");
+        check(Arrays.equals(dedup.getMap(), ids(0, 2)), "duplicate ids keep first");
+
+        System.out.println("MiniIME logic selftest: " + passed + " checks passed.");
+    }
+}

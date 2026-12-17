@@ -549,3 +549,58 @@ pub fn shutdown() {
         msime_engine::shutdown();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinyin_syllables_table_is_sorted_for_binary_search() {
+        let mut sorted = PINYIN_SYLLABLES.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(PINYIN_SYLLABLES, sorted.as_slice());
+        assert!(PINYIN_SYLLABLES.binary_search(&"zhangsan").is_err());
+        assert!(PINYIN_SYLLABLES.binary_search(&"zhang").is_ok());
+        assert!(PINYIN_SYLLABLES.binary_search(&"shuang").is_ok());
+    }
+
+    #[test]
+    fn initials_of_key_derives_valid_abbreviations() {
+        assert_eq!(initials_of_key("woshiceshi").as_deref(), Some("wscs"));
+        assert_eq!(initials_of_key("zhangsan").as_deref(), Some("zs"));
+        // xian 按单音节 xian 切分，简拼只有 1 个字母，不生成
+        assert_eq!(initials_of_key("xian"), None);
+        // 单个声母/无法完整切分的编码不生成简拼，宁缺勿错
+        assert_eq!(initials_of_key("a"), None);
+        assert_eq!(initials_of_key("woshixyz"), None);
+        assert_eq!(initials_of_key(""), None);
+    }
+
+    #[test]
+    fn build_phrase_entries_expands_and_deduplicates() {
+        let pairs = vec![
+            ("woshiceshi".to_string(), "我是测试短语".to_string()),
+            ("woshiceshi".to_string(), "我是测试短语".to_string()),
+            ("zhangsan".to_string(), "张三".to_string()),
+        ];
+        let entries = build_phrase_entries(&pairs);
+        let has = |key: &str, text: &str| {
+            entries.iter().any(|e| e.key == key && e.text == text)
+        };
+        assert!(has("woshiceshi", "我是测试短语"));
+        assert!(has("wscs", "我是测试短语"));
+        assert!(has("zhangsan", "张三"));
+        assert!(has("zs", "张三"));
+        // 同一编码多条短语时去重后不重复展开；去重只针对 (key, text)
+        assert_eq!(
+            entries.iter().filter(|e| e.key == "woshiceshi" && e.text == "我是测试短语").count(),
+            1
+        );
+        let second = vec![
+            ("woshiceshi".to_string(), "我是测试短语".to_string()),
+            ("woshiceshi".to_string(), "我是测试短语".to_string()),
+        ];
+        let entries2 = build_phrase_entries(&second);
+        assert_eq!(entries2.len(), 2);
+    }
+}
