@@ -679,3 +679,12 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - **触摸优先**：手指按住时高光由指尖位置接管并更亮，抬手后平滑回到倾斜光斑；按下键帽轻微放大 1.2dp 并提亮（无阴影），松开即恢复，形成“动态变形”触感。
 - **不引入 Compose / Vitro**：评估过 Compose 的液态玻璃 Modifier 方案，但 MiniIME 是纯 View + 自绘 Canvas、零第三方依赖；引入 Compose Runtime/UI 与 Vitro 会增加数 MB 体积与启动/内存开销，且 AGSL 完整效果需 Android 13+，背景折射仍需读取下层像素（零权限不可行），因此保持现有自绘方案，不新增依赖。
 - 仍保持零权限、无网络、无遥测；隐私体检 8 项全 OK；APK versionName 0.9.8 / versionCode 50。
+
+
+## 阶段 15d（v0.9.9）：接入 Vitro（Jetpack Compose 液态玻璃库）
+
+- **依赖接入**：按用户确认，引入官方 Compose 运行时（BOM 2026.09.00：ui / foundation / activity-compose 1.13.0）与 Vitro 0.1.0（`io.github.itshedimisawi:vitro`，Apache-2.0），启用 Compose 编译器插件（Kotlin 2.4.21）。APK 体积由约 46.2MB 增至约 54.6MB（+8.4MB，用户已明确同意接入）。
+- **使用位置**：设置页顶部新增「液态玻璃预览 · Vitro」卡片（`GlassPreview.kt` 的 `LiquidGlassPreview`，嵌入 `ComposeView`）：自绘彩色渐变标记为 `glassBackdrop`，用 `Modifier.glassEffect` / `glassEffectContainer` 渲染 Vitro 的 Regular / Clear / Interactive 玻璃胶囊（Android 13+ AGSL 边缘折射、色散、高光；Android 12 系统模糊近似；低版本自动降级）。`SettingsActivity` 改为 `ComponentActivity` 以承载 ComposeView。
+- **边界说明**：输入法窗口无法捕获其背后的 App 像素，Vitro 的 glassBackdrop 只能采样同一 Compose 组合内的内容，因此键盘本体继续使用透明窗口 + 自绘 Canvas 方案，不把整键盘改写为 Compose，避免输入延迟与首帧回退。
+- **隐私与体积**：Manifest 用 `tools:node="remove"` 移除 androidx.core 自动合并的签名级 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`，APK 权限仍为零；`scripts/check-privacy.sh` 增加 Gradle 依赖逐行白名单（仅官方 Compose + Vitro），8 项体检全 OK；仍无网络/遥测/云联想。
+- APK versionName 0.9.9 / versionCode 51。
