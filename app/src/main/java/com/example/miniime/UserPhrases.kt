@@ -14,6 +14,7 @@ data class UserPhrase(val key: String, val text: String)
 object UserPhrases {
     private const val FILE = "miniime_user_phrases"
     private const val KEY_ITEMS = "items"
+    private const val KEY_VERSION = "version"
 
     /** 最多保存的自定义词条数量，避免短语表过大拖慢每次按键的引擎查表 */
     const val MAX_ITEMS = 200
@@ -39,8 +40,16 @@ object UserPhrases {
         for (p in list) {
             arr.put(JSONObject().put("key", p.key).put("text", p.text))
         }
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_ITEMS, arr.toString()).apply()
+        val sp = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        sp.edit()
+            .putString(KEY_ITEMS, arr.toString())
+            .putInt(KEY_VERSION, sp.getInt(KEY_VERSION, 0) + 1)
+            .apply()
     }
+
+    /** 词库版本号：每次 save 递增，输入法只在版本变化时重新读取并推送短语表 */
+    fun version(ctx: Context): Int =
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_VERSION, 0)
 
     /** 添加或覆盖同编码词条；返回 false 表示校验不通过 */
     fun add(ctx: Context, key: String, text: String): Boolean {

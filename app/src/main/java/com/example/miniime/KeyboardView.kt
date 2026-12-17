@@ -387,6 +387,12 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         cancelPendingInput()
+        // 输入视图销毁时回收玻璃层整键盘位图，避免残留数 MB 显存/内存
+        glassLayer?.let { if (!it.isRecycled) it.recycle() }
+        glassLayer = null
+        glassSigW = -1
+        glassSigH = -1
+        glassSigPage = -1
         super.onDetachedFromWindow()
     }
 

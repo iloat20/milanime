@@ -631,3 +631,17 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - **布局/玻璃热路径**：`updateBottomPadding`/`syncGlassBlur` 复用 `IntArray(2)` 与 `Rect`，不再每次分配；容器布局变化合并为单次 `syncGlassRunnable`，避免键盘移动动画期间重复排队；decor 布局监听去重防止重复挂载；`GlassBlurWindow` 复用 bounds/appliedBounds/圆角数组，动画期间每帧不再分配 Rect 与 float[]；删除重复赋值与未使用字段 `blurEnabled`。
 - 隐私边界复核：敏感输入框（密码类 variation / NO_PERSONALIZED_LEARNING）保持不学、不联想、不提交上下文；剪贴板仅本地历史，不进入引擎学习；日志热路径 `VERBOSE=false` 零求值。
 - 隐私体检 8 项全 OK；APK versionName 0.9.3 / versionCode 45。
+
+
+## 阶段 14y（v0.9.4）：性能优化第一批（首帧后建会话 + JNI 局部帧 + 词库版本缓存 + 懒加载）
+
+按「性能优化总表」落地 P0/P1 低成本高收益项（均未增加 APK 体积，未引入权限/网络）：
+
+- **E4/M6 首帧可见与会话可用分离**：`ImeService.onCreate` 不再同步执行 `NativeBridge.init`（避免 `Session::new` 或首次词典解压阻塞键盘首帧）；`onCreateInputView` 完成后通过容器 `postOnAnimation → post` 在首帧提交后触发 `ensureEngineStarted()`，并有 500ms 兜底定时器；`engineStarting/engineEnsurePosted` 单飞，失败可下次弹出重试。词典解压仍在 `initWorker` 后台线程。
+- **E5 避免双建会话**：`doInit` 在建会话前先调用 `NativeBridge.setLearningEnabled(!privateInput)`（Rust 侧引擎未 init 时仅记录偏好），密码框首次弹出直接以 `learning=false` 建一次会话；`onStartInput` 仍只做 reset/上下文清理，不重复初始化。
+- **J1 JNI 局部引用**：Rust `to_string_array` 改用 `Env::with_local_frame_returning_local`，候选元素字符串的临时局部引用随帧一次性释放，只提升最终数组到调用方帧；已重新交叉编译 `libminiime.so` 并通过 host 冒烟。
+- **A5 个人词库同步去重**：`UserPhrases.save` 递增本地 `version`，`ImeService.applyUserPhrases` 仅版本变化时读取 JSON 并推引擎，弹出键盘不再每次 `joinToString` 计算签名。
+- **A3 剪贴板面板懒加载**：`ClipboardPanel` 改为首次点击剪贴板图标时才创建并插入容器，减少键盘首帧视图构建。
+- **M2 玻璃层位图回收**：`KeyboardView.onDetachedFromWindow` 回收玻璃层 Bitmap 并重置签名。
+- **核实记录**：msime-engine 0.2.0 拼音词库连接已内置 `PRAGMA mmap_size = 128 MiB`（失败忽略回退 pread）；n-gram/octagram/神经缓存已是 LRU（容量 8/4/有界）；学习库已内置 WAL + 4MB journal 上限。低内存 64 MiB 分档需 vendored 引擎源码补丁（约 9MB 源码），列为后续 P1 待实测收益后决定；`sentence_association.neural_keyboard` 按确认保持现状不关闭。
+- 隐私体检 8 项全 OK；APK versionName 0.9.4 / versionCode 46。
