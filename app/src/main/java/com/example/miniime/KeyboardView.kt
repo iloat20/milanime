@@ -207,8 +207,6 @@ class KeyboardView(context: Context) : View(context) {
 
     /** 空格左右滑动移光标 */
     var onCursorMoveListener: ((Int) -> Unit)? = null
-    private var spaceMoved = false
-    private var spaceMoveAnchor = 0f
 
     /** 是否中文模式（仅用于底部「拼/英」键的显示） */
     private var chineseMode = true
@@ -390,8 +388,24 @@ class KeyboardView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
 
-    // 当前被按下的键，用于绘制高亮和抬手时判定
+    // ---------- 多点触控与按压状态 ----------
+    // 每根手指独立占一个槽位：两拇指快速交替或同时落下时，各自按下、各自抬起、各自上报，
+    // 不会因为第二根手指的 POINTER_DOWN / POINTER_UP 没被处理而丢键。
+    private val MAX_POINTERS = 10
+    private val ptrIds = IntArray(MAX_POINTERS) { -1 }
+    private val ptrKeys = arrayOfNulls<Key>(MAX_POINTERS)
+    private val ptrDownKeys = arrayOfNulls<Key>(MAX_POINTERS)
+    private val ptrDownX = FloatArray(MAX_POINTERS)
+    private val ptrDownY = FloatArray(MAX_POINTERS)
+    private val ptrAnchorX = FloatArray(MAX_POINTERS)
+    private val ptrConsumed = BooleanArray(MAX_POINTERS)
+    private val ptrSpaceMoved = BooleanArray(MAX_POINTERS)
+    /** 最近落下/滑动的那根手指的槽位：用于按键放大预览与弹簧提亮 */
+    private var primarySlot = -1
+    // 最近按下手指的当前键（绘制高亮和预览用）
     private var pressedKey: Key? = null
+    // 抬手容错半径：在键内按下、抬起时指尖滑出边缘一点或落进键缝死区，仍算按到这个键
+    private val tapSlop = 12f * density
     // 按压弹簧：0 = 完全抬起，1 = 按下峰值（允许轻微过冲）；pressGlowKey 让松手后的回落也有动画
     private var pressGlowKey: Key? = null
     private var pressLift = 0f
@@ -408,51 +422,123 @@ class KeyboardView(context: Context) : View(context) {
     private val repeatStartDelay = 420L
     private val repeatInterval = 55L
 
-    /** 本次按压是否已经触发过长按；触发后抬手不再上报按键 */
-    private var longPressConsumed = false
+    private val longPressRunnables = Array(MAX_POINTERS) { slot -> Runnable { onLongPressSlot(slot) } }
+    private val repeatRunnables = Array(MAX_POINTERS) { slot ->
+        object : Runnable {
+            override fun run() {
+                onBackspaceRepeatSlot(slot)
+            }
+        }
+    }
 
-    private val longPressRunnable = Runnable {
-        val key = pressedKey ?: return@Runnable
+    private fun cancelSlotTimers(slot: Int) {
+        removeCallbacks(longPressRunnables[slot])
+        removeCallbacks(repeatRunnables[slot])
+    }
+
+    private fun onLongPressSlot(slot: Int) {
+        if (ptrIds[slot] < 0 || ptrConsumed[slot]) return
+        val key = ptrKeys[slot] ?: return
         when {
             key.value == KEY_SPACE -> {
-                longPressConsumed = true
-                pressedKey = null
-                startPressSpring()
+                ptrConsumed[slot] = true
+                ptrKeys[slot] = null
+                if (slot == primarySlot) {
+                    pressedKey = null
+                    startPressSpring()
+                }
                 invalidate()
                 onLongPressListener?.invoke()
             }
-            key.longSub != null && !longPressConsumed -> {
+            key.longSub != null -> {
                 // 长按字母出键顶的符号/数字，长按逗号出句号
-                longPressConsumed = true
+                ptrConsumed[slot] = true
                 onKeyListener?.onKey(key.longSub)
                 invalidate()
             }
         }
     }
 
-    private val backspaceRepeatRunnable = object : Runnable {
-        override fun run() {
-            if (pressedKey?.value != KEY_BACKSPACE) return
-            // 标记已长按：抬手时不再重复上报，修掉「松手多删一个字」
-            longPressConsumed = true
-            onKeyListener?.onKey(KEY_BACKSPACE)
-            postDelayed(this, repeatInterval)
+    private fun onBackspaceRepeatSlot(slot: Int) {
+        if (ptrIds[slot] < 0 || ptrKeys[slot]?.value != KEY_BACKSPACE) return
+        // 标记已长按：抬手时不再重复上报，修掉「松手多删一个字」
+        ptrConsumed[slot] = true
+        onKeyListener?.onKey(KEY_BACKSPACE)
+        postDelayed(repeatRunnables[slot], repeatInterval)
+    }
+
+    private fun scheduleKeyHold(slot: Int, key: Key) {
+        cancelSlotTimers(slot)
+        if (ptrIds[slot] < 0 || ptrConsumed[slot]) return
+        when {
+            key.value == KEY_SPACE && onLongPressListener != null ->
+                postDelayed(longPressRunnables[slot], longPressDelay)
+            key.value == KEY_BACKSPACE -> postDelayed(repeatRunnables[slot], repeatStartDelay)
+            key.longSub != null -> postDelayed(longPressRunnables[slot], longPressDelay)
         }
+    }
+
+    private fun hasActivePressedKey(): Boolean {
+        for (i in 0 until MAX_POINTERS) {
+            if (ptrIds[i] >= 0 && !ptrConsumed[i] && ptrKeys[i] != null) return true
+        }
+        return false
+    }
+
+    private fun isKeyPressed(key: Key): Boolean {
+        for (i in 0 until MAX_POINTERS) {
+            if (ptrIds[i] >= 0 && ptrKeys[i] === key) return true
+        }
+        return false
+    }
+
+    private fun findSlot(id: Int): Int {
+        for (i in 0 until MAX_POINTERS) if (ptrIds[i] == id) return i
+        return -1
+    }
+
+    private fun allocateSlot(id: Int): Int {
+        for (i in 0 until MAX_POINTERS) if (ptrIds[i] == id) return i
+        for (i in 0 until MAX_POINTERS) if (ptrIds[i] < 0) return i
+        return -1
+    }
+
+    private fun clearSlot(slot: Int) {
+        cancelSlotTimers(slot)
+        ptrIds[slot] = -1
+        ptrKeys[slot] = null
+        ptrDownKeys[slot] = null
+        ptrConsumed[slot] = false
+        ptrSpaceMoved[slot] = false
+    }
+
+    private fun cancelAllPointers() {
+        var any = pressedKey != null
+        for (i in 0 until MAX_POINTERS) {
+            if (ptrIds[i] >= 0) any = true
+            clearSlot(i)
+        }
+        primarySlot = -1
+        pressedKey = null
+        if (glassMode) startPressSpring()
+        if (any) invalidate()
     }
 
     /** 取消所有按压相关定时器与状态（键盘隐藏/视图移除时调用，防止后台误触发长按或连删） */
     fun cancelPendingInput() {
-        removeCallbacks(longPressRunnable)
-        removeCallbacks(backspaceRepeatRunnable)
+        var any = pressedKey != null
+        for (i in 0 until MAX_POINTERS) {
+            if (ptrIds[i] >= 0) any = true
+            clearSlot(i)
+        }
+        primarySlot = -1
         pressAnimating = false
         pressLift = 0f
         pressLiftVel = 0f
         pressGlowKey = null
-        if (pressedKey != null) {
-            pressedKey = null
-            invalidate()
-        }
-        longPressConsumed = false
+        if (pressedKey != null) any = true
+        pressedKey = null
+        if (any) invalidate()
     }
 
     private fun startPressSpring() {
@@ -474,7 +560,7 @@ class KeyboardView(context: Context) : View(context) {
         }
         val dt = ((now - pressLastNs) / 1_000_000_000f).coerceIn(0.001f, 0.032f)
         pressLastNs = now
-        val target = if (pressedKey != null) 1f else 0f
+        val target = if (hasActivePressedKey()) 1f else 0f
         val acc = (target - pressLift) * 320f - pressLiftVel * 26f
         pressLiftVel += acc * dt
         pressLift += pressLiftVel * dt
@@ -716,7 +802,8 @@ class KeyboardView(context: Context) : View(context) {
     /** 按下按键时的放大预览（浮在键上方的小圆角气泡，可在设置里关闭） */
     private fun drawPressedPreview(canvas: Canvas) {
         val pk = pressedKey ?: return
-        if (!previewEnabled || longPressConsumed || pk.style != KeyStyle.LETTER) return
+        if (!previewEnabled || pk.style != KeyStyle.LETTER) return
+        if (primarySlot >= 0 && ptrConsumed[primarySlot]) return
         if (pk.label.isEmpty() || page == PAGE_EMOJI) return
         val rect = pk.rect
         val keyH = rect.height()
@@ -882,7 +969,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawKey(canvas: Canvas, key: Key) {
         val rect = key.rect
         if (rect.width() <= 0f) return
-        val pressed = key == pressedKey
+        val pressed = isKeyPressed(key)
         val radius = (if (glassMode) keyGlassRadiusDp else keyRadiusDp) * density
         val shiftOn = key.value == KEY_SHIFT && effectiveShift
 
@@ -1047,100 +1134,25 @@ class KeyboardView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                removeCallbacks(longPressRunnable)
-                removeCallbacks(backspaceRepeatRunnable)
-                pressedKey = findKey(event.x, event.y)
-                longPressConsumed = false
-                spaceMoved = false
-                if (glassMode) {
-                    specActive = true
-                    specLastX = -999f
-                    specLastY = -999f
-                    updateSpecular(event.x, event.y, true)
-                    if (pressedKey != null) {
-                        pressGlowKey = pressedKey
-                        startPressSpring()
-                    }
-                }
-                val key = pressedKey
-                if (key?.value == KEY_SPACE && onLongPressListener != null) {
-                    spaceMoveAnchor = event.x
-                    postDelayed(longPressRunnable, longPressDelay)
-                } else if (key?.value == KEY_BACKSPACE) {
-                    postDelayed(backspaceRepeatRunnable, repeatStartDelay)
-                } else if (key?.longSub != null) {
-                    postDelayed(longPressRunnable, longPressDelay)
-                }
-                invalidate()
+                // 首指落下：清掉可能残留的旧触点状态，保证每次输入都从干净状态开始
+                cancelAllPointers()
+                handlePointerDown(event, event.actionIndex)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                handlePointerDown(event, event.actionIndex)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (glassMode && specActive) {
-                    val beforeShader = specPaint.shader
-                    updateSpecular(event.x, event.y, true)
-                    if (specPaint.shader !== beforeShader) invalidate()
-                }
-                val current = findKey(event.x, event.y)
-                if (current !== pressedKey) {
-                    removeCallbacks(longPressRunnable)
-                    removeCallbacks(backspaceRepeatRunnable)
-                    pressedKey = current
-                    spaceMoved = false
-                    if (glassMode) {
-                        if (current != null) pressGlowKey = current
-                        startPressSpring()
-                    }
-                    invalidate()
-                } else if (current?.value == KEY_SPACE && !longPressConsumed && onCursorMoveListener != null) {
-                    // 按住空格左右滑动：一格一格移动光标
-                    val step = 18f * density
-                    var dx = event.x - spaceMoveAnchor
-                    while (dx > step) {
-                        onCursorMoveListener?.invoke(1)
-                        spaceMoveAnchor += step
-                        dx -= step
-                        spaceMoved = true
-                    }
-                    while (dx < -step) {
-                        onCursorMoveListener?.invoke(-1)
-                        spaceMoveAnchor -= step
-                        dx += step
-                        spaceMoved = true
-                    }
-                    if (spaceMoved) removeCallbacks(longPressRunnable)
-                }
+                handlePointerMove(event)
                 return true
             }
-            MotionEvent.ACTION_UP -> {
-                removeCallbacks(longPressRunnable)
-                removeCallbacks(backspaceRepeatRunnable)
-                val key = pressedKey
-                val wasLongPress = longPressConsumed
-                pressedKey = null
-                longPressConsumed = false
-                if (glassMode) startPressSpring()
-                if (glassMode && specActive) {
-                    specActive = false
-                    if (tiltRegistered) {
-                        specLastX = -999f
-                        specLastY = -999f
-                        updateSpecular(tiltX, tiltY, false)
-                    } else {
-                        specPaint.shader = null
-                    }
-                }
-                invalidate()
-                if (wasLongPress) return true
-                if (key != null && key.rect.contains(event.x, event.y) && !(key.value == KEY_SPACE && spaceMoved)) dispatchKey(key)
-                spaceMoved = false
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                handlePointerUp(event, event.actionIndex)
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(longPressRunnable)
-                removeCallbacks(backspaceRepeatRunnable)
-                pressedKey = null
-                longPressConsumed = false
-                if (glassMode) startPressSpring()
+                cancelAllPointers()
                 if (glassMode && specActive) {
                     specActive = false
                     if (tiltRegistered) {
@@ -1151,11 +1163,164 @@ class KeyboardView(context: Context) : View(context) {
                         specPaint.shader = null
                     }
                 }
-                invalidate()
                 return true
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun handlePointerDown(event: MotionEvent, index: Int) {
+        val id = event.getPointerId(index)
+        val x = event.getX(index)
+        val y = event.getY(index)
+        val slot = allocateSlot(id)
+        if (slot < 0) return
+        val key = findKey(x, y)
+        ptrIds[slot] = id
+        ptrKeys[slot] = key
+        ptrDownKeys[slot] = key
+        ptrDownX[slot] = x
+        ptrDownY[slot] = y
+        ptrAnchorX[slot] = x
+        ptrConsumed[slot] = false
+        ptrSpaceMoved[slot] = false
+        // 只有按到键的手指才接管高亮/预览；第二根手指落在空白处时不抢走正在按的键
+        if (key != null || primarySlot < 0 || ptrIds[primarySlot] < 0) {
+            primarySlot = slot
+            pressedKey = key
+        }
+        if (glassMode) {
+            specActive = true
+            specLastX = -999f
+            specLastY = -999f
+            updateSpecular(x, y, true)
+            if (key != null) {
+                pressGlowKey = key
+                startPressSpring()
+            }
+        }
+        if (key != null) scheduleKeyHold(slot, key)
+        invalidate()
+    }
+
+    private fun handlePointerMove(event: MotionEvent) {
+        val count = event.pointerCount
+        for (pi in 0 until count) {
+            val id = event.getPointerId(pi)
+            val slot = findSlot(id)
+            if (slot < 0) continue
+            val x = event.getX(pi)
+            val y = event.getY(pi)
+            val current = findKey(x, y)
+            if (current !== ptrKeys[slot]) {
+                cancelSlotTimers(slot)
+                ptrKeys[slot] = current
+                ptrSpaceMoved[slot] = false
+                if (current != null && !ptrConsumed[slot]) {
+                    // 滑到新键：把容错基准与长按锚点更新到当前键，抬手时按当前键生效
+                    ptrDownKeys[slot] = current
+                    ptrDownX[slot] = x
+                    ptrDownY[slot] = y
+                    ptrAnchorX[slot] = x
+                    scheduleKeyHold(slot, current)
+                }
+                if (slot == primarySlot) {
+                    pressedKey = current
+                    if (glassMode && current != null) pressGlowKey = current
+                }
+                if (glassMode) startPressSpring()
+                invalidate()
+            } else if (current != null && current.value == KEY_SPACE && !ptrConsumed[slot] &&
+                !ptrSpaceMoved[slot] && onCursorMoveListener != null
+            ) {
+                // 按住空格左右滑动：一格一格移动光标
+                val step = 18f * density
+                var dx = x - ptrAnchorX[slot]
+                var moved = false
+                while (dx > step) {
+                    onCursorMoveListener?.invoke(1)
+                    ptrAnchorX[slot] += step
+                    dx -= step
+                    moved = true
+                }
+                while (dx < -step) {
+                    onCursorMoveListener?.invoke(-1)
+                    ptrAnchorX[slot] -= step
+                    dx += step
+                    moved = true
+                }
+                if (moved) {
+                    ptrSpaceMoved[slot] = true
+                    cancelSlotTimers(slot)
+                }
+            }
+        }
+        if (glassMode && specActive && primarySlot >= 0) {
+            val pIdx = event.findPointerIndex(ptrIds[primarySlot])
+            val px = if (pIdx >= 0) event.getX(pIdx) else event.getX(0)
+            val py = if (pIdx >= 0) event.getY(pIdx) else event.getY(0)
+            val beforeShader = specPaint.shader
+            updateSpecular(px, py, true)
+            if (specPaint.shader !== beforeShader) invalidate()
+        }
+    }
+
+    private fun handlePointerUp(event: MotionEvent, index: Int) {
+        val id = event.getPointerId(index)
+        val slot = findSlot(id)
+        if (slot < 0) return
+        val x = event.getX(index)
+        val y = event.getY(index)
+        cancelSlotTimers(slot)
+        val consumed = ptrConsumed[slot]
+        val spaceMoved = ptrSpaceMoved[slot]
+        val releaseKey = findKey(x, y)
+        val downKey = ptrDownKeys[slot]
+        val dx = x - ptrDownX[slot]
+        val dy = y - ptrDownY[slot]
+        val nearDown = dx * dx + dy * dy <= tapSlop * tapSlop
+        var toDispatch: Key? = null
+        if (!consumed) {
+            val chosen = when {
+                releaseKey != null -> releaseKey
+                // 抬起瞬间指尖滑进键缝/键外一点点：在容错半径内仍按原键生效，不再吞键
+                downKey != null && nearDown -> downKey
+                else -> null
+            }
+            if (chosen != null && !(chosen.value == KEY_SPACE && spaceMoved)) toDispatch = chosen
+        }
+        clearSlot(slot)
+        if (slot == primarySlot) {
+            primarySlot = -1
+            for (i in MAX_POINTERS - 1 downTo 0) {
+                if (ptrIds[i] >= 0 && ptrKeys[i] != null) {
+                    primarySlot = i
+                    break
+                }
+            }
+            if (primarySlot < 0) {
+                for (i in MAX_POINTERS - 1 downTo 0) {
+                    if (ptrIds[i] >= 0) {
+                        primarySlot = i
+                        break
+                    }
+                }
+            }
+            pressedKey = if (primarySlot >= 0) ptrKeys[primarySlot] else null
+        }
+        if (glassMode) startPressSpring()
+        if (glassMode && specActive && primarySlot < 0) {
+            specActive = false
+            if (tiltRegistered) {
+                specLastX = -999f
+                specLastY = -999f
+                updateSpecular(tiltX, tiltY, false)
+            } else {
+                specPaint.shader = null
+            }
+        }
+        invalidate()
+        if (toDispatch != null) dispatchKey(toDispatch)
     }
 
     /** 按键抬起后的分发：Shift / 翻页在内部消化，其余交给 ImeService */
@@ -1196,8 +1361,8 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     /**
-     * 命中测试：先精确命中键矩形；落在键缝/行缝里时按「最近邻 + 半缝容差」归给最近的键，
-     * 整块键区没有死区，不再出现按空。
+     * 命中测试：先精确命中键矩形；落在键缝、行缝、左右边距里时，按「最近邻 + 容错半径」归给最近的键，
+     * 整块键区没有死区，不再出现按空/边角按不到。
      */
     private fun findKey(x: Float, y: Float): Key? {
         val pageRows = rows
@@ -1206,15 +1371,13 @@ class KeyboardView(context: Context) : View(context) {
                 if (key.rect.contains(x, y)) return key
             }
         }
-        val tx = gapDp * density / 2f
-        val ty = rowGapDp * density / 2f
+        val reach = tapSlop
         var best: Key? = null
         var bestD = Float.MAX_VALUE
         for (row in pageRows) {
             for (key in row) {
                 val r = key.rect
                 if (r.width() <= 0f) continue
-                if (x < r.left - tx || x > r.right + tx || y < r.top - ty || y > r.bottom + ty) continue
                 val cx = x.coerceIn(r.left, r.right)
                 val cy = y.coerceIn(r.top, r.bottom)
                 val dx = x - cx
@@ -1226,7 +1389,7 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
         }
-        return best
+        return if (bestD <= reach * reach) best else null
     }
 
     companion object {
