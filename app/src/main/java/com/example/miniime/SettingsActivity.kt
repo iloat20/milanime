@@ -298,13 +298,13 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun refreshChips() {
-        val heights = listOf("紧凑" to 0.9f, "标准" to 1.0f, "高" to 1.08f)
+        val heights = listOf("标准" to 1.18f, "大" to 1.30f, "超大" to 1.40f)
         val curH = Prefs.heightScale(this)
         fillChips(heightRow, heights.map { it.first }, heights.indexOfFirst { kotlin.math.abs(it.second - curH) < 0.01f }) { idx ->
             Prefs.setHeightScale(this, heights[idx].second)
             refreshChips()
         }
-        val cands = listOf(4, 5, 6)
+        val cands = listOf(4, 6, 8)
         val curC = Prefs.candMax(this)
         fillChips(candRow, cands.map { "$it 个" }, cands.indexOf(curC)) { idx ->
             Prefs.setCandMax(this, cands[idx])

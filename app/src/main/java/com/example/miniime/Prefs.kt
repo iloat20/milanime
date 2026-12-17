@@ -46,19 +46,26 @@ object Prefs {
             .apply()
     }
 
-    fun heightScale(ctx: Context): Float =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getFloat(KEY_HEIGHT, 1f).coerceIn(0.85f, 1.15f)
-
-    fun setHeightScale(ctx: Context, v: Float) {
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat(KEY_HEIGHT, v).apply()
+    fun heightScale(ctx: Context): Float {
+        val v = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getFloat(KEY_HEIGHT, 1.18f)
+        // 旧版默认「标准 1.0 / 高 1.08」迁移到更易按的大键盘默认 1.18；手动选过紧凑 0.9 的保留
+        if (kotlin.math.abs(v - 1.0f) < 0.02f || kotlin.math.abs(v - 1.08f) < 0.02f) return 1.18f
+        return v.coerceIn(0.9f, 1.4f)
     }
 
-    /** 候选栏固定显示个数：4~6（默认 6；旧版 cand_max 的 4/5 仍兼容） */
-    fun candMax(ctx: Context): Int =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_CAND_MAX, 6).coerceIn(4, 6)
+    fun setHeightScale(ctx: Context, v: Float) {
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat(KEY_HEIGHT, v.coerceIn(0.9f, 1.4f)).apply()
+    }
+
+    /** 候选栏固定显示个数：4~8（默认 8；旧版默认 6 迁移为 8，手选 4/5 保留） */
+    fun candMax(ctx: Context): Int {
+        val raw = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_CAND_MAX, 8)
+        if (raw == 6) return 8
+        return raw.coerceIn(4, 8)
+    }
 
     fun setCandMax(ctx: Context, v: Int) {
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_CAND_MAX, v.coerceIn(4, 6)).apply()
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_CAND_MAX, v.coerceIn(4, 8)).apply()
     }
 
     /** 上屏后是否显示下一词联想（默认开；关闭后不再请求/展示联想候选） */

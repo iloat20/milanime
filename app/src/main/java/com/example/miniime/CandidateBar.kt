@@ -39,10 +39,10 @@ class CandidateBar(context: Context) : View(context) {
     /** 长按候选回调（用于删除个人词条 / 不再推荐），index 为引擎候选下标 */
     var onLongPressListener: ((Int) -> Unit)? = null
 
-    /** 折叠态固定显示几个候选（4~6，固定槽位宽度，不随候选长度伸缩） */
-    private var maxVisible = 6
+    /** 折叠态固定显示几个候选（4~8，固定槽位宽度，不随候选长度伸缩） */
+    private var maxVisible = 8
     fun setMaxVisible(n: Int) {
-        val v = n.coerceIn(4, 6)
+        val v = n.coerceIn(4, 8)
         if (maxVisible == v) return
         maxVisible = v
         invalidateSlots()
@@ -227,9 +227,9 @@ class CandidateBar(context: Context) : View(context) {
     private val toolGapClipboardToHide = 42.6f
 
     /** 候选字号（参考图 58px 字高） */
-    private val candTextSize = 17.5f
-    private val preTextSize = 14.5f
-    private val gridTextSize = 17.5f
+    private val candTextSize = 14.5f
+    private val preTextSize = 13.5f
+    private val gridTextSize = 15.5f
 
     // 光标闪烁
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -380,7 +380,7 @@ class CandidateBar(context: Context) : View(context) {
      * 绝不压缩候选文字。
      */
     private fun effectiveSlotCount(): Int {
-        val limit = maxVisible.coerceIn(4, 6)
+        val limit = maxVisible.coerceIn(4, 8)
         val n = minOf(candidates.size, limit)
         if (n == 0) return limit
         val usable = usableWidthDp() * density
@@ -402,7 +402,7 @@ class CandidateBar(context: Context) : View(context) {
     /** 当前行是否需要右侧箭头/竖线位置：候选数超过槽位上限，或长词会挤掉槽位时预留右侧 42dp */
     private fun needsChevronSpace(): Boolean {
         if (candidates.isEmpty()) return false
-        val slotLimit = maxVisible.coerceIn(4, 6)
+        val slotLimit = maxVisible.coerceIn(4, 8)
         if (candidates.size > slotLimit) return true
         val fullDp = (width / density - sidePad * 2f).coerceAtLeast(80f)
         val widths = ensureCandidateWidths()
