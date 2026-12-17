@@ -3,6 +3,7 @@ package com.example.miniime
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -89,8 +90,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private var containerRef: LinearLayout? = null
     private var hairRef: View? = null
 
-    /** 是否处于透明玻璃外观（API 31+ 且系统没关掉模糊时开启） */
+    /** 是否处于透明玻璃外观：浅色模式为液态玻璃，系统深色模式自动切回实色黑夜键盘 */
     private var glassEnabled = false
+    /** 当前是否为系统黑夜模式（跟随 Configuration.UI_MODE_NIGHT_YES） */
+    private var darkTheme = false
 
     /**
      * 热路径日志开关：正式使用关闭，避免每次按键拼字符串写 logcat 拖慢输入。
@@ -316,6 +319,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             applyLearningMode()
             applyUserPhrases()
             refreshCandidateBar()
+            val night = systemNightMode()
+            if (night != darkTheme) setupGlass(night)
             applyAppearance()
             keyboardView?.applyPrefs()
             candidateBar?.setMaxVisible(Prefs.candMax(this))
@@ -528,6 +533,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * - 窗口是全屏、模糊会把整屏糊掉 → 关掉模糊，用 30% 黑的透明玻璃（背后画面是清晰的）。
      */
     private fun panelColor(): Int {
+        // 系统黑夜模式：实色 #050505 不透明面板（像系统深色键盘，保证暗底上白字清晰）
+        if (darkTheme) return COLOR_PANEL_SOLID
         val alpha = (Prefs.bgOpacity(this) * 255 / 100).coerceIn(0, 255)
         return (alpha shl 24) or (COLOR_PANEL_SOLID and 0x00FFFFFF)
     }
@@ -575,7 +582,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (!glass) {
             val rounded = Prefs.corners(this)
             val opaque = Prefs.bgOpacity(this) >= 100
-            val childBg = if (rounded || !opaque) Color.TRANSPARENT else COLOR_PANEL_SOLID
+            val childBg = if (darkTheme) COLOR_PANEL_SOLID
+            else if (rounded || !opaque) Color.TRANSPARENT else COLOR_PANEL_SOLID
             keyboardView?.setPanelBg(childBg)
             candidateBar?.setPanelBg(childBg)
         }
@@ -592,8 +600,24 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * 这两个 API 按整个输入法窗口计算，而 Android 15+ 的输入法窗口铺满全屏，
      * 一开就会把键盘上方整块屏幕一起糊掉。宁可要清晰的玻璃，也不要整屏起雾。
      */
-    private fun setupGlass() {
-        glassEnabled = true
+    private fun systemNightMode(config: Configuration = resources.configuration): Boolean =
+        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /** 系统深浅色切换时实时刷新（键盘正在显示也能立即换肤） */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val night = systemNightMode(newConfig)
+        if (night == darkTheme) return
+        setupGlass(night)
+        applyAppearance()
+        keyboardView?.invalidate()
+        candidateBar?.invalidate()
+    }
+
+    private fun setupGlass(night: Boolean = systemNightMode()) {
+        darkTheme = night
+        // 系统深色模式：使用实色黑夜键盘（面板 #050505 / 深灰键帽 / 白字蓝首选），不启用浅色玻璃
+        glassEnabled = !night
         // 关键三件套：窗口本身必须是「透明格式 + 透明背景 + 不压暗」，否则面板再怎么半透明，
         // 底下也只是一块系统给的不透明窗口底，看不到 App。
         val win = window?.window
@@ -619,6 +643,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * 细节与兜底见 GlassBlurWindow。
      */
     private fun syncGlassBlur() {
+        if (!glassEnabled) {
+            glassBlurWindow?.setVisible(false)
+            glassBlurActive = false
+            return
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val container = containerRef ?: return
         if (container.width <= 0 || container.height <= 0 || !container.isAttachedToWindow) return
@@ -677,13 +706,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
-    /** 把玻璃状态推到面板与两个自绘 View 上 */
+    /** 把玻璃状态推到面板与两个自绘 View 上（含深色模式下的实色面板与文字配色） */
     private fun applyGlassState() {
-        containerRef?.background = panelDrawable()
-        hairRef?.setBackgroundColor(hairColor())
-        // 视觉风格恒为液态玻璃；glassBlurActive 只影响是否叠加系统局部模糊子窗口
-        keyboardView?.setGlassMode(glassEnabled)
-        candidateBar?.setGlassMode(glassEnabled)
+        applyAppearance()
     }
 
     /**

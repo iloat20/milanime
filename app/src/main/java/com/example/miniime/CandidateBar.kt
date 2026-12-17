@@ -603,6 +603,18 @@ class CandidateBar(context: Context) : View(context) {
 
     /** 折叠态候选：固定字号纯文字（不画任何框），首选用亮一点的蓝色，按下给一层极淡的底 */
     private fun drawCandidate(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
+        if (first && !glassMode) {
+            // 黑夜模式首选：深灰圆角底块 + 蓝字（与深色候选栏一致）
+            val text = candidates[slot.index]
+            firstPaint.textSize = candTextSize * density
+            val tw = firstPaint.measureText(text)
+            val cw = maxOf(tw + 10f * density, 30f * density).coerceAtMost(slot.rect.width())
+            val ch = minOf(32f * density, slot.rect.height())
+            val cx = slot.rect.centerX()
+            val cy = slot.rect.centerY()
+            pressRect.set(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f)
+            canvas.drawRoundRect(pressRect, 6f * density, 6f * density, chipPaint)
+        }
         if (pressed) {
             pressRect.set(slot.rect)
             pressRect.inset(2f * density, 2f * density)
