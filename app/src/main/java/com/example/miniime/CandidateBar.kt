@@ -99,9 +99,9 @@ class CandidateBar(context: Context) : View(context) {
     /** 拼音文字左边距（参考图 56px） */
     private val preeditLeft = 18f
 
-    /** 右侧竖线距离屏幕右边 64dp，箭头中心距离右边 36dp */
-    private val dividerRight = 64f
-    private val chevronRight = 36f
+    /** 右侧竖线距离屏幕右边 42dp，箭头中心距离右边 20dp（收紧右侧留白，把更多宽度还给候选词） */
+    private val dividerRight = 42f
+    private val chevronRight = 20f
 
     private val gridRowH = 32f
     private val gridGap = 6f

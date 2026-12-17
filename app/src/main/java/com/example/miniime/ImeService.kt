@@ -481,22 +481,21 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * - 毛玻璃不可用 → 与参考输入法截图完全一致的实色 #050505 方底（无圆角、无渐变、无发丝线）。
      */
     private fun panelDrawable(): GradientDrawable {
-        // 液态玻璃为默认外观：即使系统跨窗口模糊不可用，也用半透明浅色磨砂面板 + 顶部大圆角，
-        // 透出背后 App 的实时色彩（不截屏、不申请权限、不逐帧采样）。
+        // 液态玻璃为默认外观：面板保持完全透明感的极淡白色水光（不再用会发灰的冷蓝底板），
+        // 且默认不做顶部大圆角——圆角完全交给设置项「开启键盘圆角」，不再被 glass 强制覆盖。
         val glass = glassEnabled
-        val corners = glass || Prefs.corners(this)
+        val corners = Prefs.corners(this)
         val r = if (corners) PANEL_CORNER_DP * resources.displayMetrics.density else 0f
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             if (glass) {
                 val t = Prefs.bgOpacity(this@ImeService) / 100f
-                // 更高透明的 Liquid Glass 底板：默认 50 档时顶约 44%、底约 36% 白，
-                // 背景色彩与光线能清晰透出，键帽再叠一层统一 45% 白玻璃保证文字可读
-                val topA = ((0.20f + 0.48f * t) * 255f).toInt().coerceIn(0, 255)
-                val botA = ((0.16f + 0.40f * t) * 255f).toInt().coerceIn(0, 255)
-                // 冷调玻璃底板：叠在白色 App 上呈参考图的 #F4F7FC → #F2F5FA 冷白玻璃感
-                colors = intArrayOf((topA shl 24) or 0xE6ECF8, (botA shl 24) or 0xDCE4F2)
+                // 面板几乎透明：默认 50 档时顶部仅约 17%、底部约 14% 的纯白薄雾，
+                // 不再叠冷蓝底色；背后 App 的颜色和文字都能直接透出来，候选栏也随之真正通透。
+                val topA = ((0.02f + 0.30f * t) * 255f).toInt().coerceIn(0, 255)
+                val botA = ((0.015f + 0.25f * t) * 255f).toInt().coerceIn(0, 255)
+                colors = intArrayOf((topA shl 24) or 0xFFFFFF, (botA shl 24) or 0xFFFFFF)
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.TOP_BOTTOM
             } else {
