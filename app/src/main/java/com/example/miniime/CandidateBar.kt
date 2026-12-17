@@ -74,6 +74,25 @@ class CandidateBar(context: Context) : View(context) {
     private var cachedSlots: List<Slot>? = null
     private var cachedSlotsWidth = -1
 
+    /** 候选文字宽度缓存：每批候选只 measureText 一次，供槽位数/箭头判定/网格列数复用 */
+    private var cachedCandidateWidths = FloatArray(0)
+    private var cachedWidthsSource: List<String>? = null
+    private var cachedWidthsTextSize = -1f
+
+    private fun ensureCandidateWidths(): FloatArray {
+        val sizePx = candTextSize * density
+        if (cachedWidthsSource === candidates && cachedWidthsTextSize == sizePx) return cachedCandidateWidths
+        val n = candidates.size
+        if (cachedCandidateWidths.size < n) cachedCandidateWidths = FloatArray(n)
+        if (n > 0) {
+            candPaint.textSize = sizePx
+            for (i in 0 until n) cachedCandidateWidths[i] = candPaint.measureText(candidates[i])
+        }
+        cachedWidthsSource = candidates
+        cachedWidthsTextSize = sizePx
+        return cachedCandidateWidths
+    }
+
     private fun invalidateSlots() {
         cachedSlots = null
     }
@@ -364,10 +383,10 @@ class CandidateBar(context: Context) : View(context) {
         val n = minOf(candidates.size, limit)
         if (n == 0) return limit
         val usable = usableWidthDp() * density
-        candPaint.textSize = candTextSize * density
+        val widths = ensureCandidateWidths()
         var maxW = 0f
         for (i in 0 until n) {
-            val w = candPaint.measureText(candidates[i])
+            val w = widths[i]
             if (w > maxW) maxW = w
         }
         // 字号固定不变：按最长候选决定这一行放几个槽，保证每个候选都能完整显示；
@@ -385,10 +404,10 @@ class CandidateBar(context: Context) : View(context) {
         val slotLimit = if (maxVisible <= 4) 4 else 5
         if (candidates.size > slotLimit) return true
         val fullDp = (width / density - sidePad * 2f).coerceAtLeast(80f)
-        candPaint.textSize = candTextSize * density
+        val widths = ensureCandidateWidths()
         var maxW = 0f
-        for (c in candidates) {
-            val w = candPaint.measureText(c)
+        for (i in candidates.indices) {
+            val w = widths[i]
             if (w > maxW) maxW = w
         }
         val perSlotPx = (fullDp / candidates.size + 2f) * density
@@ -432,10 +451,16 @@ class CandidateBar(context: Context) : View(context) {
     /** 展开网格列数：普通候选 5 列；出现 4 字词改用 4 列保证字号不变也能完整显示 */
     private fun gridColumns(): Int {
         if (candidates.isEmpty()) return GRID_COLS
-        candPaint.textSize = gridTextSize * density
+        val sameSize = gridTextSize == candTextSize
+        val widths = if (sameSize) {
+            ensureCandidateWidths()
+        } else {
+            candPaint.textSize = gridTextSize * density
+            FloatArray(candidates.size) { candPaint.measureText(candidates[it]) }
+        }
         var maxW = 0f
-        for (c in candidates) {
-            val w = candPaint.measureText(c)
+        for (i in candidates.indices) {
+            val w = widths[i]
             if (w > maxW) maxW = w
         }
         val usable = width - sidePad * 2f * density

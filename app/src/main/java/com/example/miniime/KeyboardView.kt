@@ -815,10 +815,23 @@ class KeyboardView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         if (glassMode) {
-            // 玻璃键帽的光照层：投影 + 玻璃体 + 镜面边缘 + 斜向光泽 + 高光斑，整层缓存成一张位图
+            // 静态玻璃层已烘焙普通键的玻璃体与文字，每帧只补画状态键（Shift/动作/中英）和按下反馈
             ensureGlassLayer()?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+            val radius = keyGlassRadiusDp * density
+            rows.forEach { row ->
+                row.forEach { key ->
+                    if (key.rect.width() <= 0f) return@forEach
+                    if (isDynamicGlassKey(key)) {
+                        drawKey(canvas, key)
+                    } else if (isKeyPressed(key)) {
+                        keyPaint.color = 0x24000000
+                        canvas.drawRoundRect(key.rect, radius, radius, keyPaint)
+                    }
+                }
+            }
+        } else {
+            rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
         }
-        rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
         drawPressedPreview(canvas)
     }
 
@@ -882,7 +895,15 @@ class KeyboardView(context: Context) : View(context) {
             return cached
         }
         val c = Canvas(bmp)
-        rows.forEach { row -> row.forEach { key -> if (key.rect.width() > 0f) drawGlassBody(c, key) } }
+        rows.forEach { row ->
+            row.forEach { key ->
+                if (key.rect.width() > 0f) {
+                    drawGlassBody(c, key)
+                    // 普通键的玻璃底和文字一起烘焙；Shift / 动作 / 中英键随状态变化，留到每帧再画
+                    if (!isDynamicGlassKey(key)) drawKey(c, key, staticBake = true)
+                }
+            }
+        }
         if (cached != null && cached !== bmp) cached.recycle()
         glassLayer = bmp
         glassSigW = width
@@ -952,10 +973,13 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
     }
 
-    private fun drawKey(canvas: Canvas, key: Key) {
+    private fun isDynamicGlassKey(key: Key): Boolean =
+        key.value == KEY_SHIFT || key.style == KeyStyle.ACTION || key.value == KEY_LANG
+
+    private fun drawKey(canvas: Canvas, key: Key, staticBake: Boolean = false) {
         val rect = key.rect
         if (rect.width() <= 0f) return
-        val pressed = isKeyPressed(key)
+        val pressed = !staticBake && isKeyPressed(key)
         val radius = (if (glassMode) keyGlassRadiusDp else keyRadiusDp) * density
         val shiftOn = key.value == KEY_SHIFT && effectiveShift
 
