@@ -19,7 +19,7 @@ import kotlin.math.max
  *
  * 不联网、不上传输入内容，词表与模型全部来自本机。
  */
-class NeuralProofreader(private val context: Context) {
+class NeuralProofreader(context: Context) {
     companion object {
         private const val TAG = "MiniIME"
         private const val MAX_WORDS = 12000
@@ -37,7 +37,7 @@ class NeuralProofreader(private val context: Context) {
             }
     }
 
-    private val wordsByLen: Map<Int, List<WordEntry>> = loadWords()
+    private val wordsByLen: Map<Int, List<WordEntry>> = loadWords(context.applicationContext)
     private val valid: HashSet<String> = HashSet<String>().apply {
         for (list in wordsByLen.values) for (w in list) add(w.word)
     }
@@ -51,7 +51,7 @@ class NeuralProofreader(private val context: Context) {
 
     private data class WordEntry(val word: String, val weight: Int)
 
-    private fun loadWords(): Map<Int, List<WordEntry>> {
+    private fun loadWords(context: Context): Map<Int, List<WordEntry>> {
         val out = HashMap<Int, MutableList<WordEntry>>()
         val dbFile = File(DictInstaller.targetDir(context), "msime-english.db")
         if (!dbFile.isFile) return out

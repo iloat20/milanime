@@ -36,3 +36,10 @@
 - 验证：`./gradlew :app:assembleDebug :app:lintDebug` → BUILD SUCCESSFUL（1m54s）；lint errors 0，warnings 41。
 - 指标：onCreate 主线程 JSON/SharedPreferences 读取 1 处 → 0；剪贴板历史保留逻辑不变；lint 无新增。
 - 结论：保留。风险：低（若加载完成前打开面板，加载完成后自动 refresh；用户旧历史不会被空列表覆盖）。
+## R5 2026-12-18 00:36–00:39 CST — 移除 NeuralProofreader 静态单例的 Context 字段
+- 问题：lint StaticFieldLeak 警告：companion 静态持有 NeuralProofreader 实例，而实例带 private val context 字段，存在 Context 泄漏风险。
+- 假设：构造参数只用于初始化 wordsByLen，不保存为字段；静态单例不再持有任何 Context 引用，同时词表加载行为不变。
+- 改动：NeuralProofreader.kt：构造参数去掉 val，loadWords(context) 改用 applicationContext。+3/-3。
+- 验证：`./gradlew :app:assembleDebug :app:lintDebug` → BUILD SUCCESSFUL（1m47s）；lint errors 0，warnings 41 → 40；StaticFieldLeak 消失。
+- 指标：lint warnings 41 → 40；StaticFieldLeak 1 → 0；assembleDebug 成功。
+- 结论：保留。风险：极低（loadWords 只使用 applicationContext，且原 get() 已传 applicationContext）。
