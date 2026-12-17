@@ -47,6 +47,12 @@ object NativeBridge {
      */
     external fun selectSnapshot(index: Int): Array<String>
 
+    /**
+     * 从个人词库删除第 index 个候选并返回 [handled("1"/"0"), composing, preedit, prediction, 候选...]。
+     * 引擎不处理单字/联想词时 handled=0，由上层做本地隐藏兜底。
+     */
+    external fun removeCandidateSnapshot(index: Int): Array<String>
+
     /** 清空组合状态 */
     external fun reset()
 

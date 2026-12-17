@@ -22,6 +22,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import java.util.concurrent.Executors
 
 /**
@@ -340,6 +341,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         logv { "onCreateInputView" }
         val bar = CandidateBar(this).also {
             it.onSelectListener = this
+            it.onLongPressListener = { idx -> handleCandidateLongPress(idx) }
             it.onToolbarListener = { tool ->
                 when (tool) {
                     CandidateBar.TOOL_EMOJI -> {
@@ -884,6 +886,31 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         applySnapshot(s, 1)
     }
 
+    /** 候选栏长按：优先让引擎从个人词库删除该词；引擎不处理（联想词/静态词）时本地隐藏 */
+    private fun handleCandidateLongPress(index: Int) {
+        if (clipboardOpen || !NativeBridge.isLoaded || !engineReady) return
+        val word = candidateBar?.candidateAt(index) ?: return
+        try {
+            val s = NativeBridge.removeCandidateSnapshot(index)
+            if (s.isNotEmpty() && s[0] == "1") {
+                Toast.makeText(this, "已从个人词库删除该词", Toast.LENGTH_SHORT).show()
+                applySnapshot(s, 1)
+                return
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "长按删除候选失败", t)
+        }
+        if (word.length <= 1) {
+            Toast.makeText(this, "单字不可删除", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (hiddenWords.size >= 200) hiddenWords.clear()
+        hiddenWords.add(word)
+        Toast.makeText(this, "不再推荐：$word", Toast.LENGTH_SHORT).show()
+        val snap = try { NativeBridge.snapshot() } catch (_: Throwable) { null }
+        if (snap != null) applySnapshot(snap) else refreshCandidateBar()
+    }
+
     /** 用引擎当前快照刷新候选栏；未组字或未就绪时清空（自动隐藏） */
     private fun refreshCandidateBar() {
         val bar = candidateBar ?: return
@@ -908,14 +935,28 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             bar.setState("", emptyList())
             return
         }
-        // 快照数组是一次性的，subList 直接作为视图传入（候选栏只读取不修改），省一次列表复制；
+        // 快照数组是一次性的，无隐藏词时 subList 直接作为视图传入零复制；有隐藏词才过滤
+        val start = offset + 3
+        val list: List<String> = if (hiddenWords.isEmpty()) {
+            s.asList().subList(start, s.size)
+        } else {
+            val filtered = ArrayList<String>(s.size - start)
+            for (i in start until s.size) {
+                val w = s[i]
+                if (w !in hiddenWords) filtered.add(w)
+            }
+            filtered
+        }
         // 组字中不混入联想；上屏后联想态单独标记 prediction=true
-        bar.setState(if (composing) preedit else "", s.asList().subList(offset + 3, s.size), predicting && !composing)
+        bar.setState(if (composing) preedit else "", list, predicting && !composing)
     }
 
 
     /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
     private val contextHistory = StringBuilder()
+
+    /** 引擎不支持删除的候选（联想词/静态词）长按「不再推荐」时在当前进程内本地隐藏 */
+    private val hiddenWords = HashSet<String>()
 
     /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
     private fun commitText(text: String) {

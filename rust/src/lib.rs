@@ -238,6 +238,31 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_selectSnapshot<'loc
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// removeCandidateSnapshot(index: Int) -> Array<String>：删除个人词库候选并取回 [handled, composing, preedit, prediction, 候选...]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_removeCandidateSnapshot<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    index: jint,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let (handled, snap) = if index < 0 {
+                (false, engine::snapshot())
+            } else {
+                engine::remove_candidate_snapshot(index as usize)
+            };
+            let mut items = Vec::with_capacity(4 + snap.candidates.len());
+            items.push(if handled { "1".to_owned() } else { "0".to_owned() });
+            items.push(if snap.composing { "1".to_owned() } else { "0".to_owned() });
+            items.push(snap.preedit);
+            items.push(if snap.prediction { "1".to_owned() } else { "0".to_owned() });
+            items.extend(snap.candidates);
+            to_string_array(env, &items)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// pushKeySnapshot(key: String) -> Array<String>：推入按键并一次取回完整展示快照
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_example_miniime_NativeBridge_pushKeySnapshot<'local>(
