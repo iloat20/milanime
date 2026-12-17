@@ -1003,7 +1003,11 @@ class KeyboardView(context: Context) : View(context) {
             // 键帽：纯色圆角矩形，没有渐变/描边/投影
             keyPaint.color = when {
                 shiftOn -> colorText
-                key.style == KeyStyle.ACTION -> if (pressed) 0xFF4B7BCC.toInt() else colorAction
+                key.style == KeyStyle.ACTION -> when {
+                    !actionEnabled -> colorKey
+                    pressed -> 0xFF4B7BCC.toInt()
+                    else -> colorAction
+                }
                 pressed -> colorKeyDown
                 else -> colorKey
             }
@@ -1013,7 +1017,8 @@ class KeyboardView(context: Context) : View(context) {
 
         val fg = when {
             shiftOn -> 0xFFFFFFFF.toInt()
-            glassMode && key.style == KeyStyle.ACTION && !actionEnabled -> colorGlassActionDisabledText
+            key.style == KeyStyle.ACTION && !actionEnabled ->
+                if (glassMode) colorGlassActionDisabledText else 0xFFA8A8A8.toInt()
             glassMode -> colorGlassText
             else -> colorText
         }
