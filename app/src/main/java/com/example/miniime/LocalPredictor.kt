@@ -49,6 +49,8 @@ class LocalPredictor(context: Context) {
         cachePrev = null
         cacheList = emptyList()
         val ver = try { prefs.getInt("hidden_words_ver", 0) } catch (_: Throwable) { 0 }
+        // 同一版本的内存词对仍然有效：切输入框时只清缓存，不重复清空/解析最多 600 条字符串。
+        if (loadedVersion == ver) return
         map.clear()
         pairCount = 0
         val savedVer = try { sp.getInt("ver", -1) } catch (_: Throwable) { -1 }
