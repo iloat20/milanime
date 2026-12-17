@@ -254,7 +254,11 @@ class CandidateBar(context: Context) : View(context) {
         } else {
             mainHandler.removeCallbacks(caretRunnable)
             mainHandler.removeCallbacks(longPressRunnable)
-            if (!caretOn) {
+            longPressFired = false
+            val hadPress = pressedKind != KIND_NONE
+            pressedKind = KIND_NONE
+            pressedIndex = -1
+            if (!caretOn || hadPress) {
                 caretOn = true
                 invalidate()
             }
@@ -347,8 +351,15 @@ class CandidateBar(context: Context) : View(context) {
 
     private fun visibleCount(): Int = minOf(candidates.size, effectiveSlotCount())
 
+    /** 空闲态工具栏槽位缓存：宽高不变时复用，避免无候选空闲重绘时每次分配 ArrayList/Slot/RectF */
+    private var cachedToolbarSlots: List<Slot>? = null
+    private var cachedToolbarW = -1
+    private var cachedToolbarH = -1
+
     /** 空闲态工具栏槽位：左侧表情，右侧剪贴板 + 设置 */
     private fun toolbarSlots(): List<Slot> {
+        val cached = cachedToolbarSlots
+        if (cached != null && cachedToolbarW == width && cachedToolbarH == height) return cached
         val out = ArrayList<Slot>(3)
         val cy = height / 2f
         val half = (toolSize / 2f + 6f) * density
@@ -358,6 +369,9 @@ class CandidateBar(context: Context) : View(context) {
         out += Slot(KIND_TOOL_BASE, TOOL_GEAR, RectF(gearCx - half, cy - half, gearCx + half, cy + half))
         val clipCx = gearCx - (toolSize + 8f) * density
         out += Slot(KIND_TOOL_BASE, TOOL_CLIPBOARD, RectF(clipCx - half, cy - half, clipCx + half, cy + half))
+        cachedToolbarSlots = out
+        cachedToolbarW = width
+        cachedToolbarH = height
         return out
     }
 
