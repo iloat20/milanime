@@ -1,11 +1,12 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 离线语音的安卓拼音输入法（`v0.9.37` / `versionCode 79`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 离线语音的安卓拼音输入法（`v0.9.38` / `versionCode 80`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + 自绘 Canvas 键盘 + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
 - **权限最小化**：仅声明可选 `RECORD_AUDIO`（用户点工具栏麦克风时才通过透明页申请，供系统 Android 12+ 离线语音使用）；**永不声明 INTERNET / 网络状态 / 存储 / 震动等权限**，`allowBackup=false`、`usesCleartextTraffic=false`
 - **完全离线**：中文词库、bigram/trigram 整句模型、英文滑行词表、纯 Kotlin 端侧神经校对、下一词联想、学习与个人词库全部在本机运行；无账号、无遥测、无广告 SDK
+- **无障碍与跟手性**：键盘按键与候选栏均提供虚拟无障碍节点（TalkBack / Switch Access 可逐键朗读、点击、长按）；抬手容错半径内跳过整页命中扫描，减少热路径开销
 - **仅 arm64-v8a**
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象
 - **依赖白名单**：Compose BOM / activity-compose + Vitro（仅设置页玻璃预览）；Rust 仅 `jni` 与 `msime-engine`（无 ONNX Runtime、无网络库）
@@ -62,7 +63,7 @@ MiniIME/
 ├── scripts/
 │   ├── build-rust.sh
 │   ├── check-privacy.sh               # 9 项隐私/行为体检
-│   ├── run-selftest.sh                # 纯 JVM 逻辑回归（42 项断言）
+│   ├── run-selftest.sh                # 纯 JVM 逻辑回归（47 项断言）
 │   ├── selftest/RankerSelfTest.java
 │   ├── bench-host.sh
 │   ├── export_proofreader_weights.py  # ONNX 权重 → 纯 Kotlin 模型
@@ -72,7 +73,8 @@ MiniIME/
 ├── OFFLINE_ARCHITECTURE_AUDIT.md
 ├── BENCHMARK.md
 ├── V0.9.36_ENGINEERING_POLISH_REPORT.md
-└── V0.9.37_W0_W1_ENGINEERING_REPORT.md
+├── V0.9.37_W0_W1_ENGINEERING_REPORT.md
+└── V0.9.38_W2_ACCESSIBILITY_REPORT.md
 ```
 
 ## 构建与验证

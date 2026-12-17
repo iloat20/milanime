@@ -11,6 +11,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -18,8 +19,13 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 
 /**
  * 微信输入法「深色 26 键」一比一复刻键盘：单 Canvas 自绘，不依赖 XML 与第三方库。
@@ -711,6 +717,7 @@ class KeyboardView(context: Context) : View(context) {
         shifted = false
         capsLocked = false
         if (width > 0) layoutKeys(width.toFloat())
+        notifyAccessibilityChanged()
         invalidate()
     }
 
@@ -837,6 +844,7 @@ class KeyboardView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         layoutKeys(w.toFloat())
+        if (w != oldw || h != oldh) notifyAccessibilityChanged()
     }
 
     /** 按当前宽度重算当前页每个键的矩形：行内按权重铺开，整行居中 */
@@ -1461,7 +1469,6 @@ class KeyboardView(context: Context) : View(context) {
         val consumed = ptrConsumed[slot]
         val spaceMoved = ptrSpaceMoved[slot]
         val swipeTrace = if (consumed && ptrSwipeEligible[slot]) ptrSwipeText[slot]?.toString() else null
-        val releaseKey = findKey(x, y)
         val downKey = ptrDownKeys[slot]
         val dx = x - ptrDownX[slot]
         val dy = y - ptrDownY[slot]
@@ -1473,8 +1480,8 @@ class KeyboardView(context: Context) : View(context) {
                 downKey != null && downKey.value == KEY_BACKSPACE && dx < 0f -> downKey
                 // 指尖位移在容错半径内：始终按最开始的按下键生效，防止快速点击时指腹轻微滚到邻键导致错键/漏键
                 downKey != null && nearDown -> downKey
-                releaseKey != null -> releaseKey
-                else -> null
+                // 只有滑出容错半径才做整页命中测试（绝大多数点击路径省掉 40 个矩形的遍历）
+                else -> findKey(x, y)
             }
             if (chosen != null && !(chosen.value == KEY_SPACE && spaceMoved)) toDispatch = chosen
         }
@@ -1548,6 +1555,167 @@ class KeyboardView(context: Context) : View(context) {
             }
         }
     }
+
+    // ---------- 无障碍（TalkBack / Switch Access 虚拟按键） ----------
+
+    private var a11yFocusedId = Int.MIN_VALUE
+
+    private fun keyCount(): Int {
+        var n = 0
+        for (row in rows) n += row.size
+        return n
+    }
+
+    private fun keyForVirtualId(id: Int): Key? {
+        if (id <= 0) return null
+        var n = id - 1
+        for (row in rows) {
+            for (key in row) {
+                if (n == 0) return key
+                n--
+            }
+        }
+        return null
+    }
+
+    private fun keyLabelForAccessibility(key: Key): String {
+        return when (key.value) {
+            KEY_SPACE -> if (onLongPressListener != null) "空格，长按打开设置" else "空格"
+            KEY_BACKSPACE -> "删除"
+            KEY_SHIFT -> if (capsLocked) "大写锁定已开启" else "大写"
+            KEY_LANG -> if (chineseMode) "切换英文" else "切换中文"
+            KEY_ACTION -> "完成"
+            KEY_SYM -> "数字和符号"
+            KEY_NUM -> "数字键盘"
+            KEY_SYMBOL -> "符号键盘"
+            KEY_LETTERS -> "返回字母键盘"
+            else -> {
+                val base = when {
+                    key.label.isNotEmpty() -> key.label
+                    else -> key.value
+                }
+                val extra = key.longSub?.let { "，长按输入$it" } ?: ""
+                base + extra
+            }
+        }
+    }
+
+    private fun sendVirtualAccessibilityEvent(id: Int, eventType: Int, text: CharSequence? = null) {
+        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        if (manager?.isEnabled != true) return
+        val event = AccessibilityEvent.obtain(eventType)
+        event.packageName = context.packageName
+        event.className = "android.widget.Button"
+        if (text != null) event.contentDescription = text
+        event.setSource(this, id)
+        parent?.requestSendAccessibilityEvent(this, event)
+    }
+
+    private fun notifyAccessibilityChanged() {
+        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        if (manager?.isEnabled == true && isAttachedToWindow) {
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        }
+    }
+
+    private fun dispatchAccessibilityLongClick(key: Key): Boolean {
+        return when {
+            key.value == KEY_SPACE && onLongPressListener != null -> { onLongPressListener?.invoke(); true }
+            key.longSub != null -> { onKeyListener?.onKey(key.longSub); true }
+            else -> false
+        }
+    }
+
+    private val a11yNodeProvider = object : AccessibilityNodeProvider() {
+        override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+            if (virtualViewId == View.NO_ID) {
+                val info = AccessibilityNodeInfo.obtain(this@KeyboardView)
+                info.packageName = context.packageName
+                info.className = KeyboardView::class.java.name
+                info.contentDescription = "键盘"
+                info.setParent(null)
+                for (i in 1..keyCount()) info.addChild(this@KeyboardView, i)
+                return info
+            }
+            val key = keyForVirtualId(virtualViewId) ?: return null
+            val info = AccessibilityNodeInfo.obtain()
+            info.setSource(this@KeyboardView, virtualViewId)
+            info.setParent(this@KeyboardView)
+            info.packageName = context.packageName
+            info.className = "android.widget.Button"
+            val label = keyLabelForAccessibility(key)
+            info.contentDescription = label
+            info.text = key.label.ifEmpty { null }
+            info.isEnabled = true
+            info.isClickable = true
+            info.isFocusable = true
+            info.isSelected = isKeyPressed(key)
+            val longClickable = key.longSub != null || (key.value == KEY_SPACE && onLongPressListener != null)
+            info.isLongClickable = longClickable
+            info.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (longClickable) info.addAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
+            info.isAccessibilityFocused = a11yFocusedId == virtualViewId
+            if (a11yFocusedId == virtualViewId) info.addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
+            else info.addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            val bounds = Rect()
+            key.rect.round(bounds)
+            info.setBoundsInParent(bounds)
+            val screen = Rect(bounds)
+            val loc = IntArray(2)
+            getLocationOnScreen(loc)
+            screen.offset(loc[0], loc[1])
+            info.setBoundsInScreen(screen)
+            info.isVisibleToUser = isShown
+            return info
+        }
+
+        override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
+            if (virtualViewId == View.NO_ID) return false
+            val key = keyForVirtualId(virtualViewId) ?: return false
+            return when (action) {
+                AccessibilityNodeInfo.ACTION_CLICK -> {
+                    dispatchKey(key)
+                    sendVirtualAccessibilityEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED,
+                        keyLabelForAccessibility(key))
+                    true
+                }
+                AccessibilityNodeInfo.ACTION_LONG_CLICK -> {
+                    val ok = dispatchAccessibilityLongClick(key)
+                    if (ok) sendVirtualAccessibilityEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
+                        keyLabelForAccessibility(key))
+                    ok
+                }
+                AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
+                    if (a11yFocusedId != virtualViewId) {
+                        a11yFocusedId = virtualViewId
+                        invalidate()
+                        sendVirtualAccessibilityEvent(virtualViewId,
+                            AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED, keyLabelForAccessibility(key))
+                    }
+                    true
+                }
+                AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> {
+                    if (a11yFocusedId == virtualViewId) {
+                        a11yFocusedId = Int.MIN_VALUE
+                        invalidate()
+                        sendVirtualAccessibilityEvent(virtualViewId,
+                            AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED, keyLabelForAccessibility(key))
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        override fun findFocus(focus: Int): AccessibilityNodeInfo? {
+            if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY && a11yFocusedId != Int.MIN_VALUE) {
+                return createAccessibilityNodeInfo(a11yFocusedId)
+            }
+            return null
+        }
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = a11yNodeProvider
 
     /**
      * 命中测试：先精确命中键矩形；落在键缝、行缝、左右边距里时，按「最近邻 + 容错半径」归给最近的键，

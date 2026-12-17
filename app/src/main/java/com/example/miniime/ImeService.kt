@@ -1219,7 +1219,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 中英混输、重复尾字母纠错与搭配提升统一交给 CandidateRanker 排序。
         val plan = if (composing) CandidateRanker.plan(preedit) else null
         val start = offset + 3
-        val filtered = CandidateFilter.filter(s.asList().subList(start, s.size), hiddenWords)
+        val filtered = CandidateFilter.filter(s.asList().subList(start, s.size), hiddenWords, if (composing) preedit else "")
         val list = filtered.words
         val baseMap = filtered.baseMap
         // 组字态候选重排：整词英文置顶、中英混输补全、笔误纠错提升、本机上下文搭配提升

@@ -1,6 +1,6 @@
 # MiniIME 离线架构评估（对照「顶级本地离线输入法」蓝图）
 
-版本基准：v0.9.37 / versionCode 79（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
+版本基准：v0.9.38 / versionCode 80（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
 
 ## 结论速览
 
@@ -29,6 +29,11 @@
 ### 2.1 端侧整句模型
 `msime-bigram.bin`（SHA-256 `59479c09…`）与 `msime-trigram.bin`（SHA-256 `a62ade20…`）随 APK 打包到 `assets/dict/`，由 `DictInstaller.RUNTIME_FILES` 安装到私有目录，参与整句词格打分与长句消歧；来源为中文维基百科词序列统计（CC BY-SA 4.0，见 `licenses/wikipedia-ngram-CC-BY-SA-4.0.md`）。拼音词库 581,359 条（合并 rime-ice 后），SQLite 完整性 ok。
 
+### 2.2 端侧无障碍与候选体验（v0.9.38）
+- 键盘 / 候选栏均实现 `AccessibilityNodeProvider` 虚拟节点：按键包含朗读标签、屏幕坐标、选中态与点击/长按动作；候选栏支持逐条候选朗读、展开/收起、工具栏按钮操作。
+- 完整拼音输入（如 `ni` / `shi` / `zhongguo`）时，`CandidateFilter` 将引擎混入的纯英文候选稳定移到末尾；英文召回前缀门槛提升到 3 字母，避免短拼音第 2 位被英文词占据，`meeting` / `wifi` / `PDF` 等非完整拼音混输保留。
+- 抬手热路径在 16dp 容错半径内直接采用按下键，省去 40 键整页命中扫描。
+
 ### 2.2 端侧神经校对（ONNX 权重 + 纯 Kotlin 推理）
 - 模型：`assets/models/english_proofreader.onnx`（1,051 字节，10→16→1 MLP，opset 17，单线程 CPU）。
 - 训练/导出：`scripts/train_proofreader_onnx.py`，仅用项目自带 SCOWL 词频表构造键盘邻键错键样本，结果为本地 ONNX，无联网依赖。
@@ -47,7 +52,7 @@
 
 ### 2.5 低延迟与内存
 `BENCHMARK.md` 记录可复现数据：整句输入 7600 键平均 207.5 µs、P95 267 µs、最大 2239 µs，峰值 RSS 41.3 MB；ONNX 单次推理平均 0.026 ms、P95 0.033 ms。脚本 `scripts/bench-host.sh` 可重跑。
-- 自动化验证：`cargo test --manifest-path rust/Cargo.toml --offline` 3 项通过；`./scripts/run-selftest.sh` 42 项逻辑断言通过；`./scripts/verify-all.sh` 全门禁通过；`./scripts/check-privacy.sh app-release.apk` 9/9 通过。
+- 自动化验证：`cargo test --manifest-path rust/Cargo.toml --offline` 3 项通过；`./scripts/run-selftest.sh` 47 项逻辑断言通过；`./scripts/verify-all.sh` 全门禁通过；`./scripts/check-privacy.sh app-release.apk` 9/9 通过。
 
 ## 3. 个性化与系统集成
 
