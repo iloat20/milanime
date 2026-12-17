@@ -35,14 +35,16 @@ internal class GlassBlurWindow(
     private var background: GradientDrawable? = null
     private var boundToken: IBinder? = null
     private var failedToken: IBinder? = null
-    private var bounds: Rect? = null
+    private val bounds = Rect()
+    private var hasBounds = false
     private var radiusPx = 0
     private var cornerTopPx = 0f
     private var cornerBottomPx = 0f
     private var visible = false
     private var disposed = false
 
-    private var appliedBounds: Rect? = null
+    private val appliedBounds = Rect()
+    private var hasAppliedBounds = false
     private var appliedRadius = -1
     private var appliedCorners: FloatArray? = null
 
@@ -66,9 +68,15 @@ internal class GlassBlurWindow(
     }
 
     fun setBounds(rect: Rect?) {
-        val next = rect?.takeUnless { it.isEmpty }?.let(::Rect)
-        if (bounds == next) return
-        bounds = next
+        val empty = rect == null || rect.isEmpty
+        if (empty) {
+            if (!hasBounds) return
+            hasBounds = false
+        } else {
+            if (hasBounds && bounds == rect) return
+            bounds.set(rect!!)
+            hasBounds = true
+        }
         refresh()
     }
 
@@ -92,7 +100,7 @@ internal class GlassBlurWindow(
             return
         }
         ensureAvailability()
-        val rect = bounds
+        val rect = if (hasBounds) bounds else null
         val parent = parentDecor()
         val token = parent?.windowToken
         if (!blurAvailable || rect == null || parent == null || !parent.isAttachedToWindow || token == null) {
@@ -192,21 +200,23 @@ internal class GlassBlurWindow(
     }
 
     private fun apply(window: Window, rect: Rect) {
-        if (appliedBounds != rect) {
+        if (!hasAppliedBounds || appliedBounds != rect) {
             window.attributes = window.attributes.apply {
                 x = rect.left
                 y = rect.top
                 width = rect.width()
                 height = rect.height()
             }
-            appliedBounds = Rect(rect)
+            appliedBounds.set(rect)
+            hasAppliedBounds = true
         }
         val maxCorner = minOf(rect.width(), rect.height()) / 2f
         val ct = cornerTopPx.coerceAtMost(maxCorner)
         val cb = cornerBottomPx.coerceAtMost(maxCorner)
-        val radii = floatArrayOf(ct, ct, ct, ct, cb, cb, cb, cb)
-        val cornersChanged = appliedCorners == null || !appliedCorners.contentEquals(radii)
+        val prev = appliedCorners
+        val cornersChanged = prev == null || prev[0] != ct || prev[4] != cb
         if (cornersChanged) {
+            val radii = floatArrayOf(ct, ct, ct, ct, cb, cb, cb, cb)
             background?.cornerRadii = radii
             window.decorView.invalidateOutline()
             appliedCorners = radii
@@ -222,7 +232,7 @@ internal class GlassBlurWindow(
         dialog = null
         background = null
         boundToken = null
-        appliedBounds = null
+        hasAppliedBounds = false
         appliedRadius = -1
         appliedCorners = null
         if (previous != null) {

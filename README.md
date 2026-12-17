@@ -620,3 +620,14 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - **一致性**：设置页「重置学习数据」现在同时清空「不再推荐」屏蔽词表（本地 pref 版本号递增，输入法下次弹出时按版本号懒重载，不增加日常开销），确认弹窗文案同步更新，避免重置后旧屏蔽词残留。
 - **增长控制提醒**：设置页学习数据占用统计当超过 20 MB 时追加「体积偏大，建议重置学习数据」提示，配合单条长按删除与一键重置作为引擎暂无 prune API 时的兜底手段。
 - 隐私体检 8 项全 OK；APK versionName 0.9.2 / versionCode 44。
+
+
+## 阶段 14x（v0.9.3）：全量审查与热路径修复
+
+全量审查 Kotlin 全部文件（ImeService / KeyboardView / CandidateBar / SettingsActivity / GlassBlurWindow / ClipboardPanel / ClipboardStore / UserPhrases / Prefs / NativeBridge / DictInstaller）、Rust engine/JNI、Manifest、资源与隐私脚本后修复：
+
+- **严重正确性缺陷**：长按「不再推荐」后 `applySnapshot` 过滤了候选列表，但候选栏下标仍直接传给引擎 `select`/`remove`，会错位选中被屏蔽词或错词（空格选首选、标点收拢组字同样受影响）。新增 `displayMap`（展示下标 → 引擎下标），仅在实际发生过滤时记录映射，`selectCandidate`、`handleCandidateLongPress`、`commitAuxiliaryText` 统一走 `engineIndex()`；未过滤时零额外开销。
+- **候选栏**：空闲态工具栏槽位（表情/剪贴板/设置）缓存 ArrayList/Slot/RectF，尺寸不变时重绘零分配；窗口隐藏时清除按压态与长按定时器状态，避免复显后残留高亮。
+- **布局/玻璃热路径**：`updateBottomPadding`/`syncGlassBlur` 复用 `IntArray(2)` 与 `Rect`，不再每次分配；容器布局变化合并为单次 `syncGlassRunnable`，避免键盘移动动画期间重复排队；decor 布局监听去重防止重复挂载；`GlassBlurWindow` 复用 bounds/appliedBounds/圆角数组，动画期间每帧不再分配 Rect 与 float[]；删除重复赋值与未使用字段 `blurEnabled`。
+- 隐私边界复核：敏感输入框（密码类 variation / NO_PERSONALIZED_LEARNING）保持不学、不联想、不提交上下文；剪贴板仅本地历史，不进入引擎学习；日志热路径 `VERBOSE=false` 零求值。
+- 隐私体检 8 项全 OK；APK versionName 0.9.3 / versionCode 45。

@@ -82,9 +82,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 是否处于透明玻璃外观（API 31+ 且系统没关掉模糊时开启） */
     private var glassEnabled = false
 
-    /** 窗口模糊是否真的生效（窗口是全屏时会被关掉，只留透明玻璃） */
-    private var blurEnabled = false
-
     /**
      * 热路径日志开关：正式使用关闭，避免每次按键拼字符串写 logcat 拖慢输入。
      * 用 inline lambda：VERBOSE=false 时字符串模板完全不会求值，按键热路径零字符串分配。
@@ -112,6 +109,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 窗口 navigationBars 底部 insets，和窗口实际重叠量一起决定底部避让 */
     private var navInset = 0
+
+    /** 布局/窗口回调里复用坐标数组与矩形，避免窗口移动动画期间每帧分配 */
+    private val tmpLoc = IntArray(2)
+    private val glassBounds = Rect()
+    private var decorBoundView: View? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -416,12 +418,20 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         container.requestApplyInsets()
         // 键盘卡片的位置/大小一变，同步毛玻璃子窗口的矩形（候选栏高度、底部避让变化都会触发）
         container.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or0, ob ->
-            if (l != ol || t != ot || r != or0 || b != ob) mainHandler.post { syncGlassBlur() }
+            if (l != ol || t != ot || r != or0 || b != ob) {
+                // 合并同一帧内的多次布局回调，避免键盘移动动画时重复排队
+                mainHandler.removeCallbacks(syncGlassRunnable)
+                mainHandler.post(syncGlassRunnable)
+            }
         }
-        container.post { syncGlassBlur() }
+        container.post(syncGlassRunnable)
         // 系统抬高键盘会重新布局输入法窗口：窗口位置/尺寸一变就重算底部避让
-        window?.window?.decorView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            updateBottomPadding()
+        val decor = window?.window?.decorView
+        if (decor != null && decorBoundView !== decor) {
+            decorBoundView = decor
+            decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                updateBottomPadding()
+            }
         }
         return container
     }
@@ -487,7 +497,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      */
     private fun setupGlass() {
         glassEnabled = true
-        blurEnabled = false
         // 关键三件套：窗口本身必须是「透明格式 + 透明背景 + 不压暗」，否则面板再怎么半透明，
         // 底下也只是一块系统给的不透明窗口底，看不到 App。
         val win = window?.window
@@ -517,9 +526,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val container = containerRef ?: return
         if (container.width <= 0 || container.height <= 0 || !container.isAttachedToWindow) return
         // 输入法主窗口是全屏的，取容器（键盘卡片）在窗口坐标系里的矩形
-        val loc = IntArray(2)
+        val loc = tmpLoc
         container.getLocationInWindow(loc)
-        val bounds = Rect(loc[0], loc[1], loc[0] + container.width, loc[1] + container.height)
+        val bounds = glassBounds
+        bounds.set(loc[0], loc[1], loc[0] + container.width, loc[1] + container.height)
         // 防御：万一容器被拉成全屏（高度接近屏幕），宁可不开模糊也不整屏糊
         if (bounds.height() >= resources.displayMetrics.heightPixels * 3 / 5) {
             glassBlurWindow?.setVisible(false)
@@ -589,7 +599,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val decor = window?.window?.decorView
         var overlap = 0
         if (decor != null && decor.height > 0 && decor.isAttachedToWindow) {
-            val loc = IntArray(2)
+            val loc = tmpLoc
             decor.getLocationOnScreen(loc)
             val windowBottom = loc[1] + decor.height
             val screenBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -738,7 +748,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun commitAuxiliaryText(text: String) {
         if (chineseMode && NativeBridge.isComposing()) {
             try {
-                val s = NativeBridge.selectSnapshot(0)
+                val first = engineIndex(0).coerceAtLeast(0)
+                val s = NativeBridge.selectSnapshot(first)
                 if (s.isNotEmpty()) {
                     if (s[0].isNotEmpty()) commitText(s[0])
                     applySnapshot(s, 1)
@@ -872,7 +883,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     /** 一次 JNI 取出 select 结果与选后快照：把返回文本上屏并刷新候选栏（可能还有剩余字母在组字） */
-    private fun selectCandidate(index: Int) {
+    private fun selectCandidate(displayIndex: Int) {
+        val index = engineIndex(displayIndex)
+        if (index < 0) {
+            refreshCandidateBar()
+            return
+        }
         val s = try {
             NativeBridge.selectSnapshot(index)
         } catch (t: Throwable) {
@@ -890,9 +906,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     /** 候选栏长按：优先让引擎从个人词库删除该词；引擎不处理（联想词/静态词）时本地隐藏 */
-    private fun handleCandidateLongPress(index: Int) {
+    private fun handleCandidateLongPress(displayIndex: Int) {
         if (clipboardOpen || !NativeBridge.isLoaded || !engineReady) return
-        val word = candidateBar?.candidateAt(index) ?: return
+        val word = candidateBar?.candidateAt(displayIndex) ?: return
+        val index = engineIndex(displayIndex)
+        if (index < 0) return
         try {
             val s = NativeBridge.removeCandidateSnapshot(index)
             if (s.isNotEmpty() && s[0] == "1") {
@@ -919,6 +937,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun refreshCandidateBar() {
         val bar = candidateBar ?: return
         if (!NativeBridge.isLoaded || !engineReady) {
+            displayMap = null
             bar.setState("", emptyList())
             return
         }
@@ -929,6 +948,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun applySnapshot(s: Array<String>, offset: Int = 0) {
         val bar = candidateBar ?: return
         if (s.size < offset + 3) {
+            displayMap = null
             bar.setState("", emptyList())
             return
         }
@@ -936,20 +956,30 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val preedit = s[offset + 1]
         val predicting = s[offset + 2] == "1" && predictionAllowed()
         if (!composing && !predicting) {
+            displayMap = null
             bar.setState("", emptyList())
             return
         }
-        // 快照数组是一次性的，无隐藏词时 subList 直接作为视图传入零复制；有隐藏词才过滤
+        // 快照数组是一次性的，无隐藏词时 subList 直接作为视图传入零复制；有隐藏词才过滤并记录下标映射
         val start = offset + 3
-        val list: List<String> = if (hiddenWords.isEmpty()) {
-            s.asList().subList(start, s.size)
+        val list: List<String>
+        if (hiddenWords.isEmpty()) {
+            list = s.asList().subList(start, s.size)
+            displayMap = null
         } else {
             val filtered = ArrayList<String>(s.size - start)
+            var map: IntArray? = null
             for (i in start until s.size) {
                 val w = s[i]
-                if (w !in hiddenWords) filtered.add(w)
+                if (w !in hiddenWords) {
+                    if (map == null) map = IntArray(s.size - start)
+                    map[filtered.size] = i - start
+                    filtered.add(w)
+                }
             }
-            filtered
+            list = filtered
+            // 实际过滤掉候选时才需要下标映射；未过滤则保持恒等（null），避免无谓判断
+            displayMap = if (filtered.size != s.size - start) map else null
         }
         // 组字中不混入联想；上屏后联想态单独标记 prediction=true
         bar.setState(if (composing) preedit else "", list, predicting && !composing)
@@ -962,6 +992,17 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 引擎不支持删除的候选（联想词/静态词）长按「不再推荐」时本地隐藏，并持久化 */
     private val hiddenWords = LinkedHashSet<String>()
     private var hiddenWordsVer = -1
+
+    /**
+     * 展示下标 → 引擎候选下标 的映射：仅在「不再推荐」过滤导致列表变化时非空。
+     * 否则过滤后的候选栏下标会与引擎下标错位，点选会选中被隐藏的词或错词。
+     */
+    private var displayMap: IntArray? = null
+
+    private fun engineIndex(display: Int): Int {
+        val map = displayMap ?: return display
+        return if (display in map.indices) map[display] else -1
+    }
 
     /** 英文模式下上一次空格键的按下时刻（用于双击空格补句号） */
     private var lastSpaceAt = 0L
