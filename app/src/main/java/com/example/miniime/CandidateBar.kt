@@ -207,9 +207,9 @@ class CandidateBar(context: Context) : View(context) {
     private val toolGapClipboardToHide = 42.6f
 
     /** 候选字号（参考图 58px 字高） */
-    private val candTextSize = 19.5f
+    private val candTextSize = 17.5f
     private val preTextSize = 14.5f
-    private val gridTextSize = 19.5f
+    private val gridTextSize = 17.5f
 
     // 光标闪烁
     private val mainHandler = Handler(Looper.getMainLooper())
