@@ -147,7 +147,11 @@ class SettingsActivity : ComponentActivity() {
 
         fun sliderRow(labelFmt: String, min: Int, max: Int, cur: Int, suffix: String, onChange: (Int) -> Unit) {
             val label = TextView(this).apply {
-                text = String.format(Locale.ROOT, labelFmt, cur) + suffix
+                text = this@SettingsActivity.getString(
+                    R.string.settings_slider_label,
+                    String.format(Locale.ROOT, labelFmt, cur),
+                    suffix
+                )
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 setTextColor(0xFFECECEC.toInt())
             }
@@ -158,7 +162,11 @@ class SettingsActivity : ComponentActivity() {
                     override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                         // 拖动时只刷新标签文字，不每像素写一次 SharedPreferences
                         val v = progress + min
-                        label.text = String.format(Locale.ROOT, labelFmt, v) + suffix
+                        label.text = this@SettingsActivity.getString(
+                            R.string.settings_slider_label,
+                            String.format(Locale.ROOT, labelFmt, v),
+                            suffix
+                        )
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) {}
                     override fun onStopTrackingTouch(sb: SeekBar?) {
@@ -271,7 +279,7 @@ class SettingsActivity : ComponentActivity() {
             topMargin = dp(6)
         })
         val neuralSw = Switch(this).apply {
-            text = "神经整句重排（本地 4MB 模型）"
+            text = this@SettingsActivity.getString(R.string.settings_neural_rerank)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             isChecked = Prefs.neuralRerankEnabled(this@SettingsActivity)
             setOnCheckedChangeListener { _, checked ->
@@ -399,7 +407,7 @@ class SettingsActivity : ComponentActivity() {
                 }
             }
             val label = TextView(this).apply {
-                text = "${p.key}  →  ${p.text}"
+                text = this@SettingsActivity.getString(R.string.settings_phrase_line, p.key, p.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 setTextColor(0xFFECECEC.toInt())
                 maxLines = 2

@@ -19,4 +19,7 @@
     <string name="about_dict_ready">已解压在应用私有目录</string>
     <string name="about_dict_pending">首次启用键盘时自动解压</string>
     <string name="about_license">词库数据来自水杉输入法数据包 2.0.41：代码 MPL-2.0，词库 GPL-3.0 与 CC-BY-SA-4.0。许可证原文随 APK 打包在 assets/dict/licenses 目录。</string>
+    <string name="settings_slider_label">%1$s%2$s</string>
+    <string name="settings_neural_rerank">神经整句重排（本地 4MB 模型）</string>
+    <string name="settings_phrase_line">%1$s  →  %2$s</string>
 </resources>
