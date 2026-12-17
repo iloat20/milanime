@@ -81,6 +81,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 当前输入框期望的动作（发送/搜索/完成…），由 onStartInput 的 EditorInfo 决定 */
     private var actionId: Int = EditorInfo.IME_ACTION_DONE
 
+    /** 发送键是否需要在输入框为空时显示灰色禁用态 */
+    private var actionNeedsText = false
+
     /** 面板根容器与顶部发丝线，用于玻璃模式换色和底部避让改 padding */
     private var containerRef: LinearLayout? = null
     private var hairRef: View? = null
@@ -313,6 +316,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             candidateBar?.setMaxVisible(Prefs.candMax(this))
             applyInputType(info?.inputType)
             updateAutoCaps()
+            updateActionEnabled()
             if (!engineReady && !engineStarting) containerRef?.let { scheduleEngineStart(it) }
         }
     }
@@ -342,6 +346,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (actionNeedsText) scheduleActionState()
         if (chineseMode) return
         if (newSelStart != newSelEnd || newSelStart == lastSelStart) return
         lastSelStart = newSelStart
@@ -362,6 +367,30 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         val start = before.isNullOrEmpty() || before.last() in ".!?。！？\n"
         kb.setAutoCaps(start)
+    }
+
+    /** 空输入时禁用发送键：16ms 合并查询输入框文本，避免每次光标变化都跨进程查询 */
+    private val actionStateRunnable = Runnable { updateActionEnabled() }
+
+    private fun scheduleActionState() {
+        mainHandler.removeCallbacks(actionStateRunnable)
+        mainHandler.postDelayed(actionStateRunnable, 16L)
+    }
+
+    private fun hasInputText(): Boolean {
+        val ic = currentInputConnection ?: return false
+        return try {
+            val before = ic.getTextBeforeCursor(1, 0)
+            val after = ic.getTextAfterCursor(1, 0)
+            !before.isNullOrEmpty() || !after.isNullOrEmpty()
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun updateActionEnabled() {
+        val kb = keyboardView ?: return
+        kb.setActionEnabled(!actionNeedsText || hasInputText())
     }
 
     /** 空格滑动移光标：每次一格（左右方向键） */
@@ -387,7 +416,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                         }
                     }
                     CandidateBar.TOOL_CLIPBOARD -> toggleClipboard()
-                    CandidateBar.TOOL_GEAR -> openSettings()
+                    CandidateBar.TOOL_HIDE -> requestHideSelf(0)
                 }
             }
         }
@@ -402,6 +431,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             it.applyPrefs()
         }
         keyboardView = keyboard
+        scheduleActionState()
 
         // 先尝试打开整块面板的背景模糊（液态玻璃），再按结果决定面板是否半透明
         setupGlass()
@@ -484,20 +514,15 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 液态玻璃为默认外观：面板保持完全透明感的极淡白色水光（不再用会发灰的冷蓝底板），
         // 且默认不做顶部大圆角——圆角完全交给设置项「开启键盘圆角」，不再被 glass 强制覆盖。
         val glass = glassEnabled
-        val corners = Prefs.corners(this)
+        // 玻璃外观强制直角无圆角（即使旧版本保存过 kb_corners=true），实色深色模式仍尊重设置
+        val corners = !glass && Prefs.corners(this)
         val r = if (corners) PANEL_CORNER_DP * resources.displayMetrics.density else 0f
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             if (glass) {
-                val t = Prefs.bgOpacity(this@ImeService) / 100f
-                // 面板几乎透明：默认 50 档时顶部仅约 17%、底部约 14% 的纯白薄雾，
-                // 不再叠冷蓝底色；背后 App 的颜色和文字都能直接透出来，候选栏也随之真正通透。
-                val topA = ((0.02f + 0.30f * t) * 255f).toInt().coerceIn(0, 255)
-                val botA = ((0.015f + 0.25f * t) * 255f).toInt().coerceIn(0, 255)
-                colors = intArrayOf((topA shl 24) or 0xFFFFFF, (botA shl 24) or 0xFFFFFF)
-                gradientType = GradientDrawable.LINEAR_GRADIENT
-                orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                // 1:1 对齐参考面板：中性 #F5F5F5 平涂、无渐变、无蓝调，方角无圆角
+                setColor(COLOR_PANEL_GLASS)
             } else {
                 setColor(panelColor())
             }
@@ -580,7 +605,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             .also { glassBlurWindow = it }
         blur.configure(
             radiusPx = (Prefs.blurDp(this) * density).toInt(),
-            cornerTopPx = PANEL_CORNER_DP * density,
+            cornerTopPx = 0f,
             cornerBottomPx = 0f
         )
         blur.setBounds(bounds)
@@ -871,6 +896,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             Log.w(TAG, "performEditorAction: 无输入连接")
             return
         }
+        // 空输入框的发送键为禁用态：不触发发送
+        if (actionNeedsText && !hasInputText()) {
+            updateActionEnabled()
+            return
+        }
         if (actionId == EditorInfo.IME_NULL) {
             ic.commitText("\n", 1)
             logv { "上屏换行" }
@@ -889,7 +919,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 多行输入框或未指定动作：动作键变成「换行」，插入换行符
         if (multiline || raw == EditorInfo.IME_NULL) {
             actionId = EditorInfo.IME_NULL
+            actionNeedsText = false
             keyboardView?.setActionLabel(getString(R.string.action_enter))
+            keyboardView?.setActionEnabled(true)
             return
         }
         actionId = when (raw) {
@@ -902,7 +934,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             // 未指定 / NONE 一律按「完成」处理
             else -> EditorInfo.IME_ACTION_DONE
         }
+        actionNeedsText = actionId == EditorInfo.IME_ACTION_SEND && !multiline
         keyboardView?.setActionLabel(resolveActionLabel(actionId))
+        scheduleActionState()
     }
 
     /** 动作 id → 按钮文案 */
@@ -1079,6 +1113,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun commitText(text: String) {
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
+        if (actionNeedsText) scheduleActionState()
         if (text.isNotEmpty() && !privateInput) {
             contextHistory.append(text)
             if (contextHistory.length > 64) {
@@ -1101,6 +1136,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (!ic.deleteSurroundingText(1, 0)) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
+        if (actionNeedsText) scheduleActionState()
         if (!privateInput && contextHistory.isNotEmpty()) {
             // 按码点删除：光标前是 emoji 等代理对时整体删掉两个 char
             var n = 1
@@ -1301,6 +1337,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
         /** 玻璃面板的上圆角（dp），做出悬浮玻璃板的观感 */
         private const val PANEL_CORNER_DP = 26f
+        private const val COLOR_PANEL_GLASS = 0xFFF5F5F5.toInt()
 
     }
 }
