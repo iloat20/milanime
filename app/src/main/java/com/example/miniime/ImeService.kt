@@ -775,6 +775,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             return
         }
 
+        // 数字键盘的小数点：中文模式下也固定输出半角「.」（不映射成句号）
+        if (key == KeyboardView.KEY_NUM_DOT) {
+            commitAuxiliaryText(".")
+            return
+        }
+
         // 以下只处理单字符（字母 / 数字 / 标点 / 符号）
         if (key.length != 1) {
             Log.w(TAG, "未知按键: $key")
