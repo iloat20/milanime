@@ -1043,6 +1043,11 @@ class CandidateBar(context: Context) : View(context) {
     private fun packHit(kind: Int, index: Int): Long =
         (kind.toLong() shl 32) or ((index + 1).toLong() and 0xFFFFFFFFL)
 
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1103,6 +1108,7 @@ class CandidateBar(context: Context) : View(context) {
                     resetPress()
                     return true
                 }
+                performClick()
                 val h = hit(event.x, event.y)
                 val upK = (h ushr 32).toInt()
                 val upI = (h and 0xFFFFFFFFL).toInt() - 1
