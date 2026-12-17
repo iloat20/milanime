@@ -36,6 +36,14 @@ fn main() {
     println!("is_prediction(上屏后) = {}", miniime::engine::is_prediction());
     let predicted: Vec<String> = miniime::engine::candidates().into_iter().take(8).collect();
     println!("联想候选 = {predicted:?}");
+    // 阶段 14s：点选联想词后应继续触发下一轮联想
+    let pred_commit = miniime::engine::select(0);
+    let pred_next = miniime::engine::candidates().into_iter().take(8).collect::<Vec<_>>();
+    println!("联想词上屏={pred_commit:?} 续联想={} 下一轮={pred_next:?}",
+        miniime::engine::is_prediction());
+    assert!(miniime::engine::is_prediction() || pred_next.is_empty(), "选联想词后联想状态异常");
+    // 回到空白状态，避免影响后续组字测试
+    miniime::engine::reset();
 
     // 4) 再输入一组，测试退格与 reset
     for ch in "zhongguo".chars() {

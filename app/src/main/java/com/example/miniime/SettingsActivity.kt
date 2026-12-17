@@ -1,6 +1,7 @@
 package com.example.miniime
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Typeface
@@ -189,6 +190,15 @@ class SettingsActivity : Activity() {
         // ---- 联想与学习 ----
         root.addView(sectionTitle("联想与学习"))
         root.addView(hintText("输入法会自动学习你的用词习惯，上屏后给出下一词联想；学习数据只保存在本机，可随时重置。"))
+        val predSw = Switch(this).apply {
+            text = "上屏后显示下一词联想"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.predictionEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked -> Prefs.setPredictionEnabled(this@SettingsActivity, checked) }
+        }
+        root.addView(predSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
         val sizeText = hintText("学习数据占用：统计中…")
         root.addView(sizeText)
         refreshLearningSize(sizeText)
@@ -197,13 +207,20 @@ class SettingsActivity : Activity() {
                 Toast.makeText(this, "引擎未加载，无法重置", Toast.LENGTH_SHORT).show()
                 return@actionButton
             }
-            val ok = NativeBridge.resetLearning()
-            Toast.makeText(
-                this,
-                if (ok) "已清空学习数据（个人词库保留）" else "重置失败，请稍后再试",
-                Toast.LENGTH_SHORT
-            ).show()
-            refreshLearningSize(sizeText)
+            AlertDialog.Builder(this)
+                .setTitle("重置学习数据")
+                .setMessage("将清空个人词频与联想学习记录（自定义词条保留），确定继续？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("重置") { _, _ ->
+                    val ok = NativeBridge.resetLearning()
+                    Toast.makeText(
+                        this,
+                        if (ok) "已清空学习数据（个人词库保留）" else "重置失败，请稍后再试",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    refreshLearningSize(sizeText)
+                }
+                .show()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
             bottomMargin = dp(8)
@@ -211,8 +228,15 @@ class SettingsActivity : Activity() {
 
         // ---- 清空剪贴板历史 ----
         root.addView(actionButton("清空剪贴板历史") {
-            ClipboardStore.save(this, emptyList())
-            Toast.makeText(this, "剪贴板历史已清空", Toast.LENGTH_SHORT).show()
+            AlertDialog.Builder(this)
+                .setTitle("清空剪贴板历史")
+                .setMessage("将删除输入法本地保存的全部剪贴板历史，确定继续？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清空") { _, _ ->
+                    ClipboardStore.save(this, emptyList())
+                    Toast.makeText(this, "剪贴板历史已清空", Toast.LENGTH_SHORT).show()
+                }
+                .show()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
             bottomMargin = dp(20)

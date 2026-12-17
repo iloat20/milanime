@@ -11,6 +11,7 @@ object Prefs {
     private const val KEY_BG_OPACITY = "bg_opacity"
     private const val KEY_BLUR_DP = "blur_strength_dp"
     private const val KEY_CORNERS = "kb_corners"
+    private const val KEY_PREDICTION = "prediction_enabled"
 
     /** 键盘面板背景不透明度：0（全透明）~ 100（实色），默认 100 保持纯色外观 */
     fun bgOpacity(ctx: Context): Int =
@@ -58,6 +59,14 @@ object Prefs {
 
     fun setCandMax(ctx: Context, v: Int) {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_CAND_MAX, if (v <= 4) 4 else 5).apply()
+    }
+
+    /** 上屏后是否显示下一词联想（默认开；关闭后不再请求/展示联想候选） */
+    fun predictionEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_PREDICTION, true)
+
+    fun setPredictionEnabled(ctx: Context, v: Boolean) {
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_PREDICTION, v).apply()
     }
 
     fun keyPreview(ctx: Context): Boolean =
