@@ -16,15 +16,20 @@ use jni::refs::Reference;
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
 
-/// 把 Rust 字符串数组转成 Java 的 String[]（UTF-8 / MUTF-8 由 jni 负责编码转换）
+/// 把 Rust 字符串数组转成 Java 的 String[]（UTF-8 / MUTF-8 由 jni 负责编码转换）。
+/// 在独立 JNI 局部帧内逐个构造元素字符串：循环产生的临时局部引用随 pop 一次性释放，
+/// 只把最终数组提升到调用方帧，避免候选较多或异常路径时引用表压力与泄漏。
 fn to_string_array(env: &mut Env, items: &[String]) -> JniResult<jobjectArray> {
-    // 先用空串填出指定长度的数组，再逐个写入元素
-    let initial = JString::from_str(env, "")?;
-    let arr = JObjectArray::<JString>::new(env, items.len(), &initial)?;
-    for (i, item) in items.iter().enumerate() {
-        let element = JString::from_str(env, item)?;
-        arr.set_element(env, i, &element)?;
-    }
+    let arr = env.with_local_frame_returning_local::<_, JObjectArray<JString>, jni::errors::Error>(items.len() + 4, |env| {
+        // 先用空串填出指定长度的数组，再逐个写入元素
+        let initial = JString::from_str(env, "")?;
+        let arr = JObjectArray::<JString>::new(env, items.len(), &initial)?;
+        for (i, item) in items.iter().enumerate() {
+            let element = JString::from_str(env, item)?;
+            arr.set_element(env, i, &element)?;
+        }
+        Ok::<_, jni::errors::Error>(arr)
+    })?;
     Ok(arr.as_raw() as jobjectArray)
 }
 

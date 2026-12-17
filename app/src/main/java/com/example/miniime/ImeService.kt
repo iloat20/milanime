@@ -124,17 +124,45 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         clipGen = ClipboardStore.generation
         registerClipboardListener()
 
+        if (!NativeBridge.isLoaded) Log.w(TAG, "native 未加载，稍后重试")
+        // 会话建立推迟到输入视图首帧之后（scheduleEngineStart），onCreate 不再做词典检查/建会话，
+        // 避免键盘弹出首帧被 Session::new 或首次词典解压阻塞。
+    }
+
+    /** 引擎启动状态：单飞控制，避免首帧回调与 500ms 兜底重复建会话 */
+    private var engineStarting = false
+    private var engineEnsurePosted = false
+    private val engineEnsureRunnable = Runnable { ensureEngineStarted() }
+
+    /**
+     * 首帧后再建会话：postOnAnimation 让输入法窗口先完成一次布局/绘制并提交首帧，
+     * 再 post 到主线程队列执行 ensureEngineStarted；同时 500ms 兜底，防止首帧回调丢失时引擎永不启动。
+     */
+    private fun scheduleEngineStart(container: View) {
+        if (destroyed || engineReady || engineStarting || engineEnsurePosted) return
+        engineEnsurePosted = true
+        mainHandler.removeCallbacks(engineEnsureRunnable)
+        container.postOnAnimation {
+            if (!destroyed) mainHandler.post(engineEnsureRunnable)
+        }
+        mainHandler.postDelayed(engineEnsureRunnable, ENGINE_START_FALLBACK_MS)
+    }
+
+    /** 启动引擎（主线程调用）：已安装则直接建会话；未安装则后台解压词典后再回主线程建会话 */
+    private fun ensureEngineStarted() {
+        engineEnsurePosted = false
+        mainHandler.removeCallbacks(engineEnsureRunnable)
+        if (destroyed || engineReady || engineStarting) return
         if (!NativeBridge.isLoaded) {
-            Log.w(TAG, "native 未加载，跳过初始化")
+            Log.w(TAG, "native 未加载，无法初始化引擎")
             return
         }
-
+        engineStarting = true
         val start = SystemClock.elapsedRealtime()
         if (DictInstaller.isInstalled(this)) {
-            // 已安装：直接在主线程 init（引擎检查代次目录 + 创建会话）
             doInit(start)
         } else {
-            // 首次或数据版本变化：后台解压，完成后回主线程 init
+            // 首次或数据版本变化：后台解压，完成后回主线程 init（首帧已经显示，不阻塞弹键盘）
             initWorker.execute {
                 val t0 = SystemClock.elapsedRealtime()
                 val installed = DictInstaller.install(applicationContext)
@@ -144,6 +172,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                     if (installed) {
                         doInit(t0)
                     } else {
+                        engineStarting = false
                         Log.e(TAG, "词典安装失败，引擎未初始化")
                     }
                 }
@@ -151,22 +180,32 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
-    /** 个人词库同步签名：设置页改动后重新进入输入法时只在内容变化时推给引擎 */
-    private var userPhraseSig = ""
+    /** 个人词库版本：设置页改动后版本号递增，输入法只在版本变化时读取 JSON 并推给引擎 */
+    private var userPhraseVer = -1
 
     /** 在主线程调用 NativeBridge.init，并记录耗时 */
     private fun doInit(startTime: Long) {
         val dictDir = DictInstaller.targetDir(this).absolutePath
+        // 建会话前先把学习开关偏好传给引擎（未 init 时只记偏好），避免密码框首次弹出时
+        // 先建 learning=true 会话又立刻重建一次
+        val wantLearning = !privateInput
+        try {
+            NativeBridge.setLearningEnabled(wantLearning)
+        } catch (t: Throwable) {
+            Log.w(TAG, "预设学习开关失败", t)
+        }
         val ok = NativeBridge.init(dictDir)
         engineReady = ok
+        engineStarting = false
         logv { "native init($dictDir) -> $ok 用时 ${SystemClock.elapsedRealtime() - startTime} ms" }
         if (ok) {
-            learningOn = true
-            userPhraseSig = ""
+            learningOn = wantLearning
+            userPhraseVer = -1
             applyLearningMode()
             applyUserPhrases()
             syncHiddenWordsIfChanged()
             refreshCandidateBar()
+            updateAutoCaps()
         }
     }
 
@@ -210,10 +249,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 把设置页维护的个人词库推给引擎（内容未变时跳过 JNI） */
     private fun applyUserPhrases() {
         if (!NativeBridge.isLoaded || !engineReady) return
+        val ver = UserPhrases.version(this)
+        if (ver == userPhraseVer) return
+        userPhraseVer = ver
         val list = UserPhrases.load(this)
-        val sig = list.joinToString("\u0001") { it.key + "=" + it.text }
-        if (sig == userPhraseSig) return
-        userPhraseSig = sig
         val keys = list.map { it.key }.toTypedArray()
         val texts = list.map { it.text }.toTypedArray()
         val ok = NativeBridge.setUserPhrases(keys, texts)
@@ -266,6 +305,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             candidateBar?.setMaxVisible(Prefs.candMax(this))
             applyInputType(info?.inputType)
             updateAutoCaps()
+            if (!engineReady && !engineStarting) containerRef?.let { scheduleEngineStart(it) }
         }
     }
 
@@ -345,27 +385,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         candidateBar = bar
 
-        val clipPanel = ClipboardPanel(this).apply {
-            visibility = View.GONE
-            onPick = { text -> pickClipboard(text) }
-            onClose = { closeClipboard() }
-            onClear = {
-                clipHistory.clear()
-                ClipboardStore.save(this@ImeService, clipHistory)
-                clipGen = ClipboardStore.generation
-                refreshClipboardPanel()
-            }
-            onDelete = { idx ->
-                if (idx in clipHistory.indices) {
-                    clipHistory.removeAt(idx)
-                    ClipboardStore.save(this@ImeService, clipHistory)
-                    clipGen = ClipboardStore.generation
-                    refreshClipboardPanel()
-                }
-            }
-        }
-        clipboardPanel = clipPanel
-
         val keyboard = KeyboardView(this).also {
             it.onKeyListener = this
             it.onLongPressListener = { openSettings() }
@@ -392,7 +411,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 )
             )
             addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(clipPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(keyboard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         containerRef = container
@@ -425,6 +443,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             }
         }
         container.post(syncGlassRunnable)
+        // 首帧之后再建立引擎会话（500ms 兜底）
+        scheduleEngineStart(container)
         // 系统抬高键盘会重新布局输入法窗口：窗口位置/尺寸一变就重算底部避让
         val decor = window?.window?.decorView
         if (decor != null && decorBoundView !== decor) {
@@ -1111,8 +1131,41 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (clipboardOpen) closeClipboard() else openClipboard()
     }
 
+    /** 剪贴板面板首次打开时才创建（非核心模块懒加载，减轻键盘首帧的视图构建） */
+    private fun ensureClipboardPanel(): ClipboardPanel? {
+        clipboardPanel?.let { return it }
+        val container = containerRef ?: return null
+        val keyboard = keyboardView ?: return null
+        val panel = ClipboardPanel(this).apply {
+            visibility = View.GONE
+            onPick = { text -> pickClipboard(text) }
+            onClose = { closeClipboard() }
+            onClear = {
+                clipHistory.clear()
+                ClipboardStore.save(this@ImeService, clipHistory)
+                clipGen = ClipboardStore.generation
+                refreshClipboardPanel()
+            }
+            onDelete = { idx ->
+                if (idx in clipHistory.indices) {
+                    clipHistory.removeAt(idx)
+                    ClipboardStore.save(this@ImeService, clipHistory)
+                    clipGen = ClipboardStore.generation
+                    refreshClipboardPanel()
+                }
+            }
+        }
+        clipboardPanel = panel
+        val idx = container.indexOfChild(keyboard).let { if (it < 0) container.childCount else it }
+        container.addView(panel, idx, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        return panel
+    }
+
     private fun openClipboard() {
-        val panel = clipboardPanel ?: return
+        val panel = ensureClipboardPanel() ?: return
         val keyboard = keyboardView ?: return
         captureClipboard()
         refreshClipboardPanel()
@@ -1214,6 +1267,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
         /** 键盘抬高：在导航栏避让之外，再给底部留出的空隙（dp），等同系统的「键盘抬高」 */
         private const val LIFT_DP = 20f
+
+        /** 引擎会话启动兜底等待（ms）：首帧回调异常时也会在建视图后启动 */
+        private const val ENGINE_START_FALLBACK_MS = 500L
         private const val VERBOSE = false
 
         /** 玻璃面板的上圆角（dp），做出悬浮玻璃板的观感 */
