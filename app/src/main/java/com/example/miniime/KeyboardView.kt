@@ -429,6 +429,26 @@ class KeyboardView(context: Context) : View(context) {
     private var primarySlot = -1
     // 最近按下手指的当前键（绘制高亮和预览用）
     private var pressedKey: Key? = null
+    // 按键预览浮现：按下 80ms 内从 0.92 倍缓动到 1 倍并轻微上移，松手不拖尾
+    private var previewPopKey: Key? = null
+    private var previewPopStartNs = 0L
+    private val previewPopRunnable = object : Runnable {
+        override fun run() {
+            val k = previewPopKey ?: return
+            if (!previewEnabled || pressedKey !== k) return
+            val ms = (System.nanoTime() - previewPopStartNs) / 1_000_000f
+            invalidate()
+            if (ms < PREVIEW_POP_MS) postOnAnimation(this)
+        }
+    }
+    private fun startPreviewPop(key: Key?) {
+        if (!previewEnabled || key == null || key.style != KeyStyle.LETTER || page == PAGE_EMOJI) return
+        if (primarySlot >= 0 && ptrConsumed[primarySlot]) return
+        previewPopKey = key
+        previewPopStartNs = System.nanoTime()
+        removeCallbacks(previewPopRunnable)
+        postOnAnimation(previewPopRunnable)
+    }
     // 抬手容错半径：在键内按下、抬起时指尖滑出边缘一点或落进键缝死区，仍算按到这个键
     private val tapSlop = 16f * density
     // 按压弹簧：0 = 完全抬起，1 = 按下峰值（允许轻微过冲）；pressGlowKey 让松手后的回落也有动画
@@ -446,6 +466,8 @@ class KeyboardView(context: Context) : View(context) {
     /** 退格连删：按住多久后开始连删、连删间隔 */
     private val repeatStartDelay = 420L
     private val repeatInterval = 55L
+    // 连删加速：按住越久删得越快，长按删除更顺手（从 52ms 平滑加速到 26ms）
+    private val ptrRepeatCount = IntArray(MAX_POINTERS)
 
     private val longPressRunnables = Array(MAX_POINTERS) { slot -> Runnable { onLongPressSlot(slot) } }
     private val repeatRunnables = Array(MAX_POINTERS) { slot ->
@@ -489,7 +511,9 @@ class KeyboardView(context: Context) : View(context) {
         // 标记已长按：抬手时不再重复上报，修掉「松手多删一个字」
         ptrConsumed[slot] = true
         onKeyListener?.onKey(KEY_BACKSPACE)
-        postDelayed(repeatRunnables[slot], repeatInterval)
+        val step = ptrRepeatCount[slot]++
+        val delay = (repeatInterval - step * 2L).coerceAtLeast(26L)
+        postDelayed(repeatRunnables[slot], delay)
     }
 
     private fun scheduleKeyHold(slot: Int, key: Key) {
@@ -538,6 +562,7 @@ class KeyboardView(context: Context) : View(context) {
         ptrSwipeEligible[slot] = false
         ptrSwipeText[slot] = null
         ptrSwipeDist[slot] = 0f
+        ptrRepeatCount[slot] = 0
     }
 
     private fun cancelAllPointers() {
@@ -564,6 +589,8 @@ class KeyboardView(context: Context) : View(context) {
         pressLift = 0f
         pressLiftVel = 0f
         pressGlowKey = null
+        removeCallbacks(previewPopRunnable)
+        previewPopKey = null
         if (pressedKey != null) any = true
         pressedKey = null
         if (any) invalidate()
@@ -916,12 +943,26 @@ class KeyboardView(context: Context) : View(context) {
         val cx = rect.centerX().coerceIn(w / 2f + 4f * density, width - w / 2f - 4f * density)
         var top = rect.top - h - 6f * density
         if (top < 2f * density) top = rect.top + 2f * density
+        var scale = 1f
+        if (previewPopKey === pk) {
+            val t = ((System.nanoTime() - previewPopStartNs) / 1_000_000f / PREVIEW_POP_MS).coerceIn(0f, 1f)
+            if (t < 1f) {
+                val inv = 1f - t
+                val ease = 1f - inv * inv * inv
+                scale = 0.92f + 0.08f * ease
+                top += inv * 4f * density
+            }
+        }
         previewBgPaint.color = if (glassMode) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
-        canvas.drawRoundRect(cx - w / 2f, top, cx + w / 2f, top + h, 9f * density, 9f * density, previewBgPaint)
         previewTextPaint.color = if (glassMode) colorGlassText else 0xFFECECEC.toInt()
         previewTextPaint.textSize = keyH * 0.52f
-        val baseline = top + h / 2f - (previewTextPaint.descent() + previewTextPaint.ascent()) / 2f
-        canvas.drawText(pk.label, cx, baseline, previewTextPaint)
+        canvas.save()
+        canvas.translate(cx, top + h / 2f)
+        canvas.scale(scale, scale)
+        canvas.drawRoundRect(-w / 2f, -h / 2f, w / 2f, h / 2f, 9f * density, 9f * density, previewBgPaint)
+        val baseline = -(previewTextPaint.descent() + previewTextPaint.ascent()) / 2f
+        canvas.drawText(pk.label, 0f, baseline, previewTextPaint)
+        canvas.restore()
     }
 
     /** 指尖附近的柔和光斑：随触点移动实时重绘，模拟玻璃表面的动态反光 */
@@ -1281,6 +1322,7 @@ class KeyboardView(context: Context) : View(context) {
             pressedKey = key
         }
         if (key != null) scheduleKeyHold(slot, key)
+        if (slot == primarySlot) startPreviewPop(pressedKey)
         invalidate()
     }
 
@@ -1292,7 +1334,9 @@ class KeyboardView(context: Context) : View(context) {
             if (slot < 0) continue
             val x = event.getX(pi)
             val y = event.getY(pi)
-            val current = findKey(x, y)
+            // 热路径：指尖仍在当前键帽内就不必遍历整页键位做命中测试
+            val heldKey = ptrKeys[slot]
+            val current = if (heldKey != null && heldKey.rect.contains(x, y)) heldKey else findKey(x, y)
             // 退格键左滑删除：按住退格向左滑，每 14dp 删一个字符（组字时删一个拼音字母）
             val downKey = ptrDownKeys[slot]
             if (downKey?.value == KEY_BACKSPACE) {
@@ -1331,7 +1375,7 @@ class KeyboardView(context: Context) : View(context) {
             if (ptrSwipeEligible[slot] && ptrSwipeText[slot] != null) {
                 val sdx = x - ptrSwipeLastX[slot]
                 val sdy = y - ptrSwipeLastY[slot]
-                ptrSwipeDist[slot] += kotlin.math.hypot(sdx.toDouble(), sdy.toDouble()).toFloat()
+                ptrSwipeDist[slot] += kotlin.math.sqrt(sdx * sdx + sdy * sdy)
                 ptrSwipeLastX[slot] = x
                 ptrSwipeLastY[slot] = y
                 val ch = current?.value
@@ -1359,7 +1403,10 @@ class KeyboardView(context: Context) : View(context) {
                     ptrAnchorX[slot] = x
                     scheduleKeyHold(slot, current)
                 }
-                if (slot == primarySlot) pressedKey = current
+                if (slot == primarySlot) {
+                    pressedKey = current
+                    startPreviewPop(current)
+                }
                 invalidate()
             } else if (current != null && current.value == KEY_SPACE && !ptrConsumed[slot] &&
                 !ptrSpaceMoved[slot] && onCursorMoveListener != null
@@ -1433,6 +1480,7 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
             pressedKey = if (primarySlot >= 0) ptrKeys[primarySlot] else null
+            if (pressedKey != null) startPreviewPop(pressedKey)
         }
         invalidate()
         if (swipeTrace != null && swipeTrace.length >= 3) {
@@ -1518,6 +1566,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     companion object {
+        private const val PREVIEW_POP_MS = 80f
         const val KEY_SPACE = " "
         const val KEY_BACKSPACE = "backspace"
         const val KEY_LANG = "lang"

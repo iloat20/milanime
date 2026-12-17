@@ -1363,9 +1363,13 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             try {
                 NativeBridge.reset()
                 composingNow = false
+                // 滑行轨迹整串喂给引擎，只在最后一个字母后渲染一次候选：
+                // 避免每个字母都触发候选过滤/重排/重绘造成滑行抬手时掉帧或候选闪动
+                var lastSnap: Array<String>? = null
                 for (ch in trace) {
-                    if (ch in 'a'..'z') applySnapshot(NativeBridge.pushKeySnapshot(LETTER_KEYS[ch - 'a']))
+                    if (ch in 'a'..'z') lastSnap = NativeBridge.pushKeySnapshot(LETTER_KEYS[ch - 'a'])
                 }
+                if (lastSnap != null) applySnapshot(lastSnap) else refreshCandidateBar()
             } catch (t: Throwable) {
                 Log.w(TAG, "中文滑行输入失败", t)
             }
