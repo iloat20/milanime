@@ -495,7 +495,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 // 背景色彩与光线能清晰透出，键帽再叠一层统一 45% 白玻璃保证文字可读
                 val topA = ((0.20f + 0.48f * t) * 255f).toInt().coerceIn(0, 255)
                 val botA = ((0.16f + 0.40f * t) * 255f).toInt().coerceIn(0, 255)
-                colors = intArrayOf((topA shl 24) or 0xF8F9FD, (botA shl 24) or 0xECEFF7)
+                // 冷调玻璃底板：叠在白色 App 上呈参考图的 #F4F7FC → #F2F5FA 冷白玻璃感
+                colors = intArrayOf((topA shl 24) or 0xE6ECF8, (botA shl 24) or 0xDCE4F2)
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.TOP_BOTTOM
             } else {
