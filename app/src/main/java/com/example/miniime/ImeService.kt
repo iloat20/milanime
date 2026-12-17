@@ -115,6 +115,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     override fun onCreate() {
         super.onCreate()
+        loadHiddenWords()
         logv { "onCreate" }
         // 剪贴板历史：本地读取 + 监听系统复制
         clipHistory.addAll(ClipboardStore.load(this))
@@ -888,8 +889,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             Toast.makeText(this, "单字不可删除", Toast.LENGTH_SHORT).show()
             return
         }
-        if (hiddenWords.size >= 200) hiddenWords.clear()
+        if (hiddenWords.size >= 300) hiddenWords.clear()
         hiddenWords.add(word)
+        persistHiddenWords()
         Toast.makeText(this, "不再推荐：$word", Toast.LENGTH_SHORT).show()
         val snap = try { NativeBridge.snapshot() } catch (_: Throwable) { null }
         if (snap != null) applySnapshot(snap) else refreshCandidateBar()
@@ -941,6 +943,22 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 引擎不支持删除的候选（联想词/静态词）长按「不再推荐」时在当前进程内本地隐藏 */
     private val hiddenWords = HashSet<String>()
+
+    /** 「不再推荐」的本地持久化：仅存用户主动长按的词语，读取/写入均本地 SharedPreferences */
+    private fun loadHiddenWords() {
+        try {
+            val set = getSharedPreferences("miniime_prefs", MODE_PRIVATE)
+                .getStringSet("hidden_words", null) ?: return
+            hiddenWords.addAll(set)
+        } catch (_: Throwable) {}
+    }
+
+    private fun persistHiddenWords() {
+        try {
+            getSharedPreferences("miniime_prefs", MODE_PRIVATE)
+                .edit().putStringSet("hidden_words", HashSet(hiddenWords)).apply()
+        } catch (_: Throwable) {}
+    }
 
     /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
     private fun commitText(text: String) {

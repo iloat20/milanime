@@ -599,3 +599,10 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - **零每帧分配**：`KeyboardView.ensureGlassLayer()` 原先每次 `onDraw` 拼接 `"${width}x${height}:$page:$shifted:$capsLocked:$autoCaps"` 字符串做缓存签名；改为整数/布尔字段逐一比较，玻璃层生效时绘制热路径不再产生任何字符串分配（实色模式本就不进入该分支）。
 - **代码清理**：删除阶段 14p 已不再使用的 `ImeService.buildToolbar()` 与 `ToolbarIconView.kt`，减少死代码与 APK 体积。
 - 编译与隐私体检 8 项全 OK（零权限）；APK versionName 0.8.9 / versionCode 41。
+
+
+## 阶段 14u（v0.9.0）：「不再推荐」词表本地持久化
+
+- **问题**：此前长按候选的「不再推荐」仅存在进程内 `hiddenWords`，输入法进程被系统回收或手机重启后失效，用户需要反复长按屏蔽同一候选。
+- **实现**：`ImeService` 新增 `loadHiddenWords()` / `persistHiddenWords()`，把用户主动长按的词语写入本应用私有 SharedPreferences（`miniime_prefs` / `hidden_words`，StringSet），`onCreate` 时恢复；仅在长按时写盘、不参与打字热路径，上限 300 条。数据仅本地存储，不涉及任何权限或网络。
+- 隐私体检 8 项全 OK；APK versionName 0.9.0 / versionCode 42。
