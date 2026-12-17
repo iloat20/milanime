@@ -63,7 +63,27 @@ fn main() {
     println!("setUserPhrases={set_ok} resetLearning={reset_ok} 短语恢复={found_after_reset:?}");
     assert!(set_ok && reset_ok && !found_after_reset.is_empty(), "重置学习后短语表未恢复");
 
-    // 6) 释放引擎
+    // 6) 敏感输入框学习开关：关闭/恢复都要重建会话并保留短语表
+    let t_off = std::time::Instant::now();
+    let off_ok = miniime::engine::set_learning_enabled(false);
+    let off_ms = t_off.elapsed().as_millis();
+    for ch in "nihao".chars() {
+        miniime::engine::push_key(&ch.to_string());
+    }
+    let off_commit = miniime::engine::select(0);
+    miniime::engine::reset();
+    let t_on = std::time::Instant::now();
+    let on_ok = miniime::engine::set_learning_enabled(true);
+    let on_ms = t_on.elapsed().as_millis();
+    for ch in "woshiceshi".chars() {
+        miniime::engine::push_key(&ch.to_string());
+    }
+    let restored = miniime::engine::candidates().iter().any(|s| s == "我是测试短语");
+    miniime::engine::reset();
+    println!("学习开关 off={off_ok}({off_ms}ms) commit={off_commit:?} on={on_ok}({on_ms}ms) 短语保留={restored}");
+    assert!(off_ok && on_ok && !off_commit.is_empty() && restored, "学习开关切换失败");
+
+    // 7) 释放引擎
     miniime::engine::shutdown();
     println!("shutdown 完成");
 }

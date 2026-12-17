@@ -65,6 +65,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 是否中文模式（false = 英文直输模式） */
     private var chineseMode = true
 
+    /** 当前输入框是否敏感（密码等）：关闭学习、联想与上下文提交 */
+    private var privateInput = false
+
+    /** 当前引擎会话的学习开关状态（与 privateInput 相反，只在变化时重建会话） */
+    private var learningOn = true
+
     /** 当前输入框期望的动作（发送/搜索/完成…），由 onStartInput 的 EditorInfo 决定 */
     private var actionId: Int = EditorInfo.IME_ACTION_DONE
 
@@ -151,9 +157,45 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         engineReady = ok
         logv { "native init($dictDir) -> $ok 用时 ${SystemClock.elapsedRealtime() - startTime} ms" }
         if (ok) {
+            learningOn = true
             userPhraseSig = ""
+            applyLearningMode()
             applyUserPhrases()
         }
+    }
+
+    /** 按当前输入框类型切换学习开关（密码等敏感输入框关闭学习与联想） */
+    private fun applyLearningMode() {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        val want = !privateInput
+        if (learningOn != want) {
+            val ok = try {
+                NativeBridge.setLearningEnabled(want)
+            } catch (t: Throwable) {
+                Log.w(TAG, "切换学习开关失败", t)
+                false
+            }
+            if (ok) learningOn = want else Log.w(TAG, "切换学习开关未生效 want=$want")
+        }
+        NativeBridge.setPredictionAllowed(chineseMode && !privateInput)
+    }
+
+    /** 判断输入框是否属于不应学习/联想的敏感类型（密码、IME_FLAG_NO_PERSONALIZED_LEARNING） */
+    private fun isSensitiveInput(attribute: EditorInfo?): Boolean {
+        if (attribute == null) return false
+        if ((attribute.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true
+        val type = attribute.inputType
+        val cls = type and EditorInfo.TYPE_MASK_CLASS
+        val variation = type and EditorInfo.TYPE_MASK_VARIATION
+        if (cls == EditorInfo.TYPE_CLASS_TEXT) {
+            return variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        }
+        if (cls == EditorInfo.TYPE_CLASS_NUMBER) {
+            return variation == EditorInfo.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        return false
     }
 
     /** 把设置页维护的个人词库推给引擎（内容未变时跳过 JNI） */
@@ -171,12 +213,15 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        // 敏感输入框（密码等）：关闭引擎学习与联想，且不上报任何上下文
+        privateInput = isSensitiveInput(attribute)
         // 切换输入框时丢弃上一次的未完成组字与联想上下文，避免拼音串/上下文带到新输入框
         contextHistory.setLength(0)
         lastSelStart = -1
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
+            applyLearningMode()
         }
         // 根据输入框的 imeOptions 决定右下角动作键的文字与动作
         applyEditorAction(attribute)
@@ -204,6 +249,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             updateBottomPadding()
             syncClipboardFromStore()
             captureClipboard()
+            applyLearningMode()
             applyUserPhrases()
             applyAppearance()
             keyboardView?.applyPrefs()
@@ -749,8 +795,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         chineseMode = !chineseMode
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
-            // 英文模式下关掉下一词预测（预测只对上屏汉字有意义），切回中文再开
-            NativeBridge.setPredictionAllowed(chineseMode)
+            // 英文模式/敏感输入框下关掉下一词预测（预测只对上屏汉字有意义），普通中文再开
+            NativeBridge.setPredictionAllowed(chineseMode && !privateInput)
         }
         keyboardView?.setChineseMode(chineseMode)
         lastSelStart = -1
@@ -857,13 +903,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         val composing = s[offset] == "1"
         val preedit = s[offset + 1]
-        val predicting = s[offset + 2] == "1" && chineseMode
+        val predicting = s[offset + 2] == "1" && chineseMode && !privateInput
         if (!composing && !predicting) {
             bar.setState("", emptyList())
             return
         }
-        // 快照数组是一次性的，subList 直接作为视图传入（候选栏只读取不修改），省一次列表复制
-        bar.setState(if (composing) preedit else "", s.asList().subList(offset + 3, s.size))
+        // 快照数组是一次性的，subList 直接作为视图传入（候选栏只读取不修改），省一次列表复制；
+        // 组字中不混入联想；上屏后联想态单独标记 prediction=true
+        bar.setState(if (composing) preedit else "", s.asList().subList(offset + 3, s.size), predicting && !composing)
     }
 
 
@@ -874,7 +921,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun commitText(text: String) {
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
-        if (text.isNotEmpty()) {
+        if (text.isNotEmpty() && !privateInput) {
             contextHistory.append(text)
             if (contextHistory.length > 64) {
                 var cut = contextHistory.length - 64
@@ -896,7 +943,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (!ic.deleteSurroundingText(1, 0)) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
-        if (contextHistory.isNotEmpty()) {
+        if (!privateInput && contextHistory.isNotEmpty()) {
             // 按码点删除：光标前是 emoji 等代理对时整体删掉两个 char
             var n = 1
             val last = contextHistory.length - 1

@@ -174,6 +174,21 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_setPredictionAllowe
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// setLearningEnabled(enabled: Boolean) -> Boolean：临时开关学习（敏感输入框关闭，普通输入框恢复）
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_setLearningEnabled<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    enabled: jboolean,
+) -> jboolean {
+    unowned_env
+        .with_env(|_env| -> JniResult<jboolean> {
+            let ok = engine::set_learning_enabled(enabled != JNI_FALSE);
+            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// shutdown()：补充接口，释放引擎资源（写完学习日志、停掉后台写线程）
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_example_miniime_NativeBridge_shutdown<'local>(

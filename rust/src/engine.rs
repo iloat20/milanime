@@ -8,7 +8,7 @@
 //! 注意：msime-engine 的 Session 不保证 Send，而输入法对 native 的调用都在主线程，
 //! 所以这里用 thread_local + RefCell 保存单例，不使用跨线程的 Mutex。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 
 use msime_engine::{
@@ -47,11 +47,15 @@ struct Engine {
     session: Session,
     /// 最近一次写入的宿主短语表：重置学习会重建会话，这里保留一份以便自动恢复
     phrases: Vec<(String, String)>,
+    /// 当前会话是否允许学习（敏感输入框会临时关闭，需重建会话）
+    learning: bool,
 }
 
 thread_local! {
     /// 当前线程的引擎单例；None 表示尚未 init 或已 shutdown
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+    /// init 重建会话时使用的学习开关（默认开启；敏感输入框切换时临时改 false）
+    static LEARNING_ENABLED: Cell<bool> = const { Cell::new(true) };
 }
 
 /// init(dict_dir)：准备运行目录并创建会话。幂等：同一目录重复调用直接返回 true。
@@ -90,7 +94,10 @@ pub fn init(dict_dir: &str) -> bool {
 
     // 第三步：建会话。SessionOptions::new 的引擎库默认值就是：全拼、小鹤双拼、学习开；
     // 这里在默认值之上打开全拼模糊音、个人语境与用户自建词条并入候选，其余保持引擎默认
+    let learning = LEARNING_ENABLED.with(|c| c.get());
     let mut options = SessionOptions::new(paths.clone());
+    // 学习开关：普通输入框开（个人词频/联想 ngram），密码等敏感输入框临时关
+    options.learning = learning;
     options.fuzzy_pinyin = FuzzyPinyinOptions { rules: FUZZY_RULES };
     // 个人语境：上屏后把上下文交给引擎，配合个人 ngram 提高下一词联想命中率
     options.personal_context = true;
@@ -117,6 +124,7 @@ pub fn init(dict_dir: &str) -> bool {
             _access: access,
             session,
             phrases: Vec::new(),
+            learning,
         });
     });
     true
@@ -179,16 +187,23 @@ fn snapshot_of(engine: &Engine) -> UiSnapshot {
     let snap = engine.session.display_snapshot();
     let pre = snap.preedit.to_string();
     let composing = !pre.is_empty();
+    // 去重并过滤空串（保留引擎原顺序，最多 MAX_CANDIDATES 条）；候选最多 30 条，O(n²) 比较开销可忽略
+    let mut candidates: Vec<String> = Vec::with_capacity(snap.candidates.len().min(MAX_CANDIDATES));
+    for item in snap.candidates.iter() {
+        if candidates.len() >= MAX_CANDIDATES {
+            break;
+        }
+        let word = item.word.as_str();
+        if word.is_empty() || candidates.iter().any(|existing| existing == word) {
+            continue;
+        }
+        candidates.push(word.to_owned());
+    }
     UiSnapshot {
         composing,
         prediction: snap.prediction,
         preedit: if composing { pre } else { String::new() },
-        candidates: snap
-            .candidates
-            .iter()
-            .take(MAX_CANDIDATES)
-            .map(|item| item.word.to_string())
-            .collect(),
+        candidates,
     }
 }
 
@@ -301,6 +316,40 @@ pub fn set_prediction_allowed(allowed: bool) {
     });
 }
 
+/// setLearningEnabled(enabled)：临时开关学习（敏感输入框关闭，普通输入框恢复）。
+/// 引擎的 learning 只在建会话时读取，所以开关变化时重建会话，并自动恢复自定义短语表。
+/// 返回最终是否已处于目标状态。
+pub fn set_learning_enabled(enabled: bool) -> bool {
+    let current = ENGINE.with(|cell| cell.borrow().as_ref().map(|e| e.learning));
+    let Some(current) = current else {
+        // 引擎尚未 init：记下偏好，下次 init 生效
+        LEARNING_ENABLED.with(|c| c.set(enabled));
+        return true;
+    };
+    if current == enabled {
+        return true;
+    }
+    let taken = ENGINE.with(|cell| cell.borrow_mut().take());
+    let Some(mut engine) = taken else {
+        return false;
+    };
+    let dict_dir = engine.dict_dir.clone();
+    let phrases = std::mem::take(&mut engine.phrases);
+    // 先 drop 会话与租约，再按新开关重建
+    drop(engine);
+    LEARNING_ENABLED.with(|c| c.set(enabled));
+    let ok = init(&dict_dir);
+    if ok {
+        restore_phrases(&phrases);
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.phrases = phrases;
+            }
+        });
+    }
+    ok
+}
+
 /// setRescoringContext(context)：把最近上屏的文字交给引擎，作为整句联想（神经重排）的上下文。
 /// 引擎只保留最后 64 个字符；未 init 时忽略。
 pub fn set_rescoring_context(context: &str) {
@@ -390,6 +439,7 @@ pub fn reset_learning() -> bool {
 /// 由 ImeService.onDestroy 调用；之后再次 init 可以重新开始。
 pub fn shutdown() {
     let had_engine = ENGINE.with(|cell| cell.borrow_mut().take().is_some());
+    LEARNING_ENABLED.with(|c| c.set(true));
     if had_engine {
         msime_engine::shutdown();
     }

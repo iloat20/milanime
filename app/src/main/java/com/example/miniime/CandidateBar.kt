@@ -52,6 +52,8 @@ class CandidateBar(context: Context) : View(context) {
     private var preedit: String = ""
     private var candidates: List<String> = emptyList()
     private var expanded = false
+    /** 是否处于上屏后联想态（与组字候选区分，仅影响状态判断，不改变字号和样式） */
+    private var prediction = false
 
     private var pressedKind = KIND_NONE
     private var pressedIndex = -1
@@ -271,14 +273,16 @@ class CandidateBar(context: Context) : View(context) {
         invalidate()
     }
 
-    /** 更新候选栏内容（拼音 + 全部候选，内部只取前 MAX_CANDIDATES 个） */
-    fun setState(preedit: String, candidates: List<String>) {
+    /** 更新候选栏内容（拼音 + 全部候选，内部只取前 MAX_CANDIDATES 个）；prediction=true 表示上屏后联想态 */
+    fun setState(preedit: String, candidates: List<String>, prediction: Boolean = false) {
         // 候选数量正常不超过上限，直接复用传入列表视图，避免每次按键都 take() 新建列表
         val shown = if (candidates.size > MAX_CANDIDATES) candidates.subList(0, MAX_CANDIDATES) else candidates
-        if (shown == this.candidates && preedit == this.preedit) return
+        val pred = prediction && preedit.isEmpty()
+        if (shown == this.candidates && preedit == this.preedit && pred == this.prediction) return
         val wasExpanded = expanded
         this.preedit = preedit
         this.candidates = shown
+        this.prediction = pred
         invalidateSlots()
         this.expanded = false
         this.pressedKind = KIND_NONE
