@@ -32,3 +32,8 @@
   - `wrold` → `world`（0.997）
   - `speling` → `spelling`（0.998）
 - 训练脚本 `scripts/train_proofreader_onnx.py` 在本地合成错拼集上 40 轮训练准确率 95.54%，样本全部来自项目自带词频表与合成键盘错键规则，不依赖任何联网语料。
+
+## v0.9.32 输入体验优化补充
+- `CandidateRanker.rerank`（编译后 Kotlin 类，host JVM）：2 万次平均 **3.39 µs/次**（含中英混输补全、上下文重排）。
+- 候选重排验证：`wo'yao'meeting→我要meeting`、`meeting→meeting`、`ai→AI`、`zhong'guo'o→中国`、`ni'hao` 保持原序，全部通过。
+- 实色键盘 `KeyboardView` 增加静态底图 `baseLayer`：按键帧从逐键重绘全部键帽降为 1 次底图 blit + 当前按下键 + 预览；尺寸/页/Shift/Caps/动作键/配色变化时重烘焙。

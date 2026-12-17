@@ -1201,15 +1201,17 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             bar.setState("", emptyList())
             return
         }
-        // 组字态：纯汉字候选的字数必须等于拼音音节数（nihao 只留你好/拟好，不再混入「你好像」等 3 字短语）；
-        // 英文/符号/混合候选放行。联想态不按音节数过滤。
+        // 组字态：纯汉字候选字数默认必须等于音节数（nihao 只留 你好/拟好，不混入 你好像）；
+        // 但中英混输末尾英文词（wo'yao'meeting）与末尾重复字母笔误（zhong'guoo）需要放宽，否则正确候选会被误删。
         val syllableCount = if (composing) countPinyinSyllables(preedit) else 0
-        // 快照数组是一次性的，无过滤条件时 subList 直接作为视图传入零复制；需要过滤时记录原下标映射
+        val plan = if (composing) CandidateRanker.plan(preedit) else null
+        val tail = plan?.tail
+        val doubleTail = plan?.doubleTail == true
         val start = offset + 3
         val total = s.size - start
         val list: List<String>
         val baseMap: IntArray?
-        if (hiddenWords.isEmpty() && syllableCount <= 0) {
+        if (hiddenWords.isEmpty() && syllableCount <= 0 && tail == null) {
             list = s.asList().subList(start, s.size)
             baseMap = null
         } else {
@@ -1218,9 +1220,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             for (i in start until s.size) {
                 val w = s[i]
                 val hidden = w in hiddenWords
-                val syllableMismatch = syllableCount > 0 && isPureHan(w) && w.length != syllableCount
+                val syllableMismatch = syllableCount > 0 && isPureHan(w) && w.length != syllableCount &&
+                    !(tail != null && w.length == tail.prefixSyllables) &&
+                    !(doubleTail && w.length == syllableCount - 1)
                 if (hidden || syllableMismatch) {
-                    // 第一次发生过滤：把此前已保留的候选下标（恒等）补进映射
                     if (map == null) {
                         map = IntArray(total)
                         for (k in filtered.indices) map[k] = k
@@ -1231,15 +1234,31 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 filtered.add(w)
             }
             list = filtered
-            // 没有任何候选被过滤时保持恒等映射（null），避免无谓的间接访问
             baseMap = if (filtered.size != total) map else null
+        }
+        // 组字态候选重排：整词英文置顶、中英混输补全、笔误纠错提升、本机上下文搭配提升
+        if (composing && list.isNotEmpty()) {
+            val engineIds = IntArray(list.size) { baseMap?.get(it) ?: it }
+            val predicted = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
+                localPredictor.predict(lastCommittedToken, 8)
+            } else emptyList()
+            val ranked = CandidateRanker.rerank(preedit, list, engineIds, predicted)
+            if (ranked != null) {
+                var identity = ranked.words.size == engineIds.size
+                if (identity) {
+                    for (i in ranked.words.indices) if (ranked.map[i] != i) { identity = false; break }
+                }
+                displayMap = if (identity) null else ranked.map
+                localWordsByDisplay = Array(ranked.words.size) { if (ranked.map[it] < 0) ranked.words[it] else null }
+                bar.setState(preedit, ranked.words, false)
+                return
+            }
         }
         // 联想态：把本地学到的下一词排到前面；纯本地词用 map=-1 + localWordsByDisplay 记录，点选时直接上屏
         if (!composing && localPreds.isNotEmpty()) {
             val merged = ArrayList<String>(list.size + localPreds.size)
             val mergedMap = ArrayList<Int>(list.size + localPreds.size)
             val mergedLocal = ArrayList<String?>()
-            // 先放本地联想词（若引擎也给了同一个词，复用其引擎下标）
             for (lw in localPreds) {
                 val enginePos = list.indexOf(lw)
                 if (enginePos >= 0) {
@@ -1259,7 +1278,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 mergedMap.add(baseMap?.get(j) ?: j)
                 mergedLocal.add(null)
             }
-            // 判断映射是否为单位映射，若非单位则保存
             var identity = mergedMap.size == merged.size
             if (identity) {
                 for (i in mergedMap.indices) {
@@ -1268,15 +1286,13 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             }
             displayMap = if (identity) null else mergedMap.toIntArray()
             localWordsByDisplay = mergedLocal.toTypedArray()
-            bar.setState(if (composing) preedit else "", merged, true)
+            bar.setState("", merged, true)
             return
         }
         displayMap = baseMap
         localWordsByDisplay = null
-        // 组字中不混入联想；上屏后联想态单独标记 prediction=true
         bar.setState(if (composing) preedit else "", list, (predicting || (!composing && localPreds.isNotEmpty())) && !composing)
     }
-
 
     /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
     private val contextHistory = StringBuilder()
