@@ -217,17 +217,17 @@ class KeyboardView(context: Context) : View(context) {
     private val appCtx = context.applicationContext
 
     /** 键盘高度倍率（设置里可调）与按键放大预览开关 */
-    private var heightScale = 1f
+    private var heightScale = 1.18f
     private var previewEnabled = true
 
     /** 屏幕左右留白：7.8dp（参考图 27px @density3.5） */
     private val sidePad = 7.8f
 
     /** 键间距：5dp（参考图 17.5px） */
-    private val gapDp = 5f
+    private val gapDp = 4f
 
     /** 行间距：9.8dp（参考图 34.3px） */
-    private val rowGapDp = 9.8f
+    private val rowGapDp = 9f
 
     /** 键盘顶部留白：5dp */
     private val topPadDp = 5f
@@ -412,7 +412,7 @@ class KeyboardView(context: Context) : View(context) {
     // 最近按下手指的当前键（绘制高亮和预览用）
     private var pressedKey: Key? = null
     // 抬手容错半径：在键内按下、抬起时指尖滑出边缘一点或落进键缝死区，仍算按到这个键
-    private val tapSlop = 12f * density
+    private val tapSlop = 16f * density
     // 按压弹簧：0 = 完全抬起，1 = 按下峰值（允许轻微过冲）；pressGlowKey 让松手后的回落也有动画
     private var pressGlowKey: Key? = null
     private var pressLift = 0f
@@ -765,7 +765,7 @@ class KeyboardView(context: Context) : View(context) {
         val unitW = (usableW - gapDp * density * 9f) / 10f
         // 参考图里键高 = 键宽 × 1.4118。显示大小被调大的机型上宽度换算出的键高会偏矮，
         // 所以像 HeliBoard 那样给键盘高度设上下限（42dp..56dp），而不是纯按比例走。
-        val keyH = (unitW * keyAspect * heightScale).coerceIn(36f * density, 66f * density)
+        val keyH = (unitW * keyAspect * heightScale).coerceIn(40f * density, 84f * density)
         return unitW to keyH
     }
 
