@@ -82,8 +82,9 @@ class LocalPredictor(context: Context) {
     /** 返回该上下文词之后最常出现的下一词（最多 limit 个） */
     fun predict(prev: String, limit: Int): List<String> {
         if (prev.isEmpty() || limit <= 0) return emptyList()
-        if (prev == cachePrev && limit == cacheLimit) return cacheList
+        // 必须先检查学习数据版本：设置页重置后，旧的 cachePrev/cacheList 必须立即失效
         syncVersion()
+        if (prev == cachePrev && limit == cacheLimit) return cacheList
         val inner = map[prev]
         if (inner == null || inner.isEmpty()) {
             cachePrev = prev

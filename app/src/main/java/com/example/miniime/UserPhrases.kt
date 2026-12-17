@@ -3,6 +3,7 @@ package com.example.miniime
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /** 个人词库里的一条自定义词条：输入完整拼音编码后，该词会并入候选栏。 */
 data class UserPhrase(val key: String, val text: String)
@@ -75,7 +76,7 @@ object UserPhrases {
         save(ctx, emptyList())
     }
 
-    fun normalizeKey(key: String): String = key.trim().lowercase()
+    fun normalizeKey(key: String): String = key.trim().lowercase(Locale.ROOT)
 
     /** 编码规则与引擎一致：1..=32 个小写 ASCII 字母 */
     fun isValidKey(key: String): Boolean =

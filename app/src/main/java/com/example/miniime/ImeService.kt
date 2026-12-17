@@ -71,7 +71,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private var swipeCandidates: List<String>? = null
     private val englishWord = StringBuilder()
     private val neuralProofreader by lazy { NeuralProofreader.get(this) }
-    private val swipeDecoder by lazy { SwipeDecoder(this) }
+    private val swipeDecoder by lazy { SwipeDecoder(applicationContext) }
+    /** 英文滑行词表 / ONNX 校对器是否已在后台预热，避免首次英文空格或滑行卡主线程 */
+    private var auxWarmed = false
     private var offlineVoice: OfflineVoiceInput? = null
 
     /** 是否中文模式（false = 英文直输模式） */
@@ -229,6 +231,34 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             syncHiddenWordsIfChanged()
             refreshCandidateBar()
             updateAutoCaps()
+            warmAuxiliaryDecoders()
+        }
+    }
+
+    /**
+     * 后台预热英文滑行与神经校对组件：SQLite 词表读取 + ONNX Runtime 会话创建都放到
+     * initWorker，首次在英文模式按空格/滑行时不再临时构造导致掉帧。
+     */
+    private fun warmAuxiliaryDecoders() {
+        if (auxWarmed || destroyed) return
+        auxWarmed = true
+        try {
+            initWorker.execute {
+                if (destroyed) return@execute
+                try {
+                    neuralProofreader
+                } catch (t: Throwable) {
+                    Log.w(TAG, "预热神经校对器失败", t)
+                }
+                if (destroyed) return@execute
+                try {
+                    swipeDecoder
+                } catch (t: Throwable) {
+                    Log.w(TAG, "预热滑行解码器失败", t)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "提交预热任务失败", t)
         }
     }
 
@@ -1683,6 +1713,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     override fun onDestroy() {
+        destroyed = true
         if (localPredictorInitialized) localPredictor.flush()
         offlineVoice?.cancel()
         offlineVoice = null
@@ -1690,10 +1721,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         unregisterClipboardListener()
         glassBlurWindow?.dispose()
         glassBlurWindow = null
-        super.onDestroy()
-        destroyed = true
         mainHandler.removeCallbacksAndMessages(null)
         initWorker.shutdownNow()
+        super.onDestroy()
         if (NativeBridge.isLoaded) {
             // 丢弃会话（写下学习）并停掉引擎后台写线程
             NativeBridge.shutdown()

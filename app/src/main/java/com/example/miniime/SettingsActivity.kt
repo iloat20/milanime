@@ -1,9 +1,9 @@
 package com.example.miniime
 
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.ComposeView
 import android.app.AlertDialog
-import android.content.Intent
 import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -22,6 +22,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 
 /**
  * 极简设置页（本地 SharedPreferences，无权限、无联网）：
@@ -37,6 +38,26 @@ class SettingsActivity : ComponentActivity() {
     private lateinit var phraseEmpty: TextView
     private var pendingExportText: String? = null
     private var pendingExportCount: Int = 0
+
+    /** 系统文件选择器结果回调（Activity Result API，替代已废弃的 startActivityForResult） */
+    private val exportLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            val payload = pendingExportText
+            val count = pendingExportCount
+            pendingExportText = null
+            if (uri == null || payload == null) return@registerForActivityResult
+            try {
+                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(payload) }
+                Toast.makeText(this, "已导出 $count 条词条", Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                Toast.makeText(this, "导出失败：${t.message ?: "写入错误"}", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+    private val importLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) importPhrasesFrom(uri)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,7 +121,7 @@ class SettingsActivity : ComponentActivity() {
 
         fun sliderRow(labelFmt: String, min: Int, max: Int, cur: Int, suffix: String, onChange: (Int) -> Unit) {
             val label = TextView(this).apply {
-                text = String.format(labelFmt, cur) + suffix
+                text = String.format(Locale.ROOT, labelFmt, cur) + suffix
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 setTextColor(0xFFECECEC.toInt())
             }
@@ -111,7 +132,7 @@ class SettingsActivity : ComponentActivity() {
                     override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                         // 拖动时只刷新标签文字，不每像素写一次 SharedPreferences
                         val v = progress + min
-                        label.text = String.format(labelFmt, v) + suffix
+                        label.text = String.format(Locale.ROOT, labelFmt, v) + suffix
                     }
                     override fun onStartTrackingTouch(sb: SeekBar?) {}
                     override fun onStopTrackingTouch(sb: SeekBar?) {
@@ -160,7 +181,7 @@ class SettingsActivity : ComponentActivity() {
             topMargin = dp(8)
         })
         root.addView(actionButton("添加到个人词库") {
-            val rawKey = keyInput.text.toString().trim().lowercase()
+            val rawKey = UserPhrases.normalizeKey(keyInput.text.toString())
             val text = textInput.text.toString().trim()
             when {
                 rawKey.isEmpty() -> Toast.makeText(this, "请输入拼音编码", Toast.LENGTH_SHORT).show()
@@ -225,7 +246,7 @@ class SettingsActivity : ComponentActivity() {
                 .setMessage("将清空个人词频、联想学习记录与「不再推荐」词表（自定义词条保留），确定继续？")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重置") { _, _ ->
-                    val ok = NativeBridge.resetLearning()
+                    val ok = resetNativeLearning()
                     if (ok) {
                         val sp = getSharedPreferences("miniime_prefs", MODE_PRIVATE)
                         sp.edit()
@@ -363,14 +384,8 @@ class SettingsActivity : ComponentActivity() {
         for (p in list) sb.append(p.key).append('\t').append(p.text).append('\n')
         pendingExportText = sb.toString()
         pendingExportCount = list.size
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TITLE, "miniime_phrases.txt")
-        }
         try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_EXPORT)
+            exportLauncher.launch("miniime_phrases.txt")
         } catch (t: Throwable) {
             pendingExportText = null
             Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
@@ -378,78 +393,70 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun startImportPhrases() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "text/*"
-        }
         try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_IMPORT)
+            importLauncher.launch(arrayOf("text/*"))
         } catch (t: Throwable) {
             Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
         }
     }
 
-    @Deprecated("Activity 原生结果回调，避免引入 AndroidX")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK) {
-            if (requestCode == REQ_EXPORT) pendingExportText = null
-            return
-        }
-        val uri: Uri = data?.data ?: return
-        if (requestCode == REQ_EXPORT) {
-            val payload = pendingExportText ?: return
-            val count = pendingExportCount
-            pendingExportText = null
-            try {
-                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(payload) }
-                Toast.makeText(this, "已导出 $count 条词条", Toast.LENGTH_SHORT).show()
-            } catch (t: Throwable) {
-                Toast.makeText(this, "导出失败：${t.message ?: "写入错误"}", Toast.LENGTH_SHORT).show()
-            }
-        } else if (requestCode == REQ_IMPORT) {
-            try {
-                val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
-                    val sb = StringBuilder()
-                    var line: String?
-                    var total = 0
-                    while (true) {
-                        line = reader.readLine() ?: break
-                        if (total + line.length > MAX_IMPORT_CHARS) break
-                        sb.append(line).append('\n')
-                        total += line.length + 1
-                    }
-                    sb.toString()
-                } ?: return
-                val list = UserPhrases.load(this)
-                var added = 0
-                var skipped = 0
-                for (raw in text.lineSequence()) {
-                    val line = raw.trim()
-                    if (line.isEmpty()) continue
-                    val sep = line.indexOf('\t').let { if (it >= 0) it else line.indexOf(' ') }
-                    if (sep <= 0) { skipped++; continue }
-                    val key = UserPhrases.normalizeKey(line.substring(0, sep))
-                    val word = line.substring(sep + 1).trim()
-                    if (!UserPhrases.isValidKey(key) || !UserPhrases.isValidText(word)) { skipped++; continue }
-                    val idx = list.indexOfFirst { it.key == key }
-                    if (idx >= 0) {
-                        list[idx] = UserPhrase(key, word)
-                        added++
-                    } else if (list.size < UserPhrases.MAX_ITEMS) {
-                        list.add(UserPhrase(key, word))
-                        added++
-                    } else {
-                        skipped++
-                    }
+    private fun importPhrasesFrom(uri: Uri) {
+        try {
+            val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                val sb = StringBuilder()
+                var total = 0
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (total + line.length > MAX_IMPORT_CHARS) break
+                    sb.append(line).append('\n')
+                    total += line.length + 1
                 }
-                if (added > 0) UserPhrases.save(this, list)
-                refreshPhrases()
-                Toast.makeText(this, "已导入 $added 条，跳过 $skipped 条", Toast.LENGTH_SHORT).show()
-            } catch (t: Throwable) {
-                Toast.makeText(this, "导入失败：${t.message ?: "读取错误"}", Toast.LENGTH_SHORT).show()
+                sb.toString()
+            } ?: return
+            val list = UserPhrases.load(this)
+            var added = 0
+            var skipped = 0
+            for (raw in text.lineSequence()) {
+                val line = raw.trim()
+                if (line.isEmpty()) continue
+                val sep = line.indexOf('\t').let { if (it >= 0) it else line.indexOf(' ') }
+                if (sep <= 0) { skipped++; continue }
+                val key = UserPhrases.normalizeKey(line.substring(0, sep))
+                val word = line.substring(sep + 1).trim()
+                if (!UserPhrases.isValidKey(key) || !UserPhrases.isValidText(word)) { skipped++; continue }
+                val idx = list.indexOfFirst { it.key == key }
+                if (idx >= 0) {
+                    list[idx] = UserPhrase(key, word)
+                    added++
+                } else if (list.size < UserPhrases.MAX_ITEMS) {
+                    list.add(UserPhrase(key, word))
+                    added++
+                } else {
+                    skipped++
+                }
             }
+            if (added > 0) UserPhrases.save(this, list)
+            refreshPhrases()
+            Toast.makeText(this, "已导入 $added 条，跳过 $skipped 条", Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "导入失败：${t.message ?: "读取错误"}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * 重置引擎学习数据。设置页可能在没有输入法会话（引擎未 init）时单独打开：
+     * 此时先用已安装词典初始化原生引擎再重置，避免按钮永远提示失败。
+     */
+    private fun resetNativeLearning(): Boolean {
+        if (!NativeBridge.isLoaded) return false
+        try {
+            if (NativeBridge.resetLearning()) return true
+            if (!DictInstaller.isInstalled(this)) return false
+            val dir = DictInstaller.targetDir(this).absolutePath
+            if (!NativeBridge.init(dir)) return false
+            return NativeBridge.resetLearning()
+        } catch (t: Throwable) {
+            return false
         }
     }
 
@@ -465,12 +472,12 @@ class SettingsActivity : ComponentActivity() {
             }
             val text = if (bytes >= 1024 * 1024) {
                 if (bytes >= 20L * 1024 * 1024) {
-                    "学习数据占用：%.2f MB（体积偏大，建议重置学习数据）".format(bytes / 1048576f)
+                    String.format(Locale.ROOT, "学习数据占用：%.2f MB（体积偏大，建议重置学习数据）", bytes / 1048576f)
                 } else {
-                    "学习数据占用：%.2f MB".format(bytes / 1048576f)
+                    String.format(Locale.ROOT, "学习数据占用：%.2f MB", bytes / 1048576f)
                 }
             } else {
-                "学习数据占用：%.1f KB".format(bytes / 1024f)
+                String.format(Locale.ROOT, "学习数据占用：%.1f KB", bytes / 1024f)
             }
             runOnUiThread { if (!isFinishing && !isDestroyed) tv.text = text }
         }.start()
@@ -552,8 +559,6 @@ class SettingsActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val REQ_EXPORT = 1001
-        private const val REQ_IMPORT = 1002
         private const val MAX_IMPORT_CHARS = 64 * 1024
     }
 }

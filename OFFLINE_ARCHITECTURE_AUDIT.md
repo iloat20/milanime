@@ -1,6 +1,6 @@
 # MiniIME 离线架构评估（对照「顶级本地离线输入法」蓝图）
 
-版本基准：v0.9.32 / versionCode 74（输入体验：候选重排器 CandidateRanker + 实色键盘底图缓存，见 `V0.9.32_INPUT_EXPERIENCE_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
+版本基准：v0.9.36 / versionCode 78（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
 
 ## 结论速览
 
@@ -13,7 +13,7 @@
 | 滑动输入 | ✅ 已落地 | `KeyboardView.onSwipeListener` 记录滑过字母轨迹；中文模式送入本地全拼引擎出候选，英文模式由 `SwipeDecoder` 用本地 SCOWL 词表解码 8 候选 |
 | 端侧校对（ONNX） | ✅ 已落地 | `NeuralProofreader` 加载 `assets/models/english_proofreader.onnx`，ONNX Runtime Android 本机 CPU 推理 10 维人工特征 → MLP 打分；英文空格上屏前高置信度纠错，模型异常静默降级 |
 | 离线语音识别 | ✅ 已落地 | `OfflineVoiceInput` 使用 `SpeechRecognizer.createOnDeviceSpeechRecognizer()`（Android 12+）zh-CN + `EXTRA_PREFER_OFFLINE=true`，无离线圈时明确提示且绝不回退联网识别；工具栏麦克风按钮 + 透明授权页 |
-| 低延迟与内存实测 | ✅ 有实测 | host 整句输入 7600 键：avg 215.3 µs / P95 273 µs / max 760 µs，峰值 RSS 11.8 MB；ONNX 单次推理 avg 0.026 ms / P95 0.033 ms；见 `BENCHMARK.md` 与 `scripts/bench-host.sh` |
+| 低延迟与内存实测 | ✅ 有实测 | host 整句输入 7600 键：avg 207.5 µs / P95 267 µs / max 2239 µs，峰值 RSS 41.3 MB；ONNX 单次推理 avg 0.026 ms / P95 0.033 ms；见 `BENCHMARK.md` 与 `scripts/bench-host.sh` |
 | 深度个性化不上传 | ✅ 已落地 | 个人短语表、个人词频置顶、本地连续词对预测（上限 600 对，本机 SharedPreferences） |
 | 无障碍与系统集成 | ◐ 部分 | 深色模式、编辑器 action、剪贴板面板、液态玻璃已适配；Canvas 自绘键盘的 TalkBack 虚拟节点语义仍待补 |
 
@@ -46,7 +46,8 @@
 - 权限：仅 `RECORD_AUDIO`，透明授权页获得授权后立即进入离线识别；拒绝授权则提示且不启动。
 
 ### 2.5 低延迟与内存
-`BENCHMARK.md` 记录可复现数据：整句输入 7600 键平均 215.3 µs、P95 273 µs、最大 760 µs，峰值 RSS 11.8 MB；ONNX 单次推理平均 0.026 ms、P95 0.033 ms。脚本 `scripts/bench-host.sh` 可重跑。
+`BENCHMARK.md` 记录可复现数据：整句输入 7600 键平均 207.5 µs、P95 267 µs、最大 2239 µs，峰值 RSS 41.3 MB；ONNX 单次推理平均 0.026 ms、P95 0.033 ms。脚本 `scripts/bench-host.sh` 可重跑。
+- 自动化验证：`cargo test --manifest-path rust/Cargo.toml --offline` 3 项通过；`./scripts/run-selftest.sh` 32 项逻辑断言通过；`./scripts/check-privacy.sh app-release.apk` 9/9 通过。
 
 ## 3. 个性化与系统集成
 

@@ -113,14 +113,18 @@ class NeuralProofreader(private val context: Context) {
         }
         val candidates = ArrayList<Pair<Float, String>>()
         val qLen = q.length
-        // 按长度分桶只扫描 ±2 长度，词量小、耗时稳定
+        // 复用两块 DP 行缓冲（最长 16 字母 + 1），避免为每个词分配 2 个 IntArray；
+        // 带提前退出与长度剪枝的编辑距离，把原来的 O(词数 × 编辑距离DP) 降到只保留距离 ≤2 的少量候选。
+        val dpA = IntArray(20)
+        val dpB = IntArray(20)
         for (len in (qLen - 2)..(qLen + 2)) {
+            if (abs(qLen - len) > MAX_EDIT) continue
             val list = wordsByLen[len] ?: continue
             for (e in list) {
                 if (e.word == q) continue
-                val dist = editDistance(q, e.word)
+                val dist = editDistanceBounded(q, e.word, MAX_EDIT, dpA, dpB)
                 if (dist > MAX_EDIT) continue
-                val score = infer(features(q, e.word, e.weight))
+                val score = infer(features(q, e.word, e.weight, dist))
                 if (score != null && score.isFinite()) candidates.add(score to e.word)
             }
         }
@@ -154,18 +158,34 @@ class NeuralProofreader(private val context: Context) {
         }
     }
 
-    private fun editDistance(a: String, b: String): Int {
+    /**
+     * 有界 Levenshtein 距离：长度差 > maxDist 直接剪枝；某一行最小值已 > maxDist 时提前退出；
+     * 只复用调用方传入的两块行缓冲，热路径零分配。用于替代对每个词分配 IntArray 的旧实现。
+     */
+    private fun editDistanceBounded(
+        a: String,
+        b: String,
+        maxDist: Int,
+        bufA: IntArray,
+        bufB: IntArray,
+    ): Int {
         val n = a.length
         val m = b.length
-        var prev = IntArray(m + 1) { it }
-        var cur = IntArray(m + 1)
+        if (abs(n - m) > maxDist) return maxDist + 1
+        var prev = bufA
+        var cur = bufB
+        for (j in 0..m) prev[j] = j
         for (i in 1..n) {
             cur[0] = i
+            var rowMin = i
             val ca = a[i - 1]
             for (j in 1..m) {
                 val cost = if (ca == b[j - 1]) 0 else 1
-                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+                val v = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+                cur[j] = v
+                if (v < rowMin) rowMin = v
             }
+            if (rowMin > maxDist) return maxDist + 1
             val tmp = prev; prev = cur; cur = tmp
         }
         return prev[m]
@@ -178,8 +198,8 @@ class NeuralProofreader(private val context: Context) {
         return abs(ROW[ia] - ROW[ib]) <= 1 && abs(COL[ia] - COL[ib]) <= 1
     }
 
-    /** 与 scripts/train_proofreader_onnx.py 的 feats() 严格一致 */
-    private fun features(q: String, c: String, weight: Int): FloatArray {
+    /** 与 scripts/train_proofreader_onnx.py 的 feats() 严格一致；dist 由调用方预计算并传入，避免重复 DP。 */
+    private fun features(q: String, c: String, weight: Int, dist: Int): FloatArray {
         val n = q.length; val m = c.length
         val mx = max(n, m).coerceAtLeast(1)
         var trans = 0
@@ -197,7 +217,7 @@ class NeuralProofreader(private val context: Context) {
         var near = 0
         for (i in 0 until aligned) if (keyNear(q[i], c[i])) near++
         return floatArrayOf(
-            editDistance(q, c).toFloat() / mx,
+            dist.toFloat() / mx,
             if (q[0] == c[0]) 1f else 0f,
             if (q[n - 1] == c[m - 1]) 1f else 0f,
             abs(n - m).toFloat() / mx,

@@ -52,3 +52,13 @@
 ## v0.9.35 继续优化补充
 - 液态玻璃键盘由「普通键烘焙 + 每帧重画 Shift/动作/中英动态键」升级为「全部键按状态签名整层烘焙」：按键帧仅为 1 次底图拷贝 + 1 次按下键半透明反馈绘制。
 - 候选栏垂直居中偏移按字号缓存，首选高亮块复用已测量宽度，减少每帧 `Paint.descent/ascent/measureText` 调用。
+
+
+## v0.9.36 工程打磨补充
+- host 整句基准复跑（同一 `jintiantianqizhenhaowomenyiqichukuaiba` 200 轮 / 7600 键）：avg **207.5 µs**、P50 204 µs、P95 **267 µs**、max 2239 µs、总耗时 1.585 s；进程峰值 RSS 41.3 MB（本次进程初始词典映射更大，延迟量级稳定在 0.2 ms 级）。
+- `NeuralProofreader.suggest()`：编辑距离改为复用 2×20 IntArray 的有界 DP（长度剪枝 + 行最小值提前退出），候选特征复用已算 dist，避免每个词 2 次 IntArray 分配与重复 DP；单元测试验证特征语义不变。
+- `SwipeDecoder.decode()`：按真实 QWERTY 三行布局计算邻键；LCS 复用行缓冲；Top-8 有序数组替代全量排序；词表加载时小写去重。
+- `ImeService`：引擎 init 完成后在 `initWorker` 后台预热 `NeuralProofreader`（SQLite 词表 + ONNX 会话）与 `SwipeDecoder`（12000 词表），消除首次英文空格/滑行主线程卡顿。
+- `CandidateRanker`：`zhong'guoo` 等带分隔符重复尾字母按去重后的音节数匹配汉字长度（修复 `totalForTypo - 1` 导致永远匹配不到 2 字词）；JVM 自测 32 项断言全部通过。
+- `PreferenceRules.normalizeCandMax`：修复手选 6 被强制成 8、5 被改成 6 的档位错误；默认 8，4~8 原样保留，越界回退 8。
+- 隐私体检 9/9；Rust `cargo test` 3/3；release 构建无 Kotlin 编译告警（文件选择回调迁移至 Activity Result API）。
