@@ -43,3 +43,10 @@
 - 验证：`./gradlew :app:assembleDebug :app:lintDebug` → BUILD SUCCESSFUL（1m47s）；lint errors 0，warnings 41 → 40；StaticFieldLeak 消失。
 - 指标：lint warnings 41 → 40；StaticFieldLeak 1 → 0；assembleDebug 成功。
 - 结论：保留。风险：极低（loadWords 只使用 applicationContext，且原 get() 已传 applicationContext）。
+## R6 2026-12-18 00:40–00:45 CST — 自定义 View 补齐 performClick 可访问性处理
+- 问题：lint ClickableViewAccessibility 2 处警告：CandidateBar / KeyboardView 重写 onTouchEvent 但未实现并在点击时调用 performClick。
+- 假设：补充 performClick 覆盖，并在候选栏正常抬起、键盘 ACTION_UP 时调用，不改变按键/候选选择逻辑，同时满足无障碍点击事件语义。
+- 改动：CandidateBar.kt、KeyboardView.kt 各加 performClick 覆盖与 ACTION_UP 调用；+14/-2。
+- 验证：`./gradlew :app:lintDebug` → BUILD SUCCESSFUL；errors 0，warnings 40 → 38；ClickableViewAccessibility 消失。
+- 指标：lint warnings 40 → 38；ClickableViewAccessibility 2 → 0；lint errors 0。
+- 结论：保留。风险：低（performClick 只发标准点击/无障碍事件，无 OnClickListener，不改变输入逻辑；真机 TalkBack 未验证，已列 BLOCKED）。

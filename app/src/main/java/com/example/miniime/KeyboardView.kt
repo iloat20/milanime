@@ -1174,6 +1174,11 @@ class KeyboardView(context: Context) : View(context) {
 
     // ---------- 触摸处理 ----------
 
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1190,7 +1195,12 @@ class KeyboardView(context: Context) : View(context) {
                 handlePointerMove(event)
                 return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+            MotionEvent.ACTION_UP -> {
+                handlePointerUp(event, event.actionIndex)
+                performClick()
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
                 handlePointerUp(event, event.actionIndex)
                 return true
             }
