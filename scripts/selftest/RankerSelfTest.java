@@ -98,6 +98,13 @@ public class RankerSelfTest {
                 new String[]{"中国", "中规局"}, new int[]{1, 0});
         checkRanked("shi'jiee", list("师姐们", "世界"), ids(0, 1), Collections.emptyList(),
                 new String[]{"世界", "师姐们"}, new int[]{1, 0});
+        // 中间重复字母笔误（nihaao -> nihao / nihaoo -> nihao）：自动纠错提升到首位
+        checkRanked("nihaao", list("你哈奥", "你把奥", "你哈啊哦", "你好", "你还"), ids(0, 1, 2, 3, 4),
+                Collections.emptyList(), new String[]{"你好", "你哈奥", "你把奥", "你哈啊哦", "你还"},
+                new int[]{3, 0, 1, 2, 4});
+        checkRanked("nihaoo", list("你好哦", "你哈哦哦", "你好", "拟好"), ids(0, 1, 2, 3),
+                Collections.emptyList(), new String[]{"你好", "你好哦", "你哈哦哦", "拟好"},
+                new int[]{2, 0, 1, 3});
 
         // 正常拼音保持引擎顺序
         CandidateRanker.Ranked cleanNiHao = CandidateRanker.INSTANCE.rerank("ni'hao",

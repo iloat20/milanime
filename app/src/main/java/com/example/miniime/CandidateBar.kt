@@ -505,18 +505,33 @@ class CandidateBar(context: Context) : View(context) {
     private fun isIdle(): Boolean = preedit.isEmpty() && candidates.isEmpty()
 
     /**
-     * 折叠态实际使用的槽位数：默认 4~6；字号固定不变，放不下时减少槽位，
-     * 绝不压缩候选文字。
+     * 折叠态实际使用的槽位数：单字候选默认 8 个、词语候选最多 6 个；
+     * 字号固定、绝不压缩候选文字——如果最长候选在当前槽宽下放不下，就减少槽位数（最低 3 个）。
      */
     private fun effectiveSlotCount(): Int {
-        // 与参考截图一致：单字候选行显示所选个数（默认 8），词语候选行显示最多 6 个；
-        // 固定等宽槽位，超长候选仅在槽内做水平方向轻微收缩（字号高度不变）。
         val first = candidates.firstOrNull()
-        return PreferenceRules.candidateSlots(maxVisible, PreferenceRules.isWordCandidate(first))
+        val limit = PreferenceRules.candidateSlots(maxVisible, PreferenceRules.isWordCandidate(first))
+        val n = minOf(candidates.size, limit)
+        if (n <= 0) return limit
+        val widths = ensureCandidateWidths()
+        var maxW = 0f
+        for (i in 0 until n) if (widths[i] > maxW) maxW = widths[i]
+        val maxWdp = maxW / density
+        for (slots in limit downTo 3) {
+            val sw = usableWidthForSlots(slots) / slots
+            // 允许 0.5dp 容差，3 字词在常见屏宽下仍保持 6 个槽位
+            if (maxWdp <= sw + 0.5f) return slots
+        }
+        return 3
     }
 
-    /** 当前行是否需要右侧箭头/竖线位置：候选数超过本行槽位数（单字 8 / 词语 6）时预留右侧 42dp；
-     * 固定槽位下长候选在槽内水平收缩，不再为箭头之外额外留白。 */
+    /** 给 slots 个槽位时每行可用宽度（dp）：候选多于槽位时要预留右侧展开箭头 42dp */
+    private fun usableWidthForSlots(slots: Int): Float {
+        val rightPad = if (candidates.size > slots) dividerRight else sidePad
+        return (width / density - sidePad - rightPad).coerceAtLeast(80f)
+    }
+
+    /** 当前行是否需要右侧箭头/竖线位置：候选数超过本行实际槽位数时预留右侧 42dp */
     private fun needsChevronSpace(): Boolean {
         if (candidates.isEmpty()) return false
         return candidates.size > effectiveSlotCount()
@@ -527,8 +542,8 @@ class CandidateBar(context: Context) : View(context) {
         return (width / density - sidePad - rightPad).coerceAtLeast(80f)
     }
 
-    /** 每个候选槽位的固定宽度（dp）：可用宽度平均分给实际槽位数 */
-    private fun slotWidthDp(slots: Int): Float = (usableWidthDp() / slots).coerceAtLeast(24f)
+    /** 每个候选槽位的宽度（dp）：可用宽度平均分给实际槽位数 */
+    private fun slotWidthDp(slots: Int): Float = (usableWidthForSlots(slots) / slots).coerceAtLeast(24f)
 
     private fun visibleCount(): Int = minOf(candidates.size, effectiveSlotCount())
 
@@ -557,11 +572,26 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     /**
-     * 展开网格列数固定为 5：不再随本批候选里有没有长词在 5 列/4 列之间切换，
-     * 避免展开时格子宽度和文字位置整批跳动（「有些候选字会偏移」）。
-     * 个别超长候选只在格内做水平压缩，字号高度不变。
+     * 展开网格列数：优先 5 列；若最长候选在固定字号下放不进格子，则降到 4/3 列，
+     * 保证候选字号始终不缩小、不压缩。
      */
-    private fun gridColumns(): Int = GRID_COLS
+    private fun gridColumns(): Int {
+        if (candidates.isEmpty()) return GRID_COLS
+        val avail = (width / density - sidePad * 2f).coerceAtLeast(120f)
+        val sizePx = gridTextSize * density
+        candPaint.textSize = sizePx
+        var maxW = 0f
+        for (i in candidates.indices) {
+            val w = candPaint.measureText(candidates[i])
+            if (w > maxW) maxW = w
+        }
+        val maxWdp = maxW / density
+        for (cols in GRID_COLS downTo 3) {
+            val cellW = (avail - gridGap * (cols - 1)) / cols
+            if (maxWdp <= cellW + 1f) return cols
+        }
+        return 3
+    }
 
     private fun gridRowCount(): Int {
         val cols = gridColumns()
@@ -775,7 +805,7 @@ class CandidateBar(context: Context) : View(context) {
             val limit = minOf(candidates.size, maxVisible.coerceIn(4, 8))
             val tw = if (slot.index < limit && slot.index < widths.size) widths[slot.index]
                 else { firstPaint.textSize = candTextSize * density; firstPaint.measureText(candidates[slot.index]) }
-            val cw = maxOf(tw + 10f * density, 30f * density).coerceAtMost(slot.rect.width())
+            val cw = maxOf(tw + 10f * density, 30f * density).coerceAtMost(slot.rect.width() + 4f * density)
             val ch = minOf(32f * density, slot.rect.height())
             val cx = slot.rect.centerX()
             val cy = slot.rect.centerY()
@@ -800,41 +830,19 @@ class CandidateBar(context: Context) : View(context) {
         val paint = if (first) firstPaint else candPaint
         paint.textSize = gridTextSize * density
         val text = candidates[slot.index]
-        val tw = ensureGridWidths(slot.rect.width())[slot.index]
         val baseline = slot.rect.centerY() + baselineOffset(gridTextSize * density)
-        if (tw > slot.rect.width()) {
-            // 网格里极长候选：高度字号不变，仅水平压缩到格内，保证完整显示
-            val save = canvas.save()
-            canvas.translate(slot.rect.centerX(), 0f)
-            canvas.scale(slot.rect.width() / tw, 1f)
-            canvas.translate(-slot.rect.centerX(), 0f)
-            canvas.drawText(text, slot.rect.centerX(), baseline, paint)
-            canvas.restoreToCount(save)
-        } else {
-            canvas.drawText(text, slot.rect.centerX(), baseline, paint)
-        }
+        // 字号始终不缩小、不做水平压缩；列数已按最长候选宽度自适应
+        canvas.drawText(text, slot.rect.centerX(), baseline, paint)
     }
 
     /**
-     * 固定字号居中绘制：所有候选永远同一个字号，不再逐字缩小；
-     * 槽位宽度固定，个别超长候选（比如 4 个字）只做水平方向的轻微压缩，字号高度不变。
+     * 固定字号居中绘制：所有候选永远同一字号，绝不做水平压缩/缩小；
+     * 槽位数已按最长候选宽度自适应，保证文字完整且大小一致。
      */
     private fun drawFixedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, fixedSize: Float) {
         paint.textSize = fixedSize
         val baseline = rect.centerY() + baselineOffset(fixedSize)
-        // 字号高度永远不变；固定槽位下极长候选仅做水平方向压缩，保证 8 个候选都能完整显示
-        val maxW = rect.width()
-        val tw = paint.measureText(text)
-        if (tw > maxW && tw > 0f) {
-            val save = canvas.save()
-            canvas.translate(rect.centerX(), 0f)
-            canvas.scale(maxW / tw, 1f)
-            canvas.translate(-rect.centerX(), 0f)
-            canvas.drawText(text, rect.centerX(), baseline, paint)
-            canvas.restoreToCount(save)
-        } else {
-            canvas.drawText(text, rect.centerX(), baseline, paint)
-        }
+        canvas.drawText(text, rect.centerX(), baseline, paint)
     }
 
     // ---------- 空闲态工具栏图标（线稿矢量，与键盘图标同一画风） ----------
