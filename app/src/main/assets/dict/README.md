@@ -1,4 +1,4 @@
-# msime-engine 最小数据包：全拼、双拼（词库 2.0.41）
+# msime-engine 最小数据包：全拼、双拼（词库 2.0.43）
 
 Minimal runtime data for the msime-engine input engine (quanpin and shuangpin), taken unchanged from the msime-dictionary `dict-v2.0.41` release. The engine is MPL-2.0; this data is not. It is GPL-3.0 data with CC-BY-SA-4.0, CC-BY-4.0, MIT and WTFPL parts, see [Licences](#许可证).
 
@@ -10,8 +10,8 @@ Minimal runtime data for the msime-engine input engine (quanpin and shuangpin), 
 
 | 文件 | 大小（字节） | SHA-256 | 用途 |
 | --- | --- | --- | --- |
-| `msime-pinyin.db` | 36401152 | `f1ccab8338d9e20803ff6c3057666ce40e3d896106a0e6d14483ac995b4d041f` | 拼音词库与快捷短语，全拼、双拼、九键必需 |
-> MiniIME 瘦身说明：本包内的 `msime-pinyin.db` 在原始 2.0.41 数据基础上裁剪了低频长尾词（单字、双字全保留；三字仅保留权重 ≥100；四字及以上仅保留权重 ≥500），原始表结构与引擎查询接口不变。
+| `msime-pinyin.db` | 40505344 | `3bd5b2bc067f95e36a359d466fea4faaa0788602323f5f7ba4ebc77575670714` | 拼音词库与快捷短语，全拼、双拼、九键必需 |
+> MiniIME 词库说明：本包内的 `msime-pinyin.db` 在原始 2.0.41 数据基础上裁剪了低频长尾词（单字、双字全保留；三字仅保留权重 ≥100；四字及以上仅保留权重 ≥500），并合并了 [iDvel/rime-ice](https://github.com/iDvel/rime-ice) 最新基础词库中缺失的高频常用词条（2 音节全部、3~5 音节权重 ≥100，共新增 50,386 条，合并后 581,359 条；详见 `licenses/rime-ice-NOTICE.md`）。原始表结构与引擎查询接口不变。
 
 | `msime-english.db` | 4526080 | `3a69b3ca5da4b463e229eebdcfb64f7859584d7c8a14100ff1ce484ef9be4b82` | 英文词库，每个方案都要（准备代次时硬性要求） |
 | `msime-bigram.bin` | 12000016 | `59479c09c0d94de13ca27211c9cb2d377c210ddafd257d365da8898e6ff2a240` | 整句词格的二元表；和三元表一起时整句排序与 msime 自己的相同，缺了也能打字 |

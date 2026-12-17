@@ -16,7 +16,7 @@ object DictInstaller {
     private const val TAG = "MiniIME"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.0.42"
+    const val DATA_VERSION = "2.0.43"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
