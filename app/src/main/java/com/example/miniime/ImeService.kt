@@ -1,8 +1,10 @@
 package com.example.miniime
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -64,6 +66,13 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 候选栏与键盘引用；onCreateInputView 之前为 null */
     private var candidateBar: CandidateBar? = null
     private var keyboardView: KeyboardView? = null
+
+    /** 英文滑行/神经校对状态：完全本机运行，不联网 */
+    private var swipeCandidates: List<String>? = null
+    private val englishWord = StringBuilder()
+    private val neuralProofreader by lazy { NeuralProofreader.get(this) }
+    private val swipeDecoder by lazy { SwipeDecoder(this) }
+    private var offlineVoice: OfflineVoiceInput? = null
 
     /** 是否中文模式（false = 英文直输模式） */
     private var chineseMode = true
@@ -130,6 +139,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     override fun onCreate() {
         super.onCreate()
+        active = this
         loadHiddenWords()
         logv { "onCreate" }
         // 剪贴板历史：本地读取 + 监听系统复制
@@ -283,6 +293,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         localPredictor.reload()
         lastSelStart = -1
         composingNow = false
+        swipeCandidates = null
+        englishWord.setLength(0)
+        offlineVoice?.cancel()
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
@@ -426,6 +439,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                         }
                     }
                     CandidateBar.TOOL_CLIPBOARD -> toggleClipboard()
+                    CandidateBar.TOOL_VOICE -> startVoiceInput()
                     CandidateBar.TOOL_HIDE -> requestHideSelf(0)
                 }
             }
@@ -438,6 +452,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             it.setChineseMode(chineseMode)
             it.setActionLabel(resolveActionLabel(actionId))
             it.onCursorMoveListener = { dir -> moveCursor(dir) }
+            it.onSwipeListener = { trace -> handleSwipe(trace) }
             it.applyPrefs()
         }
         keyboardView = keyboard
@@ -765,6 +780,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
     override fun onKey(key: String) {
         logv { "onKey key=$key" }
+        swipeCandidates = null
         val wasSpace = key == KeyboardView.KEY_SPACE
         if (!wasSpace) lastSpaceAt = 0L
         if (clipboardOpen) closeClipboard()
@@ -793,6 +809,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 val before = if (!chineseMode && lastSpaceAt > 0L && now - lastSpaceAt <= 700L)
                     currentInputConnection?.getTextBeforeCursor(1, 0) else null
                 val doubleSpace = before == " "
+                if (!chineseMode && !doubleSpace) maybeProofreadEnglishWord()
                 if (doubleSpace) {
                     lastSpaceAt = 0L
                     currentInputConnection?.deleteSurroundingText(1, 0)
@@ -812,6 +829,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             if (chineseMode && composingNow) {
                 applySnapshot(NativeBridge.pushKeySnapshot(key))
             } else {
+                if (!chineseMode && englishWord.isNotEmpty()) englishWord.setLength(englishWord.length - 1)
                 deleteBackward()
             }
             return
@@ -839,8 +857,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 字母键
         if (c in 'a'..'z' || c in 'A'..'Z') {
             if (!chineseMode) {
-                // 英文模式：直接上屏（Shift 产生的就是大写）
+                // 英文模式：直接上屏（Shift 产生的就是大写），记录当前单词供端侧神经校对
                 commitText(key)
+                if (englishWord.length < 24) englishWord.append(c.lowercaseChar())
                 return
             }
             if (c in 'A'..'Z') {
@@ -859,6 +878,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
 
         // 数字 / 标点 / 符号：中文模式下把常见半角标点映射成全角中文标点
+        if (!chineseMode) englishWord.setLength(0)
         commitPunctuation(key)
     }
 
@@ -941,6 +961,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun toggleLanguage() {
         chineseMode = !chineseMode
         composingNow = false
+        swipeCandidates = null
+        englishWord.setLength(0)
         lastCommittedToken = ""
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
@@ -1020,6 +1042,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** CandidateBar 的点击回调：选中第 index 个候选并上屏 */
     override fun onSelect(index: Int) {
         if (clipboardOpen) closeClipboard()
+        val swiped = swipeCandidates
+        if (swiped != null) {
+            val word = swiped.getOrNull(index) ?: run { refreshCandidateBar(); return }
+            swipeCandidates = null
+            commitText(word + " ")
+            refreshCandidateBar()
+            return
+        }
         if (!NativeBridge.isLoaded || !engineReady) return
         selectCandidate(index)
     }
@@ -1307,6 +1337,115 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         } catch (_: Throwable) {}
     }
 
+    /** 滑行输入：中文模式把轨迹字母喂给全拼引擎出候选；英文模式用本地词表解码出最多 8 个候选 */
+    private fun handleSwipe(trace: String) {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        if (clipboardOpen) closeClipboard()
+        swipeCandidates = null
+        englishWord.setLength(0)
+        if (chineseMode) {
+            try {
+                NativeBridge.reset()
+                composingNow = false
+                for (ch in trace) {
+                    if (ch in 'a'..'z') applySnapshot(NativeBridge.pushKeySnapshot(LETTER_KEYS[ch - 'a']))
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "中文滑行输入失败", t)
+            }
+        } else {
+            val list = try { swipeDecoder.decode(trace) } catch (t: Throwable) {
+                Log.w(TAG, "英文滑行解码失败", t); emptyList()
+            }
+            if (list.isEmpty()) {
+                Toast.makeText(this, "未识别滑行轨迹", Toast.LENGTH_SHORT).show()
+                refreshCandidateBar()
+                return
+            }
+            swipeCandidates = list
+            candidateBar?.setState("", list, true)
+        }
+    }
+
+    /** 英文空格上屏前的端侧神经校对：只在非敏感输入框、模型有高置信度纠正时改写当前单词 */
+    private fun maybeProofreadEnglishWord() {
+        val w = englishWord.toString()
+        englishWord.setLength(0)
+        if (privateInput || w.length < 3) return
+        val fixed = try { neuralProofreader.suggest(w) } catch (t: Throwable) {
+            Log.w(TAG, "端侧校对失败，保持原文", t); null
+        } ?: return
+        if (fixed == w) return
+        val ic = currentInputConnection ?: return
+        val cased = if (w[0].isUpperCase()) fixed.replaceFirstChar { it.uppercaseChar() } else fixed
+        ic.deleteSurroundingText(w.length, 0)
+        if (contextHistory.length >= w.length &&
+            contextHistory.substring(contextHistory.length - w.length).equals(w, ignoreCase = true)) {
+            contextHistory.setLength(contextHistory.length - w.length)
+        }
+        commitText(cased)
+    }
+
+    /** 离线语音入口：密码/敏感输入框禁用；仅使用系统本机离线识别器，不联网回退 */
+    private fun startVoiceInput() {
+        if (privateInput) {
+            Toast.makeText(this, "密码等敏感输入框已禁用语音输入", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            Toast.makeText(this, "离线语音需要 Android 12 及以上", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            try {
+                startActivity(Intent(this, VoicePermissionActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (t: Throwable) {
+                Log.w(TAG, "打开麦克风授权页失败", t)
+                Toast.makeText(this, "无法申请麦克风权限", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        startVoiceRecognizerNow()
+    }
+
+    private fun startVoiceRecognizerNow() {
+        if (destroyed) return
+        if (privateInput) {
+            Toast.makeText(this, "密码等敏感输入框已禁用语音输入", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            Toast.makeText(this, "离线语音需要 Android 12 及以上", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val voice = offlineVoice ?: OfflineVoiceInput(
+            this,
+            onInfo = { msg -> if (!destroyed) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() },
+            onText = { text -> handleVoiceText(text) }
+        ).also { offlineVoice = it }
+        if (!voice.isSupported()) {
+            Toast.makeText(this, "本机尚未安装离线语音识别包", Toast.LENGTH_SHORT).show()
+            return
+        }
+        swipeCandidates = null
+        voice.start()
+    }
+
+    private fun handleVoiceText(text: String) {
+        if (destroyed || text.isBlank()) return
+        if (chineseMode && composingNow) {
+            try {
+                if (NativeBridge.isLoaded) NativeBridge.reset()
+            } catch (_: Throwable) {}
+            composingNow = false
+        }
+        englishWord.setLength(0)
+        swipeCandidates = null
+        commitText(text)
+        refreshCandidateBar()
+    }
+
     /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
     private fun commitText(text: String) {
         val ic = currentInputConnection ?: return
@@ -1519,6 +1658,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     override fun onDestroy() {
+        offlineVoice?.cancel()
+        offlineVoice = null
+        if (active === this) active = null
         unregisterClipboardListener()
         glassBlurWindow?.dispose()
         glassBlurWindow = null
@@ -1535,6 +1677,16 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     companion object {
         private const val TAG = "MiniIME"
+
+        /** 当前存活的输入法实例：透明权限页授权完成后回调离线语音启动 */
+        @Volatile
+        private var active: ImeService? = null
+
+        fun voicePermissionResult(granted: Boolean) {
+            val ime = active ?: return
+            if (granted) ime.startVoiceRecognizerNow()
+            else Toast.makeText(ime, "未授予麦克风权限，无法使用离线语音", Toast.LENGTH_SHORT).show()
+        }
 
         /** 不透明面板底色 */
         private val COLOR_PANEL_SOLID = 0xFF050505.toInt()

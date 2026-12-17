@@ -1,40 +1,59 @@
 # MiniIME 离线架构评估（对照「顶级本地离线输入法」蓝图）
 
-版本基准：v0.9.30 / versionCode 72（commit 见 git log）。本报告只记录能由源码、构建产物或体检脚本复核的事实；未实现项明确标为待办，不把规划当能力。
+版本基准：v0.9.31 / versionCode 73。本报告只记录可由源码、构建产物或实测脚本复核的事实。
 
 ## 结论速览
 
 | 蓝图支柱 | 状态 | 依据 |
 |---|---|---|
-| 零网络权限、零权限声明 | ✅ 已落地 | Manifest 无任何 `uses-permission`；`allowBackup="false"`；新增 `usesCleartextTraffic="false"`；`check-privacy.sh` 8/8 通过 |
-| 输入数据零留存/零上传 | ✅ 基本落地 | `VERBOSE=false` 关闭按键热路径日志（release 经 R8 内联裁剪）；无统计/广告/账号 SDK；密码/禁用个性化字段关闭学习与联想 |
-| 端侧整句模型与精准纠错 | ✅ 本轮补齐核心 | 新增打包 `msime-bigram.bin` + `msime-trigram.bin`（各 12 MB，本地词格整句打分）；保留本地自动纠错（相邻键误触/字母颠倒/漏多打/整句纠错） |
-| 本地词库覆盖 | ✅ 已落地 | 合并雾凇 rime-ice 后 `msime-pinyin.db` 581,359 条、184 表；SQLite 完整性 ok |
-| 深度个性化不上传 | ✅ 已落地 | 个人短语表、个人词频置顶、本地连续词对预测（上限 600 对，SharedPreferences 本机存储），可一键重置学习数据 |
-| 低延迟与内存 | ◐ 工程优化到位，待真机复测 | Rust release LTO/`codegen-units=1`，按键热路径无字符串分配；n-gram 按整句词格使用、常驻规模需真机 profiling |
-| 离线语音识别 | ○ 未实现（架构取舍） | 现状零权限且无麦克风权限；不引入联网识别或需 `RECORD_AUDIO` 的系统语音桥接，避免破坏「零权限 + 行为确定」；后续应做成显式可选的端侧语音模型模块 |
-| 端侧 ONNX 神经校对 | ○ 未实现 | 当前校对是引擎规则 + 本地词格/统计模型，无独立 ONNX 模型 |
-| 无障碍与系统集成 | ◐ 部分 | 已适配深色模式、编辑器 action（换行/搜索/发送）、剪贴板面板、液态玻璃；Canvas 自绘键盘尚未补齐 TalkBack 虚拟节点语义 |
+| 零网络权限、硬隔离 | ✅ 已落地 | Manifest **无 INTERNET / 网络状态 / 存储权限**；`allowBackup="false"`、`usesCleartextTraffic="false"`；唯一权限为可选 `RECORD_AUDIO`（仅点麦克风时申请，离线语音专用）；`check-privacy.sh` 9/9 通过并强制禁止 `createSpeechRecognizer`（只能 `createOnDeviceSpeechRecognizer`） |
+| 功能全离线、飞行模式一致 | ✅ 已落地 | 整句 n-gram、rime-ice 词库、纠错、联想、英文校对 ONNX、英文滑行词表、语音识别全部本机运行；语音仅调用系统 Android 12+ 离线识别包，无网络回退 |
+| 输入数据零留存/零上传 | ✅ 已落地 | `VERBOSE=false` 关闭按键热路径日志（release 经 R8 裁剪）；密码/禁用个性化字段关闭学习、联想、上下文与语音；无统计/广告/账号 SDK；本地学习数据可一键重置 |
+| 端侧整句模型与精准纠错 | ✅ 已落地 | 打包 `msime-bigram.bin` + `msime-trigram.bin`（各 12 MB）参与整句词格打分；规则纠错（邻键误触/颠倒/漏多打/整句纠错）+ ONNX 神经拼写校对 |
+| 滑动输入 | ✅ 已落地 | `KeyboardView.onSwipeListener` 记录滑过字母轨迹；中文模式送入本地全拼引擎出候选，英文模式由 `SwipeDecoder` 用本地 SCOWL 词表解码 8 候选 |
+| 端侧校对（ONNX） | ✅ 已落地 | `NeuralProofreader` 加载 `assets/models/english_proofreader.onnx`，ONNX Runtime Android 本机 CPU 推理 10 维人工特征 → MLP 打分；英文空格上屏前高置信度纠错，模型异常静默降级 |
+| 离线语音识别 | ✅ 已落地 | `OfflineVoiceInput` 使用 `SpeechRecognizer.createOnDeviceSpeechRecognizer()`（Android 12+）zh-CN + `EXTRA_PREFER_OFFLINE=true`，无离线圈时明确提示且绝不回退联网识别；工具栏麦克风按钮 + 透明授权页 |
+| 低延迟与内存实测 | ✅ 有实测 | host 整句输入 7600 键：avg 215.3 µs / P95 273 µs / max 760 µs，峰值 RSS 11.8 MB；ONNX 单次推理 avg 0.026 ms / P95 0.033 ms；见 `BENCHMARK.md` 与 `scripts/bench-host.sh` |
+| 深度个性化不上传 | ✅ 已落地 | 个人短语表、个人词频置顶、本地连续词对预测（上限 600 对，本机 SharedPreferences） |
+| 无障碍与系统集成 | ◐ 部分 | 深色模式、编辑器 action、剪贴板面板、液态玻璃已适配；Canvas 自绘键盘的 TalkBack 虚拟节点语义仍待补 |
 
 ## 1. 隐私与安全架构
 
-- **权限面**：`app/src/main/AndroidManifest.xml` 无 `uses-permission`，无网络权限；`android:allowBackup="false"`、`android:usesCleartextTraffic="false"`，即使未来误加代码也禁止明文流量。APK 用 `aapt2` 复核仍为 0 权限，`scripts/check-privacy.sh` 8/8 通过。
-- **不可外传的构建约束**：依赖白名单仅 Compose 运行时与液态玻璃库；Rust 依赖仅 `jni` 与 `msime-engine`；`scripts/check-privacy.sh` 检查 Kotlin 无 URL 字面量、无震动/音效/音频 API。
-- **密码与敏感字段**：`ImeService.isSensitiveInput()` 覆盖 `IME_FLAG_NO_PERSONALIZED_LEARNING`、文本/Web/可见密码、数字密码；进入敏感框时 `applyLearningMode()` 关闭引擎学习、清空上下文且关闭联想预测。
-- **日志最小化**：`VERBOSE=false`；`logv` 为 inline lambda，关闭时连按键字符串都不构造。其余 `Log.w/e` 仅包含字典安装、异常路径等系统诊断，不含用户输入正文。
-- **学习数据本地化**：个人短语、词频、`LocalPredictor` 连续词对均存本机应用私有目录；设置页「重置学习数据」可清空。
+- **权限面**：除 `RECORD_AUDIO` 外不声明任何权限，**永不声明 `INTERNET`**。`usesCleartextTraffic="false"` 额外阻断明文流量；`allowBackup="false"` 禁止系统备份。`scripts/check-privacy.sh` 校验 Manifest、APK 实际权限、Gradle/Cargo 依赖白名单、无 URL 字面量、无震动/音效 API、仅 arm64-v8a，并新增检查语音只能走 `createOnDeviceSpeechRecognizer()`。
+- **语音离线边界**：`OfflineVoiceInput` 在 `isOnDeviceRecognitionAvailable()` 为 false 时直接提示缺少离线语音包，不会调用可能联网的 `createSpeechRecognizer()`；识别语言 `zh-CN`、`EXTRA_PREFER_OFFLINE=true`。麦克风权限只在用户点击工具栏麦克风时通过透明 `VoicePermissionActivity` 申请；密码/敏感输入框禁用语音入口。
+- **密码与敏感字段**：`ImeService.isSensitiveInput()` 覆盖 `IME_FLAG_NO_PERSONALIZED_LEARNING`、文本/Web/可见密码、数字密码；进入敏感框时关闭学习、清空上下文、关闭联想，并跳过英文神经校对与语音。
+- **日志最小化**：`VERBOSE=false`，`logv` 为 inline lambda；其余日志不含用户输入正文。
 
-## 2. 离线输入体验与引擎
+## 2. 离线核心与 AI 能力
 
-- **词库**：`app/src/main/assets/dict/msime-pinyin.db` 40,505,344 字节、581,359 条；`iDvel/rime-ice` 固定 commit `a324536f…` 的缺失词合并记录见 `scripts/merge-rime-ice.py` 与 `licenses/rime-ice-NOTICE.md`。
-- **整句模型**：本轮将 `msime-bigram.bin`（SHA-256 `59479c09…`）与 `msime-trigram.bin`（SHA-256 `a62ade20…`）加入 `assets/dict/` 和 `DictInstaller.RUNTIME_FILES`，`DATA_VERSION` 升至 `2.0.44`；二者参与整句词格打分与长句消歧，全程本地读取，不产生任何网络请求。来源与 CC BY-SA 4.0 说明见 `licenses/wikipedia-ngram-CC-BY-SA-4.0.md`。
-- **纠错**：`rust/src/engine.rs` 打开 `request_autocorrect_mask(true, true)`（相邻键误触、字母颠倒，自动附带漏打/多打；≥3 个完整音节给出整句纠错并记住用户原样选择）。整句联想重排开关 `sentence_association.neural_keyboard = true`，缺少独立 safetensors 模型时静默降级。
-- **个性化排序**：个人词频、个人短语由 `NativeBridge.setUserPhrases()` 注入引擎；`LocalPredictor` 记录真实连续上屏词对并按频次预测下一词。
-- **代价说明**：打包两个 12 MB n-gram 后 APK 由约 28 MB 增至约 48 MB（压缩后净增约 20 MB）。这是离线整句质量与安装体积之间的显式取舍；若需瘦身，可评估只保留 bigram 或对模型做量化格式改造。
+### 2.1 端侧整句模型
+`msime-bigram.bin`（SHA-256 `59479c09…`）与 `msime-trigram.bin`（SHA-256 `a62ade20…`）随 APK 打包到 `assets/dict/`，由 `DictInstaller.RUNTIME_FILES` 安装到私有目录，参与整句词格打分与长句消歧；来源为中文维基百科词序列统计（CC BY-SA 4.0，见 `licenses/wikipedia-ngram-CC-BY-SA-4.0.md`）。拼音词库 581,359 条（合并 rime-ice 后），SQLite 完整性 ok。
 
-## 3. 待办与风险
+### 2.2 端侧神经校对（ONNX）
+- 模型：`assets/models/english_proofreader.onnx`（1,051 字节，10→16→1 MLP，opset 17，单线程 CPU）。
+- 训练/导出：`scripts/train_proofreader_onnx.py`，仅用项目自带 SCOWL 词频表构造键盘邻键错键样本，结果为本地 ONNX，无联网依赖。
+- 推理：`NeuralProofreader` 从本地词表生成编辑距离 ≤2 候选，提取 10 维特征调用 ONNX Runtime；`MIN_SCORE=0.88` 且领先次优才改写，模型缺失/异常自动静默降级。仅作用于英文模式空格上屏前，不改写已是合法词的内容，敏感输入框跳过。
+- 效果抽查与延迟见 `BENCHMARK.md`。
 
-1. **离线语音**：应作为独立可选模块设计（明确提示会申请 `RECORD_AUDIO`，模型随包或按需导入，识别全程断网可用），不要在默认零权限内核里偷偷加麦克风或调用可能联网的系统语音服务。
-2. **端侧 ONNX 校对**：可先用小模型做离线混淆集重排，并保留模型校验与失败降级；需实测内存峰值与首字延迟。
-3. **无障碍**：为 Canvas 键盘补充 `AccessibilityNodeProvider`/虚拟节点与朗读反馈，保证 TalkBack 可逐键定位。
-4. **真机回归**：本轮已完成 SQLite 完整性、APK 打包内容、权限与隐私 8 项核验；n-gram 实际内存峰值、长句首选准确率与延迟仍需在 arm64 真机抽样验证。
+### 2.3 滑动输入
+- `KeyboardView` 在主手指按压字母键时记录轨迹距离与依次经过的字母键，超过 42dp 且至少 2 个不同字母后标记为滑行，抬手回传轨迹。
+- 中文模式：把轨迹字母按顺序喂给全拼引擎并刷新候选，用户点选上屏。
+- 英文模式：`SwipeDecoder` 用本地 SCOWL 词表（前 12000 高频词）按 LCS 轨迹覆盖、首尾键、键盘邻键、长度与词频打分，候选栏显示最多 8 个词供点选；无候选时提示「未识别滑行轨迹」。
+
+### 2.4 离线语音
+- 工具栏新增麦克风图标（`CandidateBar.TOOL_VOICE`），点击调用 `startVoiceInput()`。
+- Android 12+ 若本机有离线语音包：使用 `createOnDeviceSpeechRecognizer`，设置 `zh-CN` + `EXTRA_PREFER_OFFLINE`，结果显示后直接上屏；无离线包、无中文包或识别失败时给出明确提示，绝不切换到网络识别。
+- 权限：仅 `RECORD_AUDIO`，透明授权页获得授权后立即进入离线识别；拒绝授权则提示且不启动。
+
+### 2.5 低延迟与内存
+`BENCHMARK.md` 记录可复现数据：整句输入 7600 键平均 215.3 µs、P95 273 µs、最大 760 µs，峰值 RSS 11.8 MB；ONNX 单次推理平均 0.026 ms、P95 0.033 ms。脚本 `scripts/bench-host.sh` 可重跑。
+
+## 3. 个性化与系统集成
+
+- 个人短语由 `NativeBridge.setUserPhrases()` 注入引擎；个人词频置顶；`LocalPredictor` 在本地记录连续词对（上限 600 对，可重置）；全部数据只存本机。
+- 英文神经校对与滑行状态不落盘，切换输入框/语言/退格/标点自动清理。
+- 待办：Canvas 键盘 TalkBack 虚拟节点与朗读反馈；真机 arm64 长时输入内存/温升抽样复测。
+
+## 4. 体积说明
+
+打包 bigram/trigram（+24 MB 资源，压缩后净增约 20 MB）与 ONNX Runtime Android（约 +18 MB）后 APK 约 65 MB；这是离线整句质量与端侧神经校对能力的显式代价。若后续需要瘦身，可评估：n-gram 量化/只保留 bigram、ONNX Runtime 换成 NCNN/TFLite 等更小推理后端，但均需重新验证精度与离线一致性。

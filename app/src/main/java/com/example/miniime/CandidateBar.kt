@@ -434,7 +434,7 @@ class CandidateBar(context: Context) : View(context) {
     private fun toolbarSlots(): List<Slot> {
         val cached = cachedToolbarSlots
         if (cached != null && cachedToolbarW == width && cachedToolbarH == height) return cached
-        val out = ArrayList<Slot>(3)
+        val out = ArrayList<Slot>(4)
         val cy = toolbarCenterY * density
         val half = (toolSize / 2f + 4f) * density
         val emojiCx = toolEdgeLeft * density
@@ -443,6 +443,8 @@ class CandidateBar(context: Context) : View(context) {
         out += Slot(KIND_TOOL_BASE, TOOL_HIDE, RectF(hideCx - half, cy - half, hideCx + half, cy + half))
         val clipCx = hideCx - toolGapClipboardToHide * density
         out += Slot(KIND_TOOL_BASE, TOOL_CLIPBOARD, RectF(clipCx - half, cy - half, clipCx + half, cy + half))
+        val voiceCx = clipCx - toolGapClipboardToHide * density
+        out += Slot(KIND_TOOL_BASE, TOOL_VOICE, RectF(voiceCx - half, cy - half, voiceCx + half, cy + half))
         cachedToolbarSlots = out
         cachedToolbarW = width
         cachedToolbarH = height
@@ -667,6 +669,8 @@ class CandidateBar(context: Context) : View(context) {
         val hideCx = width - toolEdgeRight * density
         val clipCx = hideCx - toolGapClipboardToHide * density
         drawToolIcon(canvas, TOOL_EMOJI, emojiCx, cy, false)
+        val voiceCx = clipCx - toolGapClipboardToHide * density
+        drawToolIcon(canvas, TOOL_VOICE, voiceCx, cy, false)
         drawToolIcon(canvas, TOOL_CLIPBOARD, clipCx, cy, false)
         drawToolIcon(canvas, TOOL_HIDE, hideCx, cy, false)
     }
@@ -686,6 +690,7 @@ class CandidateBar(context: Context) : View(context) {
         when (icon) {
             TOOL_EMOJI -> if (glassMode) drawBriefcase(canvas, cx, cy) else drawSmile(canvas, cx, cy)
             TOOL_CLIPBOARD -> drawClipboard(canvas, cx, cy)
+            TOOL_VOICE -> drawMic(canvas, cx, cy)
             TOOL_HIDE -> if (glassMode) drawHideChevron(canvas, cx, cy) else drawGear(canvas, cx, cy)
         }
     }
@@ -730,6 +735,22 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     /** 剪贴板：参考图 48×56px @density3.5 ≈ 13.7×16dp，粗线稿 */
+    /** 麦克风线稿图标：竖胶囊 + 半圆托架 + 短柄，与其它工具栏图标同画笔 */
+    private fun drawMic(canvas: Canvas, cx: Float, cy: Float) {
+        val d = density
+        val stroke = toolStrokePaint.strokeWidth
+        toolStrokePaint.style = Paint.Style.STROKE
+        toolStrokePaint.strokeCap = Paint.Cap.ROUND
+        toolStrokePaint.strokeJoin = Paint.Join.ROUND
+        val capsule = RectF(cx - 2.6f * d, cy - 8.2f * d, cx + 2.6f * d, cy + 0.8f * d)
+        canvas.drawRoundRect(capsule, 2.6f * d, 2.6f * d, toolStrokePaint)
+        val arc = RectF(cx - 6.0f * d, cy - 4.6f * d, cx + 6.0f * d, cy + 6.2f * d)
+        canvas.drawArc(arc, 0f, 180f, false, toolStrokePaint)
+        canvas.drawLine(cx, cy + 6.2f * d, cx, cy + 9.6f * d, toolStrokePaint)
+        canvas.drawLine(cx - 3.4f * d, cy + 9.6f * d, cx + 3.4f * d, cy + 9.6f * d, toolStrokePaint)
+        toolStrokePaint.strokeWidth = stroke
+    }
+
     private fun drawClipboard(canvas: Canvas, cx: Float, cy: Float) {
         val d = density
         val w = 11.2f * d
@@ -985,5 +1006,6 @@ class CandidateBar(context: Context) : View(context) {
         const val TOOL_EMOJI = 0
         const val TOOL_CLIPBOARD = 1
         const val TOOL_HIDE = 2
+        const val TOOL_VOICE = 3
     }
 }
