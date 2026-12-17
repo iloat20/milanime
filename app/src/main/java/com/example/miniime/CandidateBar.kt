@@ -1,6 +1,7 @@
 package com.example.miniime
 
 import android.content.Context
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -84,8 +85,8 @@ class CandidateBar(context: Context) : View(context) {
     /** 候选行高度 */
     private val rowH = 32f
 
-    /** 底部留白 */
-    private val bottomPad = 4f
+    /** 底部留白（与键盘顶部留白组合后，面板顶到首排键 216px @density3.5） */
+    private val bottomPad = 2.14f
 
 
     /** 首选高亮块尺寸（参考图 113×106px） */
@@ -173,6 +174,7 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     // 空闲态工具栏图标：与键盘同一套线稿风格，画在候选栏里，打字时自动隐藏
+    private val toolShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val toolBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2A2A2A.toInt() }
     private val toolBgPressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3E3E3E.toInt() }
     private val toolStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -184,8 +186,16 @@ class CandidateBar(context: Context) : View(context) {
     private val toolFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFDEDEDE.toInt() }
     private val toolRect = RectF()
     private val toolPath = Path()
-    private val toolRadius = 14f
-    private val toolSize = 28f
+    /** 工具栏圆钮半径：参考图 110px 直径 @density3.5 = 31.4dp */
+    private val toolRadius = 15.7f
+    private val toolSize = 31.4f
+    /** 圆钮圆心相对面板顶（候选栏坐标）高度：参考图 105px = 30dp */
+    private val toolbarCenterY = 30f
+    /** 圆钮圆心到左右屏幕边缘：参考图 110px / 112px */
+    private val toolEdgeLeft = 31.4f
+    private val toolEdgeRight = 32f
+    /** 剪贴板圆钮与右侧下拉圆钮的圆心距：参考图 149px = 42.6dp */
+    private val toolGapClipboardToHide = 42.6f
 
     /** 候选字号（参考图 58px 字高） */
     private val candTextSize = 19.5f
@@ -294,10 +304,10 @@ class CandidateBar(context: Context) : View(context) {
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
         dividerPaint.color = if (on) 0x33000000 else colorDivider
         pressPaint.color = if (on) 0x66FFFFFF else 0x1FFFFFFF
-        toolBgPaint.color = if (on) 0xF0FFFFFF.toInt() else 0xFF2A2A2A.toInt()
+        toolBgPaint.color = if (on) 0xFFFAFAFA.toInt() else 0xFF2A2A2A.toInt()
         toolBgPressPaint.color = if (on) 0xFFFFFFFF.toInt() else 0xFF3E3E3E.toInt()
-        toolStrokePaint.color = if (on) colorTextGlass else 0xFFDEDEDE.toInt()
-        toolFillPaint.color = if (on) colorTextGlass else 0xFFDEDEDE.toInt()
+        toolStrokePaint.color = if (on) 0xFF181818.toInt() else 0xFFDEDEDE.toInt()
+        toolFillPaint.color = if (on) 0xFF181818.toInt() else 0xFFDEDEDE.toInt()
         invalidate()
     }
 
@@ -367,13 +377,13 @@ class CandidateBar(context: Context) : View(context) {
         val cached = cachedToolbarSlots
         if (cached != null && cachedToolbarW == width && cachedToolbarH == height) return cached
         val out = ArrayList<Slot>(3)
-        val cy = height / 2f
-        val half = (toolSize / 2f + 6f) * density
-        val emojiCx = sidePad * density + toolRadius * density + 2f * density
+        val cy = toolbarCenterY * density
+        val half = (toolSize / 2f + 4f) * density
+        val emojiCx = toolEdgeLeft * density
         out += Slot(KIND_TOOL_BASE, TOOL_EMOJI, RectF(emojiCx - half, cy - half, emojiCx + half, cy + half))
-        val gearCx = width - sidePad * density - (toolRadius + 2f) * density
-        out += Slot(KIND_TOOL_BASE, TOOL_GEAR, RectF(gearCx - half, cy - half, gearCx + half, cy + half))
-        val clipCx = gearCx - (toolSize + 8f) * density
+        val hideCx = width - toolEdgeRight * density
+        out += Slot(KIND_TOOL_BASE, TOOL_HIDE, RectF(hideCx - half, cy - half, hideCx + half, cy + half))
+        val clipCx = hideCx - toolGapClipboardToHide * density
         out += Slot(KIND_TOOL_BASE, TOOL_CLIPBOARD, RectF(clipCx - half, cy - half, clipCx + half, cy + half))
         cachedToolbarSlots = out
         cachedToolbarW = width
@@ -555,25 +565,61 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 空闲态工具栏图标（线稿矢量，与键盘图标同一画风） ----------
 
     private fun drawToolbar(canvas: Canvas) {
-        val cy = height / 2f
-        val r = toolRadius * density
-        val emojiCx = sidePad * density + r + 2f * density
-        val gearCx = width - sidePad * density - r - 2f * density
-        val clipCx = gearCx - (toolSize + 8f) * density
+        val cy = toolbarCenterY * density
+        val emojiCx = toolEdgeLeft * density
+        val hideCx = width - toolEdgeRight * density
+        val clipCx = hideCx - toolGapClipboardToHide * density
         drawToolIcon(canvas, TOOL_EMOJI, emojiCx, cy, false)
         drawToolIcon(canvas, TOOL_CLIPBOARD, clipCx, cy, false)
-        drawToolIcon(canvas, TOOL_GEAR, gearCx, cy, false)
+        drawToolIcon(canvas, TOOL_HIDE, hideCx, cy, false)
     }
 
     private fun drawToolIcon(canvas: Canvas, icon: Int, cx: Float, cy: Float, pressed: Boolean) {
         val r = toolRadius * density
-        canvas.drawCircle(cx, cy, r, if (pressed) toolBgPressPaint else toolBgPaint)
-        toolStrokePaint.strokeWidth = 1.55f * density
-        when (icon) {
-            TOOL_EMOJI -> drawSmile(canvas, cx, cy)
-            TOOL_CLIPBOARD -> drawClipboard(canvas, cx, cy)
-            TOOL_GEAR -> drawGear(canvas, cx, cy)
+        if (glassMode && !pressed) {
+            // 极淡中性投影：参考图圆钮下方略暗于面板，无蓝调
+            toolShadowPaint.color = 0x12000000
+            toolShadowPaint.style = Paint.Style.FILL
+            toolShadowPaint.setMaskFilter(BlurMaskFilter(2.4f * density, BlurMaskFilter.Blur.NORMAL))
+            canvas.drawCircle(cx, cy + 1.0f * density, r, toolShadowPaint)
+            toolShadowPaint.setMaskFilter(null)
         }
+        canvas.drawCircle(cx, cy, r, if (pressed) toolBgPressPaint else toolBgPaint)
+        toolStrokePaint.strokeWidth = (if (glassMode) 2.4f else 1.55f) * density
+        when (icon) {
+            TOOL_EMOJI -> if (glassMode) drawBriefcase(canvas, cx, cy) else drawSmile(canvas, cx, cy)
+            TOOL_CLIPBOARD -> drawClipboard(canvas, cx, cy)
+            TOOL_HIDE -> if (glassMode) drawHideChevron(canvas, cx, cy) else drawGear(canvas, cx, cy)
+        }
+    }
+
+    /** 参考图左侧工具箱/公文包图标：圆角箱体 + 顶部提手 + 中间箱盖线与锁扣 */
+    private fun drawBriefcase(canvas: Canvas, cx: Float, cy: Float) {
+        val d = density
+        val bw = 17.4f * d
+        val bh = 12.2f * d
+        val top = cy - 4.8f * d
+        val left = cx - bw / 2f
+        val right = cx + bw / 2f
+        toolRect.set(left, top, right, top + bh)
+        canvas.drawRoundRect(toolRect, 2.8f * d, 2.8f * d, toolStrokePaint)
+
+        // 提手（顶部圆角 U 形）
+        val hw = 3.2f * d
+        val hTop = top - 3.5f * d
+        toolPath.reset()
+        toolPath.moveTo(cx - hw, top + 0.3f * d)
+        toolPath.lineTo(cx - hw, hTop + 1.5f * d)
+        toolPath.quadTo(cx - hw, hTop, cx - hw + 1.5f * d, hTop)
+        toolPath.lineTo(cx + hw - 1.5f * d, hTop)
+        toolPath.quadTo(cx + hw, hTop, cx + hw, hTop + 1.5f * d)
+        toolPath.lineTo(cx + hw, top + 0.3f * d)
+        canvas.drawPath(toolPath, toolStrokePaint)
+
+        // 箱盖分界线 + 中央锁扣
+        val seamY = top + bh * 0.40f
+        canvas.drawLine(left, seamY, right, seamY, toolStrokePaint)
+        canvas.drawLine(cx, seamY, cx, seamY + 2.6f * d, toolStrokePaint)
     }
 
     private fun drawSmile(canvas: Canvas, cx: Float, cy: Float) {
@@ -586,17 +632,24 @@ class CandidateBar(context: Context) : View(context) {
         canvas.drawArc(toolRect, 28f, 124f, false, toolStrokePaint)
     }
 
+    /** 剪贴板：参考图 48×56px @density3.5 ≈ 13.7×16dp，粗线稿 */
     private fun drawClipboard(canvas: Canvas, cx: Float, cy: Float) {
-        val w = 8.6f * density
-        val h = 10.6f * density
-        val r = 2f * density
-        canvas.drawRoundRect(cx - w / 2f, cy - h / 2f + 1.3f * density, cx + w / 2f, cy + h / 2f, r, r, toolStrokePaint)
-        val cw = 4.4f * density
-        val ch = 2.8f * density
-        canvas.drawRoundRect(cx - cw / 2f, cy - h / 2f, cx + cw / 2f, cy - h / 2f + ch, 1f * density, 1f * density, toolStrokePaint)
-        val lw = 4.2f * density
-        canvas.drawLine(cx - lw / 2f, cy + 0.4f * density, cx + lw / 2f, cy + 0.4f * density, toolStrokePaint)
-        canvas.drawLine(cx - lw / 2f, cy + 3.0f * density, cx + lw / 2f, cy + 3.0f * density, toolStrokePaint)
+        val d = density
+        val w = 11.2f * d
+        val h = 14.6f * d
+        val top = cy - h / 2f + 0.6f * d
+        val r = 2.2f * d
+        toolRect.set(cx - w / 2f, top, cx + w / 2f, top + h)
+        canvas.drawRoundRect(toolRect, r, r, toolStrokePaint)
+        val cw = 5.2f * d
+        val ch = 3.0f * d
+        toolRect.set(cx - cw / 2f, top - ch * 0.45f, cx + cw / 2f, top + ch * 0.55f)
+        canvas.drawRoundRect(toolRect, 1.2f * d, 1.2f * d, toolStrokePaint)
+        val lw = 4.8f * d
+        val y1 = top + h * 0.50f
+        val y2 = top + h * 0.72f
+        canvas.drawLine(cx - lw / 2f, y1, cx + lw / 2f, y1, toolStrokePaint)
+        canvas.drawLine(cx - lw / 2f, y2, cx + lw / 2f, y2, toolStrokePaint)
     }
 
     private fun drawGear(canvas: Canvas, cx: Float, cy: Float) {
@@ -618,7 +671,20 @@ class CandidateBar(context: Context) : View(context) {
         canvas.drawCircle(cx, cy, 1.9f * density, toolStrokePaint)
     }
 
-    /** 「∨」箭头：宽 16dp、高 9dp、线宽 1.15dp（参考图 50×28px） */
+    /** 隐藏键盘的粗线「∨」：参考图 44×24px @density3.5 ≈ 12.6×6.9dp，线宽 2.4dp */
+    private fun drawHideChevron(canvas: Canvas, cx: Float, cy: Float) {
+        val d = density
+        val half = 5.9f * d
+        val h = 3.1f * d
+        toolStrokePaint.strokeWidth = 2.4f * d
+        toolPath.reset()
+        toolPath.moveTo(cx - half, cy - h)
+        toolPath.lineTo(cx, cy + h)
+        toolPath.lineTo(cx + half, cy - h)
+        canvas.drawPath(toolPath, toolStrokePaint)
+    }
+
+    /** 候选栏右侧展开/收起用的小箭头：宽 16dp、高 9dp、线宽 1.15dp（参考图 50×28px） */
     private fun drawChevron(canvas: Canvas, cx: Float, cy: Float) {
         val half = 8f * density
         val h = 4.5f * density
@@ -746,6 +812,6 @@ class CandidateBar(context: Context) : View(context) {
 
         const val TOOL_EMOJI = 0
         const val TOOL_CLIPBOARD = 1
-        const val TOOL_GEAR = 2
+        const val TOOL_HIDE = 2
     }
 }
