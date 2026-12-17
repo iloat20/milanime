@@ -123,6 +123,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private var clipboardPanel: ClipboardPanel? = null
     private val clipHistory = ArrayList<String>()
     private var clipGen = -1
+    private var clipLoaded = false
     private var clipboardOpen = false
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var clipboardManager: ClipboardManager? = null
@@ -146,9 +147,19 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         active = this
         loadHiddenWords()
         logv { "onCreate" }
-        // 剪贴板历史：本地读取 + 监听系统复制
-        clipHistory.addAll(ClipboardStore.load(this))
-        clipGen = ClipboardStore.generation
+        // 剪贴板历史：JSON 读取/解析放后台，主线程只接收结果；加载完成前不 capture，避免空列表覆盖旧历史
+        val clipLoadGen = ClipboardStore.generation
+        initWorker.execute {
+            val loaded = ClipboardStore.load(applicationContext)
+            mainHandler.post {
+                if (destroyed) return@post
+                clipHistory.clear()
+                if (ClipboardStore.generation == clipLoadGen) clipHistory.addAll(loaded)
+                clipGen = ClipboardStore.generation
+                clipLoaded = true
+                if (clipboardOpen) refreshClipboardPanel()
+            }
+        }
         registerClipboardListener()
 
         if (!NativeBridge.isLoaded) Log.w(TAG, "native 未加载，稍后重试")
@@ -1674,6 +1685,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 读取系统剪贴板并记入历史（输入法有焦点时可读，不需要权限） */
     private fun captureClipboard() {
+        if (!clipLoaded) return
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
             val clip = cm.primaryClip ?: return
