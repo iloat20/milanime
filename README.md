@@ -1,6 +1,6 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 离线语音的安卓拼音输入法（`v0.9.45` / `versionCode 82`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 离线语音的安卓拼音输入法（`v0.9.46` / `versionCode 82`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + 自绘 Canvas 键盘 + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
@@ -77,7 +77,7 @@ MiniIME/
 ├── V0.9.37_W0_W1_ENGINEERING_REPORT.md
 ├── V0.9.38_W2_ACCESSIBILITY_REPORT.md
 ├── V0.9.39_NATIVE_BACKDROP_GLASS_REPORT.md
-└── V0.9.45_W3_HOTPATH_ZERO_ALLOC_REPORT.md
+└── V0.9.46_W3_HOTPATH_ZERO_ALLOC_REPORT.md
 ```
 
 ## 构建与验证
