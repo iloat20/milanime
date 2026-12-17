@@ -50,3 +50,10 @@
 - 验证：`./gradlew :app:lintDebug` → BUILD SUCCESSFUL；errors 0，warnings 40 → 38；ClickableViewAccessibility 消失。
 - 指标：lint warnings 40 → 38；ClickableViewAccessibility 2 → 0；lint errors 0。
 - 结论：保留。风险：低（performClick 只发标准点击/无障碍事件，无 OnClickListener，不改变输入逻辑；真机 TalkBack 未验证，已列 BLOCKED）。
+## R7 2026-12-18 00:46–00:50 CST — 补齐 Android 8–11 备份排除规则
+- 问题：lint DataExtractionRules 警告；Manifest 仅配置 API 31+ 的 dataExtractionRules（虽然 allowBackup=false，仍缺少 API 26–30 的 fullBackupContent 声明），存在旧系统备份规则不明确的隐私风险。
+- 假设：新增 res/xml/backup_rules.xml 排除 root/file/database/sharedpref/external，并在 Manifest 声明 fullBackupContent，与 dataExtractionRules 语义一致，不改变运行时行为。
+- 改动：新增 backup_rules.xml（6 行）；AndroidManifest.xml 增加 fullBackupContent 属性。首次误写 cache domain 触发 FullBackupContent lint error 后已修正为合法 domain。
+- 验证：`./gradlew :app:lintDebug` → BUILD SUCCESSFUL；errors 0，warnings 38 → 37，DataExtractionRules/FullBackupContent 警告消失。
+- 指标：lint warnings 38 → 37；隐私备份排除覆盖 API 26–37。
+- 结论：保留。风险：极低（allowBackup=false 不变，仅补齐旧系统排除声明）。
