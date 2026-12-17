@@ -782,6 +782,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         mainHandler.removeCallbacks(syncGlassRunnable)
         candidateBar?.setWindowVisible(false)
         keyboardView?.cancelPendingInput()
+        // 键盘隐藏说明用户已离开当前输入态：丢弃尚未回放的冷启动按键，避免下次弹出时突然插入旧字符
+        pendingEngineKeys.clear()
         if (localPredictorInitialized) localPredictor.flush()
         closeClipboard()
         glassBlurWindow?.setVisible(false)
