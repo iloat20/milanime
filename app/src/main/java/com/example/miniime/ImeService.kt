@@ -157,6 +157,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 引擎启动状态：单飞控制，避免首帧回调与 500ms 兜底重复建会话 */
     private var engineStarting = false
     private var engineEnsurePosted = false
+    /** 冷启动窗口内的按键先入队，引擎就绪后按原顺序回放，避免键盘刚弹出时首字丢失 */
+    private val pendingEngineKeys = ArrayDeque<String>()
+    private val maxPendingEngineKeys = 64
     private val engineEnsureRunnable = Runnable { ensureEngineStarted() }
 
     /**
@@ -244,7 +247,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             syncHiddenWordsIfChanged()
             refreshCandidateBar()
             updateAutoCaps()
+            drainPendingEngineKeys()
             warmAuxiliaryDecoders()
+        } else {
+            pendingEngineKeys.clear()
         }
     }
 
@@ -272,6 +278,18 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             }
         } catch (t: Throwable) {
             Log.w(TAG, "提交预热任务失败", t)
+        }
+    }
+
+    /** 引擎就绪后回放冷启动窗口内暂存的按键 */
+    private fun drainPendingEngineKeys() {
+        if (pendingEngineKeys.isEmpty() || destroyed) return
+        val pending = ArrayList<String>(pendingEngineKeys.size)
+        while (pendingEngineKeys.isNotEmpty()) pending.add(pendingEngineKeys.removeFirst())
+        logv { "回放启动期间按键 ${pending.size} 个" }
+        for (k in pending) {
+            if (destroyed) break
+            onKey(k)
         }
     }
 
@@ -333,6 +351,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         contextHistory.setLength(0)
         lastCommittedToken = ""
         localWordsByDisplay = null
+        pendingEngineKeys.clear()
         localPredictor.reload()
         lastSelStart = -1
         composingNow = false
@@ -357,6 +376,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         lastCommittedToken = ""
         lastSelStart = -1
         composingNow = false
+        pendingEngineKeys.clear()
         if (localPredictorInitialized) localPredictor.flush()
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
@@ -835,12 +855,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val wasSpace = key == KeyboardView.KEY_SPACE
         if (!wasSpace) lastSpaceAt = 0L
         if (clipboardOpen) closeClipboard()
-        if (!NativeBridge.isLoaded || !engineReady) {
-            logv { "引擎未就绪，忽略按键" }
-            return
-        }
 
-        // 中/英切换
+        // 中/英切换（不依赖引擎，冷启动期间也立即生效）
         if (key == KeyboardView.KEY_LANG) {
             toggleLanguage()
             return
@@ -848,6 +864,17 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 动作键：发送 / 搜索 / 前往 / 完成…
         if (key == KeyboardView.KEY_ACTION) {
             performActionKey()
+            return
+        }
+        if (!NativeBridge.isLoaded || !engineReady) {
+            if (NativeBridge.isLoaded && pendingEngineKeys.size < maxPendingEngineKeys &&
+                (key == KeyboardView.KEY_SPACE || key == KeyboardView.KEY_BACKSPACE || key.length == 1)
+            ) {
+                pendingEngineKeys.addLast(key)
+                logv { "引擎启动中，按键入队 key=$key queue=${pendingEngineKeys.size}" }
+            } else {
+                logv { "引擎未就绪，忽略按键 key=$key" }
+            }
             return
         }
         // 空格：中文且组字中 = 首选上屏；英文连续两次空格（700ms 内）= 补句号，其余上屏半角空格
@@ -1141,11 +1168,29 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     /** 纯本地联想展示：无引擎快照时直接按最近上屏词给出学习到的下一词 */
+    /** 取本地联想预测并按隐藏词过滤：无隐藏命中时直接复用缓存列表，避免逐键 filter 分配 */
+    private fun localPredictions(limit: Int): List<String> {
+        if (lastCommittedToken.isEmpty()) return emptyList()
+        val raw = localPredictor.predict(lastCommittedToken, limit)
+        if (raw.isEmpty() || hiddenWords.isEmpty()) return raw
+        var filtered: ArrayList<String>? = null
+        for (i in raw.indices) {
+            val w = raw[i]
+            if (w in hiddenWords) {
+                if (filtered == null) {
+                    filtered = ArrayList(raw.size)
+                    for (j in 0 until i) filtered.add(raw[j])
+                }
+            } else if (filtered != null) {
+                filtered.add(w)
+            }
+        }
+        return filtered ?: raw
+    }
+
     private fun showLocalPredictions() {
         val bar = candidateBar ?: return
-        val preds = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
-            localPredictor.predict(lastCommittedToken, 8).filter { it !in hiddenWords }
-        } else emptyList()
+        val preds = if (predictionAllowed()) localPredictions(8) else emptyList()
         if (preds.isEmpty()) {
             displayMap = null
             localWordsByDisplay = null
@@ -1215,9 +1260,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         composingNow = composing
         val preedit = s[offset + 1]
         val predicting = s[offset + 2] == "1" && predictionAllowed()
-        val localPreds = if (!composing && predictionAllowed() && lastCommittedToken.isNotEmpty()) {
-            localPredictor.predict(lastCommittedToken, 8).filter { it !in hiddenWords }
-        } else emptyList()
+        val localPreds = if (!composing && predictionAllowed()) localPredictions(8) else emptyList()
         if (!composing && !predicting && localPreds.isEmpty()) {
             displayMap = null
             localWordsByDisplay = null
