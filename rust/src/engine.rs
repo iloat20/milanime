@@ -13,7 +13,7 @@ use std::path::Path;
 
 use msime_engine::{
     Command, DictionaryAccess, FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session,
-    SessionOptions, fuzzy_rule, prepare_runtime_paths, reset_learned_data,
+    SessionOptions, fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask, reset_learned_data,
 };
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
@@ -183,6 +183,10 @@ pub fn init(dict_dir: &str) -> bool {
     // 学习开关：普通输入框开（个人词频/联想 ngram），密码等敏感输入框临时关
     options.learning = learning;
     options.fuzzy_pinyin = FuzzyPinyinOptions { rules: FUZZY_RULES };
+    // 自动纠错（拼音打字容错）：开启「相邻键误触 + 字母颠倒」，并自动附带漏打/多打字母纠错
+    // （引擎的 request_autocorrect_mask：开启任一主项即同时启用 MISSING_OR_EXTRA；
+    // 三个及以上完整音节输入时还会给出整句纠错候选；用户按原样上屏时引擎会记住不再纠正该串）
+    options.autocorrect_types = request_autocorrect_mask(true, true);
     // 个人语境：上屏后把上下文交给引擎，配合个人 ngram 提高下一词联想命中率
     options.personal_context = true;
     // 个人词库：用户在设置里添加的「编码 → 词语/短语」按完整编码并入候选。
