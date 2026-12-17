@@ -29,3 +29,10 @@
 - 验证：`./gradlew :app:assembleDebug` → BUILD SUCCESSFUL（1m1s）；`scripts/verify-all.sh` 全 OK，JVM selftest 96 checks passed，Rust 4 passed。
 - 指标：输入框切换时重复解析词对 600 条 → 0；assembleDebug 成功；selftest 96/96；lint errors 0（未回归）。
 - 结论：保留。风险：低（学习版本变化仍走完整重载；后台预热与主线程共用 Lazy 锁，仅首次可能等待数毫秒）。
+## R4 2026-12-18 00:32–00:35 CST — 剪贴板历史 JSON 加载异步化
+- 问题：ImeService.onCreate 在主线程调用 ClipboardStore.load(this) 读取并 JSON 解析 SharedPreferences 中的剪贴板历史；首次创建服务时阻塞主线程。
+- 假设：将 load 移到 initWorker，主线程只接收结果并刷新面板；加载完成前跳过 captureClipboard，避免空列表先保存覆盖旧历史；用 generation 判断加载期间是否被设置页清空。
+- 改动：ImeService.kt 新增 clipLoaded；onCreate 异步 load + 主线程回填；captureClipboard 增加 !clipLoaded 守卫。+15/-3。
+- 验证：`./gradlew :app:assembleDebug :app:lintDebug` → BUILD SUCCESSFUL（1m54s）；lint errors 0，warnings 41。
+- 指标：onCreate 主线程 JSON/SharedPreferences 读取 1 处 → 0；剪贴板历史保留逻辑不变；lint 无新增。
+- 结论：保留。风险：低（若加载完成前打开面板，加载完成后自动 refresh；用户旧历史不会被空列表覆盖）。
