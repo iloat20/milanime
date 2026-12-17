@@ -90,6 +90,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 当前引擎会话的学习开关状态（与 privateInput 相反，只在变化时重建会话） */
     private var learningOn = true
+    /** 当前引擎会话的神经整句重排开关（null 表示尚未与引擎同步） */
+    private var neuralRerankOn: Boolean? = null
 
     /** 当前输入框期望的动作（发送/搜索/完成…），由 onStartInput 的 EditorInfo 决定 */
     private var actionId: Int = EditorInfo.IME_ACTION_DONE
@@ -234,10 +236,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 建会话前先把学习开关偏好传给引擎（未 init 时只记偏好），避免密码框首次弹出时
         // 先建 learning=true 会话又立刻重建一次
         val wantLearning = learningAllowed()
+        val wantNeural = Prefs.neuralRerankEnabled(this)
         try {
             NativeBridge.setLearningEnabled(wantLearning)
+            NativeBridge.setNeuralRerankEnabled(wantNeural)
         } catch (t: Throwable) {
-            Log.w(TAG, "预设学习开关失败", t)
+            Log.w(TAG, "预设引擎开关失败", t)
         }
         val ok = NativeBridge.init(dictDir)
         engineReady = ok
@@ -245,6 +249,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         logv { "native init($dictDir) -> $ok 用时 ${SystemClock.elapsedRealtime() - startTime} ms" }
         if (ok) {
             learningOn = wantLearning
+            neuralRerankOn = wantNeural
             userPhraseVer = -1
             applyLearningMode()
             applyUserPhrases()
@@ -311,6 +316,26 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             if (ok) learningOn = want else Log.w(TAG, "切换学习开关未生效 want=$want")
         }
         NativeBridge.setPredictionAllowed(predictionAllowed())
+    }
+
+    /** 同步设置页的神经整句重排开关；变化时重建会话（保留个人短语），模型缺失时引擎自动回退 */
+    private fun applyNeuralRerankMode() {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        val want = Prefs.neuralRerankEnabled(this)
+        if (neuralRerankOn == want) return
+        val ok = try {
+            NativeBridge.setNeuralRerankEnabled(want)
+        } catch (t: Throwable) {
+            Log.w(TAG, "切换神经整句重排失败", t)
+            false
+        }
+        if (ok) {
+            neuralRerankOn = want
+            refreshCandidateBar()
+            logv { "神经整句重排 -> $want" }
+        } else {
+            Log.w(TAG, "神经整句重排切换未生效 want=$want")
+        }
     }
 
     /** 当前是否允许学习：非敏感输入框 + 设置页未关闭「自动学习」 */
@@ -429,6 +454,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             syncClipboardFromStore()
             captureClipboard()
             applyLearningMode()
+            applyNeuralRerankMode()
             applyUserPhrases()
             refreshCandidateBar()
             val night = systemNightMode()

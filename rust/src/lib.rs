@@ -121,6 +121,21 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_pruneLearning<'loca
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// setNeuralRerankEnabled(enabled: Boolean) -> Boolean：开关本地神经整句重排（重建会话）
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_setNeuralRerankEnabled<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    enabled: jboolean,
+) -> jboolean {
+    unowned_env
+        .with_env(|_env| -> JniResult<jboolean> {
+            let ok = engine::set_neural_rerank_enabled(enabled != JNI_FALSE);
+            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// shutdown()：补充接口，释放引擎资源（写完学习日志、停掉后台写线程）
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_example_miniime_NativeBridge_shutdown<'local>(

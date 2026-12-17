@@ -244,6 +244,18 @@ class SettingsActivity : ComponentActivity() {
         root.addView(predSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(6)
         })
+        val neuralSw = Switch(this).apply {
+            text = "神经整句重排（本地 4MB 模型）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.neuralRerankEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setNeuralRerankEnabled(this@SettingsActivity, checked)
+            }
+        }
+        root.addView(neuralSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        root.addView(hintText("本地 chinese-ime-lm 4M int8 模型整句重排，完全离线；关闭或模型缺失时自动使用 n-gram 排序。切换在返回键盘后生效。"))
         val sizeText = hintText("学习数据占用：统计中…")
         root.addView(sizeText)
         refreshLearningSize(sizeText)

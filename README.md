@@ -78,7 +78,8 @@ MiniIME/
 ├── V0.9.38_W2_ACCESSIBILITY_REPORT.md
 ├── V0.9.39_NATIVE_BACKDROP_GLASS_REPORT.md
 ├── V0.9.46_STALE_PENDING_KEYS_FIX_REPORT.md
-└── V0.9.47_P1_P2_COMPLETION_REPORT.md
+├── V0.9.47_P1_P2_COMPLETION_REPORT.md
+└── V0.9.48_NEURAL_RERANK_REPORT.md
 ```
 
 ## 构建与验证
@@ -115,7 +116,8 @@ adb shell ime set com.example.miniime/.ImeService
 - 整句模型：`msime-bigram.bin` + `msime-trigram.bin`（各约 12 MB，中文维基词序列统计，CC BY-SA 4.0）；缺失时引擎自动降级。
 - 英文校对模型：`english_proofreader.onnx`（1,051 字节，仅作权重来源与 parity 基准；运行时由 `EnglishProofreaderModel` 纯 Kotlin 推理，`MIN_SCORE=0.88` 且需领先次优）。
 - 首次启用会后台解压 `assets/dict` 到 `filesDir/dict`，随后引擎复制代次词库到 `filesDir/msime/user/dictionaries/`；之后启动零拷贝。
-- 当前 release APK 约 **49.5 MB**（arm64-v8a 单 ABI；R8 压缩后）。
+- 神经整句重排：`sentence-model.safetensors`（chinese-ime-lm 4M int8，4.5 MB，Apache-2.0，全部本地推理，无网络）。
+- 当前 release APK 约 **53.6 MB**（arm64-v8a 单 ABI；R8 压缩后）。
 
 ## 设计约束
 
@@ -124,4 +126,5 @@ adb shell ime set com.example.miniime/.ImeService
 - 候选栏固定高度、字号全行统一、不压缩字形；默认方角，圆角可选；保留工具栏图标布局几何。
 - 无震动、无按键音、无系统彩色 emoji；不做繁体转换。
 - 已知限制：真机 TalkBack 完整走查与 Android 17 QPR2 展开候选视觉验收仍待真机完成；首次词典解压期间的按键会排队回放（最多 64 个），不再丢失。
-- P1/P2 收尾（v0.9.47）：自动学习/自动造词开关、学习库 20 万条/20MB 自动淘汰、个人短语后台同步、Rime `.dict.yaml` 词库导入已完成；神经联想与扁平 ByteArray JNI 按预算/收益暂不做，低内存 mmap 分档需本地补丁引擎，未纳入。
+- P1/P2 收尾（v0.9.47）：自动学习/自动造词开关、学习库 20 万条/20MB 自动淘汰、个人短语后台同步、Rime `.dict.yaml` 词库导入已完成。
+- 神经整句重排（v0.9.48）：已接入 chinese-ime-lm 4M 本地 int8 模型（设置页可开关，缺失/关闭自动回退 n-gram）；扁平 ByteArray JNI 按收益暂不做，低内存 mmap 分档需本地补丁引擎，未纳入。

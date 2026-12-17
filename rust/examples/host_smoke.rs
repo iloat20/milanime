@@ -106,6 +106,31 @@ fn main() {
     println!("学习开关 off={off_ok}({off_ms}ms) commit={off_commit:?} on={on_ok}({on_ms}ms) 短语保留={restored}");
     assert!(off_ok && on_ok && !off_commit.is_empty() && restored, "学习开关切换失败");
 
+    // 6.5) 神经整句重排开关：关闭/恢复都要重建会话并保留短语表
+    let t_n_off = std::time::Instant::now();
+    let n_off = miniime::engine::set_neural_rerank_enabled(false);
+    let n_off_ms = t_n_off.elapsed().as_millis();
+    for ch in "jintiantianqizhenhao".chars() {
+        miniime::engine::push_key(&ch.to_string());
+    }
+    let plain_first = miniime::engine::candidates().first().cloned();
+    miniime::engine::reset();
+    let t_n_on = std::time::Instant::now();
+    let n_on = miniime::engine::set_neural_rerank_enabled(true);
+    let n_on_ms = t_n_on.elapsed().as_millis();
+    for ch in "jintiantianqizhenhao".chars() {
+        miniime::engine::push_key(&ch.to_string());
+    }
+    let neural_first = miniime::engine::candidates().first().cloned();
+    miniime::engine::reset();
+    for ch in "woshiceshi".chars() {
+        miniime::engine::push_key(&ch.to_string());
+    }
+    let neural_phrase = miniime::engine::candidates().iter().any(|s| s == "我是测试短语");
+    miniime::engine::reset();
+    println!("神经重排 off={n_off}({n_off_ms}ms) first={plain_first:?} on={n_on}({n_on_ms}ms) first={neural_first:?} 短语保留={neural_phrase}");
+    assert!(n_off && n_on && neural_phrase, "神经重排开关切换失败");
+
     // 7) 释放引擎
     miniime::engine::shutdown();
     println!("shutdown 完成");

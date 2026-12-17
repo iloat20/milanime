@@ -66,6 +66,12 @@ object NativeBridge {
     /** 整句联想上下文：把最近上屏的文字交给引擎做神经重排（模型缺失时引擎自动降级） */
     external fun setRescoringContext(context: String)
 
+    /**
+     * 开关本地神经整句重排（4M int8 模型，完全离线）。需要重建引擎会话；
+     * 引擎尚未 init 时只记录偏好。
+     */
+    external fun setNeuralRerankEnabled(enabled: Boolean): Boolean
+
     /** 个人词库：写入「拼音编码 → 词语/短语」列表，输入完整编码时并入候选；成功返回 true */
     external fun setUserPhrases(keys: Array<String>, texts: Array<String>): Boolean
 
