@@ -314,6 +314,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         lastCommittedToken = ""
         lastSelStart = -1
         composingNow = false
+        if (localPredictorInitialized) localPredictor.flush()
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
@@ -712,6 +713,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         mainHandler.removeCallbacks(syncGlassRunnable)
         candidateBar?.setWindowVisible(false)
         keyboardView?.cancelPendingInput()
+        if (localPredictorInitialized) localPredictor.flush()
         closeClipboard()
         glassBlurWindow?.setVisible(false)
         super.onWindowHidden()
@@ -1242,7 +1244,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             val predicted = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
                 localPredictor.predict(lastCommittedToken, 8)
             } else emptyList()
-            val ranked = CandidateRanker.rerank(preedit, list, engineIds, predicted)
+            val ranked = if (plan != null) CandidateRanker.rerank(plan, preedit, list, engineIds, predicted)
+                else CandidateRanker.rerank(preedit, list, engineIds, predicted)
             if (ranked != null) {
                 var identity = ranked.words.size == engineIds.size
                 if (identity) {
@@ -1320,7 +1323,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         return if (display in arr.indices) arr[display] else null
     }
 
-    private val localPredictor by lazy { LocalPredictor(this) }
+    private val localPredictorLazy = lazy { LocalPredictor(this) }
+    private val localPredictor by localPredictorLazy
+    private val localPredictorInitialized: Boolean get() = localPredictorLazy.isInitialized()
 
     /** 最近上屏的汉语词（用于本地联想查找）；遇到标点/空格/英文或切换输入框时清空 */
     private var lastCommittedToken = "" 
@@ -1678,6 +1683,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     override fun onDestroy() {
+        if (localPredictorInitialized) localPredictor.flush()
         offlineVoice?.cancel()
         offlineVoice = null
         if (active === this) active = null

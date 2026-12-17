@@ -105,6 +105,15 @@ object CandidateRanker {
         words: List<String>,
         engineIds: IntArray,
         predicted: List<String>
+    ): Ranked? = rerank(plan(preedit), preedit, words, engineIds, predicted)
+
+    /** 复用调用方已算好的 plan，避免候选过滤与重排各算一遍英文尾词/重复字母。 */
+    fun rerank(
+        plan: Plan,
+        preedit: String,
+        words: List<String>,
+        engineIds: IntArray,
+        predicted: List<String>
     ): Ranked? {
         val n = words.size
         if (n == 0) return null
@@ -130,7 +139,7 @@ object CandidateRanker {
         val raw = lower.replace("'", "")
 
         // 1) 中英混输：汉字候选 + 末尾英文词，置顶最多 2 条
-        val tail = englishTail(lower)
+        val tail = plan.tail
         if (tail != null && tail.tail.length >= 3) {
             var made = 0
             for (i in 0 until n) {
@@ -157,7 +166,6 @@ object CandidateRanker {
         }
 
         // 3) 末尾重复字母笔误（zhongguoo → 中国）：优先较短的纯汉字纠错候选
-        val plan = plan(lower)
         val totalForTypo = if (plan.totalSyllables > 0) plan.totalSyllables else segmentCount(raw)
         if (plan.doubleTail && totalForTypo > 1) {
             val targetLen = totalForTypo - 1
