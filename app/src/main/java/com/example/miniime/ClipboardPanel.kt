@@ -29,7 +29,7 @@ class ClipboardPanel(context: Context) : LinearLayout(context) {
     private val listContainer = LinearLayout(context).apply { orientation = VERTICAL }
     private val emptyView = TextView(context).apply {
         text = "暂无剪贴板内容"
-        setTextColor(0xFF7F7F7F.toInt())
+        setTextColor(0x80000000.toInt())
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         gravity = Gravity.CENTER
     }
@@ -37,7 +37,7 @@ class ClipboardPanel(context: Context) : LinearLayout(context) {
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(0xFF050505.toInt())
+        setBackgroundColor(0x00000000)
 
         // 顶栏：标题 + 清空 + 收起
         val header = LinearLayout(context).apply {
@@ -47,7 +47,7 @@ class ClipboardPanel(context: Context) : LinearLayout(context) {
         }
         val title = TextView(context).apply {
             text = "剪贴板"
-            setTextColor(0xFFECECEC.toInt())
+            setTextColor(0xFF17171A.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
         }
@@ -71,7 +71,7 @@ class ClipboardPanel(context: Context) : LinearLayout(context) {
 
     private fun makeAction(label: String, click: () -> Unit): TextView = TextView(context).apply {
         text = label
-        setTextColor(0xFF9A9A9A.toInt())
+        setTextColor(0xB317171A.toInt())
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         setPadding(dp(12f), dp(4f), dp(8f), dp(4f))
         setOnClickListener { click() }
@@ -88,12 +88,12 @@ class ClipboardPanel(context: Context) : LinearLayout(context) {
         val cardBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 7.5f * density
-            setColor(0xFF2A2A2A.toInt())
+            setColor(0x80FFFFFF.toInt())
         }
         for ((i, s) in list.withIndex()) {
             val tv = TextView(context).apply {
                 text = s.replace('\n', ' ')
-                setTextColor(0xFFECECEC.toInt())
+                setTextColor(0xFF17171A.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END

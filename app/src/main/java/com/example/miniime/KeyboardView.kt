@@ -245,16 +245,17 @@ class KeyboardView(context: Context) : View(context) {
     private val colorKey = 0xFF2A2A2A.toInt()
     private val colorKeyDown = 0xFF3C3C3C.toInt()
 
-    // 液态玻璃（对齐 iOS 的 Liquid Glass 观感）：键帽几乎全透明，只剩一层玻璃体
-    // + 顶部镜面高光 + 1dp 亮边；面板本体只有极淡的压暗（由 ImeService 的容器负责）
-    private val colorKeyGlass = 0x0DFFFFFF        // 5% 白，几乎全透的玻璃体，只靠亮边和高光成形
-    private val colorKeyDownGlass = 0x2AFFFFFF    // 按下略亮
+    // 液态玻璃（对齐 iOS Liquid Glass 浅色观感）：半透明白色玻璃键帽 + 透出背景色，
+    // 文字用深色保证在浅色磨砂背景上清晰；无亮边框、无投影，贴近截图的干净玻璃块
+    private val colorKeyGlass = 0xB8FFFFFF.toInt()        // 字母键：72% 白半透玻璃体
+    private val colorKeyGlassFn = 0x8CFFFFFF.toInt()      // 功能键：55% 白，比字母键更透
+    private val colorKeyGlassSpace = 0x99FFFFFF.toInt()   // 空格：60% 白
+    private val colorKeyDownGlass = 0x26000000    // 按下：叠一层轻微压暗，即时响应不靠动画
     private val colorAction = 0xFF5789DA.toInt()   // 动作键（发送）蓝，取自参考截图
-    private val colorActionGlass = 0xE65789DA.toInt()
-    private val colorKeyGlassSolid = 0xE6FFFFFF.toInt()   // Shift 打开时实心白玻璃
-    private val colorRimGlass = 0x3DFFFFFF        // 键帽 1dp 亮边
-    private val colorGlassShadow = 0x99000000     // 玻璃上的文字投影，保证亮背景下可读
-    private val colorSubGlass = 0xDCDCDC.toInt()  // 玻璃上的键顶角标/次要字，比纯色版更亮
+    private val colorActionGlass = 0xD95789DA.toInt()
+    private val colorKeyGlassSolid = 0xD95789DA.toInt()   // Shift 打开时实心蓝玻璃
+    private val colorGlassText = 0xFF17171A.toInt()       // 玻璃上的主文字：深色
+    private val colorSubGlass = 0x99000000.toInt()        // 玻璃上的键顶角标：半透明深灰
 
     /** true = 整块面板透明（窗口在做背景模糊），键帽用半透明版本 */
     private var glassMode = false
@@ -454,11 +455,10 @@ class KeyboardView(context: Context) : View(context) {
         val bg = if (on) 0x00000000 else colorBg
         bgPaint.color = bg
         setBackgroundColor(bg)
-        // 玻璃很透，白字在亮背景下会被冲掉，加一层极淡的投影托住
-        val blur = if (on) 1.2f else 0f
-        letterPaint.setShadowLayer(blur * 0.55f, 0f, 0.6f * density, colorGlassShadow)
-        labelPaint.setShadowLayer(blur * 0.55f, 0f, 0.6f * density, colorGlassShadow)
-        subPaint.setShadowLayer(if (on) 1f else 0f, 0f, 0.6f * density, colorGlassShadow)
+        // 浅色液态玻璃：深色文字直接压在浅色磨砂键帽上，不需要投影
+        letterPaint.setShadowLayer(0f, 0f, 0f, 0)
+        labelPaint.setShadowLayer(0f, 0f, 0f, 0)
+        subPaint.setShadowLayer(0f, 0f, 0f, 0)
         subPaint.color = if (on) colorSubGlass else colorSub
         glossShader = null
         invalidate()
@@ -574,9 +574,9 @@ class KeyboardView(context: Context) : View(context) {
         val cx = rect.centerX().coerceIn(w / 2f + 4f * density, width - w / 2f - 4f * density)
         var top = rect.top - h - 6f * density
         if (top < 2f * density) top = rect.top + 2f * density
-        previewBgPaint.color = 0xFF3A3A3A.toInt()
+        previewBgPaint.color = if (glassMode) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
         canvas.drawRoundRect(cx - w / 2f, top, cx + w / 2f, top + h, 9f * density, 9f * density, previewBgPaint)
-        previewTextPaint.color = 0xFFECECEC.toInt()
+        previewTextPaint.color = if (glassMode) colorGlassText else 0xFFECECEC.toInt()
         previewTextPaint.textSize = keyH * 0.52f
         val baseline = top + h / 2f - (previewTextPaint.descent() + previewTextPaint.ascent()) / 2f
         canvas.drawText(pk.label, cx, baseline, previewTextPaint)
@@ -622,7 +622,12 @@ class KeyboardView(context: Context) : View(context) {
             canvas.drawRoundRect(r, radius, radius, keyPaint)
             return
         }
-        keyPaint.color = if (key.style == KeyStyle.ACTION) colorActionGlass else 0x2AFFFFFF
+        keyPaint.color = when (key.style) {
+            KeyStyle.ACTION -> colorActionGlass
+            KeyStyle.SPACE -> colorKeyGlassSpace
+            KeyStyle.FUNCTION -> colorKeyGlassFn
+            KeyStyle.LETTER -> colorKeyGlass
+        }
         canvas.drawRoundRect(r, radius, radius, keyPaint)
     }
 
@@ -651,13 +656,13 @@ class KeyboardView(context: Context) : View(context) {
             if (pressed && !shiftOn && key.style != KeyStyle.ACTION) canvas.drawRoundRect(rect, radius, radius, pressPaint)
         }
 
-        val fg = if (shiftOn) colorOnKeyDark else colorText
+        val fg = if (shiftOn) 0xFFFFFFFF.toInt() else if (glassMode) colorGlassText else colorText
         val keyH = rect.height()
 
         when {
             key.icon == Icon.SHIFT -> drawShiftIcon(canvas, rect, fg, keyH)
             key.icon == Icon.BACKSPACE -> drawBackspaceIcon(canvas, rect, fg, keyH)
-            key.icon == Icon.WAVE -> drawWaveIcon(canvas, rect, keyH)
+            key.icon == Icon.WAVE -> drawWaveIcon(canvas, rect, fg, keyH)
             key.value == KEY_LANG -> drawLangKey(canvas, rect, keyH)
             key.style == KeyStyle.ACTION -> drawLabel(canvas, rect, key.label, fg, keyH)
             key.sub != null -> {
@@ -675,7 +680,7 @@ class KeyboardView(context: Context) : View(context) {
         }
         if (key.value == KEY_SHIFT && capsLocked) {
             // Caps 锁定：Shift 键底部一个小圆点提示
-            keyPaint.color = if (shiftOn) colorOnKeyDark else colorText
+            keyPaint.color = if (shiftOn) 0xFFFFFFFF.toInt() else if (glassMode) colorGlassText else colorText
             canvas.drawCircle(rect.centerX(), rect.bottom - 9f * density, 1.8f * density, keyPaint)
         }
     }
@@ -742,14 +747,14 @@ class KeyboardView(context: Context) : View(context) {
      * 空格中央的波形图标（参考图 7 个元素，高度比 12:32:64:40:18:32:12，间距 3.9dp）。
      * 只是装饰，空格键本身仍然上屏一个空格。
      */
-    private fun drawWaveIcon(canvas: Canvas, rect: RectF, keyH: Float) {
+    private fun drawWaveIcon(canvas: Canvas, rect: RectF, color: Int, keyH: Float) {
         val ratios = waveRatios
         val step = 3.9f * density
         val maxH = keyH * 0.4375f      // 最高一根 64px ≈ 21dp
         val cx = rect.centerX()
         val cy = rect.centerY()
         val halfW = step * (ratios.size - 1) / 2f
-        iconStrokePaint.color = colorText
+        iconStrokePaint.color = color
         iconStrokePaint.strokeWidth = 2.2f * density
         ratios.forEachIndexed { i, r ->
             val x = cx - halfW + i * step
@@ -766,7 +771,7 @@ class KeyboardView(context: Context) : View(context) {
         val otherChar = if (chineseMode) "英" else "拼"
 
         // 很淡的弧线（参考图里两个汉字之间的换向弧）
-        iconStrokePaint.color = if (glassMode) 0x66FFFFFF else 0xFF3A3A3A.toInt()
+        iconStrokePaint.color = if (glassMode) 0x33000000 else 0xFF3A3A3A.toInt()
         iconStrokePaint.strokeWidth = 1.3f * density
         val arcR = keyH * 0.150f
         val arcCx = cx + keyH * 0.030f
@@ -776,11 +781,11 @@ class KeyboardView(context: Context) : View(context) {
             -80f, 95f, false, iconStrokePaint
         )
 
-        labelPaint.color = colorText
+        labelPaint.color = if (glassMode) colorGlassText else colorText
         labelPaint.textSize = keyH * 0.320f
         canvas.drawText(activeChar, cx - keyH * 0.119f, cy - keyH * 0.098f, labelPaint)
 
-        labelPaint.color = if (glassMode) 0xB0B0B0.toInt() else 0xFF8C8C8C.toInt()
+        labelPaint.color = if (glassMode) 0x73000000 else 0xFF8C8C8C.toInt()
         labelPaint.textSize = keyH * 0.225f
         canvas.drawText(otherChar, cx + keyH * 0.069f, cy + keyH * 0.144f, labelPaint)
     }
