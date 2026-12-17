@@ -45,7 +45,10 @@ object CandidateRanker {
         val tail: Tail?,
         val doubleTail: Boolean,
         val lower: String = "",
-        val raw: String = ""
+        val raw: String = "",
+        /** 原始串里是否有连续重复字母（如 nihaao / zhongguoo），折叠后若能切成合法拼音则记录音节数 */
+        val duplicateCollapsed: Boolean = false,
+        val collapsedSyllables: Int = 0
     )
     data class Ranked(val words: List<String>, val map: IntArray)
 
@@ -230,7 +233,21 @@ object CandidateRanker {
         if (total <= 1 && letterCount(lower) > 6) total = 0
         val raw = if (lower.indexOf('\'') >= 0) lower.replace("'", "") else lower
         val doubleTail = ok && raw.length >= 2 && raw[raw.length - 1] == raw[raw.length - 2]
-        return Plan(total, englishTail(lower), doubleTail, lower, raw)
+        // 连续重复字母笔误（nihaao / zhongguoo / nihaoa 之外的 nihaoo）：折叠后是合法拼音则用于纠错
+        var hasDup = false
+        for (i in 1 until raw.length) if (raw[i] == raw[i - 1]) { hasDup = true; break }
+        var collapsedSyllables = 0
+        if (hasDup) {
+            val sb = StringBuilder(raw.length)
+            var last = '\u0000'
+            for (ch in raw) {
+                if (ch != last) { sb.append(ch); last = ch }
+            }
+            val collapsed = sb.toString()
+            val c = segmentCount(collapsed)
+            if (c > 1) collapsedSyllables = c
+        }
+        return Plan(total, englishTail(lower), doubleTail, lower, raw, hasDup, collapsedSyllables)
     }
 
     /**
@@ -275,6 +292,7 @@ object CandidateRanker {
             if (plan.totalSyllables > 0) plan.totalSyllables else segmentCount(raw)
         } else 0
         val hasDoubleTail = plan.doubleTail && totalForTypo > 1
+        val duplicateTypoSyllables = if (plan.collapsedSyllables > 1) plan.collapsedSyllables else 0
         // 完整拼音的目标音节数：优先按无分隔字母串切分（ni'hao → nihao = 2），
         // 切分失败（如 o'o'y 含不完整音节 y）时退回预编辑分段数。
         val rawSyllables = if (raw.isNotEmpty()) segmentCount(raw) else 0
@@ -286,7 +304,7 @@ object CandidateRanker {
 
         // 热路径快速返回：中英混输尾词 / 英文完全匹配 / 重复尾字母 / 命中本机搭配 / 重复候选都不存在时，
         // 直接返回 null，不分配 ArrayList / BooleanArray / HashSet（绝大多数逐键刷新走这里）。
-        if (!hasTail && exactAsciiIndex < 0 && !hasDoubleTail) {
+        if (!hasTail && exactAsciiIndex < 0 && !hasDoubleTail && duplicateTypoSyllables == 0) {
             var predHit = false
             if (predicted.isNotEmpty()) {
                 outer@ for (p in predicted) {
@@ -341,14 +359,16 @@ object CandidateRanker {
             addExisting(exactAsciiIndex)
         }
 
-        // 3) 末尾重复字母笔误（zhongguoo → 中国）：优先较短的纯汉字纠错候选
-        if (hasDoubleTail) {
-            // 末尾重复字母多为多打了一个键：先去掉一个末尾字母再按音节数推算目标汉字长度。
-            // 旧实现用 totalForTypo-1，在带分隔符的 zhong'guoo（引擎给 2 段）上得到 1，
-            // 永远匹配不到 2 字候选「中国」；未分隔输入的 segmentCount 会把多余字母算成一个音节。
-            val corrected = if (raw.length > 1) raw.dropLast(1) else raw
-            val segmented = segmentCount(corrected)
-            val targetLen = if (segmented > 0) segmented else totalForTypo - 1
+        // 3) 重复字母笔误（zhongguoo → 中国、nihaao → 你好）：折叠重复字母后按音节数提升纯汉字纠错候选
+        if (hasDoubleTail || duplicateTypoSyllables > 0) {
+            val targetLen = when {
+                duplicateTypoSyllables > 0 -> duplicateTypoSyllables
+                else -> {
+                    val corrected = if (raw.length > 1) raw.dropLast(1) else raw
+                    val segmented = segmentCount(corrected)
+                    if (segmented > 0) segmented else totalForTypo - 1
+                }
+            }
             for (i in 0 until n) {
                 val w = words[i]
                 if (isPureHan(w) && w.length == targetLen) {
@@ -371,7 +391,7 @@ object CandidateRanker {
         // 5) 候选质量治理：完整拼音输入时优先词长与音节数一致的整词候选，
         //    隐藏明显错切的拼凑候选（如 ni'hao 的「你哈哦」、o'o'y 的「哦哦呀」）。
         val exactLen = targetSyllables
-        val qualityManaged = exactLen >= 2 && !hasTail && exactAsciiIndex < 0 && !hasDoubleTail
+        val qualityManaged = exactLen >= 2 && !hasTail && exactAsciiIndex < 0 && !hasDoubleTail && duplicateTypoSyllables == 0
         if (qualityManaged) {
             // 5a) 精确长度候选：纯汉字且字数 == 音节数（排除感叹词口吃垃圾）
             var exactCount = 0
