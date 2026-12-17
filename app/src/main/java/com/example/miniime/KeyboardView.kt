@@ -905,15 +905,12 @@ class KeyboardView(context: Context) : View(context) {
             val base = ensureBaseLayer()
             if (base != null) {
                 canvas.drawBitmap(base, 0f, 0f, null)
-                // 只补画当前按下的键，静态键帽/文字直接复用底图
+                // 只补画当前按下的键，静态键帽/文字直接复用底图；多指同时按住时每个键都给反馈
                 val pk = pressedKey
-                if (pk != null && pk.rect.width() > 0f) {
-                    drawKey(canvas, pk)
-                } else {
-                    rows.forEach { row -> row.forEach { key ->
-                        if (key.rect.width() > 0f && isKeyPressed(key)) drawKey(canvas, key)
-                    } }
-                }
+                if (pk != null && pk.rect.width() > 0f) drawKey(canvas, pk)
+                rows.forEach { row -> row.forEach { key ->
+                    if (key !== pk && key.rect.width() > 0f && isKeyPressed(key)) drawKey(canvas, key)
+                } }
             } else {
                 rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
             }

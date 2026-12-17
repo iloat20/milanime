@@ -115,6 +115,11 @@ class CandidateBar(context: Context) : View(context) {
     private var cachedCandidateWidths = FloatArray(0)
     private var cachedWidthsSource: List<String>? = null
     private var cachedWidthsTextSize = -1f
+    /** 展开网格文字宽度缓存：只在候选/字号/格子宽度变化时测量，按下拖动不逐帧 measureText */
+    private var gridTextWidths = FloatArray(0)
+    private var gridWidthsSource: List<String>? = null
+    private var gridWidthsTextSize = -1f
+    private var gridWidthsCellW = -1f
     // 字号度量缓存：同一字号的 ascent/descent 只从 Paint 取一次，重绘候选时不再逐字调用
     private var metricSize = -1f
     private var metricBaselineOffset = 0f
@@ -141,6 +146,23 @@ class CandidateBar(context: Context) : View(context) {
         cachedWidthsSource = candidates
         cachedWidthsTextSize = sizePx
         return cachedCandidateWidths
+    }
+
+    private fun ensureGridWidths(cellW: Float): FloatArray {
+        val sizePx = gridTextSize * density
+        if (gridWidthsSource === candidates && gridWidthsTextSize == sizePx && gridWidthsCellW == cellW) {
+            return gridTextWidths
+        }
+        val n = candidates.size
+        if (gridTextWidths.size < n) gridTextWidths = FloatArray(n)
+        if (n > 0) {
+            candPaint.textSize = sizePx
+            for (i in 0 until n) gridTextWidths[i] = candPaint.measureText(candidates[i])
+        }
+        gridWidthsSource = candidates
+        gridWidthsTextSize = sizePx
+        gridWidthsCellW = cellW
+        return gridTextWidths
     }
 
     private fun invalidateSlots() {
@@ -769,7 +791,7 @@ class CandidateBar(context: Context) : View(context) {
         val paint = if (first) firstPaint else candPaint
         paint.textSize = gridTextSize * density
         val text = candidates[slot.index]
-        val tw = paint.measureText(text)
+        val tw = ensureGridWidths(slot.rect.width())[slot.index]
         val baseline = slot.rect.centerY() + baselineOffset(gridTextSize * density)
         if (tw > slot.rect.width()) {
             // 网格里极长候选：高度字号不变，仅水平压缩到格内，保证完整显示
