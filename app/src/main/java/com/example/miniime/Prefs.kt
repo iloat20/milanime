@@ -75,7 +75,7 @@ object Prefs {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_CAND_MAX, v.coerceIn(4, 8)).apply()
     }
 
-    /** 候选字号（sp）：默认 14.5sp，范围 12~18sp，步进 0.5sp。 */
+    /** 候选字号（sp）：默认 17.5sp，范围 12~18sp，步进 0.5sp。 */
     fun candFontSp(ctx: Context): Float {
         val raw = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .getFloat(KEY_CAND_FONT, PreferenceRules.CAND_FONT_DEFAULT)
