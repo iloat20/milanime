@@ -25,19 +25,22 @@ object CandidateFilter {
         }
         val raw = if (clean) preedit else preedit.replace("'", "").lowercase(Locale.ROOT)
         val hasPreedit = preedit.isNotEmpty() && raw.isNotEmpty()
+        val expectedTail = if (hasPreedit) CandidateRanker.englishTail(preedit)?.tail else null
         // 预扫描：是否含中文/非 ASCII 候选、是否存在纯英文候选（含原始拼音串）
         var hasHidden = false
         var hasAscii = false
+        var hasMixed = false
         var hasNonAscii = false
         for (i in 0 until n) {
             val w = candidates[i]
             if (hiddenWords.isNotEmpty() && w in hiddenWords) hasHidden = true
-            if (isPureAsciiWord(w)) hasAscii = true else if (w.isNotEmpty()) hasNonAscii = true
-            if ((hiddenWords.isEmpty() || hasHidden) && (!hasPreedit || !hasAscii || hasNonAscii)) {
-                // 仍需扫完才能确定 hasNonAscii 与 hidden
+            if (isPureAsciiWord(w)) hasAscii = true
+            else if (w.isNotEmpty()) {
+                hasNonAscii = true
+                if (isMixedHanAscii(w)) hasMixed = true
             }
         }
-        if (!hasHidden && (!hasPreedit || !hasAscii)) return Result(candidates, null)
+        if (!hasHidden && (!hasPreedit || (!hasAscii && !hasMixed))) return Result(candidates, null)
 
         // 候选过滤规则：
         // 1) 用户主动隐藏的词一律剔除；
@@ -53,6 +56,12 @@ object CandidateFilter {
                 if (hasNonAscii) continue
                 if (!w.equals(raw, ignoreCase = true) || w.indexOf('\'') >= 0) continue
             }
+            // 汉字 + 英文/拼音混合候选：只保留尾部与当前输入英文尾词完全一致的结果，
+            // 过滤「变小nxiao」「拿啊ssx」这类引擎/旧逻辑拼出的伪混输候选。
+            if (hasPreedit && isMixedHanAscii(w)) {
+                val ascii = asciiPart(w)
+                if (expectedTail == null || !ascii.equals(expectedTail, ignoreCase = true)) continue
+            }
             out.add(w)
             ids[count++] = i
         }
@@ -62,6 +71,23 @@ object CandidateFilter {
             for (i in 0 until n) if (ids[i] != i) { identity = false; break }
         }
         return if (identity) Result(candidates, null) else Result(out, ids.copyOf(count))
+    }
+
+    private fun isMixedHanAscii(w: String): Boolean {
+        var han = false
+        var ascii = false
+        for (ch in w) {
+            if (ch in '\u4e00'..'\u9fff') han = true
+            else if (ch in 'a'..'z' || ch in 'A'..'Z') ascii = true
+            if (han && ascii) return true
+        }
+        return false
+    }
+
+    private fun asciiPart(w: String): String {
+        val sb = StringBuilder(8)
+        for (ch in w) if (ch in 'a'..'z' || ch in 'A'..'Z') sb.append(ch)
+        return sb.toString()
     }
 
     private fun isPureAsciiWord(w: String): Boolean {

@@ -64,7 +64,7 @@ MiniIME/
 ├── scripts/
 │   ├── build-rust.sh
 │   ├── check-privacy.sh               # 9 项隐私/行为体检
-│   ├── run-selftest.sh                # 纯 JVM 逻辑回归（83 项断言）
+│   ├── run-selftest.sh                # 纯 JVM 逻辑回归（90 项断言）
 │   ├── selftest/RankerSelfTest.java
 │   ├── bench-host.sh
 │   ├── export_proofreader_weights.py  # ONNX 权重 → 纯 Kotlin 模型
