@@ -931,7 +931,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
     override fun onKey(key: String) {
-        logv { "onKey key=$key" }
+        logv { "onKey len=${key.length}" }
         swipeCandidates = null
         val wasSpace = key == KeyboardView.KEY_SPACE
         if (!wasSpace) lastSpaceAt = 0L
@@ -952,9 +952,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 (key == KeyboardView.KEY_SPACE || key == KeyboardView.KEY_BACKSPACE || key.length == 1)
             ) {
                 pendingEngineKeys.addLast(key)
-                logv { "引擎启动中，按键入队 key=$key queue=${pendingEngineKeys.size}" }
+                logv { "引擎启动中，按键入队 len=${key.length} queue=${pendingEngineKeys.size}" }
             } else {
-                logv { "引擎未就绪，忽略按键 key=$key" }
+                logv { "引擎未就绪，忽略按键 len=${key.length}" }
             }
             return
         }
@@ -1008,7 +1008,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
         // 以下只处理单字符（字母 / 数字 / 标点 / 符号）
         if (key.length != 1) {
-            Log.w(TAG, "未知按键: $key")
+            Log.w(TAG, "未知按键（长度 ${key.length}）")
             return
         }
         val c = key[0]
@@ -1626,7 +1626,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 NativeBridge.setRescoringContext(contextHistory.toString())
             }
         }
-        logv { "上屏 \"$text\"" }
+        logv { "上屏 chars=${text.length}" }
     }
 
     /** 无组字时退格：优先删除光标前 1 个字符，个别编辑器不支持时退回发送 DEL 按键 */
@@ -1770,7 +1770,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             refreshCandidateBar()
         }
         commitText(text)
-        logv { "剪贴板上屏 \"${text.take(30)}\"" }
+        logv { "剪贴板上屏 chars=${text.length}" }
     }
 
     private fun registerClipboardListener() {

@@ -15,3 +15,10 @@
 - 验证：`./gradlew :app:lintDebug --console=plain --no-daemon` → BUILD SUCCESSFUL；errors 0，warnings 41。
 - 指标：lint errors 11 → 0；lint warnings 41 → 41；未新增依赖/权限。
 - 结论：保留。风险：低（API 31+ 原路径不变，低版本此前会潜在崩溃）。
+## R2 2026-12-18 00:26–00:28 CST — 日志脱敏（禁止记录按键/上屏/剪贴板内容）
+- 问题：ImeService 的 logv/Log.w 在按键入队、上屏、剪贴板上屏、未知按键处拼接用户输入原文；虽然 VERBOSE=false 当前不输出，但源码仍存在记录用户输入内容的隐私风险。
+- 假设：改为仅记录长度/字符数，不改变任何输入逻辑；验证 assembleDebug 成功且 grep 不再有内容拼接日志。
+- 改动：ImeService.kt 6 处日志脱敏（key→length、上屏 text→chars、剪贴板→chars、未知按键→长度），+6/-6。
+- 验证：`./gradlew :app:assembleDebug` → BUILD SUCCESSFUL（1m2s）；下一步 verify-all 静态隐私门禁。
+- 指标：源码中用户内容日志点 4 → 0；lint errors 保持 0。
+- 结论：保留。风险：极低（仅日志格式）。
