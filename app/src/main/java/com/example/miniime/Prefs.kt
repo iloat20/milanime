@@ -13,6 +13,7 @@ object Prefs {
     private const val KEY_CORNERS = "kb_corners"
     private const val KEY_PREDICTION = "prediction_enabled"
     private const val KEY_LEARNING = "learning_enabled"
+    private const val KEY_NEURAL_RERANK = "neural_rerank_enabled"
 
     /** 液态玻璃面板不透明度：0（更通透）~ 100（更实），默认 50 呈现高透明 Liquid Glass */
     fun bgOpacity(ctx: Context): Int =
@@ -87,6 +88,14 @@ object Prefs {
 
     fun setLearningEnabled(ctx: Context, v: Boolean) {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_LEARNING, v).apply()
+    }
+
+    /** 是否启用本地神经整句重排（4M int8 模型，默认开；模型缺失时引擎自动回退） */
+    fun neuralRerankEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_NEURAL_RERANK, true)
+
+    fun setNeuralRerankEnabled(ctx: Context, v: Boolean) {
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_NEURAL_RERANK, v).apply()
     }
 
     fun keyPreview(ctx: Context): Boolean =

@@ -87,3 +87,10 @@
 - `CandidateFilter` / `CandidateRanker` 增加无分配快速返回：普通中文逐键刷新不再每键分配候选列表、映射数组、ArrayList/HashSet（仅在隐藏词命中、英文后移、尾词/纠错/搭配/去重重排时才分配）。
 - JVM 自测 48 项通过（新增 filter 原列表引用复用断言；自测同时覆盖去重回归）。
 - APK 49,544,568 字节，隐私体检 9/9；展开候选的 Backdrop effect 仍只在展开态挂载。
+
+
+## v0.9.48 本地神经整句重排补充
+- 接入 chinese-ime-lm **pinyin-ime-reranker-4M**（4,486,280 字节 int8 safetensors，Apache-2.0，模型内嵌语料署名）：仅在引擎组出多条整句读法时按上文重排，模型缺失/开关关闭自动回退 n-gram。
+- host 整句基准（`jintiantianqizhenhaowomenyiqichukuaiba` 200 轮 / 7600 键，启用模型）：avg **239.6 µs** / P50 236 µs / P95 **294 µs** / max 532 µs，峰值 RSS 58.1 MB；同机无模型对照 avg 247.3 µs / P95 349 µs / RSS 51.1 MB（延迟在测量噪声内，模型常驻约 7 MB）。
+- 神经重排开关切换（重建会话）约 11 ms；开关关闭后仍保留个人短语表。
+- APK：53,557,743 字节（含 4.5 MB 模型与许可证）；隐私体检 9/9。

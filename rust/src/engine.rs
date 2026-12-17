@@ -22,7 +22,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_0_44";
+pub const DICT_CONTENT_ID: &str = "dict-v2_0_45";
 
 /// 单次 pushKey 最多返回的候选数（候选栏折叠时显示前几个，展开后最多显示 30 个）
 const MAX_CANDIDATES: usize = 30;
@@ -144,6 +144,8 @@ thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
     /// init 重建会话时使用的学习开关（默认开启；敏感输入框切换时临时改 false）
     static LEARNING_ENABLED: Cell<bool> = const { Cell::new(true) };
+    /// 是否启用本地神经整句重排（4M int8 模型，离线运行；设置页可关闭）
+    static NEURAL_ENABLED: Cell<bool> = const { Cell::new(true) };
 }
 
 /// prepare(dict_dir)：只在后台准备运行目录/代次副本（不创建 Session、不占用 thread_local 引擎）。
@@ -224,9 +226,9 @@ pub fn init(dict_dir: &str) -> bool {
     // 首页行数设为 4：短语默认落在第 4 个候选位置，4 槽 / 5 槽候选栏都能直接看到（引擎默认 6 会排到第 6 位被挡住）。
     options.quick_phrase_candidates = true;
     options.first_page_rows = 4;
-    // 整句神经重排显式关闭（P0 E2）：引擎层 neural_keyboard 每次按键做整数点积，
-    // 本地未打包 chinese-ime-lm 权重，保持关闭以避免无意义开销；保留默认 n-gram/规则排序。
-    options.sentence_association.neural_keyboard = false;
+    // 整句神经重排：使用随包打包的 chinese-ime-lm 4M int8 本地模型（sentence-model.safetensors），
+    // 只在引擎组出多条整句读法时按上下文重排，模型缺失/损坏时引擎自动回退 n-gram 排序。
+    options.sentence_association.neural_keyboard = NEURAL_ENABLED.with(|c| c.get());
     // 自动造词边界（P1 D11）：只学习用户明确点选的词与搭配；回车原样上屏的临时英文/拼不成音节的
     // 字母串不自动写入英文词库，避免误触/输入中间态污染个人词库。
     options.learn_typed_spellings_on_enter = false;
@@ -489,6 +491,37 @@ pub fn set_learning_enabled(enabled: bool) -> bool {
     // 先 drop 会话与租约，再按新开关重建
     drop(engine);
     LEARNING_ENABLED.with(|c| c.set(enabled));
+    let ok = init(&dict_dir);
+    if ok {
+        restore_phrases(&phrases);
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.phrases = phrases;
+            }
+        });
+    }
+    ok
+}
+
+/// setNeuralRerankEnabled(enabled)：开关本地神经整句重排（需重建会话，保留个人短语表）。
+/// 返回最终是否已处于目标状态；引擎尚未 init 时只记录偏好，下次 init 生效。
+pub fn set_neural_rerank_enabled(enabled: bool) -> bool {
+    let current = ENGINE.with(|cell| cell.borrow().as_ref().map(|_| NEURAL_ENABLED.with(|c| c.get())));
+    let Some(_) = current else {
+        NEURAL_ENABLED.with(|c| c.set(enabled));
+        return true;
+    };
+    if NEURAL_ENABLED.with(|c| c.get()) == enabled {
+        return true;
+    }
+    let taken = ENGINE.with(|cell| cell.borrow_mut().take());
+    let Some(mut engine) = taken else {
+        return false;
+    };
+    let dict_dir = engine.dict_dir.clone();
+    let phrases = std::mem::take(&mut engine.phrases);
+    drop(engine);
+    NEURAL_ENABLED.with(|c| c.set(enabled));
     let ok = init(&dict_dir);
     if ok {
         restore_phrases(&phrases);
