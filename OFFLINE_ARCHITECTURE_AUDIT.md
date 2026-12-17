@@ -1,17 +1,17 @@
 # MiniIME 离线架构评估（对照「顶级本地离线输入法」蓝图）
 
-版本基准：v0.9.36 / versionCode 78（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
+版本基准：v0.9.37 / versionCode 79（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
 
 ## 结论速览
 
 | 蓝图支柱 | 状态 | 依据 |
 |---|---|---|
 | 零网络权限、硬隔离 | ✅ 已落地 | Manifest **无 INTERNET / 网络状态 / 存储权限**；`allowBackup="false"`、`usesCleartextTraffic="false"`；唯一权限为可选 `RECORD_AUDIO`（仅点麦克风时申请，离线语音专用）；`check-privacy.sh` 9/9 通过并强制禁止 `createSpeechRecognizer`（只能 `createOnDeviceSpeechRecognizer`） |
-| 功能全离线、飞行模式一致 | ✅ 已落地 | 整句 n-gram、rime-ice 词库、纠错、联想、英文校对 ONNX、英文滑行词表、语音识别全部本机运行；语音仅调用系统 Android 12+ 离线识别包，无网络回退 |
+| 功能全离线、飞行模式一致 | ✅ 已落地 | 整句 n-gram、rime-ice 词库、纠错、联想、纯 Kotlin 英文校对、英文滑行词表、语音识别全部本机运行；语音仅调用系统 Android 12+ 离线识别包，无网络回退 |
 | 输入数据零留存/零上传 | ✅ 已落地 | `VERBOSE=false` 关闭按键热路径日志（release 经 R8 裁剪）；密码/禁用个性化字段关闭学习、联想、上下文与语音；无统计/广告/账号 SDK；本地学习数据可一键重置 |
-| 端侧整句模型与精准纠错 | ✅ 已落地 | 打包 `msime-bigram.bin` + `msime-trigram.bin`（各 12 MB）参与整句词格打分；规则纠错（邻键误触/颠倒/漏多打/整句纠错）+ ONNX 神经拼写校对 |
+| 端侧整句模型与精准纠错 | ✅ 已落地 | 打包 `msime-bigram.bin` + `msime-trigram.bin`（各 12 MB）参与整句词格打分；规则纠错（邻键误触/颠倒/漏多打/整句纠错）+ 纯 Kotlin 端侧神经拼写校对 |
 | 滑动输入 | ✅ 已落地 | `KeyboardView.onSwipeListener` 记录滑过字母轨迹；中文模式送入本地全拼引擎出候选，英文模式由 `SwipeDecoder` 用本地 SCOWL 词表解码 8 候选 |
-| 端侧校对（ONNX） | ✅ 已落地 | `NeuralProofreader` 加载 `assets/models/english_proofreader.onnx`，ONNX Runtime Android 本机 CPU 推理 10 维人工特征 → MLP 打分；英文空格上屏前高置信度纠错，模型异常静默降级 |
+| 端侧校对（纯 Kotlin） | ✅ 已落地 | `NeuralProofreader` 读取本地词表，使用 `EnglishProofreaderModel` 纯 Kotlin 推理 10 维特征 → MLP 打分；权重由 `assets/models/english_proofreader.onnx` 离线导出并通过 5 组 parity 校验；已移除 ONNX Runtime（APK 缩减 18.5 MB） |
 | 离线语音识别 | ✅ 已落地 | `OfflineVoiceInput` 使用 `SpeechRecognizer.createOnDeviceSpeechRecognizer()`（Android 12+）zh-CN + `EXTRA_PREFER_OFFLINE=true`，无离线圈时明确提示且绝不回退联网识别；工具栏麦克风按钮 + 透明授权页 |
 | 低延迟与内存实测 | ✅ 有实测 | host 整句输入 7600 键：avg 207.5 µs / P95 267 µs / max 2239 µs，峰值 RSS 41.3 MB；ONNX 单次推理 avg 0.026 ms / P95 0.033 ms；见 `BENCHMARK.md` 与 `scripts/bench-host.sh` |
 | 深度个性化不上传 | ✅ 已落地 | 个人短语表、个人词频置顶、本地连续词对预测（上限 600 对，本机 SharedPreferences） |
@@ -29,10 +29,10 @@
 ### 2.1 端侧整句模型
 `msime-bigram.bin`（SHA-256 `59479c09…`）与 `msime-trigram.bin`（SHA-256 `a62ade20…`）随 APK 打包到 `assets/dict/`，由 `DictInstaller.RUNTIME_FILES` 安装到私有目录，参与整句词格打分与长句消歧；来源为中文维基百科词序列统计（CC BY-SA 4.0，见 `licenses/wikipedia-ngram-CC-BY-SA-4.0.md`）。拼音词库 581,359 条（合并 rime-ice 后），SQLite 完整性 ok。
 
-### 2.2 端侧神经校对（ONNX）
+### 2.2 端侧神经校对（ONNX 权重 + 纯 Kotlin 推理）
 - 模型：`assets/models/english_proofreader.onnx`（1,051 字节，10→16→1 MLP，opset 17，单线程 CPU）。
 - 训练/导出：`scripts/train_proofreader_onnx.py`，仅用项目自带 SCOWL 词频表构造键盘邻键错键样本，结果为本地 ONNX，无联网依赖。
-- 推理：`NeuralProofreader` 从本地词表生成编辑距离 ≤2 候选，提取 10 维特征调用 ONNX Runtime；`MIN_SCORE=0.88` 且领先次优才改写，模型缺失/异常自动静默降级。仅作用于英文模式空格上屏前，不改写已是合法词的内容，敏感输入框跳过。
+- 推理：`NeuralProofreader` 从本地词表生成编辑距离 ≤2 候选，提取 10 维特征调用 `EnglishProofreaderModel.score`（纯 Kotlin，无原生依赖）；`MIN_SCORE=0.88` 且领先次优才改写，模型缺失/异常自动静默降级。仅作用于英文模式空格上屏前，不改写已是合法词的内容，敏感输入框跳过。
 - 效果抽查与延迟见 `BENCHMARK.md`。
 
 ### 2.3 滑动输入
@@ -47,7 +47,7 @@
 
 ### 2.5 低延迟与内存
 `BENCHMARK.md` 记录可复现数据：整句输入 7600 键平均 207.5 µs、P95 267 µs、最大 2239 µs，峰值 RSS 41.3 MB；ONNX 单次推理平均 0.026 ms、P95 0.033 ms。脚本 `scripts/bench-host.sh` 可重跑。
-- 自动化验证：`cargo test --manifest-path rust/Cargo.toml --offline` 3 项通过；`./scripts/run-selftest.sh` 32 项逻辑断言通过；`./scripts/check-privacy.sh app-release.apk` 9/9 通过。
+- 自动化验证：`cargo test --manifest-path rust/Cargo.toml --offline` 3 项通过；`./scripts/run-selftest.sh` 42 项逻辑断言通过；`./scripts/verify-all.sh` 全门禁通过；`./scripts/check-privacy.sh app-release.apk` 9/9 通过。
 
 ## 3. 个性化与系统集成
 
@@ -57,4 +57,4 @@
 
 ## 4. 体积说明
 
-打包 bigram/trigram（+24 MB 资源，压缩后净增约 20 MB）与 ONNX Runtime Android（约 +18 MB）后 APK 约 65 MB；这是离线整句质量与端侧神经校对能力的显式代价。若后续需要瘦身，可评估：n-gram 量化/只保留 bigram、ONNX Runtime 换成 NCNN/TFLite 等更小推理后端，但均需重新验证精度与离线一致性。
+v0.9.37 已移除 ONNX Runtime（约 -18.5 MB），APK 从 68.0 MB 降至 49.5 MB；bigram/trigram 仍保留（各 12 MB）保障整句质量。后续若需继续瘦身，可评估 n-gram 量化或只保留 bigram，但需重新验证离线整句精度。

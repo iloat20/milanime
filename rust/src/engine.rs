@@ -143,6 +143,19 @@ thread_local! {
     static LEARNING_ENABLED: Cell<bool> = const { Cell::new(true) };
 }
 
+/// prepare(dict_dir)：只在后台准备运行目录/代次副本（不创建 Session、不占用 thread_local 引擎）。
+/// 可由后台线程调用；完成后再在主线程 init 会命中已就绪代次快速路径，避免主线程复制大词库。
+pub fn prepare(dict_dir: &str) -> bool {
+    let resources = Path::new(dict_dir);
+    let Some(base) = resources.parent() else {
+        return false;
+    };
+    let work = base.join("msime");
+    let user_data = work.join("user");
+    let cache = work.join("cache");
+    prepare_runtime_paths(resources, &user_data, &cache, DICT_CONTENT_ID).is_ok()
+}
+
 /// init(dict_dir)：准备运行目录并创建会话。幂等：同一目录重复调用直接返回 true。
 ///
 /// 对应 msime-engine 的固定调用序：
@@ -317,6 +330,22 @@ pub fn push_key_snapshot(key: &str) -> UiSnapshot {
             return UiSnapshot::default();
         };
         apply_key(engine, key);
+        snapshot_of(engine)
+    })
+}
+
+/// 滑行输入批量推入小写字母并只取一次展示快照：避免每字母都做一次完整 display_snapshot。
+pub fn push_sequence_snapshot(keys: &str) -> UiSnapshot {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return UiSnapshot::default();
+        };
+        for b in keys.bytes() {
+            if b.is_ascii_lowercase() {
+                engine.session.character(b, false);
+            }
+        }
         snapshot_of(engine)
     })
 }

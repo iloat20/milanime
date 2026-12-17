@@ -14,8 +14,8 @@ android {
         applicationId = "com.example.miniime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 78
-        versionName = "0.9.36"
+        versionCode = 79
+        versionName = "0.9.37"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         ndk {
@@ -53,6 +53,4 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("io.github.itshedimisawi:vitro:0.1.0")
-    // 端侧神经校对：仅本机 CPU 推理 ONNX 小模型，不联网
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
 }

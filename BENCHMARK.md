@@ -62,3 +62,10 @@
 - `CandidateRanker`：`zhong'guoo` 等带分隔符重复尾字母按去重后的音节数匹配汉字长度（修复 `totalForTypo - 1` 导致永远匹配不到 2 字词）；JVM 自测 32 项断言全部通过。
 - `PreferenceRules.normalizeCandMax`：修复手选 6 被强制成 8、5 被改成 6 的档位错误；默认 8，4~8 原样保留，越界回退 8。
 - 隐私体检 9/9；Rust `cargo test` 3/3；release 构建无 Kotlin 编译告警（文件选择回调迁移至 Activity Result API）。
+
+
+## v0.9.37 去 ONNX Runtime 与后台准备补充
+- APK：68,003,808 → 49,544,568 字节（-18,459,240，约 -27.1%）；解压后原生库仅 `libminiime.so`（7,457,576 字节）与 `libandroidx.graphics.path.so`（10,096 字节），`libonnxruntime*.so` 已消失。
+- 校对推理：10→16→1 MLP 改为纯 Kotlin Float/Double 计算，无 JNI/原生 session 初始化开销；5 组参考输入与 ONNX Runtime 输出误差 < 1e-5。
+- 主线程冷路径：词典安装/校验与 `NativeBridge.prepare`（代次复制、日志回放、索引）全部移至后台线程；主线程只做 Session 创建。滑行输入一次 JNI `pushSequenceSnapshot` + 一次快照渲染。
+- 候选召回：取消音节数硬过滤，仅按用户隐藏词过滤并保留 display→engine 映射；`nihao` 恢复「你好像/你好好/你好多」等长候选。

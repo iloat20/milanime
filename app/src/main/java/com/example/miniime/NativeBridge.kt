@@ -21,24 +21,28 @@ object NativeBridge {
         false
     }
 
+    /**
+     * 后台准备运行目录：只做词典代次复制、日志回放与索引准备（可在线程池执行，不持有引擎）。
+     * 让后续主线程 init 只走已就绪代次的快速路径，避免首启主线程长时间文件 IO。
+     */
+    external fun prepare(dictDir: String): Boolean
+
     /** 初始化引擎，dictDir 为词典目录绝对路径；成功返回 true */
     external fun init(dictDir: String): Boolean
-
-    /** 推入一个按键（小写字母 "a".."z"、" " 或 "backspace"），返回候选数组 */
-    external fun pushKey(key: String): Array<String>
 
     /**
      * 一次 JNI 调用完成「按键 + 取快照」，返回打包数组：
      * [composing("1"/"0"), preedit, prediction("1"/"0"), 候选...]。
-     * 替代 pushKey + isComposing + preedit + candidates 的 4 次往返与 4 次 display_snapshot。
      */
     external fun pushKeySnapshot(key: String): Array<String>
 
+    /**
+     * 滑行输入批量推入多个小写字母（整串只取一次显示快照），返回格式同 pushKeySnapshot。
+     */
+    external fun pushSequenceSnapshot(keys: String): Array<String>
+
     /** 只读当前快照，格式同 pushKeySnapshot 的返回值（select / reset 后刷新候选栏用） */
     external fun snapshot(): Array<String>
-
-    /** 选中第 index 个候选，返回要上屏的文本；无上屏内容时返回空串 */
-    external fun select(index: Int): String
 
     /**
      * 一次 JNI 完成「选中候选 + 取选后快照」，返回打包数组：
@@ -56,26 +60,8 @@ object NativeBridge {
     /** 清空组合状态 */
     external fun reset()
 
-    /** 当前是否处于组合中 */
-    external fun isComposing(): Boolean
-
-    /**
-     * 补充接口（阶段 11）：当前候选栏是否是「联想（下一词预测）」态。
-     * 联想态下 preedit 为空、candidates 非空，用来和 isComposing() 互补判断候选栏要不要显示。
-     */
-    external fun isPrediction(): Boolean
-
     /** 补充接口（阶段 11）：临时开关联想，英文模式下关掉，切回中文再打开 */
     external fun setPredictionAllowed(allowed: Boolean)
-
-    /**
-     * 补充接口（阶段 6）：只读当前候选快照，不改变引擎状态。
-     * 用于 select 之后刷新候选栏（引擎可能只吃掉候选覆盖的那段字母，剩余字母继续组字）。
-     */
-    external fun candidates(): Array<String>
-
-    /** 补充接口（阶段 6）：返回当前正在组字的拼音串，无组字时返回空串 */
-    external fun preedit(): String
 
     /** 整句联想上下文：把最近上屏的文字交给引擎做神经重排（模型缺失时引擎自动降级） */
     external fun setRescoringContext(context: String)

@@ -3,11 +3,7 @@ package com.example.miniime
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import java.io.File
-import java.nio.FloatBuffer
 import java.util.Collections
 import java.util.Locale
 import kotlin.math.abs
@@ -18,7 +14,7 @@ import kotlin.math.max
  * 端侧神经拼写校对（完全离线）：
  * 1. 用本机 SCOWL 英文词频表（filesDir/dict/msime-english.db）生成编辑距离 ≤2 的候选；
  * 2. 提取 10 维特征（编辑距离、首尾/前后缀、颠倒、键盘邻键、词频等）；
- * 3. 用随 APK 打包的 ONNX 小模型（assets/models/english_proofreader.onnx，10→16→1 MLP）打分；
+ * 3. 用由 assets/models/english_proofreader.onnx 导出的纯 Kotlin 10→16→1 MLP 打分（零 native 依赖）；
  * 4. 只有最高分 ≥ 阈值且与输入不同才返回纠正词，模型缺失/异常时静默降级为 null。
  *
  * 不联网、不上传输入内容，词表与模型全部来自本机。
@@ -26,7 +22,6 @@ import kotlin.math.max
 class NeuralProofreader(private val context: Context) {
     companion object {
         private const val TAG = "MiniIME"
-        private const val MODEL_ASSET = "models/english_proofreader.onnx"
         private const val MAX_WORDS = 12000
         private const val MIN_SCORE = 0.88f
         private const val MAX_EDIT = 2
@@ -42,10 +37,6 @@ class NeuralProofreader(private val context: Context) {
             }
     }
 
-    private val env: OrtEnvironment? = try { OrtEnvironment.getEnvironment() } catch (t: Throwable) {
-        Log.w(TAG, "ONNX 环境初始化失败，降级为无神经校对", t); null
-    }
-    private val session: OrtSession? = createSession()
     private val wordsByLen: Map<Int, List<WordEntry>> = loadWords()
     private val valid: HashSet<String> = HashSet<String>().apply {
         for (list in wordsByLen.values) for (w in list) add(w.word)
@@ -59,21 +50,6 @@ class NeuralProofreader(private val context: Context) {
     private val logMaxWeight = ln(1.0 + maxWeight)
 
     private data class WordEntry(val word: String, val weight: Int)
-
-    private fun createSession(): OrtSession? {
-        val env = env ?: return null
-        return try {
-            val bytes = context.assets.open(MODEL_ASSET).use { it.readBytes() }
-            val opts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(1)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            }
-            env.createSession(bytes, opts)
-        } catch (t: Throwable) {
-            Log.w(TAG, "加载端侧校对模型失败，静默降级", t)
-            null
-        }
-    }
 
     private fun loadWords(): Map<Int, List<WordEntry>> {
         val out = HashMap<Int, MutableList<WordEntry>>()
@@ -102,7 +78,7 @@ class NeuralProofreader(private val context: Context) {
 
     /** 返回高置信度纠正词；无需纠正/模型不可用/敏感场景由调用方决定是否调用 */
     fun suggest(raw: String): String? {
-        if (session == null || wordsByLen.isEmpty()) return null
+        if (wordsByLen.isEmpty()) return null
         val q = raw.lowercase(Locale.ROOT)
         if (q.length < 3 || q.length > 16 || q.any { it !in 'a'..'z' }) return null
         cache[q]?.let { return it }
@@ -124,8 +100,8 @@ class NeuralProofreader(private val context: Context) {
                 if (e.word == q) continue
                 val dist = editDistanceBounded(q, e.word, MAX_EDIT, dpA, dpB)
                 if (dist > MAX_EDIT) continue
-                val score = infer(features(q, e.word, e.weight, dist))
-                if (score != null && score.isFinite()) candidates.add(score to e.word)
+                val score = EnglishProofreaderModel.score(features(q, e.word, e.weight, dist))
+                if (score.isFinite()) candidates.add(score to e.word)
             }
         }
         candidates.sortByDescending { it.first }
@@ -137,25 +113,6 @@ class NeuralProofreader(private val context: Context) {
         } else null
         cache[q] = ans
         return ans
-    }
-
-    private fun infer(f: FloatArray): Float? {
-        val env = env ?: return null
-        val sess = session ?: return null
-        return try {
-            OnnxTensor.createTensor(env, FloatBuffer.wrap(f), longArrayOf(1, 10)).use { tensor ->
-                sess.run(mapOf("features" to tensor)).use { result ->
-                    val any = result.get(0).value
-                    when (any) {
-                        is Array<*> -> ((any[0] as? FloatArray)?.get(0)) ?: 0f
-                        is FloatArray -> any[0]
-                        else -> 0f
-                    }
-                }
-            }
-        } catch (t: Throwable) {
-            null
-        }
     }
 
     /**
