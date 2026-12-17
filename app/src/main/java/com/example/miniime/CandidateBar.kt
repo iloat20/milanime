@@ -379,10 +379,20 @@ class CandidateBar(context: Context) : View(context) {
         return 1
     }
 
-    /** 当前行是否需要右侧箭头/竖线位置：只有候选数超过可见槽位上限时才预留右侧 42dp */
+    /** 当前行是否需要右侧箭头/竖线位置：候选数超过槽位上限，或长词会挤掉槽位时预留右侧 42dp */
     private fun needsChevronSpace(): Boolean {
+        if (candidates.isEmpty()) return false
         val slotLimit = if (maxVisible <= 4) 4 else 5
-        return candidates.size > slotLimit
+        if (candidates.size > slotLimit) return true
+        val fullDp = (width / density - sidePad * 2f).coerceAtLeast(80f)
+        candPaint.textSize = candTextSize * density
+        var maxW = 0f
+        for (c in candidates) {
+            val w = candPaint.measureText(c)
+            if (w > maxW) maxW = w
+        }
+        val perSlotPx = (fullDp / candidates.size + 2f) * density
+        return maxW > perSlotPx
     }
 
     private fun usableWidthDp(): Float {
