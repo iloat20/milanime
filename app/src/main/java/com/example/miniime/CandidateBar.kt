@@ -56,6 +56,17 @@ class CandidateBar(context: Context) : View(context) {
         invalidate()
     }
 
+    /** 设置折叠态候选字号（sp，12~18）：全行统一字号，变化时重测宽度并重排槽位 */
+    fun setCandTextSize(sp: Float) {
+        val v = PreferenceRules.normalizeCandFontSp(sp)
+        if (candTextSize == v) return
+        candTextSize = v
+        cachedWidthsTextSize = -1f
+        invalidateSlots()
+        requestLayout()
+        invalidate()
+    }
+
     /**
      * 设置展开网格的原生 Backdrop 模糊半径（px）。仅在 Android 17 QPR2+ 且液态玻璃开启时生效，
      * 覆盖在键盘上时实时模糊下方键帽；不支持的设备自动回退为不透明玻璃底色。
@@ -301,8 +312,8 @@ class CandidateBar(context: Context) : View(context) {
     /** 剪贴板圆钮与右侧下拉圆钮的圆心距：参考图 149px = 42.6dp */
     private val toolGapClipboardToHide = 42.6f
 
-    /** 候选字号（参考图 58px 字高） */
-    private val candTextSize = 14.5f
+    /** 候选字号（sp，参考截图 14.5sp；设置页可调，全行统一字号） */
+    private var candTextSize = PreferenceRules.CAND_FONT_DEFAULT
     private val preTextSize = 13.5f
     private val gridTextSize = 15.5f
 
@@ -498,39 +509,16 @@ class CandidateBar(context: Context) : View(context) {
      * 绝不压缩候选文字。
      */
     private fun effectiveSlotCount(): Int {
-        val limit = maxVisible.coerceIn(4, 8)
-        val n = minOf(candidates.size, limit)
-        if (n == 0) return limit
-        val usable = usableWidthDp() * density
-        val widths = ensureCandidateWidths()
-        var maxW = 0f
-        for (i in 0 until n) {
-            val w = widths[i]
-            if (w > maxW) maxW = w
-        }
-        // 字号固定不变：按最长候选决定这一行放几个槽，保证每个候选都能完整显示；
-        // 允许 2dp 的轻微外溢（落在槽位间 4dp 空隙里），不挤压文字、不裁切。
-        val overflow = 2f * density
-        for (slots in limit downTo 1) {
-            if (maxW <= usable / slots + overflow) return slots
-        }
-        return 1
+        // 固定槽位数（4~8，默认 8）：与参考截图一致，优先保证每屏候选个数和等宽触摸热区；
+        // 超长候选在槽内做水平方向轻微收缩（字号高度不变），不再因此减少本行候选数。
+        return maxVisible.coerceIn(4, 8)
     }
 
-    /** 当前行是否需要右侧箭头/竖线位置：候选数超过槽位上限，或长词会挤掉槽位时预留右侧 42dp */
+    /** 当前行是否需要右侧箭头/竖线位置：仅当候选数超过固定槽位上限时预留右侧 42dp；
+     * 固定槽位下长候选在槽内水平收缩，不再为箭头额外留白。 */
     private fun needsChevronSpace(): Boolean {
         if (candidates.isEmpty()) return false
-        val slotLimit = maxVisible.coerceIn(4, 8)
-        if (candidates.size > slotLimit) return true
-        val fullDp = (width / density - sidePad * 2f).coerceAtLeast(80f)
-        val widths = ensureCandidateWidths()
-        var maxW = 0f
-        for (i in candidates.indices) {
-            val w = widths[i]
-            if (w > maxW) maxW = w
-        }
-        val perSlotPx = (fullDp / candidates.size + 2f) * density
-        return maxW > perSlotPx
+        return candidates.size > maxVisible.coerceIn(4, 8)
     }
 
     private fun usableWidthDp(): Float {
@@ -818,8 +806,19 @@ class CandidateBar(context: Context) : View(context) {
     private fun drawFixedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, fixedSize: Float) {
         paint.textSize = fixedSize
         val baseline = rect.centerY() + baselineOffset(fixedSize)
-        // 字号永远不变；槽位数由最长候选决定，候选文本不再被槽位裁切
-        canvas.drawText(text, rect.centerX(), baseline, paint)
+        // 字号高度永远不变；固定槽位下极长候选仅做水平方向压缩，保证 8 个候选都能完整显示
+        val maxW = rect.width()
+        val tw = paint.measureText(text)
+        if (tw > maxW && tw > 0f) {
+            val save = canvas.save()
+            canvas.translate(rect.centerX(), 0f)
+            canvas.scale(maxW / tw, 1f)
+            canvas.translate(-rect.centerX(), 0f)
+            canvas.drawText(text, rect.centerX(), baseline, paint)
+            canvas.restoreToCount(save)
+        } else {
+            canvas.drawText(text, rect.centerX(), baseline, paint)
+        }
     }
 
     // ---------- 空闲态工具栏图标（线稿矢量，与键盘图标同一画风） ----------

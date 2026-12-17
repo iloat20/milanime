@@ -462,6 +462,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             applyAppearance()
             keyboardView?.applyPrefs()
             candidateBar?.setMaxVisible(Prefs.candMax(this))
+            candidateBar?.setCandTextSize(Prefs.candFontSp(this))
             applyInputType(info?.inputType)
             updateAutoCaps()
             updateActionEnabled()

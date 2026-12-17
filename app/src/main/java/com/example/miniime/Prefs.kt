@@ -14,6 +14,7 @@ object Prefs {
     private const val KEY_PREDICTION = "prediction_enabled"
     private const val KEY_LEARNING = "learning_enabled"
     private const val KEY_NEURAL_RERANK = "neural_rerank_enabled"
+    private const val KEY_CAND_FONT = "cand_font_sp"
 
     /** 液态玻璃面板不透明度：0（更通透）~ 100（更实），默认 50 呈现高透明 Liquid Glass */
     fun bgOpacity(ctx: Context): Int =
@@ -72,6 +73,18 @@ object Prefs {
 
     fun setCandMax(ctx: Context, v: Int) {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_CAND_MAX, v.coerceIn(4, 8)).apply()
+    }
+
+    /** 候选字号（sp）：默认 14.5sp，范围 12~18sp，步进 0.5sp。 */
+    fun candFontSp(ctx: Context): Float {
+        val raw = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .getFloat(KEY_CAND_FONT, PreferenceRules.CAND_FONT_DEFAULT)
+        return PreferenceRules.normalizeCandFontSp(raw)
+    }
+
+    fun setCandFontSp(ctx: Context, v: Float) {
+        val normalized = PreferenceRules.normalizeCandFontSp(v)
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat(KEY_CAND_FONT, normalized).apply()
     }
 
     /** 上屏后是否显示下一词联想（默认开；关闭后不再请求/展示联想候选） */
