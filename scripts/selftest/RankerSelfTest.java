@@ -2,6 +2,7 @@ import com.example.miniime.CandidateFilter;
 import com.example.miniime.CandidateRanker;
 import com.example.miniime.EnglishProofreaderModel;
 import com.example.miniime.PreferenceRules;
+import com.example.miniime.PhraseImport;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -147,6 +148,30 @@ public class RankerSelfTest {
             check(Math.abs(got - expected[i]) < 1e-5f,
                     "proofreader parity #" + i + " got=" + got + " expected=" + expected[i]);
         }
+
+        // 个人词库文本导入：MiniIME 文本与 Rime .dict.yaml
+        List<PhraseImport.Item> mini = PhraseImport.INSTANCE.parse(
+                "\uFEFFwoshiceshi\t我是测试\nnihao 你好\n# comment\ninvalid\n");
+        check(mini.size() == 2, "mini import count=" + mini.size());
+        check(mini.get(0).getKey().equals("woshiceshi") && mini.get(0).getText().equals("我是测试"),
+                "mini tab entry");
+        check(mini.get(1).getKey().equals("nihao") && mini.get(1).getText().equals("你好"),
+                "mini space entry");
+        List<PhraseImport.Item> rime = PhraseImport.INSTANCE.parse(
+                "---\nname: demo\n...\n你好\tni hao\t100\n测试  ce'shi 50\n绿  lü\nbad line only\n");
+        check(rime.size() == 3, "rime import count=" + rime.size());
+        check(rime.get(0).getKey().equals("nihao") && rime.get(0).getText().equals("你好"),
+                "rime tab entry with spaced code");
+        check(rime.get(1).getKey().equals("ceshi") && rime.get(1).getText().equals("测试"),
+                "rime space entry with apostrophe");
+        check(rime.get(2).getKey().equals("lv") && rime.get(2).getText().equals("绿"),
+                "rime umlaut code");
+        List<PhraseImport.Item> dedupImport = PhraseImport.INSTANCE.parse("nihao 旧\nnihao 新\n");
+        check(dedupImport.size() == 1 && dedupImport.get(0).getText().equals("新"), "later entry wins");
+        check(PhraseImport.INSTANCE.normalizeRimeCode("Lü4 hao3").equals("lvhao"),
+                "rime code normalization");
+        check(PhraseImport.INSTANCE.normalizeRimeCode("ni@hao").isEmpty(),
+                "rime invalid code rejected");
 
         System.out.println("MiniIME logic selftest: " + passed + " checks passed.");
     }

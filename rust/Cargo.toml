@@ -15,6 +15,8 @@ crate-type = ["cdylib", "rlib"]
 jni = "0.22"
 # 拼音输入引擎（水杉输入法 msime-engine），0.x 期间 API 不稳定，精确锁定版本
 msime-engine = "=0.2.0"
+# 与引擎共用同一份 bundled SQLite（0.40），用于学习库容量维护（P1 D8）
+rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
 
 [profile.release]
 # 体积优先：本工程第一目标是“小巧”

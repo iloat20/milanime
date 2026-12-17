@@ -69,6 +69,9 @@ object NativeBridge {
     /** 个人词库：写入「拼音编码 → 词语/短语」列表，输入完整编码时并入候选；成功返回 true */
     external fun setUserPhrases(keys: Array<String>, texts: Array<String>): Boolean
 
+    /** 学习库超过 20 万条或 20MB 时清理旧记录并重建会话；返回删除行数，0 未超限，-1 重建失败 */
+    external fun pruneLearning(): Long
+
     /** 重置学习数据（个人词频、联想 ngram 等）并重建会话；成功返回 true */
     external fun resetLearning(): Boolean
 

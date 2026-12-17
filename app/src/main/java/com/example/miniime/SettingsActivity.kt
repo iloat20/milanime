@@ -214,7 +214,7 @@ class SettingsActivity : ComponentActivity() {
         root.addView(ioRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
         })
-        root.addView(hintText("文本格式：每行「拼音编码 词语」，UTF-8；导出/导入均通过系统文件选择器完成。"))
+        root.addView(hintText("支持 MiniIME 文本（每行「拼音编码 词语」）与 Rime 词典 .dict.yaml（「词语 拼音 权重」）；UTF-8，导入/导出均通过系统文件选择器完成。"))
 
         phraseEmpty = hintText("还没有自定义词条").apply { visibility = TextView.GONE }
         root.addView(phraseEmpty)
@@ -223,7 +223,18 @@ class SettingsActivity : ComponentActivity() {
 
         // ---- 联想与学习 ----
         root.addView(sectionTitle("联想与学习"))
-        root.addView(hintText("输入法会自动学习你的用词习惯，上屏后给出下一词联想；学习数据只保存在本机，可随时重置。"))
+        root.addView(hintText("输入法会自动学习你的用词习惯，上屏后给出下一词联想；学习数据只保存在本机，可随时重置。关闭自动学习后不再记录词频、新词与搭配（仅保留仍可用的已有学习数据）。"))
+        val learnSw = Switch(this).apply {
+            text = "自动学习新词与词频"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.learningEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setLearningEnabled(this@SettingsActivity, checked)
+            }
+        }
+        root.addView(learnSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
         val predSw = Switch(this).apply {
             text = "上屏后显示下一词联想"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -394,7 +405,7 @@ class SettingsActivity : ComponentActivity() {
 
     private fun startImportPhrases() {
         try {
-            importLauncher.launch(arrayOf("text/*"))
+            importLauncher.launch(arrayOf("text/*", "application/x-yaml", "application/yaml", "application/octet-stream"))
         } catch (t: Throwable) {
             Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
         }
@@ -414,27 +425,22 @@ class SettingsActivity : ComponentActivity() {
                 sb.toString()
             } ?: return
             val list = UserPhrases.load(this)
+            val parsed = PhraseImport.parse(text)
             var added = 0
             var skipped = 0
-            for (raw in text.lineSequence()) {
-                val line = raw.trim()
-                if (line.isEmpty()) continue
-                val sep = line.indexOf('\t').let { if (it >= 0) it else line.indexOf(' ') }
-                if (sep <= 0) { skipped++; continue }
-                val key = UserPhrases.normalizeKey(line.substring(0, sep))
-                val word = line.substring(sep + 1).trim()
-                if (!UserPhrases.isValidKey(key) || !UserPhrases.isValidText(word)) { skipped++; continue }
-                val idx = list.indexOfFirst { it.key == key }
+            for (item in parsed) {
+                val idx = list.indexOfFirst { it.key == item.key }
                 if (idx >= 0) {
-                    list[idx] = UserPhrase(key, word)
+                    list[idx] = UserPhrase(item.key, item.text)
                     added++
                 } else if (list.size < UserPhrases.MAX_ITEMS) {
-                    list.add(UserPhrase(key, word))
+                    list.add(UserPhrase(item.key, item.text))
                     added++
                 } else {
                     skipped++
                 }
             }
+            if (parsed.isEmpty()) skipped = text.lineSequence().count { it.isNotBlank() }
             if (added > 0) UserPhrases.save(this, list)
             refreshPhrases()
             Toast.makeText(this, "已导入 $added 条，跳过 $skipped 条", Toast.LENGTH_SHORT).show()
