@@ -2,6 +2,7 @@ package com.example.miniime
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -293,6 +294,9 @@ class KeyboardView(context: Context) : View(context) {
     private val glassShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val glassDetailPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassNoisePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var noiseShader: BitmapShader? = null
     private val glassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassHotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassSrcAtop = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
@@ -386,6 +390,12 @@ class KeyboardView(context: Context) : View(context) {
 
     // 当前被按下的键，用于绘制高亮和抬手时判定
     private var pressedKey: Key? = null
+    // 按压弹簧：0 = 完全抬起，1 = 按下峰值（允许轻微过冲）；pressGlowKey 让松手后的回落也有动画
+    private var pressGlowKey: Key? = null
+    private var pressLift = 0f
+    private var pressLiftVel = 0f
+    private var pressAnimating = false
+    private var pressLastNs = 0L
 
     // ---------- 长按（空格 → 关于页）与连删（退格） ----------
 
@@ -405,6 +415,7 @@ class KeyboardView(context: Context) : View(context) {
             key.value == KEY_SPACE -> {
                 longPressConsumed = true
                 pressedKey = null
+                startPressSpring()
                 invalidate()
                 onLongPressListener?.invoke()
             }
@@ -431,11 +442,54 @@ class KeyboardView(context: Context) : View(context) {
     fun cancelPendingInput() {
         removeCallbacks(longPressRunnable)
         removeCallbacks(backspaceRepeatRunnable)
+        pressAnimating = false
+        pressLift = 0f
+        pressLiftVel = 0f
+        pressGlowKey = null
         if (pressedKey != null) {
             pressedKey = null
             invalidate()
         }
         longPressConsumed = false
+    }
+
+    private fun startPressSpring() {
+        if (!glassMode) return
+        if (!pressAnimating) {
+            pressAnimating = true
+            pressLastNs = 0L
+        }
+        postInvalidateOnAnimation()
+    }
+
+    /** 轻量弹簧积分：仅在按压/回落约 0.2 秒内按帧推进，无对象分配，稳定后停止重绘 */
+    private fun stepPressSpring() {
+        val now = System.nanoTime()
+        if (pressLastNs == 0L) {
+            pressLastNs = now
+            postInvalidateOnAnimation()
+            return
+        }
+        val dt = ((now - pressLastNs) / 1_000_000_000f).coerceIn(0.001f, 0.032f)
+        pressLastNs = now
+        val target = if (pressedKey != null) 1f else 0f
+        val acc = (target - pressLift) * 320f - pressLiftVel * 26f
+        pressLiftVel += acc * dt
+        pressLift += pressLiftVel * dt
+        if (pressLift < 0f) {
+            pressLift = 0f
+            pressLiftVel = 0f
+        }
+        val settled = (target - pressLift) > -0.002f && (target - pressLift) < 0.002f &&
+            pressLiftVel > -0.02f && pressLiftVel < 0.02f
+        if (settled) {
+            pressLift = target
+            pressLiftVel = 0f
+            pressAnimating = false
+            if (target == 0f) pressGlowKey = null
+        } else {
+            postInvalidateOnAnimation()
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -548,6 +602,10 @@ class KeyboardView(context: Context) : View(context) {
         } else {
             specActive = false
             specPaint.shader = null
+            pressAnimating = false
+            pressLift = 0f
+            pressLiftVel = 0f
+            pressGlowKey = null
             setTiltActive(false)
         }
         invalidate()
@@ -642,6 +700,7 @@ class KeyboardView(context: Context) : View(context) {
     // ---------- 绘制 ----------
 
     override fun onDraw(canvas: Canvas) {
+        if (glassMode && pressAnimating) stepPressSpring()
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         if (glassMode) {
             // 玻璃键帽的光照层：投影 + 玻璃体 + 镜面边缘 + 斜向光泽 + 高光斑，整层缓存成一张位图
@@ -724,6 +783,12 @@ class KeyboardView(context: Context) : View(context) {
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glassSheenPaint)
         glassSheenPaint.xfermode = null
         glassSheenPaint.shader = null
+        // 细颗粒噪声：64×64 平铺，只作用在键帽像素内部，模拟真实玻璃的微纹理，避免塑料感
+        glassNoisePaint.shader = ensureNoiseShader()
+        glassNoisePaint.xfermode = glassSrcAtop
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glassNoisePaint)
+        glassNoisePaint.xfermode = null
+        glassNoisePaint.shader = null
         if (cached != null && cached !== bmp) cached.recycle()
         glassLayer = bmp
         glassSigW = width
@@ -735,25 +800,71 @@ class KeyboardView(context: Context) : View(context) {
         return bmp
     }
 
+    private fun ensureNoiseShader(): BitmapShader {
+        noiseShader?.let { return it }
+        val n = 64
+        val px = IntArray(n * n)
+        var seed = 0x9E3779B9.toInt()
+        for (i in px.indices) {
+            seed = seed * 1664525 + 1013904223
+            val r = (seed ushr 24) and 0xFF
+            px[i] = if (r < 136) ((3 + (r and 7)) shl 24) or 0x00FFFFFF
+            else (((r and 3) + 1) shl 24)
+        }
+        val tile = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        tile.setPixels(px, 0, n, 0, 0, n, n)
+        val sh = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        noiseShader = sh
+        return sh
+    }
+
     /**
-     * 单颗键的液态玻璃材质：高透明、无影、统一材质。字母键/功能键/空格同一层 45% 白玻璃，
-     * 背景色彩透出；动作键为半透明蓝玻璃；无描边、无投影；圆角统一 6dp。
+     * 单颗键的液态玻璃材质（静态烘焙层）：
+     * 统一 45% 白玻璃体 + 顶部受光/底部内阴影渐变 + 细色散边高光 + 1dp 内描边，无外部投影，
+     * 圆角统一 6dp；全部在页面/尺寸/Shift 变化时烘焙到一张位图，按键绘制不再重复计算。
      */
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
         val radius = keyGlassRadiusDp * density
-        if (key.value == KEY_SHIFT && effectiveShift) {
-            keyPaint.color = colorKeyGlassSolid
-            canvas.drawRoundRect(r, radius, radius, keyPaint)
-            return
-        }
-        keyPaint.color = when (key.style) {
-            KeyStyle.ACTION -> colorActionGlass
-            KeyStyle.SPACE -> colorKeyGlassSpace
-            KeyStyle.FUNCTION -> colorKeyGlassFn
-            KeyStyle.LETTER -> colorKeyGlass
+        val shiftOn = key.value == KEY_SHIFT && effectiveShift
+        keyPaint.color = when {
+            shiftOn -> colorKeyGlassSolid
+            key.style == KeyStyle.ACTION -> colorActionGlass
+            key.style == KeyStyle.SPACE -> colorKeyGlassSpace
+            key.style == KeyStyle.FUNCTION -> colorKeyGlassFn
+            else -> colorKeyGlass
         }
         canvas.drawRoundRect(r, radius, radius, keyPaint)
+
+        glassClip.reset()
+        glassClip.addRoundRect(r, radius, radius, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(glassClip)
+        // 玻璃体内部纵向光影：顶部受光亮、底部稍暗，形成厚度感（内阴影）
+        glassDetailPaint.shader = LinearGradient(
+            0f, r.top, 0f, r.bottom,
+            intArrayOf(0x26FFFFFF, 0x00FFFFFF, 0x0AFFFFFF, 0x17000000),
+            floatArrayOf(0f, 0.40f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(r, glassDetailPaint)
+        glassDetailPaint.shader = null
+        // 边缘高光 + 色散（青→白→粉的细边，模拟玻璃边缘折射出色散）
+        val inset = 0.5f * density
+        glassRimPaint.shader = LinearGradient(
+            r.left, r.top, r.right, r.bottom,
+            intArrayOf(0x55DFF4FF.toInt(), 0x22FFFFFF, 0x3DFFD6EE.toInt(), 0x1FFFFFFF),
+            floatArrayOf(0f, 0.36f, 0.74f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        glassRimPaint.strokeWidth = 1f * density
+        glassRimPaint.style = Paint.Style.STROKE
+        canvas.drawRoundRect(
+            r.left + inset, r.top + inset, r.right - inset, r.bottom - inset,
+            (radius - inset).coerceAtLeast(0f), (radius - inset).coerceAtLeast(0f), glassRimPaint
+        )
+        glassRimPaint.shader = null
+        canvas.restore()
     }
 
     private fun drawKey(canvas: Canvas, key: Key) {
@@ -764,12 +875,13 @@ class KeyboardView(context: Context) : View(context) {
         val shiftOn = key.value == KEY_SHIFT && effectiveShift
 
         if (glassMode) {
-            // 玻璃键帽的材质已烘焙在 glassLayer 里；按下时提亮（捕捉光线），无阴影
-            if (pressed && !shiftOn) {
-                // 动态变形：按下时键帽轻微放大并提亮（捕捉光线），无阴影，松开立即恢复
-                val grow = 1.2f * density
+            // 玻璃键帽的静态材质在 glassLayer 中；这里只画动态层：弹簧提亮 + 轻微放大
+            if (key === pressGlowKey && pressLift > 0.02f && !shiftOn) {
+                val lift = pressLift.coerceIn(0f, 1.25f)
+                val grow = 1.3f * density * lift
                 glassTmp.set(rect.left - grow, rect.top - grow, rect.right + grow, rect.bottom + grow)
-                keyPaint.color = colorKeyDownGlass
+                val a = ((0.20f + 0.14f * lift.coerceAtMost(1f)) * 255f).toInt().coerceIn(0, 255)
+                keyPaint.color = (a shl 24) or 0x00FFFFFF
                 canvas.drawRoundRect(glassTmp, radius + grow, radius + grow, keyPaint)
             }
         } else {
@@ -933,6 +1045,10 @@ class KeyboardView(context: Context) : View(context) {
                     specLastX = -999f
                     specLastY = -999f
                     updateSpecular(event.x, event.y, true)
+                    if (pressedKey != null) {
+                        pressGlowKey = pressedKey
+                        startPressSpring()
+                    }
                 }
                 val key = pressedKey
                 if (key?.value == KEY_SPACE && onLongPressListener != null) {
@@ -958,6 +1074,10 @@ class KeyboardView(context: Context) : View(context) {
                     removeCallbacks(backspaceRepeatRunnable)
                     pressedKey = current
                     spaceMoved = false
+                    if (glassMode) {
+                        if (current != null) pressGlowKey = current
+                        startPressSpring()
+                    }
                     invalidate()
                 } else if (current?.value == KEY_SPACE && !longPressConsumed && onCursorMoveListener != null) {
                     // 按住空格左右滑动：一格一格移动光标
@@ -986,6 +1106,7 @@ class KeyboardView(context: Context) : View(context) {
                 val wasLongPress = longPressConsumed
                 pressedKey = null
                 longPressConsumed = false
+                if (glassMode) startPressSpring()
                 if (glassMode && specActive) {
                     specActive = false
                     if (tiltRegistered) {
@@ -1007,6 +1128,7 @@ class KeyboardView(context: Context) : View(context) {
                 removeCallbacks(backspaceRepeatRunnable)
                 pressedKey = null
                 longPressConsumed = false
+                if (glassMode) startPressSpring()
                 if (glassMode && specActive) {
                     specActive = false
                     if (tiltRegistered) {
