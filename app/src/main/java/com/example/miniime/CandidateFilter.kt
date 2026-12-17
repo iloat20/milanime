@@ -19,9 +19,17 @@ object CandidateFilter {
     fun filter(candidates: List<String>, hiddenWords: Set<String>, preedit: String): Result {
         val n = candidates.size
         if (n == 0) return Result(candidates, null)
-        val raw = preedit.replace("'", "").lowercase(Locale.ROOT)
-        val completePinyin = raw.isNotEmpty() && raw.length >= 2 &&
-            raw.all { it in 'a'..'z' } && CandidateRanker.segmentCount(raw) >= 0
+        // 常见逐键输入已是小写且无分隔符，跳过 replace/lowercase 的临时字符串
+        var clean = true
+        for (ch in preedit) {
+            if (ch == '\'' || ch in 'A'..'Z') { clean = false; break }
+        }
+        val raw = if (clean) preedit else preedit.replace("'", "").lowercase(Locale.ROOT)
+        var asciiLetters = raw.length >= 2
+        if (asciiLetters) {
+            for (ch in raw) if (ch !in 'a'..'z') { asciiLetters = false; break }
+        }
+        val completePinyin = asciiLetters && CandidateRanker.segmentCount(raw) >= 0
         if (!completePinyin && hiddenWords.isEmpty()) return Result(candidates, null)
 
         // 零分配预扫描：绝大多数按键既不命中隐藏词、也没有英文候选可后移，

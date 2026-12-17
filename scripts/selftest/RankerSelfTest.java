@@ -51,6 +51,15 @@ public class RankerSelfTest {
         // 音节切分
         check(CandidateRanker.INSTANCE.segmentCount("nihao") == 2, "segment nihao");
         check(CandidateRanker.INSTANCE.segmentCount("zhongguo") == 2, "segment zhongguo");
+        check(CandidateRanker.INSTANCE.segmentCount("zhuang") == 1, "segment zhuang max-6 syllable");
+        check(CandidateRanker.INSTANCE.segmentCount("shuang") == 1, "segment shuang max-6 syllable");
+        check(CandidateRanker.INSTANCE.segmentCount("lvse") == 2, "segment lvse");
+        check(CandidateRanker.INSTANCE.segmentCount("") == 0, "segment empty");
+        check(CandidateRanker.INSTANCE.segmentCount("xyz") == -1, "segment invalid");
+        check(CandidateRanker.INSTANCE.segmentCount("woyaoqqq") == -1, "segment invalid tail");
+        CandidateRanker.Plan mixedPlan = CandidateRanker.INSTANCE.plan("wo'yao'meeting");
+        check(mixedPlan.getTail() != null && "meeting".equals(mixedPlan.getTail().getTail())
+                && mixedPlan.getTail().getPrefixSyllables() == 2, "englishTail unseparated");
 
         // 中英混输补全：wo'yao'meeting -> 我要meeting / 窝腰meeting
         checkRanked("wo'yao'meeting", list("我要", "窝腰"), ids(0, 1), Collections.emptyList(),
