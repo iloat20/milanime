@@ -130,6 +130,10 @@ internal class GlassBlurWindow(
 
     private fun ensureAvailability() {
         if (availabilityRegistered) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            blurAvailable = false
+            return
+        }
         try {
             val wm = context.getSystemService(WindowManager::class.java) ?: return
             blurAvailable = wm.isCrossWindowBlurEnabled
@@ -154,10 +158,12 @@ internal class GlassBlurWindow(
         availabilityListener = null
         availabilityRegistered = false
         blurAvailable = false
-        try {
-            context.getSystemService(WindowManager::class.java)
-                ?.removeCrossWindowBlurEnabledListener(listener)
-        } catch (_: RuntimeException) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                context.getSystemService(WindowManager::class.java)
+                    ?.removeCrossWindowBlurEnabledListener(listener)
+            } catch (_: RuntimeException) {
+            }
         }
     }
 
@@ -174,7 +180,9 @@ internal class GlassBlurWindow(
             setColor(Color.TRANSPARENT)
         }
         window.setBackgroundDrawable(background)
-        window.setDecorFitsSystemWindows(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        }
         window.setDimAmount(0f)
         window.attributes = window.attributes.apply {
             type = WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA
@@ -189,8 +197,13 @@ internal class GlassBlurWindow(
             windowAnimations = 0
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED or
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            setFitInsetsTypes(0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setFitInsetsTypes(0)
+            }
         }
         window.decorView.setPadding(0, 0, 0, 0)
         window.decorView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -222,7 +235,9 @@ internal class GlassBlurWindow(
             appliedCorners = radii
         }
         if (appliedRadius != radiusPx) {
-            window.setBackgroundBlurRadius(radiusPx)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                window.setBackgroundBlurRadius(radiusPx)
+            }
             appliedRadius = radiusPx
         }
     }
@@ -236,9 +251,11 @@ internal class GlassBlurWindow(
         appliedRadius = -1
         appliedCorners = null
         if (previous != null) {
-            try {
-                previous.window?.setBackgroundBlurRadius(0)
-            } catch (_: RuntimeException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    previous.window?.setBackgroundBlurRadius(0)
+                } catch (_: RuntimeException) {
+                }
             }
             try {
                 previous.dismiss()
