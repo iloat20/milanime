@@ -76,3 +76,10 @@
 - 已完成 R1–R9，全部保留，无回滚提交；lint errors 11 → 0，warnings 41 → 31。
 - assembleDebug/release 成功，privacy 9/9，selftest 96/96，Rust 4/4，TODO 0。
 - 高优先级项（lint 严重问题、日志脱敏、主线程 IO、内存静态泄漏警告）已完成且指标达标；无 adb/设备导致 connected/真机冒烟 BLOCKED，进入收尾并生成 MORNING_REPORT.md。
+
+## R10 2026-12-18 约 00:49–00:55 CST — 最终验证与收尾
+- `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:assembleRelease --console=plain --no-daemon` → BUILD SUCCESSFUL（2m34s；testDebugUnitTest NO-SOURCE）。
+- check-privacy.sh 9/9；run-selftest.sh 96/96；verify-all.sh 全 OK；TODO 0。
+- 最终大小：debug 64,141,305 B；release 53,559,435 B。
+- 停止条件：高优先级优化项完成且指标达标；设备测试/冒烟按 BLOCKED 记录。
+- 生成 MORNING_REPORT.md。

@@ -19,3 +19,8 @@
 
 ## 假设与回滚
 - R1 假设：仅加 Build.VERSION.SDK_INT 守卫，不改变 API 31+ 设备行为；验证 lint errors 11→0 且 assembleDebug 成功；失败则 `git checkout --` 回滚该文件。
+
+## 实际完成（约 00:55 收尾）
+- R1 lint NewApi 11→0；R2 日志脱敏；R3 LocalPredictor 预热/跳过同版本解析；R4 剪贴板异步加载；R5 移除静态 Context 字段；R6 performClick；R7 旧系统备份排除；R8 文案资源化；R9 cutout API 30 守卫。
+- 最终：lint errors 0 / warnings 31；selftest 96/96；privacy 9/9；Rust 4/4；device/connected BLOCKED。
+- MORNING_REPORT.md 已生成。
