@@ -14,8 +14,8 @@ android {
         applicationId = "com.example.miniime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 65
-        versionName = "0.9.23"
+        versionCode = 66
+        versionName = "0.9.24"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         ndk {
@@ -25,8 +25,14 @@ android {
 
     buildTypes {
         release {
-            // 第一版不做混淆，方便排查；后续阶段再按体积需要开启
-            isMinifyEnabled = false
+            // 0.9.24 起开启 R8 代码压缩与资源缩减，沿用 debug 签名以便覆盖安装已有版本
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

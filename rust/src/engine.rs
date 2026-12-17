@@ -18,7 +18,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_0_41";
+pub const DICT_CONTENT_ID: &str = "dict-v2_0_42";
 
 /// 单次 pushKey 最多返回的候选数（候选栏折叠时显示前几个，展开后最多显示 30 个）
 const MAX_CANDIDATES: usize = 30;
