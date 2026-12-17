@@ -567,3 +567,11 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - 去掉键盘上方单独占一行的工具栏，把「表情 / 剪贴板 / 设置」三个线稿图标画进候选栏：空闲态（无拼音、无候选）显示图标，开始打字（有拼音或候选）立即隐藏换成候选，键盘不再多占一行高度、布局更接近主流输入法。
 - 候选字号彻底固定：删除超长候选的水平压缩缩放，只在槽位内裁剪；折叠态默认 5 槽位，若前 5 个候选在当前字号下放不进各自槽位，自动改用 4 个更宽的槽位（4/5 槽位规则不变，默认 5），展开网格候选字号也统一为 19.5sp。
 - 隐私体检 8 项全 OK；APK versionName 0.8.5 / versionCode 37。
+
+
+## 阶段 14q（v0.8.6）：联想/词库体验阶段 A（P0）——联想态标记、去重、隐私学习门控
+
+- **联想态**：`CandidateBar.setState(preedit, candidates, prediction)` 区分普通组字候选与上屏后联想；`ImeService.applySnapshot` 组字中不混入联想，上屏后联想独立标记，继续沿用固定字号与 4/5 槽位规则。
+- **候选去重**：Rust `snapshot_of` 过滤空串并保持顺序去重，最多 30 条（O(n²) 但 n≤30，微秒级）；联想与普通候选不再重复。
+- **敏感输入隐私门控**：新增 Rust `set_learning_enabled(enabled)` 与 JNI `NativeBridge.setLearningEnabled`（`learning` 仅在会话建立时读取，切换时重建会话并自动恢复个人短语表，host 实测约 17–19ms，仅在切换输入框时触发）；`ImeService` 识别密码/`IME_FLAG_NO_PERSONALIZED_LEARNING` 输入框后关闭学习与联想、禁止写入上下文历史；`commitText` 敏感框不更新 `contextHistory`、不调用 `setRescoringContext`，剪贴板上屏同样不进入学习路径。
+- host 冒烟新增学习开关断言（关闭→上屏→恢复→短语表保留）通过；重新交叉编译 arm64 `libminiime.so`；隐私体检 8 项全 OK（仍保持零权限、不含 VIBRATE）；APK versionName 0.8.6 / versionCode 38。

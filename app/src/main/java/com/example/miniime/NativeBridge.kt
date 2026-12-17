@@ -81,6 +81,12 @@ object NativeBridge {
     external fun resetLearning(): Boolean
 
     /**
+     * 临时开关学习（密码等敏感输入框关闭，普通输入框恢复）。
+     * 引擎会重建会话并自动恢复个人短语表；返回最终是否成功处于目标状态。
+     */
+    external fun setLearningEnabled(enabled: Boolean): Boolean
+
+    /**
      * 补充接口：释放引擎资源（写完学习日志、停掉后台写线程）。
      * 在 ImeService.onDestroy 时调用；无参数无返回值，不改变“只传字符串和字符串数组”的边界约定。
      */
