@@ -1,6 +1,6 @@
 # MiniIME 离线架构评估（对照「顶级本地离线输入法」蓝图）
 
-版本基准：v0.9.39 / versionCode 81（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
+版本基准：v0.9.40 / versionCode 82（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
 
 ## 结论速览
 
@@ -28,6 +28,11 @@
 
 ### 2.1 端侧整句模型
 `msime-bigram.bin`（SHA-256 `59479c09…`）与 `msime-trigram.bin`（SHA-256 `a62ade20…`）随 APK 打包到 `assets/dict/`，由 `DictInstaller.RUNTIME_FILES` 安装到私有目录，参与整句词格打分与长句消歧；来源为中文维基百科词序列统计（CC BY-SA 4.0，见 `licenses/wikipedia-ngram-CC-BY-SA-4.0.md`）。拼音词库 581,359 条（合并 rime-ice 后），SQLite 完整性 ok。
+
+### 2.2 逐键热路径零分配优化（v0.9.40）
+- `CandidateFilter`：无隐藏词、无英文候选可后移时直接返回原候选列表引用，不再每键构造 ArrayList/IntArray；顺序未变化时同样复用原列表，让 `CandidateBar` 的引用缓存命中。
+- `CandidateRanker`：中英混输尾词 / 英文完全匹配 / 重复尾字母 / 本机搭配 / 重复候选均不存在时，零分配快速返回 null；去重语义仍由重复探测兜底（新增引用复用自测，自测 48 项）。
+- 结合 v0.9.39 的展开网格原生 Backdrop，逐键打字只做候选字符串判断，不增加 GPU effect。
 
 ### 2.2 原生 Backdrop 液态玻璃（v0.9.39）
 - 编译目标升级为 Android 17 QPR2（`compileSdk` 37，`minorApiLevel = 2`），调用官方新 API `View.setBackdropRenderEffect(RenderEffect)`（`SDK_INT_FULL >= 3700002` 才启用）。
@@ -57,7 +62,7 @@
 
 ### 2.5 低延迟与内存
 `BENCHMARK.md` 记录可复现数据：整句输入 7600 键平均 207.5 µs、P95 267 µs、最大 2239 µs，峰值 RSS 41.3 MB；ONNX 单次推理平均 0.026 ms、P95 0.033 ms。脚本 `scripts/bench-host.sh` 可重跑。
-- 自动化验证：`cargo test --manifest-path rust/Cargo.toml --offline` 3 项通过；`./scripts/run-selftest.sh` 47 项逻辑断言通过；`./scripts/verify-all.sh` 全门禁通过；`./scripts/check-privacy.sh app-release.apk` 9/9 通过。
+- 自动化验证：`cargo test --manifest-path rust/Cargo.toml --offline` 3 项通过；`./scripts/run-selftest.sh` 48 项逻辑断言通过；`./scripts/verify-all.sh` 全门禁通过；`./scripts/check-privacy.sh app-release.apk` 9/9 通过。
 
 ## 3. 个性化与系统集成
 

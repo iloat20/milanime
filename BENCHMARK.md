@@ -81,3 +81,9 @@
 - 编译 SDK 升级至 Android 17 QPR2（SDK 37.2）；展开候选栏网格使用 `View.setBackdropRenderEffect`（模糊 + 饱和度链）实时处理同窗下方键盘内容，折叠/收起即清除 effect。
 - APK 体积保持 49,544,568 字节（无新增依赖、纯平台 API），隐私体检 9/9；host 输入引擎指标不受影响（沿用 v0.9.38：avg 241.2 µs / P95 300 µs）。
 - 注意：Backdrop 渲染为 GPU 合成操作，仅在展开候选网格时启用；折叠态不挂 effect，不增加日常打字开销。
+
+
+## v0.9.40 W3 逐键热路径零分配补充
+- `CandidateFilter` / `CandidateRanker` 增加无分配快速返回：普通中文逐键刷新不再每键分配候选列表、映射数组、ArrayList/HashSet（仅在隐藏词命中、英文后移、尾词/纠错/搭配/去重重排时才分配）。
+- JVM 自测 48 项通过（新增 filter 原列表引用复用断言；自测同时覆盖去重回归）。
+- APK 49,544,568 字节，隐私体检 9/9；展开候选的 Backdrop effect 仍只在展开态挂载。

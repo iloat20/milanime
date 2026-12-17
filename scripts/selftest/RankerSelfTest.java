@@ -82,10 +82,11 @@ public class RankerSelfTest {
         check(Arrays.equals(dedup.getMap(), ids(0, 2)), "duplicate ids keep first");
 
         // 候选过滤：只隐藏用户主动移除的词，不按音节数硬删合理长词
-        CandidateFilter.Result all = CandidateFilter.INSTANCE.filter(
-                list("你好", "你好像", "你好好", "你好多", "拟好"), Collections.emptySet());
+        java.util.List<String> rawCandidates = list("你好", "你好像", "你好好", "你好多", "拟好");
+        CandidateFilter.Result all = CandidateFilter.INSTANCE.filter(rawCandidates, Collections.emptySet());
         check(all.getWords().equals(list("你好", "你好像", "你好好", "你好多", "拟好")), "filter keeps longer candidates");
         check(all.getBaseMap() == null, "filter empty hidden map null");
+        check(all.getWords() == rawCandidates, "filter reuses original list reference when unchanged");
         CandidateFilter.Result hidden = CandidateFilter.INSTANCE.filter(
                 list("你好", "你好像", "你好好", "你好多", "拟好"), Collections.singleton("你好像"));
         check(hidden.getWords().equals(list("你好", "你好好", "你好多", "拟好")), "filter hidden words");

@@ -119,6 +119,48 @@ object CandidateRanker {
     ): Ranked? {
         val n = words.size
         if (n == 0) return null
+        val lower = preedit.lowercase(Locale.ROOT)
+        val raw = lower.replace("'", "")
+        val tail = plan.tail
+        val hasTail = tail != null && tail.tail.length >= 3
+
+        // 纯英文输入：与输入完全一致的英文候选才值得重排；先做无分配探测
+        var exactAsciiIndex = -1
+        if (lower.isNotEmpty() && lower.all { it in 'a'..'z' } && raw.length >= 2) {
+            for (i in 0 until n) {
+                val w = words[i]
+                if (w.isNotEmpty() && w.all { it in 'a'..'z' || it in 'A'..'Z' } &&
+                    w.equals(raw, ignoreCase = true)) {
+                    exactAsciiIndex = i
+                    break
+                }
+            }
+        }
+        val totalForTypo = if (plan.doubleTail) {
+            if (plan.totalSyllables > 0) plan.totalSyllables else segmentCount(raw)
+        } else 0
+        val hasDoubleTail = plan.doubleTail && totalForTypo > 1
+
+        // 热路径快速返回：中英混输尾词 / 英文完全匹配 / 重复尾字母 / 命中本机搭配 / 重复候选都不存在时，
+        // 直接返回 null，不分配 ArrayList / BooleanArray / HashSet（绝大多数逐键刷新走这里）。
+        if (!hasTail && exactAsciiIndex < 0 && !hasDoubleTail) {
+            var predHit = false
+            if (predicted.isNotEmpty()) {
+                outer@ for (p in predicted) {
+                    for (w in words) if (w == p) { predHit = true; break@outer }
+                }
+            }
+            if (!predHit) {
+                // 仍要保留去重语义：发现重复候选时走完整重排路径（去重并返回映射）
+                var dup = false
+                dupCheck@ for (i in 1 until n) {
+                    val w = words[i]
+                    for (j in 0 until i) if (words[j] == w) { dup = true; break@dupCheck }
+                }
+                if (!dup) return null
+            }
+        }
+
         val outWords = ArrayList<String>(n + 2)
         val outIds = ArrayList<Int>(n + 2)
         val usedIdx = BooleanArray(n)
@@ -137,12 +179,8 @@ object CandidateRanker {
             outWords.add(w); outIds.add(-1); changed = true
         }
 
-        val lower = preedit.lowercase(Locale.ROOT)
-        val raw = lower.replace("'", "")
-
         // 1) 中英混输：汉字候选 + 末尾英文词，置顶最多 2 条
-        val tail = plan.tail
-        if (tail != null && tail.tail.length >= 3) {
+        if (hasTail && tail != null) {
             var made = 0
             for (i in 0 until n) {
                 val w = words[i]
@@ -155,21 +193,13 @@ object CandidateRanker {
         }
 
         // 2) 纯英文输入：与输入完全一致的英文候选提到首位（忽略大小写，保留候选原大小写）
-        if (lower.isNotEmpty() && lower.all { it in 'a'..'z' } && raw.length >= 2) {
-            for (i in 0 until n) {
-                val w = words[i]
-                if (w.isNotEmpty() && w.all { it in 'a'..'z' || it in 'A'..'Z' } &&
-                    w.equals(raw, ignoreCase = true)) {
-                    if (i != 0) changed = true
-                    addExisting(i)
-                    break
-                }
-            }
+        if (exactAsciiIndex >= 0) {
+            if (exactAsciiIndex != 0) changed = true
+            addExisting(exactAsciiIndex)
         }
 
         // 3) 末尾重复字母笔误（zhongguoo → 中国）：优先较短的纯汉字纠错候选
-        val totalForTypo = if (plan.totalSyllables > 0) plan.totalSyllables else segmentCount(raw)
-        if (plan.doubleTail && totalForTypo > 1) {
+        if (hasDoubleTail) {
             // 末尾重复字母多为多打了一个键：先去掉一个末尾字母再按音节数推算目标汉字长度。
             // 旧实现用 totalForTypo-1，在带分隔符的 zhong'guoo（引擎给 2 段）上得到 1，
             // 永远匹配不到 2 字候选「中国」；未分隔输入的 segmentCount 会把多余字母算成一个音节。
