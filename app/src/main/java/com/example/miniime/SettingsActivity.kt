@@ -304,7 +304,7 @@ class SettingsActivity : ComponentActivity() {
             Prefs.setHeightScale(this, heights[idx].second)
             refreshChips()
         }
-        val cands = listOf(4, 5)
+        val cands = listOf(4, 5, 6)
         val curC = Prefs.candMax(this)
         fillChips(candRow, cands.map { "$it 个" }, cands.indexOf(curC)) { idx ->
             Prefs.setCandMax(this, cands[idx])

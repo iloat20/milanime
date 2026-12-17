@@ -53,12 +53,12 @@ object Prefs {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putFloat(KEY_HEIGHT, v).apply()
     }
 
-    /** 候选栏固定显示个数：4 或 5（固定槽位，不再按候选宽度伸缩） */
+    /** 候选栏固定显示个数：4~6（默认 6；旧版 cand_max 的 4/5 仍兼容） */
     fun candMax(ctx: Context): Int =
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_CAND_MAX, 5).let { if (it <= 4) 4 else 5 }
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getInt(KEY_CAND_MAX, 6).coerceIn(4, 6)
 
     fun setCandMax(ctx: Context, v: Int) {
-        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_CAND_MAX, if (v <= 4) 4 else 5).apply()
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putInt(KEY_CAND_MAX, v.coerceIn(4, 6)).apply()
     }
 
     /** 上屏后是否显示下一词联想（默认开；关闭后不再请求/展示联想候选） */

@@ -20,6 +20,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -440,6 +441,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 先尝试打开整块面板的背景模糊（液态玻璃），再按结果决定面板是否半透明
         setupGlass()
 
+        val density = resources.displayMetrics.density
+        val hairH = (density * 0.6f).toInt().coerceAtLeast(1)
+        // 竖向列只给候选栏留「折叠态」固定高度；展开网格作为上层覆盖视图向下盖住键盘，
+        // 不再撑高容器把键盘往下推（也不会让键盘在展开时重排跳动）。
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackground(panelDrawable())
@@ -449,14 +454,32 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 hair,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    (resources.displayMetrics.density * 0.6f).toInt().coerceAtLeast(1)
+                    hairH
                 )
             )
-            addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            // 折叠候选栏占位（真正的 CandidateBar 在上层 FrameLayout 里，可向下展开覆盖键盘）
+            addView(
+                View(this@ImeService),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (CandidateBar.FOLDED_HEIGHT_DP * density).toInt()
+                )
+            )
             addView(keyboard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         containerRef = container
         hairRef = container.getChildAt(0)
+        // 根布局 FrameLayout：候选栏叠在竖向列上方，顶部对齐发丝线下方；
+        // 折叠/展开只改 CandidateBar 自身高度，容器和键盘键位保持不动。
+        val root = FrameLayout(this).apply {
+            addView(container, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+            addView(
+                bar,
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = hairH
+                }
+            )
+        }
         // 一开始毛玻璃还没确认，先用实色外观（与参考截图一致）；模糊生效后再切到玻璃
         keyboard.setGlassMode(glassEnabled)
         bar.setGlassMode(glassEnabled)
@@ -465,7 +488,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 让最后一排键避开系统导航栏：只认「窗口底边和屏幕底边的实际重叠」和窗口真实 insets，
         // 两者都为 0 就一点都不加。ColorOS 等系统自带「键盘抬高」时窗口本身已经上移，
         // 这里再补固定的 navigation_bar_height 就会把键盘整体顶高。
-        container.setOnApplyWindowInsetsListener { v, insets ->
+        root.setOnApplyWindowInsetsListener { v, insets ->
             navInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 insets.getInsets(WindowInsets.Type.navigationBars()).bottom
             } else {
@@ -475,7 +498,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             updateBottomPadding()
             insets
         }
-        container.requestApplyInsets()
+        root.requestApplyInsets()
         // 键盘卡片的位置/大小一变，同步毛玻璃子窗口的矩形（候选栏高度、底部避让变化都会触发）
         container.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or0, ob ->
             if (l != ol || t != ot || r != or0 || b != ob) {
@@ -486,7 +509,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         container.post(syncGlassRunnable)
         // 首帧之后再建立引擎会话（500ms 兜底）
-        scheduleEngineStart(container)
+        scheduleEngineStart(root)
         // 系统抬高键盘会重新布局输入法窗口：窗口位置/尺寸一变就重算底部避让
         val decor = window?.window?.decorView
         if (decor != null && decorBoundView !== decor) {
@@ -495,7 +518,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 updateBottomPadding()
             }
         }
-        return container
+        return root
     }
 
     /**
