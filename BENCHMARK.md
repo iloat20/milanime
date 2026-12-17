@@ -75,3 +75,9 @@
 - host 整句输入（7600 键 / 200 轮）复测：avg 241.2 µs / P50 238 µs / P95 300 µs / max 493 µs，峰值 RSS 51.2 MB；仍远低于 10 ms 视觉流畅阈值。
 - 候选质量：完整拼音输入时纯英文混输候选稳定移至末尾；英文混输最小前缀 3 字母（`meeting` / `wifi` / `PDF` 保留，`ni` / `shi` / `de` 不再被英文词挤占第 2 位）。
 - 无障碍：`KeyboardView` 与 `CandidateBar` 暴露 `AccessibilityNodeProvider` 虚拟节点，支持 TalkBack 逐键朗读与点击/长按。
+
+
+## v0.9.39 原生 Backdrop 补充
+- 编译 SDK 升级至 Android 17 QPR2（SDK 37.2）；展开候选栏网格使用 `View.setBackdropRenderEffect`（模糊 + 饱和度链）实时处理同窗下方键盘内容，折叠/收起即清除 effect。
+- APK 体积保持 49,544,568 字节（无新增依赖、纯平台 API），隐私体检 9/9；host 输入引擎指标不受影响（沿用 v0.9.38：avg 241.2 µs / P95 300 µs）。
+- 注意：Backdrop 渲染为 GPU 合成操作，仅在展开候选网格时启用；折叠态不挂 effect，不增加日常打字开销。

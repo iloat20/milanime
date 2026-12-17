@@ -1,6 +1,6 @@
 # MiniIME 离线架构评估（对照「顶级本地离线输入法」蓝图）
 
-版本基准：v0.9.38 / versionCode 80（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
+版本基准：v0.9.39 / versionCode 81（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
 
 ## 结论速览
 
@@ -28,6 +28,11 @@
 
 ### 2.1 端侧整句模型
 `msime-bigram.bin`（SHA-256 `59479c09…`）与 `msime-trigram.bin`（SHA-256 `a62ade20…`）随 APK 打包到 `assets/dict/`，由 `DictInstaller.RUNTIME_FILES` 安装到私有目录，参与整句词格打分与长句消歧；来源为中文维基百科词序列统计（CC BY-SA 4.0，见 `licenses/wikipedia-ngram-CC-BY-SA-4.0.md`）。拼音词库 581,359 条（合并 rime-ice 后），SQLite 完整性 ok。
+
+### 2.2 原生 Backdrop 液态玻璃（v0.9.39）
+- 编译目标升级为 Android 17 QPR2（`compileSdk` 37，`minorApiLevel = 2`），调用官方新 API `View.setBackdropRenderEffect(RenderEffect)`（`SDK_INT_FULL >= 3700002` 才启用）。
+- 候选栏展开网格：对同窗口内覆盖在键盘上方的自身 View 设置 `Blur + ColorMatrix 饱和度` 渲染链，实时采样模糊下方键帽，再叠加半透明磨砂底（`0xB8F7F7F5`）形成液态玻璃；折叠/收起/离开窗口时清除 effect，旧系统回退不透明底色。
+- 边界说明：View Backdrop 只采样同一窗口内已绘制内容，不能跨 App 窗口；输入法面板背后的其他 App 继续用 `GlassBlurWindow` 的跨窗口 `setBackgroundBlurRadius()`（Android 17 QPR2 起 SurfaceFlinger 在所有设备支持窗口模糊）。
 
 ### 2.2 端侧无障碍与候选体验（v0.9.38）
 - 键盘 / 候选栏均实现 `AccessibilityNodeProvider` 虚拟节点：按键包含朗读标签、屏幕坐标、选中态与点击/长按动作；候选栏支持逐条候选朗读、展开/收起、工具栏按钮操作。

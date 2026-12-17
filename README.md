@@ -1,12 +1,13 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 离线语音的安卓拼音输入法（`v0.9.38` / `versionCode 80`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 离线语音的安卓拼音输入法（`v0.9.39` / `versionCode 81`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + 自绘 Canvas 键盘 + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
 - **权限最小化**：仅声明可选 `RECORD_AUDIO`（用户点工具栏麦克风时才通过透明页申请，供系统 Android 12+ 离线语音使用）；**永不声明 INTERNET / 网络状态 / 存储 / 震动等权限**，`allowBackup=false`、`usesCleartextTraffic=false`
 - **完全离线**：中文词库、bigram/trigram 整句模型、英文滑行词表、纯 Kotlin 端侧神经校对、下一词联想、学习与个人词库全部在本机运行；无账号、无遥测、无广告 SDK
 - **无障碍与跟手性**：键盘按键与候选栏均提供虚拟无障碍节点（TalkBack / Switch Access 可逐键朗读、点击、长按）；抬手容错半径内跳过整页命中扫描，减少热路径开销
+- **原生 Backdrop 液态玻璃**：编译目标升级到 Android 17 QPR2（SDK 37.2），候选栏展开网格使用 `View.setBackdropRenderEffect()` 实时模糊下方键帽并提升饱和度，叠加半透明磨砂底；旧系统自动回退实色底。键盘背后的其他 App 仍由跨窗口背景模糊（`setBackgroundBlurRadius`）处理
 - **仅 arm64-v8a**
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象
 - **依赖白名单**：Compose BOM / activity-compose + Vitro（仅设置页玻璃预览）；Rust 仅 `jni` 与 `msime-engine`（无 ONNX Runtime、无网络库）
@@ -74,7 +75,8 @@ MiniIME/
 ├── BENCHMARK.md
 ├── V0.9.36_ENGINEERING_POLISH_REPORT.md
 ├── V0.9.37_W0_W1_ENGINEERING_REPORT.md
-└── V0.9.38_W2_ACCESSIBILITY_REPORT.md
+├── V0.9.38_W2_ACCESSIBILITY_REPORT.md
+└── V0.9.39_NATIVE_BACKDROP_GLASS_REPORT.md
 ```
 
 ## 构建与验证

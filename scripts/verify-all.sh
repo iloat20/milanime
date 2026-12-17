@@ -36,6 +36,15 @@ while read -r fn; do
 done < <(grep -oE 'external fun [a-zA-Z0-9_]+' app/src/main/java/com/example/miniime/NativeBridge.kt | awk '{print $3}')
 if [ -n "$missing" ]; then bad "JNI 未导出声明:$missing"; else ok "JNI Kotlin 声明与 Rust 导出对齐"; fi
 
+# 2.5) Android 17 QPR2 原生 Backdrop 液态玻璃接入
+if grep -q "minorApiLevel = 2" app/build.gradle.kts && \
+   grep -q "setBackdropRenderEffect" app/src/main/java/com/example/miniime/NativeBackdrop.kt && \
+   grep -q "NativeBackdrop.applyLiquidGlass" app/src/main/java/com/example/miniime/CandidateBar.kt; then
+  ok "Android 17 QPR2 (SDK 37.2) 原生 Backdrop API 已接入"
+else
+  bad "缺少 Android 17 QPR2 Backdrop 接入"
+fi
+
 # 3) 词典数据版本 ↔ Rust DICT_CONTENT_ID 一致
 kv=$(grep -oE 'DATA_VERSION = "[^"]+"' app/src/main/java/com/example/miniime/DictInstaller.kt | cut -d'"' -f2)
 rv=$(grep -oE 'DICT_CONTENT_ID: &str = "dict-v[^"]+"' rust/src/engine.rs | cut -d'"' -f2)

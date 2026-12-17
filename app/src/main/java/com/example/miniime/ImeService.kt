@@ -488,6 +488,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 }
             }
         }
+        val density0 = resources.displayMetrics.density
+        bar.setBackdropBlur((Prefs.blurDp(this) * 0.55f * density0).coerceIn(8f * density0, 32f * density0))
         candidateBar = bar
 
         val keyboard = KeyboardView(this).also {
@@ -638,6 +640,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         keyboardView?.setGlassMode(glass)
         keyboardView?.setGlassOpacity(Prefs.bgOpacity(this))
         candidateBar?.setGlassMode(glass)
+        candidateBar?.setBackdropBlur(
+            (Prefs.blurDp(this) * 0.55f * resources.displayMetrics.density)
+                .coerceIn(8f * resources.displayMetrics.density, 32f * resources.displayMetrics.density)
+        )
         if (!glass) {
             val rounded = Prefs.corners(this)
             val opaque = Prefs.bgOpacity(this) >= 100
