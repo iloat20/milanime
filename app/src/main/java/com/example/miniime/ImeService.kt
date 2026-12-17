@@ -284,6 +284,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 } catch (t: Throwable) {
                     Log.w(TAG, "预热滑行解码器失败", t)
                 }
+                if (destroyed) return@execute
+                try {
+                    localPredictor
+                } catch (t: Throwable) {
+                    Log.w(TAG, "预热本地联想词对失败", t)
+                }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "提交预热任务失败", t)
@@ -412,7 +418,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         lastCommittedToken = ""
         localWordsByDisplay = null
         pendingEngineKeys.clear()
-        localPredictor.reload()
+        // 已初始化时只做轻量版本检查；首次加载已放到 initWorker 预热，避免 onStartInput 主线程读盘。
+        if (localPredictorInitialized) localPredictor.reload()
         lastSelStart = -1
         composingNow = false
         swipeCandidates = null

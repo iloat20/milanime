@@ -22,3 +22,10 @@
 - 验证：`./gradlew :app:assembleDebug` → BUILD SUCCESSFUL（1m2s）；下一步 verify-all 静态隐私门禁。
 - 指标：源码中用户内容日志点 4 → 0；lint errors 保持 0。
 - 结论：保留。风险：极低（仅日志格式）。
+## R3 2026-12-18 00:29–00:31 CST — LocalPredictor 预热与版本未变跳过重复解析
+- 问题：onStartInput 每次切输入框都调用 localPredictor.reload()，首次会触发懒加载构造 + 再次 reload（重复解析最多 600 条词对，主线程 SharedPreferences 读取）；每次切框都会清空并重新 split 全部词对。预热仅覆盖神经校对/滑行解码，未覆盖本地联想。
+- 假设：把 LocalPredictor 首次构造加入 initWorker 预热；onStartInput 仅在已初始化时 reload；reload 在 hidden_words_ver 未变时只清缓存直接返回。预期切框时词对解析次数 600 条/次 → 0，首次主线程解析 2 次 → 0（后台预热 1 次）。
+- 改动：LocalPredictor.kt +2（版本相同早退）；ImeService.kt +9/-1（initWorker 预热 localPredictor，onStartInput 条件 reload）。共 +11/-1。
+- 验证：`./gradlew :app:assembleDebug` → BUILD SUCCESSFUL（1m1s）；`scripts/verify-all.sh` 全 OK，JVM selftest 96 checks passed，Rust 4 passed。
+- 指标：输入框切换时重复解析词对 600 条 → 0；assembleDebug 成功；selftest 96/96；lint errors 0（未回归）。
+- 结论：保留。风险：低（学习版本变化仍走完整重载；后台预热与主线程共用 Lazy 锁，仅首次可能等待数毫秒）。
