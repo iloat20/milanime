@@ -255,15 +255,17 @@ class KeyboardView(context: Context) : View(context) {
     // 液态玻璃（iOS 26 Liquid Glass）：高透明、无影、统一材质——字母键/功能键/空格共用
     // 同一层半透明白玻璃（45%），背景光线与色彩直接透上来；无描边、无投影、无渐变；
     // 按下时提亮（光泽捕捉）并跟随手指位置叠加动态高光；圆角统一 6dp。
-    private val colorKeyGlass = 0x73FFFFFF.toInt()        // 统一透明玻璃体：45% 白
+    // 参考实机截图：键帽是「柔白高光→冷灰蓝底部」的软胶玻璃块，带柔和下方阴影；
+    // 仍是半透明材质（字母/功能/空格同一材质），背景色彩能透出，圆角统一 6dp。
+    private val colorKeyGlass = 0xEBFFFFFF.toInt()        // 键帽基色（渐变在 drawGlassBody 内烘焙）
     private val colorKeyGlassFn = colorKeyGlass           // 与字母键同一材质
     private val colorKeyGlassSpace = colorKeyGlass        // 与字母键同一材质
     private val colorKeyDownGlass = 0x40FFFFFF.toInt()    // 按下：玻璃捕捉光线后的提亮
     private val colorAction = 0xFF5789DA.toInt()   // 动作键（发送）蓝，取自参考截图
-    private val colorActionGlass = 0xB35789DA.toInt()     // 半透明蓝玻璃（动作键）
-    private val colorKeyGlassSolid = 0xB35789DA.toInt()   // Shift 打开时半透明蓝玻璃
-    private val colorGlassText = 0xFF17171A.toInt()       // 玻璃上的主文字：深色
-    private val colorSubGlass = 0x99000000.toInt()        // 玻璃上的键顶角标：半透明深灰
+    private val colorActionGlass = 0xE0729FE8.toInt()     // 动作键蓝玻璃（渐变在 drawGlassBody 内）
+    private val colorKeyGlassSolid = 0xE35586D8.toInt()   // Shift 打开时蓝玻璃
+    private val colorGlassText = 0xFF15171C.toInt()       // 玻璃上的主文字：近黑
+    private val colorSubGlass = 0xFF7F8794.toInt()        // 玻璃上的键顶角标：冷灰
 
     /** true = 整块面板透明（窗口在做背景模糊），键帽用半透明版本 */
     private var glassMode = false
@@ -783,12 +785,6 @@ class KeyboardView(context: Context) : View(context) {
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glassSheenPaint)
         glassSheenPaint.xfermode = null
         glassSheenPaint.shader = null
-        // 细颗粒噪声：64×64 平铺，只作用在键帽像素内部，模拟真实玻璃的微纹理，避免塑料感
-        glassNoisePaint.shader = ensureNoiseShader()
-        glassNoisePaint.xfermode = glassSrcAtop
-        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glassNoisePaint)
-        glassNoisePaint.xfermode = null
-        glassNoisePaint.shader = null
         if (cached != null && cached !== bmp) cached.recycle()
         glassLayer = bmp
         glassSigW = width
@@ -819,51 +815,67 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     /**
-     * 单颗键的液态玻璃材质（静态烘焙层）：
-     * 统一 45% 白玻璃体 + 顶部受光/底部内阴影渐变 + 细色散边高光 + 1dp 内描边，无外部投影，
-     * 圆角统一 6dp；全部在页面/尺寸/Shift 变化时烘焙到一张位图，按键绘制不再重复计算。
+     * 单颗键的液态玻璃材质（静态烘焙层），对齐参考实机截图的键帽：
+     * 柔和下方投影 + 顶部纯白提亮 → 中段柔和过渡 → 底部冷灰蓝渐变（软胶/玻璃厚度感），
+     * 圆角统一 6dp；无描边、无噪点，整体仍是半透明材质让背景色彩透出。
+     * 全部在页面/尺寸/Shift 变化时烘焙到一张位图，按键绘制不再重复计算。
      */
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
         val radius = keyGlassRadiusDp * density
         val shiftOn = key.value == KEY_SHIFT && effectiveShift
-        keyPaint.color = when {
-            shiftOn -> colorKeyGlassSolid
-            key.style == KeyStyle.ACTION -> colorActionGlass
-            key.style == KeyStyle.SPACE -> colorKeyGlassSpace
-            key.style == KeyStyle.FUNCTION -> colorKeyGlassFn
-            else -> colorKeyGlass
-        }
-        canvas.drawRoundRect(r, radius, radius, keyPaint)
+        val isAction = key.style == KeyStyle.ACTION
 
+        // 1) 柔和下方投影：让键帽像浮在面板上（烘焙进静态层，热路径零开销）
+        glassShadowPaint.color = if (shiftOn || isAction) 0x3D37517E else 0x303B4F6E
+        glassShadowPaint.style = Paint.Style.FILL
+        glassShadowPaint.setMaskFilter(BlurMaskFilter(3.2f * density, BlurMaskFilter.Blur.NORMAL))
+        glassTmp.set(r.left, r.top + 1.0f * density, r.right, r.bottom + 3.4f * density)
+        canvas.drawRoundRect(glassTmp, radius, radius, glassShadowPaint)
+        glassShadowPaint.setMaskFilter(null)
+
+        // 2) 垂直渐变键帽
+        val colors: IntArray
+        val stops: FloatArray
+        when {
+            shiftOn -> {
+                colors = intArrayOf(0xEF78A4EE.toInt(), 0xEB5E8FE0.toInt(), 0xE04E7FD4.toInt())
+                stops = floatArrayOf(0f, 0.55f, 1f)
+            }
+            isAction -> {
+                colors = intArrayOf(0xF08AB1F2.toInt(), 0xEC79A4EC.toInt(), 0xE36C99E2.toInt())
+                stops = floatArrayOf(0f, 0.55f, 1f)
+            }
+            else -> {
+                colors = intArrayOf(
+                    0xF0FFFFFF.toInt(),
+                    0xEBFAFCFF.toInt(),
+                    0xE3F3F5FA.toInt(),
+                    0xD3D9E2F0.toInt()
+                )
+                stops = floatArrayOf(0f, 0.52f, 0.82f, 1f)
+            }
+        }
+        glassDetailPaint.style = Paint.Style.FILL
+        glassDetailPaint.shader = LinearGradient(
+            0f, r.top, 0f, r.bottom, colors, stops, Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
+        glassDetailPaint.shader = null
+
+        // 3) 顶部 1dp 细高光，模拟光从上方进入玻璃的亮边
         glassClip.reset()
         glassClip.addRoundRect(r, radius, radius, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(glassClip)
-        // 玻璃体内部纵向光影：顶部受光亮、底部稍暗，形成厚度感（内阴影）
         glassDetailPaint.shader = LinearGradient(
-            0f, r.top, 0f, r.bottom,
-            intArrayOf(0x26FFFFFF, 0x00FFFFFF, 0x0AFFFFFF, 0x17000000),
-            floatArrayOf(0f, 0.40f, 0.72f, 1f),
+            0f, r.top, 0f, r.top + 2.4f * density,
+            intArrayOf(0x66FFFFFF, 0x00FFFFFF),
+            floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawRect(r, glassDetailPaint)
+        canvas.drawRect(r.left, r.top, r.right, r.top + 2.4f * density, glassDetailPaint)
         glassDetailPaint.shader = null
-        // 边缘高光 + 色散（青→白→粉的细边，模拟玻璃边缘折射出色散）
-        val inset = 0.5f * density
-        glassRimPaint.shader = LinearGradient(
-            r.left, r.top, r.right, r.bottom,
-            intArrayOf(0x55DFF4FF.toInt(), 0x22FFFFFF, 0x3DFFD6EE.toInt(), 0x1FFFFFFF),
-            floatArrayOf(0f, 0.36f, 0.74f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        glassRimPaint.strokeWidth = 1f * density
-        glassRimPaint.style = Paint.Style.STROKE
-        canvas.drawRoundRect(
-            r.left + inset, r.top + inset, r.right - inset, r.bottom - inset,
-            (radius - inset).coerceAtLeast(0f), (radius - inset).coerceAtLeast(0f), glassRimPaint
-        )
-        glassRimPaint.shader = null
         canvas.restore()
     }
 

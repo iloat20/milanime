@@ -294,8 +294,8 @@ class CandidateBar(context: Context) : View(context) {
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
         dividerPaint.color = if (on) 0x33000000 else colorDivider
         pressPaint.color = if (on) 0x66FFFFFF else 0x1FFFFFFF
-        toolBgPaint.color = if (on) 0x80FFFFFF.toInt() else 0xFF2A2A2A.toInt()
-        toolBgPressPaint.color = if (on) 0xCCFFFFFF.toInt() else 0xFF3E3E3E.toInt()
+        toolBgPaint.color = if (on) 0xF0FFFFFF.toInt() else 0xFF2A2A2A.toInt()
+        toolBgPressPaint.color = if (on) 0xFFFFFFFF.toInt() else 0xFF3E3E3E.toInt()
         toolStrokePaint.color = if (on) colorTextGlass else 0xFFDEDEDE.toInt()
         toolFillPaint.color = if (on) colorTextGlass else 0xFFDEDEDE.toInt()
         invalidate()
