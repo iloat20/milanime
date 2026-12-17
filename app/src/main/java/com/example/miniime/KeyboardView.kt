@@ -56,7 +56,7 @@ class KeyboardView(context: Context) : View(context) {
     private enum class KeyStyle { LETTER, FUNCTION, SPACE, ACTION }
 
     /** 键上的特殊图标（Canvas 矢量绘制，不依赖 emoji 字体） */
-    private enum class Icon { NONE, SHIFT, BACKSPACE, WAVE }
+    private enum class Icon { NONE, SHIFT, BACKSPACE }
 
     /**
      * 一个按键。
@@ -130,7 +130,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun funcBottomRow(firstLabel: String, firstValue: String): List<Key> = listOf(
         Key(firstLabel, firstValue, fnWeight, style = KeyStyle.FUNCTION, gapBefore = 0f),
         Key("123", KEY_NUM, fnWeight, style = KeyStyle.FUNCTION, gapBefore = 5f),
-        Key("", KEY_SPACE, 3.2f, style = KeyStyle.SPACE, icon = Icon.WAVE, gapBefore = 5f),
+        Key("空格", KEY_SPACE, 3.2f, style = KeyStyle.SPACE, gapBefore = 5f),
         Key("", KEY_BACKSPACE, fnWeight, style = KeyStyle.FUNCTION, icon = Icon.BACKSPACE, gapBefore = 5f),
     )
 
@@ -170,7 +170,7 @@ class KeyboardView(context: Context) : View(context) {
         return listOf(
             Key(firstLabel, firstValue, 2.02f, style = KeyStyle.FUNCTION, gapBefore = 0f),
             Key("，", ",", 1.21f, sub = "。", longSub = "。", style = KeyStyle.FUNCTION, gapBefore = 5f),
-            Key("", KEY_SPACE, 4.43f, style = KeyStyle.SPACE, icon = Icon.WAVE, gapBefore = 5f),
+            Key("空格", KEY_SPACE, 4.43f, style = KeyStyle.SPACE, gapBefore = 5f),
             lang,
             action,
         )
@@ -221,7 +221,7 @@ class KeyboardView(context: Context) : View(context) {
     private val appCtx = context.applicationContext
 
     /** 键盘高度倍率（设置里可调）与按键放大预览开关 */
-    private var heightScale = 1.18f
+    private var heightScale = 1.10f
     private var previewEnabled = true
 
     /** 屏幕左右留白：7.8dp（参考图 27px @density3.5） */
@@ -1045,7 +1045,6 @@ class KeyboardView(context: Context) : View(context) {
         when {
             key.icon == Icon.SHIFT -> drawShiftIcon(canvas, rect, fg, keyH)
             key.icon == Icon.BACKSPACE -> drawBackspaceIcon(canvas, rect, fg, keyH)
-            key.icon == Icon.WAVE -> drawWaveIcon(canvas, rect, fg, keyH)
             key.value == KEY_LANG -> drawLangKey(canvas, rect, keyH)
             key.style == KeyStyle.ACTION -> drawLabel(canvas, rect, key.label, fg, keyH)
             key.sub != null -> {

@@ -24,7 +24,7 @@ import android.view.accessibility.AccessibilityNodeProvider
  * 微信输入法「深色」一比一复刻候选栏：
  *  - 上一行：正在输入的拼音（如 ni'hao），左对齐，15dp 浅色字，末尾一根细光标；
  *  - 下一行：候选词。首选是 37×33dp 的浅灰圆角块 + 蓝字（#5C89D2），其余候选等距排在 42dp 的槽位上；
- *    右侧一根 1dp 竖线分隔，再右侧一个「∨」，点它把全部候选（最多 30 个）展开成 5 列网格，最后一格是「收起」。
+ *    右侧一根 1dp 竖线分隔，再右侧一个「∨」，点它把全部候选（最多 30 个）展开成 5 列网格；「收起」固定在展开箭头同一位置。
  *
  * 尺寸与配色全部取自参考图像素（1256px 宽截图，按 411dp 屏宽折算）。
  * 没有拼音也没有候选时自动隐藏（View.GONE），键盘整体上移。
@@ -39,7 +39,7 @@ class CandidateBar(context: Context) : View(context) {
 
     var onSelectListener: OnSelectListener? = null
 
-    /** 空闲态候选栏里的工具栏图标点击回调：0=表情 1=剪贴板 2=设置 */
+    /** 空闲态候选栏里的工具栏图标点击回调：0=设置 1=剪贴板 2=隐藏键盘 */
     var onToolbarListener: ((Int) -> Unit)? = null
 
     /** 长按候选回调（用于删除个人词条 / 不再推荐），index 为引擎候选下标 */
@@ -537,21 +537,19 @@ class CandidateBar(context: Context) : View(context) {
     private var cachedToolbarW = -1
     private var cachedToolbarH = -1
 
-    /** 空闲态工具栏槽位：左侧表情，右侧剪贴板 + 设置 */
+    /** 空闲态工具栏槽位：左侧设置，右侧剪贴板 + 隐藏键盘（已移除表情与语音入口） */
     private fun toolbarSlots(): List<Slot> {
         val cached = cachedToolbarSlots
         if (cached != null && cachedToolbarW == width && cachedToolbarH == height) return cached
         val out = ArrayList<Slot>(4)
         val cy = toolbarCenterY * density
         val half = (toolSize / 2f + 4f) * density
-        val emojiCx = toolEdgeLeft * density
-        out += Slot(KIND_TOOL_BASE, TOOL_EMOJI, RectF(emojiCx - half, cy - half, emojiCx + half, cy + half))
+        val settingsCx = toolEdgeLeft * density
+        out += Slot(KIND_TOOL_BASE, TOOL_SETTINGS, RectF(settingsCx - half, cy - half, settingsCx + half, cy + half))
         val hideCx = width - toolEdgeRight * density
         out += Slot(KIND_TOOL_BASE, TOOL_HIDE, RectF(hideCx - half, cy - half, hideCx + half, cy + half))
         val clipCx = hideCx - toolGapClipboardToHide * density
         out += Slot(KIND_TOOL_BASE, TOOL_CLIPBOARD, RectF(clipCx - half, cy - half, clipCx + half, cy + half))
-        val voiceCx = clipCx - toolGapClipboardToHide * density
-        out += Slot(KIND_TOOL_BASE, TOOL_VOICE, RectF(voiceCx - half, cy - half, voiceCx + half, cy + half))
         cachedToolbarSlots = out
         cachedToolbarW = width
         cachedToolbarH = height
@@ -567,7 +565,12 @@ class CandidateBar(context: Context) : View(context) {
 
     private fun gridRowCount(): Int {
         val cols = gridColumns()
-        return (candidates.size + 1 + cols - 1) / cols
+        val n = candidates.size
+        if (n <= 0) return 1
+        // 首行右侧一格固定留给「收起」按钮（与折叠态展开箭头同一位置），首行只放 cols-1 个候选
+        val firstRow = cols - 1
+        if (n <= firstRow) return 1
+        return 1 + (n - firstRow + cols - 1) / cols
     }
 
     private fun gridHeight(): Float {
@@ -607,23 +610,35 @@ class CandidateBar(context: Context) : View(context) {
         return out
     }
 
-    /** 展开态：5 列网格，最后一格是「收起」 */
+    /** 展开态：5 列网格；首行右侧一格固定为「收起」按钮，与折叠态展开箭头完全同位同尺寸 */
     private fun gridSlots(): List<Slot> {
         val n = candidates.size
-        val totalCells = n + 1
         val cols = gridColumns()
+        val firstRow = cols - 1
         val cellW = (width - sidePad * 2f * density - gridGap * density * (cols - 1)) / cols
-        val out = ArrayList<Slot>(totalCells)
+        val out = ArrayList<Slot>(n + 1)
         val top0 = contentTop
-        for (cell in 0 until totalCells) {
-            val r = cell / cols
-            val c = cell % cols
+        for (i in 0 until n) {
+            val r: Int
+            val c: Int
+            if (i < firstRow) {
+                r = 0; c = i
+            } else {
+                val k = i - firstRow
+                r = 1 + k / cols
+                c = k % cols
+            }
             val l = sidePad * density + c * (cellW + gridGap * density)
             val t = top0 + r * (gridRowH + gridGap) * density
-            val rect = RectF(l, t, l + cellW, t + gridRowH * density)
-            if (cell < n) out += Slot(KIND_SELECT, cell, rect)
-            else out += Slot(KIND_COLLAPSE, -1, rect)
+            out += Slot(KIND_SELECT, i, RectF(l, t, l + cellW, t + gridRowH * density))
         }
+        // 收起热区与折叠态展开箭头 slot 完全一致（同一 center、同一宽高）
+        val chevronCx = width - chevronRight * density
+        val rowCenter = top0 + rowH * density / 2f
+        out += Slot(
+            KIND_COLLAPSE, -1,
+            RectF(chevronCx - 20f * density, rowCenter - rowH * density / 2f, width.toFloat(), rowCenter + rowH * density / 2f)
+        )
         return out
     }
 
@@ -826,12 +841,10 @@ class CandidateBar(context: Context) : View(context) {
 
     private fun drawToolbar(canvas: Canvas) {
         val cy = toolbarCenterY * density
-        val emojiCx = toolEdgeLeft * density
+        val settingsCx = toolEdgeLeft * density
         val hideCx = width - toolEdgeRight * density
         val clipCx = hideCx - toolGapClipboardToHide * density
-        drawToolIcon(canvas, TOOL_EMOJI, emojiCx, cy, false)
-        val voiceCx = clipCx - toolGapClipboardToHide * density
-        drawToolIcon(canvas, TOOL_VOICE, voiceCx, cy, false)
+        drawToolIcon(canvas, TOOL_SETTINGS, settingsCx, cy, false)
         drawToolIcon(canvas, TOOL_CLIPBOARD, clipCx, cy, false)
         drawToolIcon(canvas, TOOL_HIDE, hideCx, cy, false)
     }
@@ -849,10 +862,9 @@ class CandidateBar(context: Context) : View(context) {
         canvas.drawCircle(cx, cy, r, if (pressed) toolBgPressPaint else toolBgPaint)
         toolStrokePaint.strokeWidth = (if (glassMode) 2.4f else 1.55f) * density
         when (icon) {
-            TOOL_EMOJI -> if (glassMode) drawBriefcase(canvas, cx, cy) else drawSmile(canvas, cx, cy)
+            TOOL_SETTINGS -> drawGear(canvas, cx, cy)
             TOOL_CLIPBOARD -> drawClipboard(canvas, cx, cy)
-            TOOL_VOICE -> drawMic(canvas, cx, cy)
-            TOOL_HIDE -> if (glassMode) drawHideChevron(canvas, cx, cy) else drawGear(canvas, cx, cy)
+            TOOL_HIDE -> drawHideChevron(canvas, cx, cy)
         }
     }
 
@@ -1171,10 +1183,9 @@ class CandidateBar(context: Context) : View(context) {
         KIND_EXPAND -> "展开更多候选"
         KIND_COLLAPSE -> "收起候选"
         KIND_TOOL_BASE -> when (slot.index) {
-            TOOL_EMOJI -> "表情"
+            TOOL_SETTINGS -> "设置"
             TOOL_CLIPBOARD -> "剪贴板"
             TOOL_HIDE -> "隐藏键盘"
-            TOOL_VOICE -> "语音输入"
             else -> "工具"
         }
         else -> ""
@@ -1332,9 +1343,8 @@ class CandidateBar(context: Context) : View(context) {
         private const val KIND_COLLAPSE = 3
         private const val KIND_TOOL_BASE = 4
 
-        const val TOOL_EMOJI = 0
+        const val TOOL_SETTINGS = 0
         const val TOOL_CLIPBOARD = 1
         const val TOOL_HIDE = 2
-        const val TOOL_VOICE = 3
     }
 }

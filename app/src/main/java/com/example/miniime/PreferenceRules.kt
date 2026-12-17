@@ -10,8 +10,8 @@ object PreferenceRules {
     const val CAND_FONT_DEFAULT = 17.5f
     const val CAND_FONT_MIN = 12f
     const val CAND_FONT_MAX = 18f
-    const val HEIGHT_DEFAULT = 1.18f
-    const val HEIGHT_MIN = 1.18f
+    const val HEIGHT_DEFAULT = 1.10f
+    const val HEIGHT_MIN = 1.10f
     const val HEIGHT_MAX = 1.4f
 
     /** 候选固定显示个数：4~8 原样保留（设置页档位 4/6/8），损坏/越界值回退默认 8。 */
@@ -35,7 +35,8 @@ object PreferenceRules {
         return if (stepped in CAND_FONT_MIN..CAND_FONT_MAX) stepped else CAND_FONT_DEFAULT
     }
 
-    /** 旧版紧凑高度（<1.1）统一迁移到大键盘默认 1.18；其余限制在 1.18~1.4。 */
+    /** 旧版紧凑高度（<1.1）与旧默认大键盘 1.18 统一迁移到当前默认 1.10；其余限制在 1.10~1.4。 */
     fun normalizeHeightScale(raw: Float): Float =
-        if (raw < 1.1f) HEIGHT_DEFAULT else raw.coerceIn(HEIGHT_MIN, HEIGHT_MAX)
+        if (!raw.isFinite() || raw < 1.1f || kotlin.math.abs(raw - 1.18f) < 0.005f) HEIGHT_DEFAULT
+        else raw.coerceIn(HEIGHT_MIN, HEIGHT_MAX)
 }
