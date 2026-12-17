@@ -32,6 +32,9 @@ class CandidateBar(context: Context) : View(context) {
 
     var onSelectListener: OnSelectListener? = null
 
+    /** 空闲态候选栏里的工具栏图标点击回调：0=表情 1=剪贴板 2=设置 */
+    var onToolbarListener: ((Int) -> Unit)? = null
+
     /** 折叠态固定显示几个候选（4 或 5，固定槽位宽度，不随候选长度伸缩） */
     private var maxVisible = 5
     fun setMaxVisible(n: Int) {
@@ -164,10 +167,25 @@ class CandidateBar(context: Context) : View(context) {
         typeface = typefaceRegular
     }
 
+    // 空闲态工具栏图标：与键盘同一套线稿风格，画在候选栏里，打字时自动隐藏
+    private val toolBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2A2A2A.toInt() }
+    private val toolBgPressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3E3E3E.toInt() }
+    private val toolStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = 0xFFDEDEDE.toInt()
+    }
+    private val toolFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFDEDEDE.toInt() }
+    private val toolRect = RectF()
+    private val toolPath = Path()
+    private val toolRadius = 14f
+    private val toolSize = 28f
+
     /** 候选字号（参考图 58px 字高） */
     private val candTextSize = 19.5f
     private val preTextSize = 14.5f
-    private val gridTextSize = 17.5f
+    private val gridTextSize = 19.5f
 
     // 光标闪烁
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -248,6 +266,8 @@ class CandidateBar(context: Context) : View(context) {
         preeditPaint.setShadowLayer(if (on) 1f else 0f, 0f, 0.8f * density, colorGlassShadow)
         collapsePaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
         chevronPaint.color = if (on) 0xCCFFFFFF.toInt() else colorChevron
+        toolBgPaint.color = if (on) 0x1FFFFFFF else 0xFF2A2A2A.toInt()
+        toolBgPressPaint.color = if (on) 0x40FFFFFF else 0xFF3E3E3E.toInt()
         invalidate()
     }
 
@@ -276,16 +296,46 @@ class CandidateBar(context: Context) : View(context) {
     private val contentTop: Float
         get() = (topPad + preH) * density
 
+    /** 空闲态（无拼音、无候选）：候选栏显示工具栏图标；开始打字后图标隐藏换成候选 */
+    private fun isIdle(): Boolean = preedit.isEmpty() && candidates.isEmpty()
 
-    private fun collapsedMax(): Int = maxVisible
-
-    /** 每个候选槽位的固定宽度（dp）：可用宽度平均分给 maxVisible 个槽位 */
-    private fun slotWidthDp(): Float {
-        val usable = width / density - sidePad - dividerRight
-        return (usable / maxVisible).coerceAtLeast(24f)
+    /**
+     * 折叠态实际使用的槽位数：默认 4 或 5；字号固定不变，放不下 5 个时改为 4 个更宽的槽位，
+     * 绝不压缩候选文字。
+     */
+    private fun effectiveSlotCount(): Int {
+        if (maxVisible <= 4) return 4
+        val n = minOf(candidates.size, 5)
+        if (n == 0) return 5
+        val slotW5 = (usableWidthDp() / 5f - 4f) * density
+        if (slotW5 <= 0f) return 4
+        candPaint.textSize = candTextSize * density
+        for (i in 0 until n) {
+            if (candPaint.measureText(candidates[i]) > slotW5) return 4
+        }
+        return 5
     }
 
-    private fun visibleCount(): Int = minOf(candidates.size, collapsedMax())
+    private fun usableWidthDp(): Float = (width / density - sidePad - dividerRight).coerceAtLeast(80f)
+
+    /** 每个候选槽位的固定宽度（dp）：可用宽度平均分给实际槽位数 */
+    private fun slotWidthDp(slots: Int): Float = (usableWidthDp() / slots).coerceAtLeast(24f)
+
+    private fun visibleCount(): Int = minOf(candidates.size, effectiveSlotCount())
+
+    /** 空闲态工具栏槽位：左侧表情，右侧剪贴板 + 设置 */
+    private fun toolbarSlots(): List<Slot> {
+        val out = ArrayList<Slot>(3)
+        val cy = height / 2f
+        val half = (toolSize / 2f + 6f) * density
+        val emojiCx = sidePad * density + toolRadius * density + 2f * density
+        out += Slot(KIND_TOOL_BASE, TOOL_EMOJI, RectF(emojiCx - half, cy - half, emojiCx + half, cy + half))
+        val gearCx = width - sidePad * density - (toolRadius + 2f) * density
+        out += Slot(KIND_TOOL_BASE, TOOL_GEAR, RectF(gearCx - half, cy - half, gearCx + half, cy + half))
+        val clipCx = gearCx - (toolSize + 8f) * density
+        out += Slot(KIND_TOOL_BASE, TOOL_CLIPBOARD, RectF(clipCx - half, cy - half, clipCx + half, cy + half))
+        return out
+    }
 
     private fun gridRowCount(): Int = (candidates.size + 1 + GRID_COLS - 1) / GRID_COLS
 
@@ -304,15 +354,17 @@ class CandidateBar(context: Context) : View(context) {
 
     /** 折叠态：首选带高亮块，其余候选等距排在 42dp 槽位，右侧竖线 + 展开箭头 */
     private fun collapsedSlots(): List<Slot> {
-        val out = ArrayList<Slot>(visibleCount() + 1)
-        val n = visibleCount()
+        if (isIdle()) return toolbarSlots()
+        val slotsCount = effectiveSlotCount()
+        val n = minOf(candidates.size, slotsCount)
+        val out = ArrayList<Slot>(n + 1)
         if (n == 0) return out
         val top = contentTop
         val rowCenter = top + rowH * density / 2f
         val chevronCx = width - chevronRight * density
         val showChevron = candidates.size > n
 
-        val sw = slotWidthDp() * density
+        val sw = slotWidthDp(slotsCount) * density
         for (i in 0 until n) {
             val cx = sidePad * density + sw * (i + 0.5f)
             val halfW = sw / 2f - 2f * density
@@ -378,6 +430,11 @@ class CandidateBar(context: Context) : View(context) {
             }
         }
 
+        // 空闲态：候选栏里显示工具栏图标（表情 / 剪贴板 / 设置），打字开始即隐藏换成候选
+        if (isIdle()) {
+            drawToolbar(canvas)
+            return
+        }
         // 没有候选时什么都不画（不画框）：候选栏高度仍固定占位，键盘不会跳动
         if (candidates.isEmpty()) return
 
@@ -409,6 +466,7 @@ class CandidateBar(context: Context) : View(context) {
                     val baseline = slot.rect.centerY() - (collapsePaint.descent() + collapsePaint.ascent()) / 2f
                     canvas.drawText("收起", slot.rect.centerX(), baseline, collapsePaint)
                 }
+                KIND_TOOL_BASE -> drawToolIcon(canvas, slot.index, slot.rect.centerX(), slot.rect.centerY(), pressed)
             }
         }
     }
@@ -443,16 +501,77 @@ class CandidateBar(context: Context) : View(context) {
     private fun drawFixedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, fixedSize: Float) {
         paint.textSize = fixedSize
         val baseline = rect.centerY() - (paint.descent() + paint.ascent()) / 2f
-        val maxW = rect.width() - 4f * density
-        val tw = paint.measureText(text)
-        if (tw > maxW && maxW > 0f && tw > 0f) {
-            val save = canvas.save()
-            canvas.scale(maxW / tw, 1f, rect.centerX(), rect.centerY())
-            canvas.drawText(text, rect.centerX(), baseline, paint)
-            canvas.restoreToCount(save)
-        } else {
-            canvas.drawText(text, rect.centerX(), baseline, paint)
+        // 字号永远不变：超长候选只在槽位内裁剪，不再水平压缩变形
+        val save = canvas.save()
+        canvas.clipRect(rect.left + 1f * density, rect.top, rect.right - 1f * density, rect.bottom)
+        canvas.drawText(text, rect.centerX(), baseline, paint)
+        canvas.restoreToCount(save)
+    }
+
+    // ---------- 空闲态工具栏图标（线稿矢量，与键盘图标同一画风） ----------
+
+    private fun drawToolbar(canvas: Canvas) {
+        val cy = height / 2f
+        val r = toolRadius * density
+        val emojiCx = sidePad * density + r + 2f * density
+        val gearCx = width - sidePad * density - r - 2f * density
+        val clipCx = gearCx - (toolSize + 8f) * density
+        drawToolIcon(canvas, TOOL_EMOJI, emojiCx, cy, false)
+        drawToolIcon(canvas, TOOL_CLIPBOARD, clipCx, cy, false)
+        drawToolIcon(canvas, TOOL_GEAR, gearCx, cy, false)
+    }
+
+    private fun drawToolIcon(canvas: Canvas, icon: Int, cx: Float, cy: Float, pressed: Boolean) {
+        val r = toolRadius * density
+        canvas.drawCircle(cx, cy, r, if (pressed) toolBgPressPaint else toolBgPaint)
+        toolStrokePaint.strokeWidth = 1.55f * density
+        when (icon) {
+            TOOL_EMOJI -> drawSmile(canvas, cx, cy)
+            TOOL_CLIPBOARD -> drawClipboard(canvas, cx, cy)
+            TOOL_GEAR -> drawGear(canvas, cx, cy)
         }
+    }
+
+    private fun drawSmile(canvas: Canvas, cx: Float, cy: Float) {
+        val r = 7.6f * density
+        canvas.drawCircle(cx, cy, r, toolStrokePaint)
+        val e = 1.25f * density
+        canvas.drawCircle(cx - 2.9f * density, cy - 1.8f * density, e, toolFillPaint)
+        canvas.drawCircle(cx + 2.9f * density, cy - 1.8f * density, e, toolFillPaint)
+        toolRect.set(cx - 4.4f * density, cy - 1.2f * density, cx + 4.4f * density, cy + 5.2f * density)
+        canvas.drawArc(toolRect, 28f, 124f, false, toolStrokePaint)
+    }
+
+    private fun drawClipboard(canvas: Canvas, cx: Float, cy: Float) {
+        val w = 8.6f * density
+        val h = 10.6f * density
+        val r = 2f * density
+        canvas.drawRoundRect(cx - w / 2f, cy - h / 2f + 1.3f * density, cx + w / 2f, cy + h / 2f, r, r, toolStrokePaint)
+        val cw = 4.4f * density
+        val ch = 2.8f * density
+        canvas.drawRoundRect(cx - cw / 2f, cy - h / 2f, cx + cw / 2f, cy - h / 2f + ch, 1f * density, 1f * density, toolStrokePaint)
+        val lw = 4.2f * density
+        canvas.drawLine(cx - lw / 2f, cy + 0.4f * density, cx + lw / 2f, cy + 0.4f * density, toolStrokePaint)
+        canvas.drawLine(cx - lw / 2f, cy + 3.0f * density, cx + lw / 2f, cy + 3.0f * density, toolStrokePaint)
+    }
+
+    private fun drawGear(canvas: Canvas, cx: Float, cy: Float) {
+        val save = canvas.save()
+        canvas.translate(cx, cy)
+        val tw = 2.5f * density
+        val th = 3.2f * density
+        val tr = 1.1f * density
+        val dist = 6.9f * density
+        for (i in 0 until 8) {
+            canvas.save()
+            canvas.rotate(i * 45f)
+            toolRect.set(-tw / 2f, -dist - th / 2f, tw / 2f, -dist + th / 2f)
+            canvas.drawRoundRect(toolRect, tr, tr, toolStrokePaint)
+            canvas.restore()
+        }
+        canvas.restoreToCount(save)
+        canvas.drawCircle(cx, cy, 5.3f * density, toolStrokePaint)
+        canvas.drawCircle(cx, cy, 1.9f * density, toolStrokePaint)
     }
 
     /** 「∨」箭头：宽 16dp、高 9dp、线宽 1.15dp（参考图 50×28px） */
@@ -474,7 +593,6 @@ class CandidateBar(context: Context) : View(context) {
      * 每次 ACTION_DOWN/MOVE/UP 都不再分配 Pair。
      */
     private fun hit(x: Float, y: Float): Long {
-        if (candidates.isEmpty()) return packHit(KIND_NONE, -1)
         for (slot in currentSlots()) {
             if (slot.rect.contains(x, y)) return packHit(slot.kind, slot.index)
         }
@@ -528,6 +646,7 @@ class CandidateBar(context: Context) : View(context) {
                         requestLayout()
                         invalidate()
                     }
+                    KIND_TOOL_BASE -> onToolbarListener?.invoke(downI)
                 }
                 return true
             }
@@ -554,5 +673,10 @@ class CandidateBar(context: Context) : View(context) {
         private const val KIND_SELECT = 1
         private const val KIND_EXPAND = 2
         private const val KIND_COLLAPSE = 3
+        private const val KIND_TOOL_BASE = 4
+
+        const val TOOL_EMOJI = 0
+        const val TOOL_CLIPBOARD = 1
+        const val TOOL_GEAR = 2
     }
 }
