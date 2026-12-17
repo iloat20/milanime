@@ -137,12 +137,24 @@ object CandidateRanker {
         return c
     }
 
+    /** 末尾英文词判定：至少 2 个字母、全小写且含元音，避免把随机辅音串当英文候选；
+     * 同时排除「单个辅音 + 合法拼音」（如 nxiao），那是拼音串被误拆，不是英文单词。 */
+    fun isEnglishLikeTail(s: String): Boolean {
+        if (s.length < 2) return false
+        var vowels = 0
+        for (ch in s) {
+            if (ch !in 'a'..'z') return false
+            if (ch == 'a' || ch == 'e' || ch == 'i' || ch == 'o' || ch == 'u') vowels++
+        }
+        return vowels > 0
+    }
+
     /** 识别末尾英文词：例如 wo'yao'meeting → prefix=woyao(2 音节), tail=meeting */
     fun englishTail(preedit: String): Tail? {
         val lower = preedit.lowercase(Locale.ROOT)
         if (lower.isEmpty()) return null
         for (ch in lower) if (!(ch in 'a'..'z' || ch == '\'')) return null
-        // 1) 引擎已按音节分段：最后一段本身不能完整切分为拼音，且前面至少 2 个音节
+        // 1) 引擎已按音节分段：只按最后一个分段判断英文词，绝不再把合法拼音重新拆成“前缀+伪英文尾”。
         if (lower.contains('\'')) {
             var end = lower.length
             while (end > 0 && lower[end - 1] == '\'') end--
@@ -156,24 +168,21 @@ object CandidateRanker {
                 if (lastSep >= 0) {
                     val tailStart = lastSep + 1
                     val tailLen = end - tailStart
-                    // 单个拼音音节最长 6 个字母（zhuang/shuang）：分段预编辑里末段超过 6 个字母必为英文词
-                    if (tailLen >= 2 && (tailLen > 6 || segmentCountRange(lower, tailStart, end) < 0)) {
+                    // 单音节最长 6 字母：分段内末段超过 6 字母，或不是合法拼音且像英文单词（≥3 字母含元音）
+                    if (tailLen >= 3 && (tailLen > 6 || segmentCountRange(lower, tailStart, end) < 0)) {
+                        val tail = lower.substring(tailStart, end)
                         val ps = segmentCountIgnoringApos(lower, 0, lastSep)
-                        if (ps >= 2) {
-                            return Tail(
-                                lower.substring(0, lastSep).replace("'", ""),
-                                lower.substring(tailStart, end),
-                                ps
-                            )
+                        if (ps >= 2 && isEnglishLikeTail(tail)) {
+                            return Tail(lower.substring(0, lastSep).replace("'", ""), tail, ps)
                         }
                     }
                 }
             }
+            return null
         }
-        // 2) 原始未分段输入：从尾部枚举切分点，前缀必须能完整切成至少 2 个拼音音节。
-        // 选择前缀音节数最少的切分（避免把英文词前缀字母误并进拼音，如 woyaomeeti+ng），
-        // 同音节数时优先更长的前缀（如 woyao+meeting 优于 woya+omeeting）。
-        val raw = if (lower.indexOf('\'') >= 0) lower.replace("'", "") else lower
+        // 2) 未分段输入：整串本身就是合法完整拼音时（如 bianxiao），不拆英文尾词；
+        // 只有整串拼不成拼音、且尾部是像英文单词的片段时才识别（woyaomeeting / woyaowifi）。
+        val raw = lower
         if (raw.length < 4) return null
         val maxTail = minOf(12, raw.length - 2)
         var bestPs = 99
@@ -185,10 +194,16 @@ object CandidateRanker {
                 tl++
                 continue
             }
-            val ps = segmentCountRange(raw, 0, tailStart)
-            if (ps >= 2 && (ps < bestPs || (ps == bestPs && tailStart > bestStart))) {
-                bestPs = ps
-                bestStart = tailStart
+            val tail = raw.substring(tailStart)
+            // 未分段输入里排除「单个辅音 + 合法拼音」（如 nxiao）：那是拼音串被误拆，不是英文单词
+            val pinyinLookalike = tail.length in 3..7 && tail[0] !in "aeiou" &&
+                segmentCountRange(tail, 1, tail.length) == 1
+            if (!pinyinLookalike && isEnglishLikeTail(tail)) {
+                val ps = segmentCountRange(raw, 0, tailStart)
+                if (ps >= 2 && (ps < bestPs || (ps == bestPs && tailStart > bestStart))) {
+                    bestPs = ps
+                    bestStart = tailStart
+                }
             }
             tl++
         }

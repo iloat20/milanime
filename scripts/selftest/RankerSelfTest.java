@@ -120,6 +120,22 @@ public class RankerSelfTest {
                 "duplicate candidates dedup");
         check(Arrays.equals(dedup.getMap(), ids(0, 2)), "duplicate ids keep first");
 
+        // 伪英文尾拆分回归：合法拼音/分段末段不足 3 字母时不得合成「变小nxiao」「拿啊ssx」
+        check(CandidateRanker.INSTANCE.englishTail("bian'xiao") == null, "bian'xiao has no english tail");
+        check(CandidateRanker.INSTANCE.englishTail("na'a's's'x") == null, "na'a's's'x has no english tail");
+        check(CandidateRanker.INSTANCE.englishTail("bianxiao") == null, "bianxiao is full pinyin");
+        check(CandidateRanker.INSTANCE.englishTail("wo'yao'meeting") != null
+                && "meeting".equals(CandidateRanker.INSTANCE.englishTail("wo'yao'meeting").getTail()),
+                "wo'yao'meeting keeps english tail");
+        check(CandidateRanker.INSTANCE.rerank("bian'xiao", list("变小", "边笑", "变小了"), ids(0, 1, 2),
+                Collections.emptyList()) == null, "bian'xiao no synthetic mixed candidate");
+        CandidateFilter.Result mixedJunk = CandidateFilter.INSTANCE.filter(
+                list("变小", "变小nxiao", "边笑nxiao", "边笑"), Collections.emptySet(), "bian'xiao");
+        check(mixedJunk.getWords().equals(list("变小", "边笑")), "mixed pinyin suffix candidates filtered");
+        CandidateFilter.Result legitMixed = CandidateFilter.INSTANCE.filter(
+                list("我要", "我要meeting", "我要m"), Collections.emptySet(), "wo'yao'meeting");
+        check(legitMixed.getWords().equals(list("我要", "我要meeting")), "legit mixed english tail kept");
+
         // 候选过滤：只隐藏用户主动移除的词，不按音节数硬删合理长词
         java.util.List<String> rawCandidates = list("你好", "你好像", "你好好", "你好多", "拟好");
         CandidateFilter.Result all = CandidateFilter.INSTANCE.filter(rawCandidates, Collections.emptySet());
