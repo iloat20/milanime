@@ -313,7 +313,7 @@ class CandidateBar(context: Context) : View(context) {
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
         dividerPaint.color = if (on) 0x33000000 else colorDivider
         pressPaint.color = if (on) 0x18000000 else 0x1FFFFFFF
-        toolBgPaint.color = if (on) 0xFFFAFAFA.toInt() else 0xFF2A2A2A.toInt()
+        toolBgPaint.color = if (on) 0xD9FFFFFF.toInt() else 0xFF2A2A2A.toInt()
         toolBgPressPaint.color = if (on) 0xFFFFFFFF.toInt() else 0xFF3E3E3E.toInt()
         toolStrokePaint.color = if (on) 0xFF181818.toInt() else 0xFFDEDEDE.toInt()
         toolFillPaint.color = if (on) 0xFF181818.toInt() else 0xFFDEDEDE.toInt()
@@ -360,16 +360,23 @@ class CandidateBar(context: Context) : View(context) {
      * 绝不压缩候选文字。
      */
     private fun effectiveSlotCount(): Int {
-        if (maxVisible <= 4) return 4
-        val n = minOf(candidates.size, 5)
-        if (n == 0) return 5
-        val slotW5 = (usableWidthDp() / 5f - 4f) * density
-        if (slotW5 <= 0f) return 4
+        val limit = if (maxVisible <= 4) 4 else 5
+        val n = minOf(candidates.size, limit)
+        if (n == 0) return limit
+        val usable = usableWidthDp() * density
         candPaint.textSize = candTextSize * density
+        var maxW = 0f
         for (i in 0 until n) {
-            if (candPaint.measureText(candidates[i]) > slotW5) return 4
+            val w = candPaint.measureText(candidates[i])
+            if (w > maxW) maxW = w
         }
-        return 5
+        // 字号固定不变：按最长候选决定这一行放几个槽，保证每个候选都能完整显示；
+        // 允许 2dp 的轻微外溢（落在槽位间 4dp 空隙里），不挤压文字、不裁切。
+        val overflow = 2f * density
+        for (slots in limit downTo 1) {
+            if (maxW <= usable / slots + overflow) return slots
+        }
+        return 1
     }
 
     private fun usableWidthDp(): Float = (width / density - sidePad - dividerRight).coerceAtLeast(80f)
@@ -403,7 +410,25 @@ class CandidateBar(context: Context) : View(context) {
         return out
     }
 
-    private fun gridRowCount(): Int = (candidates.size + 1 + GRID_COLS - 1) / GRID_COLS
+    /** 展开网格列数：普通候选 5 列；出现 4 字词改用 4 列保证字号不变也能完整显示 */
+    private fun gridColumns(): Int {
+        if (candidates.isEmpty()) return GRID_COLS
+        candPaint.textSize = gridTextSize * density
+        var maxW = 0f
+        for (c in candidates) {
+            val w = candPaint.measureText(c)
+            if (w > maxW) maxW = w
+        }
+        val usable = width - sidePad * 2f * density
+        val gap = gridGap * density
+        val cell5 = (usable - gap * (GRID_COLS - 1)) / GRID_COLS
+        return if (maxW <= cell5 + 2f * density) GRID_COLS else 4
+    }
+
+    private fun gridRowCount(): Int {
+        val cols = gridColumns()
+        return (candidates.size + 1 + cols - 1) / cols
+    }
 
     private fun gridHeight(): Float {
         val rows = gridRowCount()
@@ -449,12 +474,13 @@ class CandidateBar(context: Context) : View(context) {
     private fun gridSlots(): List<Slot> {
         val n = candidates.size
         val totalCells = n + 1
-        val cellW = (width - sidePad * 2f * density - gridGap * density * (GRID_COLS - 1)) / GRID_COLS
+        val cols = gridColumns()
+        val cellW = (width - sidePad * 2f * density - gridGap * density * (cols - 1)) / cols
         val out = ArrayList<Slot>(totalCells)
         val top0 = contentTop
         for (cell in 0 until totalCells) {
-            val r = cell / GRID_COLS
-            val c = cell % GRID_COLS
+            val r = cell / cols
+            val c = cell % cols
             val l = sidePad * density + c * (cellW + gridGap * density)
             val t = top0 + r * (gridRowH + gridGap) * density
             val rect = RectF(l, t, l + cellW, t + gridRowH * density)
@@ -554,10 +580,22 @@ class CandidateBar(context: Context) : View(context) {
             pressRect.inset(2f * density, 2f * density)
             canvas.drawRoundRect(pressRect, 6f * density, 6f * density, pressPaint)
         }
-        drawFixedText(
-            canvas, candidates[slot.index], slot.rect,
-            if (first) firstPaint else candPaint, gridTextSize * density
-        )
+        val paint = if (first) firstPaint else candPaint
+        paint.textSize = gridTextSize * density
+        val text = candidates[slot.index]
+        val tw = paint.measureText(text)
+        val baseline = slot.rect.centerY() - (paint.descent() + paint.ascent()) / 2f
+        if (tw > slot.rect.width()) {
+            // 网格里极长候选：高度字号不变，仅水平压缩到格内，保证完整显示
+            val save = canvas.save()
+            canvas.translate(slot.rect.centerX(), 0f)
+            canvas.scale(slot.rect.width() / tw, 1f)
+            canvas.translate(-slot.rect.centerX(), 0f)
+            canvas.drawText(text, slot.rect.centerX(), baseline, paint)
+            canvas.restoreToCount(save)
+        } else {
+            canvas.drawText(text, slot.rect.centerX(), baseline, paint)
+        }
     }
 
     /**
@@ -567,11 +605,8 @@ class CandidateBar(context: Context) : View(context) {
     private fun drawFixedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, fixedSize: Float) {
         paint.textSize = fixedSize
         val baseline = rect.centerY() - (paint.descent() + paint.ascent()) / 2f
-        // 字号永远不变：超长候选只在槽位内裁剪，不再水平压缩变形
-        val save = canvas.save()
-        canvas.clipRect(rect.left + 1f * density, rect.top, rect.right - 1f * density, rect.bottom)
+        // 字号永远不变；槽位数由最长候选决定，候选文本不再被槽位裁切
         canvas.drawText(text, rect.centerX(), baseline, paint)
-        canvas.restoreToCount(save)
     }
 
     // ---------- 空闲态工具栏图标（线稿矢量，与键盘图标同一画风） ----------

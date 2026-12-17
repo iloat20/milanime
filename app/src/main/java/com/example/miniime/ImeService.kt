@@ -274,6 +274,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         privateInput = isSensitiveInput(attribute)
         // 切换输入框时丢弃上一次的未完成组字与联想上下文，避免拼音串/上下文带到新输入框
         contextHistory.setLength(0)
+        lastCommittedToken = ""
+        localWordsByDisplay = null
+        localPredictor.reload()
         lastSelStart = -1
         composingNow = false
         if (NativeBridge.isLoaded) {
@@ -291,6 +294,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         super.onFinishInput()
         // 离开输入框：丢弃未完成组字、上下文与候选栏
         contextHistory.setLength(0)
+        lastCommittedToken = ""
         lastSelStart = -1
         composingNow = false
         if (NativeBridge.isLoaded) {
@@ -521,8 +525,16 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             shape = GradientDrawable.RECTANGLE
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             if (glass) {
-                // 1:1 对齐参考面板：中性 #F5F5F5 平涂、无渐变、无蓝调，方角无圆角
-                setColor(COLOR_PANEL_GLASS)
+                // 半透明磨砂面板：保留方角、中性白，不再铺实色；背后内容经模糊子窗口透出。
+                // 透明度跟随设置滑杆（默认 50 档 → 顶部约 30% 白 / 底部约 23% 白）。
+                val t = (Prefs.bgOpacity(this@ImeService) / 100f).coerceIn(0f, 1f)
+                val topA = ((0.03f + 0.54f * t) * 255f).toInt().coerceIn(0, 255)
+                val botA = ((0.02f + 0.42f * t) * 255f).toInt().coerceIn(0, 255)
+                colors = intArrayOf(
+                    (topA shl 24) or 0x00F7F7F7,
+                    (botA shl 24) or 0x00F2F2F2,
+                )
+                orientation = GradientDrawable.Orientation.TOP_BOTTOM
             } else {
                 setColor(panelColor())
             }
@@ -535,6 +547,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         containerRef?.background = panelDrawable()
         hairRef?.setBackgroundColor(hairColor())
         keyboardView?.setGlassMode(glass)
+        keyboardView?.setGlassOpacity(Prefs.bgOpacity(this))
         candidateBar?.setGlassMode(glass)
         if (!glass) {
             val rounded = Prefs.corners(this)
@@ -874,6 +887,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun toggleLanguage() {
         chineseMode = !chineseMode
         composingNow = false
+        lastCommittedToken = ""
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             // 英文模式/敏感输入框/手动关闭时关掉下一词预测（预测只对上屏汉字有意义），普通中文再开
@@ -960,6 +974,18 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun selectCandidate(displayIndex: Int) {
         val index = engineIndex(displayIndex)
         if (index < 0) {
+            val localWord = localWordAt(displayIndex)
+            if (localWord != null) {
+                commitText(localWord)
+                // 引擎里没有这条本地联想，选后丢弃旧联想态；随后按新词展示本地可衔接的下一词
+                if (NativeBridge.isLoaded && engineReady) {
+                    NativeBridge.reset()
+                    NativeBridge.setRescoringContext(contextHistory.toString())
+                }
+                composingNow = false
+                showLocalPredictions()
+                return
+            }
             refreshCandidateBar()
             return
         }
@@ -977,6 +1003,23 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val text = s[0]
         if (text.isNotEmpty()) commitText(text)
         applySnapshot(s, 1)
+    }
+
+    /** 纯本地联想展示：无引擎快照时直接按最近上屏词给出学习到的下一词 */
+    private fun showLocalPredictions() {
+        val bar = candidateBar ?: return
+        val preds = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
+            localPredictor.predict(lastCommittedToken, 8).filter { it !in hiddenWords }
+        } else emptyList()
+        if (preds.isEmpty()) {
+            displayMap = null
+            localWordsByDisplay = null
+            bar.setState("", emptyList())
+            return
+        }
+        displayMap = IntArray(preds.size) { -1 }
+        localWordsByDisplay = Array<String?>(preds.size) { preds[it] }
+        bar.setState("", preds, true)
     }
 
     /** 候选栏长按：优先让引擎从个人词库删除该词；引擎不处理（联想词/静态词）时本地隐藏 */
@@ -1012,6 +1055,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val bar = candidateBar ?: return
         if (!NativeBridge.isLoaded || !engineReady) {
             displayMap = null
+            localWordsByDisplay = null
             composingNow = false
             bar.setState("", emptyList())
             return
@@ -1024,6 +1068,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val bar = candidateBar ?: return
         if (s.size < offset + 3) {
             displayMap = null
+            localWordsByDisplay = null
             composingNow = false
             bar.setState("", emptyList())
             return
@@ -1032,17 +1077,22 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         composingNow = composing
         val preedit = s[offset + 1]
         val predicting = s[offset + 2] == "1" && predictionAllowed()
-        if (!composing && !predicting) {
+        val localPreds = if (!composing && predictionAllowed() && lastCommittedToken.isNotEmpty()) {
+            localPredictor.predict(lastCommittedToken, 8).filter { it !in hiddenWords }
+        } else emptyList()
+        if (!composing && !predicting && localPreds.isEmpty()) {
             displayMap = null
+            localWordsByDisplay = null
             bar.setState("", emptyList())
             return
         }
         // 快照数组是一次性的，无隐藏词时 subList 直接作为视图传入零复制；有隐藏词才过滤并记录下标映射
         val start = offset + 3
         val list: List<String>
+        val baseMap: IntArray?
         if (hiddenWords.isEmpty()) {
             list = s.asList().subList(start, s.size)
-            displayMap = null
+            baseMap = null
         } else {
             val filtered = ArrayList<String>(s.size - start)
             var map: IntArray? = null
@@ -1056,10 +1106,49 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             }
             list = filtered
             // 实际过滤掉候选时才需要下标映射；未过滤则保持恒等（null），避免无谓判断
-            displayMap = if (filtered.size != s.size - start) map else null
+            baseMap = if (filtered.size != s.size - start) map else null
         }
+        // 联想态：把本地学到的下一词排到前面；纯本地词用 map=-1 + localWordsByDisplay 记录，点选时直接上屏
+        if (!composing && localPreds.isNotEmpty()) {
+            val merged = ArrayList<String>(list.size + localPreds.size)
+            val mergedMap = ArrayList<Int>(list.size + localPreds.size)
+            val mergedLocal = ArrayList<String?>()
+            // 先放本地联想词（若引擎也给了同一个词，复用其引擎下标）
+            for (lw in localPreds) {
+                val enginePos = list.indexOf(lw)
+                if (enginePos >= 0) {
+                    merged.add(lw)
+                    mergedMap.add(baseMap?.get(enginePos) ?: enginePos)
+                    mergedLocal.add(null)
+                } else {
+                    merged.add(lw)
+                    mergedMap.add(-1)
+                    mergedLocal.add(lw)
+                }
+            }
+            for (j in list.indices) {
+                val w = list[j]
+                if (w in localPreds) continue
+                merged.add(w)
+                mergedMap.add(baseMap?.get(j) ?: j)
+                mergedLocal.add(null)
+            }
+            // 判断映射是否为单位映射，若非单位则保存
+            var identity = mergedMap.size == merged.size
+            if (identity) {
+                for (i in mergedMap.indices) {
+                    if (mergedMap[i] != i) { identity = false; break }
+                }
+            }
+            displayMap = if (identity) null else mergedMap.toIntArray()
+            localWordsByDisplay = mergedLocal.toTypedArray()
+            bar.setState(if (composing) preedit else "", merged, true)
+            return
+        }
+        displayMap = baseMap
+        localWordsByDisplay = null
         // 组字中不混入联想；上屏后联想态单独标记 prediction=true
-        bar.setState(if (composing) preedit else "", list, predicting && !composing)
+        bar.setState(if (composing) preedit else "", list, (predicting || (!composing && localPreds.isNotEmpty())) && !composing)
     }
 
 
@@ -1076,10 +1165,23 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      */
     private var displayMap: IntArray? = null
 
+    /** 本地联想专属候选（不在引擎列表里）：display 下标 → 词；引擎候选位置为 null */
+    private var localWordsByDisplay: Array<String?>? = null
+
     private fun engineIndex(display: Int): Int {
         val map = displayMap ?: return display
         return if (display in map.indices) map[display] else -1
     }
+
+    private fun localWordAt(display: Int): String? {
+        val arr = localWordsByDisplay ?: return null
+        return if (display in arr.indices) arr[display] else null
+    }
+
+    private val localPredictor by lazy { LocalPredictor(this) }
+
+    /** 最近上屏的汉语词（用于本地联想查找）；遇到标点/空格/英文或切换输入框时清空 */
+    private var lastCommittedToken = "" 
 
     /** 英文模式下上一次空格键的按下时刻（用于双击空格补句号） */
     private var lastSpaceAt = 0L
@@ -1115,6 +1217,15 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         ic.commitText(text, 1)
         if (actionNeedsText) scheduleActionState()
         if (text.isNotEmpty() && !privateInput) {
+            // 本地下一词学习：仅记录连续汉语词对；标点/空格/英文等会断开上下文
+            val curTok = LocalPredictor.normToken(text)
+            if (curTok.isNotEmpty()) {
+                val prevTok = lastCommittedToken
+                if (prevTok.isNotEmpty()) localPredictor.learn(prevTok, curTok)
+                lastCommittedToken = curTok
+            } else {
+                lastCommittedToken = ""
+            }
             contextHistory.append(text)
             if (contextHistory.length > 64) {
                 var cut = contextHistory.length - 64
@@ -1146,6 +1257,17 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 n = 2
             }
             contextHistory.setLength(contextHistory.length - n)
+            // 退格后重算末尾汉语词，避免本地联想还停留在已删除的词上
+            var end = contextHistory.length
+            var begin = end
+            while (begin > 0 && end - begin < 6) {
+                val ch = contextHistory[begin - 1]
+                if (ch.code !in 0x4E00..0x9FFF) break
+                begin--
+            }
+            lastCommittedToken = if (begin < end) {
+                LocalPredictor.normToken(contextHistory.substring(begin, end))
+            } else ""
             if (NativeBridge.isLoaded && engineReady) {
                 NativeBridge.setRescoringContext(contextHistory.toString())
             }
