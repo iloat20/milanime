@@ -223,13 +223,17 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 个人词库版本：设置页改动后版本号递增，输入法只在版本变化时读取 JSON 并推给引擎 */
     private var userPhraseVer = -1
+    /** 个人词库后台加载序号：丢弃过期的后台加载结果，避免旧版本覆盖新词条 */
+    private var userPhraseLoadSeq = 0
+    /** 每个输入法进程只检查一次学习库容量，避免每次隐藏都打开 SQLite */
+    private var learningPruneChecked = false
 
     /** 在主线程调用 NativeBridge.init，并记录耗时 */
     private fun doInit(startTime: Long) {
         val dictDir = DictInstaller.targetDir(this).absolutePath
         // 建会话前先把学习开关偏好传给引擎（未 init 时只记偏好），避免密码框首次弹出时
         // 先建 learning=true 会话又立刻重建一次
-        val wantLearning = !privateInput
+        val wantLearning = learningAllowed()
         try {
             NativeBridge.setLearningEnabled(wantLearning)
         } catch (t: Throwable) {
@@ -296,7 +300,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 按当前输入框类型切换学习开关（密码等敏感输入框关闭学习与联想） */
     private fun applyLearningMode() {
         if (!NativeBridge.isLoaded || !engineReady) return
-        val want = !privateInput
+        val want = learningAllowed()
         if (learningOn != want) {
             val ok = try {
                 NativeBridge.setLearningEnabled(want)
@@ -308,6 +312,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         NativeBridge.setPredictionAllowed(predictionAllowed())
     }
+
+    /** 当前是否允许学习：非敏感输入框 + 设置页未关闭「自动学习」 */
+    private fun learningAllowed(): Boolean = !privateInput && Prefs.learningEnabled(this)
 
     /** 当前是否允许联想：中文模式 + 非敏感输入框 + 设置未关闭 */
     private fun predictionAllowed(): Boolean = chineseMode && !privateInput && Prefs.predictionEnabled(this)
@@ -330,17 +337,45 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         return false
     }
 
-    /** 把设置页维护的个人词库推给引擎（内容未变时跳过 JNI） */
+    /**
+     * 把设置页维护的个人词库推给引擎（内容未变时跳过 JNI）。
+     * JSON 解析与数组构造放到 initWorker，主线程只做一次 JNI 提交，避免词条多时弹键盘卡顿（P1 A5）。
+     */
     private fun applyUserPhrases() {
         if (!NativeBridge.isLoaded || !engineReady) return
         val ver = UserPhrases.version(this)
         if (ver == userPhraseVer) return
         userPhraseVer = ver
-        val list = UserPhrases.load(this)
-        val keys = list.map { it.key }.toTypedArray()
-        val texts = list.map { it.text }.toTypedArray()
-        val ok = NativeBridge.setUserPhrases(keys, texts)
-        logv { "个人词库同步 ${list.size} 条 -> $ok" }
+        val seq = ++userPhraseLoadSeq
+        try {
+            initWorker.execute {
+                if (destroyed) return@execute
+                val list = try {
+                    UserPhrases.load(applicationContext)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "个人词库后台读取失败", t)
+                    mainHandler.post { if (seq == userPhraseLoadSeq) userPhraseVer = -1 }
+                    return@execute
+                }
+                val keys = list.map { it.key }.toTypedArray()
+                val texts = list.map { it.text }.toTypedArray()
+                mainHandler.post {
+                    if (destroyed || !engineReady || seq != userPhraseLoadSeq || userPhraseVer != ver) return@post
+                    val ok = try {
+                        NativeBridge.setUserPhrases(keys, texts)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "个人词库同步失败", t)
+                        false
+                    }
+                    if (!ok) userPhraseVer = -1
+                    logv { "个人词库同步 ${list.size} 条 -> $ok" }
+                    if (ok) refreshCandidateBar()
+                }
+            }
+        } catch (t: Throwable) {
+            userPhraseVer = -1
+            Log.w(TAG, "提交个人词库加载任务失败", t)
+        }
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
@@ -787,6 +822,26 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (localPredictorInitialized) localPredictor.flush()
         closeClipboard()
         glassBlurWindow?.setVisible(false)
+        // 进程内首次隐藏时检查一次学习库容量（20 万条 / 20MB 上限）；超限才清理并重建会话，
+        // 避免重活在按键路径或首次弹出时发生。post 到主线程队列，不阻塞 onWindowHidden 返回。
+        if (!learningPruneChecked) {
+            learningPruneChecked = true
+            mainHandler.post {
+                if (destroyed || !engineReady || privateInput || !Prefs.learningEnabled(this)) return@post
+                try {
+                    val removed = NativeBridge.pruneLearning()
+                    if (removed < 0) {
+                        engineReady = false
+                        engineStarting = false
+                        Log.w(TAG, "学习库清理后重建会话失败")
+                    } else if (removed > 0) {
+                        logv { "学习库超限，已清理 $removed 条旧记录并重建会话" }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "学习库容量维护失败", t)
+                }
+            }
+        }
         super.onWindowHidden()
         if (glassBlurActive) {
             glassBlurActive = false
@@ -1531,7 +1586,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             val curTok = LocalPredictor.normToken(text)
             if (curTok.isNotEmpty()) {
                 val prevTok = lastCommittedToken
-                if (prevTok.isNotEmpty()) localPredictor.learn(prevTok, curTok)
+                if (prevTok.isNotEmpty() && Prefs.learningEnabled(this)) localPredictor.learn(prevTok, curTok)
                 lastCommittedToken = curTok
             } else {
                 lastCommittedToken = ""

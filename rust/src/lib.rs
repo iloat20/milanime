@@ -13,7 +13,7 @@ pub mod engine;
 use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
 use jni::objects::{JClass, JObjectArray, JString};
 use jni::refs::Reference;
-use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jobjectArray};
+use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong, jobjectArray};
 use jni::{Env, EnvUnowned};
 
 /// 把 Rust 字符串数组转成 Java 的 String[]（UTF-8 / MUTF-8 由 jni 负责编码转换）。
@@ -107,6 +107,17 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_setLearningEnabled<
             let ok = engine::set_learning_enabled(enabled != JNI_FALSE);
             Ok(if ok { JNI_TRUE } else { JNI_FALSE })
         })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// pruneLearning() -> Long：学习库超过 20 万条或 20MB 时清理旧记录并重建会话；返回删除行数，-1 表示重建失败
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_pruneLearning<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jlong {
+    unowned_env
+        .with_env(|_env| -> JniResult<jlong> { Ok(engine::prune_learning_store()) })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 

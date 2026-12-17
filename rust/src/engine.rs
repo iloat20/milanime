@@ -10,6 +10,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::{Connection, TransactionBehavior};
 
 use msime_engine::{
     Command, DictionaryAccess, FrequencyAdjustmentMode, FrequencyAdjustmentOptions,
@@ -221,9 +224,12 @@ pub fn init(dict_dir: &str) -> bool {
     // 首页行数设为 4：短语默认落在第 4 个候选位置，4 槽 / 5 槽候选栏都能直接看到（引擎默认 6 会排到第 6 位被挡住）。
     options.quick_phrase_candidates = true;
     options.first_page_rows = 4;
-    // 整句联想（神经重排）：只在引擎已组出的几种整句读法之间按上屏历史重新排序，
-    // 不改拼音转候选。模型文件（sentence-model.safetensors）缺失时引擎自动静默降级，不影响输入。
-    options.sentence_association.neural_keyboard = true;
+    // 整句神经重排显式关闭（P0 E2）：引擎层 neural_keyboard 每次按键做整数点积，
+    // 本地未打包 chinese-ime-lm 权重，保持关闭以避免无意义开销；保留默认 n-gram/规则排序。
+    options.sentence_association.neural_keyboard = false;
+    // 自动造词边界（P1 D11）：只学习用户明确点选的词与搭配；回车原样上屏的临时英文/拼不成音节的
+    // 字母串不自动写入英文词库，避免误触/输入中间态污染个人词库。
+    options.learn_typed_spellings_on_enter = false;
     // 阶段 11：打开引擎自带的下一词预测（联想）。
     // 上屏后引擎用个人 ngram 召回最多 8 行，快照的 prediction=true、preedit 为空；
     // 选预测行仍然走 Session::select(index)，上屏后还会继续给出下一轮联想。
@@ -571,6 +577,153 @@ pub fn reset_learning() -> bool {
     reset_ok && reinit_ok
 }
 
+/// 学习库容量上限（P1 D8）：总行数与磁盘占用双阈值，超过后在键盘隐藏时低优先级清理。
+const LEARNING_MAX_RECORDS: i64 = 200_000;
+const LEARNING_MAX_BYTES: u64 = 20 * 1024 * 1024;
+
+/// 清理顺序：先删低价值、可再学习的记录，用户手动词条与置顶词条始终保留。
+/// `LEARNED_ONLY` 前缀表示只清理引擎自动学习的 upsert，不碰 `user_inserted=1` 与删除墓碑。
+const LEARNING_EVICTION: &[(&str, &str)] = &[
+    ("candidate_selection_state", "ORDER BY selection_count ASC, rowid ASC"),
+    ("pick_transitions", "ORDER BY updated_at ASC, count ASC"),
+    ("personal_trigram", "ORDER BY count ASC"),
+    ("personal_bigram", "ORDER BY count ASC"),
+    ("pinyin_typo_counts", "ORDER BY updated_at ASC, accepted ASC"),
+    ("shuangpin_typo_counts", "ORDER BY updated_at ASC, accepted ASC"),
+    ("pinyin_autocorrect_suppressions", "ORDER BY updated_at ASC"),
+    ("shuangpin_autocorrect_suppressions", "ORDER BY updated_at ASC"),
+    ("fixed_candidate_positions", "ORDER BY rowid ASC"),
+    ("user_dictionary_operations", "LEARNED_ONLY ORDER BY weight ASC, updated_at ASC"),
+];
+
+fn learning_db_bytes(path: &Path) -> u64 {
+    let mut total = 0u64;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(suffix);
+        total += std::fs::metadata(std::path::PathBuf::from(name))
+            .map(|m| m.len())
+            .unwrap_or(0);
+    }
+    total
+}
+
+fn table_exists(conn: &Connection, table: &str) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
+        [table],
+        |_row| Ok(0i64),
+    )
+    .is_ok()
+}
+
+fn table_rows(conn: &Connection, table: &str) -> i64 {
+    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap_or(0)
+}
+
+fn delete_oldest(conn: &Connection, table: &str, order: &str, limit: i64) -> rusqlite::Result<usize> {
+    let sql = if let Some(rest) = order.strip_prefix("LEARNED_ONLY ") {
+        format!(
+            "DELETE FROM user_dictionary_operations WHERE rowid IN (SELECT rowid FROM user_dictionary_operations WHERE operation='upsert' AND user_inserted=0 {rest} LIMIT ?1)"
+        )
+    } else {
+        match table {
+            "personal_bigram" => format!(
+                "DELETE FROM personal_bigram WHERE (previous, word) IN (SELECT previous, word FROM personal_bigram {order} LIMIT ?1)"
+            ),
+            "personal_trigram" => format!(
+                "DELETE FROM personal_trigram WHERE (earlier, previous, word) IN (SELECT earlier, previous, word FROM personal_trigram {order} LIMIT ?1)"
+            ),
+            _ => format!(
+                "DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} {order} LIMIT ?1)"
+            ),
+        }
+    };
+    conn.execute(&sql, [limit])
+}
+
+/// 按 20 万条 / 20MB 上限淘汰最旧、最低频的学习记录；返回删除的行数（未超限返回 0）。
+fn prune_learning_db(path: &Path) -> rusqlite::Result<i64> {
+    if !path.is_file() {
+        return Ok(0);
+    }
+    let mut conn = Connection::open(path)?;
+    let _ = conn.busy_timeout(Duration::from_secs(5));
+    let mut present: Vec<(&str, &str)> = Vec::new();
+    let mut total_rows = 0i64;
+    for &(table, order) in LEARNING_EVICTION {
+        if table_exists(&conn, table) {
+            present.push((table, order));
+            total_rows += table_rows(&conn, table);
+        }
+    }
+    if total_rows <= LEARNING_MAX_RECORDS && learning_db_bytes(path) <= LEARNING_MAX_BYTES {
+        return Ok(0);
+    }
+
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut rows = total_rows;
+    let mut removed = 0i64;
+    while rows > LEARNING_MAX_RECORDS {
+        let excess = rows - LEARNING_MAX_RECORDS;
+        let mut any = false;
+        for &(table, order) in &present {
+            // 每轮每表最多删 5000 行，避免一次长事务长时间占住学习库
+            let limit = excess.min(5_000);
+            if limit <= 0 {
+                break;
+            }
+            let n = delete_oldest(&tx, table, order, limit)? as i64;
+            if n > 0 {
+                rows -= n;
+                removed += n;
+                any = true;
+                if rows <= LEARNING_MAX_RECORDS {
+                    break;
+                }
+            }
+        }
+        if !any {
+            break;
+        }
+    }
+    tx.commit()?;
+    // 条数未超但文件偏大（删除后的空洞/WAL）时，做一次 checkpoint + VACUUM 回收空间
+    if learning_db_bytes(path) > LEARNING_MAX_BYTES {
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+        let _ = conn.execute_batch("VACUUM");
+    }
+    Ok(removed)
+}
+
+/// pruneLearning()：学习库超过 20 万条或 20MB 时清理低价值旧记录，并重建会话。
+/// 返回删除行数：0 表示未超限或无需清理，-1 表示清理后重建会话失败。
+/// 只在主线程、键盘隐藏时调用（引擎 thread_local 在调用线程，重建会话需与 init 同线程）。
+pub fn prune_learning_store() -> i64 {
+    let taken = ENGINE.with(|cell| cell.borrow_mut().take());
+    let Some(mut engine) = taken else {
+        return 0;
+    };
+    let dict_dir = engine.dict_dir.clone();
+    let paths = engine.paths.clone();
+    let phrases = std::mem::take(&mut engine.phrases);
+    drop(engine);
+    msime_engine::flush_personal_learning();
+    msime_engine::close_cached_databases();
+    let removed = prune_learning_db(&paths.user("msime_user.db")).unwrap_or(0);
+    if !init(&dict_dir) {
+        return -1;
+    }
+    restore_phrases(&phrases);
+    ENGINE.with(|cell| {
+        if let Some(engine) = cell.borrow_mut().as_mut() {
+            engine.phrases = phrases;
+        }
+    });
+    removed
+}
+
 /// shutdown()：丢弃会话（会写下学习并归还连接）并停掉引擎的后台写线程。
 /// 由 ImeService.onDestroy 调用；之后再次 init 可以重新开始。
 pub fn shutdown() {
@@ -605,6 +758,56 @@ mod tests {
         assert_eq!(initials_of_key("a"), None);
         assert_eq!(initials_of_key("woshixyz"), None);
         assert_eq!(initials_of_key(""), None);
+    }
+
+    #[test]
+    fn prune_learning_db_enforces_cap_and_keeps_user_words() {
+        let path = std::env::temp_dir().join(format!("miniime-prune-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE personal_bigram(previous TEXT NOT NULL,word TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(previous,word)) WITHOUT ROWID;
+                 CREATE TABLE candidate_selection_state(context_key TEXT NOT NULL,entry_key TEXT NOT NULL,value TEXT NOT NULL,selection_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(context_key,entry_key,value));
+                 CREATE TABLE user_dictionary_operations(dictionary TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,operation TEXT NOT NULL,weight INTEGER NOT NULL DEFAULT 0,display TEXT NOT NULL DEFAULT '',user_inserted INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL DEFAULT(unixepoch()),PRIMARY KEY(dictionary,key,value));
+                 WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<150000)
+                   INSERT INTO personal_bigram(previous,word,count) SELECT 'p'||x,'w'||x,x FROM seq;
+                 WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<50010)
+                   INSERT INTO candidate_selection_state(context_key,entry_key,value,selection_count) SELECT 'c'||x,'k'||x,'v'||x,x FROM seq;
+                 INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,user_inserted) VALUES('pinyin','wo','我的','upsert',1,1);
+                 INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,user_inserted) VALUES('pinyin','ta','他','delete',0,0);
+                 INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,user_inserted) VALUES('pinyin','xue','学习','upsert',5,0);",
+            )
+            .unwrap();
+        }
+        let removed = prune_learning_db(&path).unwrap();
+        assert!(removed > 0, "expected rows evicted");
+        let conn = Connection::open(&path).unwrap();
+        let total: i64 = ["personal_bigram", "candidate_selection_state", "user_dictionary_operations"]
+            .iter()
+            .map(|t| table_rows(&conn, t))
+            .sum();
+        assert!(total <= LEARNING_MAX_RECORDS, "total rows after prune={total}");
+        let user_word: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM user_dictionary_operations WHERE key='wo' AND user_inserted=1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let tombstone: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM user_dictionary_operations WHERE key='ta' AND operation='delete'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(user_word, 1, "user-inserted word must be kept");
+        assert_eq!(tombstone, 1, "delete tombstone must be kept");
+        drop(conn);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.to_string_lossy(), suffix));
+        }
     }
 
     #[test]

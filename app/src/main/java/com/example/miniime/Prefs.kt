@@ -12,6 +12,7 @@ object Prefs {
     private const val KEY_BLUR_DP = "blur_strength_dp"
     private const val KEY_CORNERS = "kb_corners"
     private const val KEY_PREDICTION = "prediction_enabled"
+    private const val KEY_LEARNING = "learning_enabled"
 
     /** 液态玻璃面板不透明度：0（更通透）~ 100（更实），默认 50 呈现高透明 Liquid Glass */
     fun bgOpacity(ctx: Context): Int =
@@ -78,6 +79,14 @@ object Prefs {
 
     fun setPredictionEnabled(ctx: Context, v: Boolean) {
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_PREDICTION, v).apply()
+    }
+
+    /** 是否允许本地学习（词频、自动造词、本地联想词对）；默认开，敏感输入框始终临时关闭 */
+    fun learningEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_LEARNING, true)
+
+    fun setLearningEnabled(ctx: Context, v: Boolean) {
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_LEARNING, v).apply()
     }
 
     fun keyPreview(ctx: Context): Boolean =
