@@ -32,7 +32,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:label="@string/settings_title"
-            android:theme="@android:style/Theme.DeviceDefault.Light" />
+            android:theme="@style/SettingsTheme" />
 
     </application>
 

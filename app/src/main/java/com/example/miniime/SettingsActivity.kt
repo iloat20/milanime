@@ -3,11 +3,14 @@ package com.example.miniime
 import android.app.Activity
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -41,6 +44,15 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, padding, padding, padding)
         }
+
+        // 深色无标题栏主题下自绘页头标题
+        root.addView(TextView(this).apply {
+            text = getString(R.string.settings_title)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextColor(0xFFECECEC.toInt())
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            setPadding(0, dp(4), 0, dp(8))
+        })
 
         // ---- 键盘高度 ----
         root.addView(sectionTitle("键盘高度"))
@@ -200,8 +212,24 @@ class SettingsActivity : Activity() {
         ))
         root.addView(bodyText(getString(R.string.about_license)))
 
-        val scroll = ScrollView(this).apply { addView(root) }
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(0xFF050505.toInt())
+            isFillViewport = true
+            addView(root)
+            // 目标 SDK 强制边到边：自己按系统栏 + 输入法安全区留白，避免标题被状态栏压住、底部内容被导航栏/键盘挡住
+            setOnApplyWindowInsetsListener { v, insets ->
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                    v.setPadding(0, bars.top, 0, bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+                }
+                insets
+            }
+        }
         setContentView(scroll)
+        scroll.requestApplyInsets()
         refreshChips()
         refreshPhrases()
     }
