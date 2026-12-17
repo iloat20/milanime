@@ -1,6 +1,8 @@
 package com.example.miniime
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -31,6 +33,8 @@ class SettingsActivity : Activity() {
     private lateinit var candRow: LinearLayout
     private lateinit var phraseList: LinearLayout
     private lateinit var phraseEmpty: TextView
+    private var pendingExportText: String? = null
+    private var pendingExportCount: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -166,6 +170,17 @@ class SettingsActivity : Activity() {
             topMargin = dp(8)
         })
 
+        // 本地文本导入/导出（系统文件选择器，不申请存储权限）
+        val ioRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        ioRow.addView(actionButton("导出词库") { startExportPhrases() },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
+        ioRow.addView(actionButton("导入词库") { startImportPhrases() },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(ioRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
+        root.addView(hintText("文本格式：每行「拼音编码 词语」，UTF-8；导出/导入均通过系统文件选择器完成。"))
+
         phraseEmpty = hintText("还没有自定义词条").apply { visibility = TextView.GONE }
         root.addView(phraseEmpty)
         phraseList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -174,6 +189,9 @@ class SettingsActivity : Activity() {
         // ---- 联想与学习 ----
         root.addView(sectionTitle("联想与学习"))
         root.addView(hintText("输入法会自动学习你的用词习惯，上屏后给出下一词联想；学习数据只保存在本机，可随时重置。"))
+        val sizeText = hintText("学习数据占用：统计中…")
+        root.addView(sizeText)
+        refreshLearningSize(sizeText)
         root.addView(actionButton("重置学习数据") {
             if (!NativeBridge.isLoaded) {
                 Toast.makeText(this, "引擎未加载，无法重置", Toast.LENGTH_SHORT).show()
@@ -185,6 +203,7 @@ class SettingsActivity : Activity() {
                 if (ok) "已清空学习数据（个人词库保留）" else "重置失败，请稍后再试",
                 Toast.LENGTH_SHORT
             ).show()
+            refreshLearningSize(sizeText)
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
             bottomMargin = dp(8)
@@ -290,6 +309,125 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun startExportPhrases() {
+        val list = UserPhrases.load(this)
+        if (list.isEmpty()) {
+            Toast.makeText(this, "个人词库为空，无可导出内容", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sb = StringBuilder()
+        for (p in list) sb.append(p.key).append('\t').append(p.text).append('\n')
+        pendingExportText = sb.toString()
+        pendingExportCount = list.size
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "miniime_phrases.txt")
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_EXPORT)
+        } catch (t: Throwable) {
+            pendingExportText = null
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startImportPhrases() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/*"
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_IMPORT)
+        } catch (t: Throwable) {
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Activity 原生结果回调，避免引入 AndroidX")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_EXPORT) pendingExportText = null
+            return
+        }
+        val uri: Uri = data?.data ?: return
+        if (requestCode == REQ_EXPORT) {
+            val payload = pendingExportText ?: return
+            val count = pendingExportCount
+            pendingExportText = null
+            try {
+                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(payload) }
+                Toast.makeText(this, "已导出 $count 条词条", Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                Toast.makeText(this, "导出失败：${t.message ?: "写入错误"}", Toast.LENGTH_SHORT).show()
+            }
+        } else if (requestCode == REQ_IMPORT) {
+            try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                    val sb = StringBuilder()
+                    var line: String?
+                    var total = 0
+                    while (true) {
+                        line = reader.readLine() ?: break
+                        if (total + line.length > MAX_IMPORT_CHARS) break
+                        sb.append(line).append('\n')
+                        total += line.length + 1
+                    }
+                    sb.toString()
+                } ?: return
+                val list = UserPhrases.load(this)
+                var added = 0
+                var skipped = 0
+                for (raw in text.lineSequence()) {
+                    val line = raw.trim()
+                    if (line.isEmpty()) continue
+                    val sep = line.indexOf('\t').let { if (it >= 0) it else line.indexOf(' ') }
+                    if (sep <= 0) { skipped++; continue }
+                    val key = UserPhrases.normalizeKey(line.substring(0, sep))
+                    val word = line.substring(sep + 1).trim()
+                    if (!UserPhrases.isValidKey(key) || !UserPhrases.isValidText(word)) { skipped++; continue }
+                    val idx = list.indexOfFirst { it.key == key }
+                    if (idx >= 0) {
+                        list[idx] = UserPhrase(key, word)
+                        added++
+                    } else if (list.size < UserPhrases.MAX_ITEMS) {
+                        list.add(UserPhrase(key, word))
+                        added++
+                    } else {
+                        skipped++
+                    }
+                }
+                if (added > 0) UserPhrases.save(this, list)
+                refreshPhrases()
+                Toast.makeText(this, "已导入 $added 条，跳过 $skipped 条", Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                Toast.makeText(this, "导入失败：${t.message ?: "读取错误"}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun refreshLearningSize(tv: TextView) {
+        Thread {
+            var bytes = 0L
+            try {
+                val dir = java.io.File(filesDir, "msime/user")
+                if (dir.exists()) {
+                    dir.walkTopDown().forEach { f -> if (f.isFile) bytes += f.length() }
+                }
+            } catch (_: Throwable) {
+            }
+            val text = if (bytes >= 1024 * 1024) {
+                "学习数据占用：%.2f MB".format(bytes / 1048576f)
+            } else {
+                "学习数据占用：%.1f KB".format(bytes / 1024f)
+            }
+            runOnUiThread { if (!isFinishing && !isDestroyed) tv.text = text }
+        }.start()
+    }
+
     private fun fillChips(row: LinearLayout, labels: List<String>, selected: Int, onClick: (Int) -> Unit) {
         row.removeAllViews()
         val density = resources.displayMetrics.density
@@ -364,4 +502,11 @@ class SettingsActivity : Activity() {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         setPadding(0, 0, 0, (18 * resources.displayMetrics.density).toInt())
     }
+
+    companion object {
+        private const val REQ_EXPORT = 1001
+        private const val REQ_IMPORT = 1002
+        private const val MAX_IMPORT_CHARS = 64 * 1024
+    }
 }
+

@@ -36,6 +36,90 @@ const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::IAN_IANG
     | fuzzy_rule::UAN_UANG;
 
+/// 全拼音节表（无声调，用于把用户短语的「完整拼音编码」推导出声母简拼，例如 woshiceshi → wscs）。
+/// 贪心最长匹配：zhangsan → zhang+san → zs；xian 会按单音节 xian → x（不虚构额外切分）。
+const PINYIN_SYLLABLES: &[&str] = &[
+    "a", "ai", "an", "ang", "ao", "ba", "bai", "ban", "bang", "bao", "bei", "ben", "beng", "bi",
+    "bian", "biao", "bie", "bin", "bing", "bo", "bu", "ca", "cai", "can", "cang", "cao", "ce",
+    "cen", "ceng", "cha", "chai", "chan", "chang", "chao", "che", "chen", "cheng", "chi", "chong",
+    "chou", "chu", "chua", "chuai", "chuan", "chuang", "chui", "chun", "chuo", "ci", "cong", "cou",
+    "cu", "cuan", "cui", "cun", "cuo", "da", "dai", "dan", "dang", "dao", "de", "dei", "den",
+    "deng", "di", "dia", "dian", "diao", "die", "ding", "diu", "dong", "dou", "du", "duan", "dui",
+    "dun", "duo", "e", "ei", "en", "eng", "er", "fa", "fan", "fang", "fei", "fen", "feng", "fo",
+    "fou", "fu", "ga", "gai", "gan", "gang", "gao", "ge", "gei", "gen", "geng", "gong", "gou",
+    "gu", "gua", "guai", "guan", "guang", "gui", "gun", "guo", "ha", "hai", "han", "hang", "hao",
+    "he", "hei", "hen", "heng", "hong", "hou", "hu", "hua", "huai", "huan", "huang", "hui", "hun",
+    "huo", "ji", "jia", "jian", "jiang", "jiao", "jie", "jin", "jing", "jiong", "jiu", "ju", "juan",
+    "jue", "jun", "ka", "kai", "kan", "kang", "kao", "ke", "ken", "keng", "kong", "kou", "ku", "kua",
+    "kuai", "kuan", "kuang", "kui", "kun", "kuo", "la", "lai", "lan", "lang", "lao", "le", "lei",
+    "leng", "li", "lia", "lian", "liang", "liao", "lie", "lin", "ling", "liu", "lo", "long", "lou",
+    "lu", "luan", "lun", "luo", "lv", "lve", "ma", "mai", "man", "mang", "mao", "me", "mei", "men",
+    "meng", "mi", "mian", "miao", "mie", "min", "ming", "miu", "mo", "mou", "mu", "na", "nai", "nan",
+    "nang", "nao", "ne", "nei", "nen", "neng", "ni", "nian", "niang", "niao", "nie", "nin", "ning",
+    "niu", "nong", "nou", "nu", "nuan", "nun", "nuo", "nv", "nve", "o", "ou", "pa", "pai", "pan",
+    "pang", "pao", "pei", "pen", "peng", "pi", "pian", "piao", "pie", "pin", "ping", "po", "pou",
+    "pu", "qi", "qia", "qian", "qiang", "qiao", "qie", "qin", "qing", "qiong", "qiu", "qu", "quan",
+    "que", "qun", "ran", "rang", "rao", "re", "ren", "reng", "ri", "rong", "rou", "ru", "ruan",
+    "rui", "run", "ruo", "sa", "sai", "san", "sang", "sao", "se", "sen", "seng", "sha", "shai",
+    "shan", "shang", "shao", "she", "shei", "shen", "sheng", "shi", "shou", "shu", "shua", "shuai",
+    "shuan", "shuang", "shui", "shun", "shuo", "si", "song", "sou", "su", "suan", "sui", "sun", "suo",
+    "ta", "tai", "tan", "tang", "tao", "te", "teng", "ti", "tian", "tiao", "tie", "ting", "tong",
+    "tou", "tu", "tuan", "tui", "tun", "tuo", "wa", "wai", "wan", "wang", "wei", "wen", "weng", "wo",
+    "wu", "xi", "xia", "xian", "xiang", "xiao", "xie", "xin", "xing", "xiong", "xiu", "xu", "xuan",
+    "xue", "xun", "ya", "yan", "yang", "yao", "ye", "yi", "yin", "ying", "yo", "yong", "you", "yu",
+    "yuan", "yue", "yun", "za", "zai", "zan", "zang", "zao", "ze", "zei", "zen", "zeng", "zha",
+    "zhai", "zhan", "zhang", "zhao", "zhe", "zhei", "zhen", "zheng", "zhi", "zhong", "zhou", "zhu",
+    "zhua", "zhuai", "zhuan", "zhuang", "zhui", "zhun", "zhuo", "zi", "zong", "zou", "zu", "zuan",
+    "zui", "zun", "zuo",
+];
+
+/// 把完整拼音编码推导为声母简拼；无法完整切分或结果不足 2 个字母时返回 None（宁缺勿错）。
+fn initials_of_key(key: &str) -> Option<String> {
+    let bytes = key.as_bytes();
+    let mut i = 0usize;
+    let mut out = String::with_capacity(bytes.len());
+    while i < bytes.len() {
+        let mut matched = 0usize;
+        let max_len = (bytes.len() - i).min(6);
+        for len in (1..=max_len).rev() {
+            let seg = &key[i..i + len];
+            if PINYIN_SYLLABLES.binary_search(&seg).is_ok() {
+                matched = len;
+                break;
+            }
+        }
+        if matched == 0 {
+            return None;
+        }
+        out.push(bytes[i] as char);
+        i += matched;
+    }
+    if (2..=32).contains(&out.len()) {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// 把宿主短语表展开成引擎可用的快捷短语条目：完整编码 + 推导出的声母简拼编码（同编码同文本去重）。
+fn build_phrase_entries(pairs: &[(String, String)]) -> Vec<QuickPhraseEntry> {
+    let mut out = Vec::with_capacity(pairs.len() * 2);
+    let mut seen = std::collections::HashSet::with_capacity(pairs.len() * 2);
+    for (key, text) in pairs {
+        if seen.insert((key.clone(), text.clone())) {
+            out.push(QuickPhraseEntry { key: key.clone(), text: text.clone() });
+        }
+    }
+    for (key, text) in pairs {
+        if let Some(jp) = initials_of_key(key) {
+            if jp != *key && seen.insert((jp.clone(), text.clone())) {
+                out.push(QuickPhraseEntry { key: jp, text: text.clone() });
+            }
+        }
+    }
+    out
+}
+
 /// 一个已初始化的引擎实例：持有词典租约 + 组字会话
 struct Engine {
     /// init 时传入的词典目录，用于判断重复 init 是否同一份数据
@@ -278,6 +362,19 @@ pub fn select_snapshot(index: usize) -> (String, UiSnapshot) {
     })
 }
 
+/// removeCandidateSnapshot(index)：从个人词库删除该候选并返回最新快照（单字/联想词引擎可能不处理）。
+pub fn remove_candidate_snapshot(index: usize) -> (bool, UiSnapshot) {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return (false, UiSnapshot::default());
+        };
+        let handled = engine.session.remove(index).handled;
+        let snap = snapshot_of(engine);
+        (handled, snap)
+    })
+}
+
 /// reset()：丢弃当前组字（Command::Cancel 的语义与引擎注释一致：“丢弃组字”）。
 /// 不动学习数据，也不重建会话。
 pub fn reset() {
@@ -363,7 +460,6 @@ pub fn set_rescoring_context(context: &str) {
 /// setUserPhrases(keys, texts)：把「拼音编码 → 词语/短语」写入引擎的宿主短语表。
 /// 只接受 1..=32 个小写 ASCII 字母的编码与非空文本，其余条目由引擎自行过滤。
 pub fn set_user_phrases(keys: &[String], texts: &[String]) -> bool {
-    let mut entries = Vec::with_capacity(keys.len().min(texts.len()));
     let mut pairs = Vec::with_capacity(keys.len().min(texts.len()));
     for (key, text) in keys.iter().zip(texts.iter()) {
         let k = key.trim();
@@ -374,12 +470,10 @@ pub fn set_user_phrases(keys: &[String], texts: &[String]) -> bool {
         if k.len() > 32 || !k.bytes().all(|b| b.is_ascii_lowercase()) {
             continue;
         }
-        entries.push(QuickPhraseEntry {
-            key: k.to_owned(),
-            text: t.to_owned(),
-        });
         pairs.push((k.to_owned(), t.to_owned()));
     }
+    // 完整编码外再生成声母简拼条目，输入简拼也能命中用户短语
+    let entries = build_phrase_entries(&pairs);
     ENGINE.with(|cell| match cell.borrow_mut().as_mut() {
         Some(engine) => {
             engine.phrases = pairs;
@@ -395,13 +489,7 @@ fn restore_phrases(pairs: &[(String, String)]) {
     if pairs.is_empty() {
         return;
     }
-    let entries: Vec<QuickPhraseEntry> = pairs
-        .iter()
-        .map(|(key, text)| QuickPhraseEntry {
-            key: key.clone(),
-            text: text.clone(),
-        })
-        .collect();
+    let entries = build_phrase_entries(pairs);
     ENGINE.with(|cell| {
         if let Some(engine) = cell.borrow_mut().as_mut() {
             engine.session.set_quick_phrase_table(&entries);

@@ -575,3 +575,12 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - **候选去重**：Rust `snapshot_of` 过滤空串并保持顺序去重，最多 30 条（O(n²) 但 n≤30，微秒级）；联想与普通候选不再重复。
 - **敏感输入隐私门控**：新增 Rust `set_learning_enabled(enabled)` 与 JNI `NativeBridge.setLearningEnabled`（`learning` 仅在会话建立时读取，切换时重建会话并自动恢复个人短语表，host 实测约 17–19ms，仅在切换输入框时触发）；`ImeService` 识别密码/`IME_FLAG_NO_PERSONALIZED_LEARNING` 输入框后关闭学习与联想、禁止写入上下文历史；`commitText` 敏感框不更新 `contextHistory`、不调用 `setRescoringContext`，剪贴板上屏同样不进入学习路径。
 - host 冒烟新增学习开关断言（关闭→上屏→恢复→短语表保留）通过；重新交叉编译 arm64 `libminiime.so`；隐私体检 8 项全 OK（仍保持零权限、不含 VIBRATE）；APK versionName 0.8.6 / versionCode 38。
+
+
+## 阶段 14r（v0.8.7）：联想/词库体验阶段 B（P1）第一波——简拼短语、长按删词/不再推荐、词库导入导出
+
+- **声母简拼短语**：Rust 侧把用户短语完整编码按 409 个标准音节贪心切分推导声母串（如 woshiceshi → wscs、zhangsan → zs），连同完整编码一起写入 `quick_phrase_table`（重置学习/学习开关重建会话后同步恢复）；host 冒烟断言 `wscs` 命中「我是测试短语」通过。
+- **长按候选删除/不再推荐**：`CandidateBar` 增加 380ms 长按判定（松手不再上屏，隐藏窗口/离窗/状态刷新自动取消定时器）；Rust 新增 `removeCandidateSnapshot` 调用引擎 `Session::remove`，可从个人词库永久删除该词；引擎不处理（联想词/静态词/单字）时兜底：单字提示不可删除，其余在当前进程内本地隐藏不再推荐。
+- **个人词库导入/导出**：设置页新增本地文本导出/导入（系统 SAF 文件选择器，不申请存储权限），格式「拼音编码 词语」逐行 UTF-8，导入按 200 条上限与合法性校验并统计成功/跳过条数。
+- **学习数据占用显示**：设置页「联想与学习」显示 `files/msime/user` 实际占用（后台线程统计，不卡主线程），重置学习后自动刷新；引擎无 prune API，遵循降级方案保留手动重置入口。
+- host 冒烟全部通过（含简拼、单字删除保护、学习开关），重新交叉编译 arm64 `libminiime.so`；隐私体检 8 项全 OK（保持零权限）；APK versionName 0.8.7 / versionCode 39。

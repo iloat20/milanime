@@ -35,6 +35,9 @@ class CandidateBar(context: Context) : View(context) {
     /** 空闲态候选栏里的工具栏图标点击回调：0=表情 1=剪贴板 2=设置 */
     var onToolbarListener: ((Int) -> Unit)? = null
 
+    /** 长按候选回调（用于删除个人词条 / 不再推荐），index 为引擎候选下标 */
+    var onLongPressListener: ((Int) -> Unit)? = null
+
     /** 折叠态固定显示几个候选（4 或 5，固定槽位宽度，不随候选长度伸缩） */
     private var maxVisible = 5
     fun setMaxVisible(n: Int) {
@@ -203,6 +206,19 @@ class CandidateBar(context: Context) : View(context) {
         }
     }
 
+    // 长按候选：按住选中槽位超过 380ms 触发一次，松手不再上屏
+    private var longPressFired = false
+    private val longPressRunnable = Runnable {
+        if (pressedKind == KIND_SELECT && pressedIndex >= 0) {
+            longPressFired = true
+            val idx = pressedIndex
+            pressedKind = KIND_NONE
+            pressedIndex = -1
+            invalidate()
+            onLongPressListener?.invoke(idx)
+        }
+    }
+
     init {
         isClickable = true
         setBackgroundColor(colorBg)
@@ -220,6 +236,7 @@ class CandidateBar(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         mainHandler.removeCallbacks(caretRunnable)
+        mainHandler.removeCallbacks(longPressRunnable)
     }
 
     private fun restartCaretBlink() {
@@ -236,6 +253,7 @@ class CandidateBar(context: Context) : View(context) {
             restartCaretBlink()
         } else {
             mainHandler.removeCallbacks(caretRunnable)
+            mainHandler.removeCallbacks(longPressRunnable)
             if (!caretOn) {
                 caretOn = true
                 invalidate()
@@ -287,6 +305,8 @@ class CandidateBar(context: Context) : View(context) {
         this.expanded = false
         this.pressedKind = KIND_NONE
         this.pressedIndex = -1
+        this.longPressFired = false
+        mainHandler.removeCallbacks(longPressRunnable)
         restartCaretBlink()
         // 高度恒定（未展开时与候选数量无关），内容更新只重绘不重新布局；
         // 但若之前是展开网格，折叠回单行后必须重新布局，否则会留下整块网格高度的空白
@@ -590,6 +610,9 @@ class CandidateBar(context: Context) : View(context) {
         canvas.drawPath(chevronPath, chevronPaint)
     }
 
+    /** 当前候选列表中第 index 条文本（长按兜底隐藏时用） */
+    fun candidateAt(index: Int): String? = candidates.getOrNull(index)
+
     // ---------- 触摸 ----------
 
     /**
@@ -612,6 +635,11 @@ class CandidateBar(context: Context) : View(context) {
                 val h = hit(event.x, event.y)
                 pressedKind = (h ushr 32).toInt()
                 pressedIndex = (h and 0xFFFFFFFFL).toInt() - 1
+                longPressFired = false
+                mainHandler.removeCallbacks(longPressRunnable)
+                if (pressedKind == KIND_SELECT && pressedIndex >= 0) {
+                    mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
+                }
                 invalidate()
                 return true
             }
@@ -622,11 +650,25 @@ class CandidateBar(context: Context) : View(context) {
                 if (k != pressedKind || i != pressedIndex) {
                     pressedKind = k
                     pressedIndex = i
+                    if (!longPressFired) {
+                        mainHandler.removeCallbacks(longPressRunnable)
+                        if (k == KIND_SELECT && i >= 0) {
+                            mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
+                        }
+                    }
                     invalidate()
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                mainHandler.removeCallbacks(longPressRunnable)
+                if (longPressFired) {
+                    longPressFired = false
+                    pressedKind = KIND_NONE
+                    pressedIndex = -1
+                    invalidate()
+                    return true
+                }
                 val downK = pressedKind
                 val downI = pressedIndex
                 val h = hit(event.x, event.y)
@@ -655,6 +697,8 @@ class CandidateBar(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(longPressRunnable)
+                longPressFired = false
                 pressedKind = KIND_NONE
                 pressedIndex = -1
                 invalidate()
@@ -672,6 +716,7 @@ class CandidateBar(context: Context) : View(context) {
         private const val GRID_COLS = 5
 
         private const val CARET_BLINK_MS = 530L
+        private const val LONG_PRESS_MS = 380L
 
         private const val KIND_NONE = 0
         private const val KIND_SELECT = 1

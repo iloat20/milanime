@@ -60,8 +60,23 @@ fn main() {
         found_after_reset = format!("pos={pos}");
     }
     miniime::engine::reset();
-    println!("setUserPhrases={set_ok} resetLearning={reset_ok} 短语恢复={found_after_reset:?}");
+    // 阶段 14r：声母简拼命中用户短语（woshiceshi → wscs）
+    for ch in "wscs".chars() {
+        miniime::engine::push_key(&ch.to_string());
+    }
+    let jianpin_hit = miniime::engine::candidates().iter().any(|s| s == "我是测试短语");
+    miniime::engine::reset();
+    println!("setUserPhrases={set_ok} resetLearning={reset_ok} 短语恢复={found_after_reset:?} 简拼命中={jianpin_hit}");
     assert!(set_ok && reset_ok && !found_after_reset.is_empty(), "重置学习后短语表未恢复");
+    assert!(jianpin_hit, "声母简拼未命中用户短语");
+    // 单字候选删除应被引擎拒绝（unhandled）
+    for ch in "ni".chars() {
+        miniime::engine::push_key(&ch.to_string());
+    }
+    let (removed, _) = miniime::engine::remove_candidate_snapshot(0);
+    println!("单字删除 handled={removed}");
+    assert!(!removed, "单字候选不应被删除");
+    miniime::engine::reset();
 
     // 6) 敏感输入框学习开关：关闭/恢复都要重建会话并保留短语表
     let t_off = std::time::Instant::now();
