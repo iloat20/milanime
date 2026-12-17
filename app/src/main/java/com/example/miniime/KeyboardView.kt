@@ -9,16 +9,11 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
-import android.graphics.RadialGradient
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
@@ -329,50 +324,6 @@ class KeyboardView(context: Context) : View(context) {
     private val glassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassHotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassSrcAtop = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
-    // 实时高光（模拟玻璃表面捕捉光线）：触摸时跟随指尖；静止时随设备倾斜移动。
-    // 加速度计不需要任何权限、只读取重力方向用于光影位置，不存储/不上传；键盘隐藏即注销。
-    private val specPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var specActive = false
-    private var specX = 0f
-    private var specY = 0f
-    private var specLastX = -999f
-    private var specLastY = -999f
-    private val specRadius = 150f * density
-    private var sensorManager: SensorManager? = null
-    private var tiltRegistered = false
-    private var tiltFirst = true
-    private var tiltX = 0f
-    private var tiltY = 0f
-    private val tiltListener = object : SensorEventListener {
-        override fun onSensorChanged(event: SensorEvent?) {
-            val v = event?.values ?: return
-            if (v.size < 2 || width <= 0 || height <= 0) return
-            val g = SensorManager.GRAVITY_EARTH
-            // 竖持时 y≈+g、平放时 z≈+g；把倾斜量映射为玻璃表面的反光位置
-            val ax = (-v[0] / g).coerceIn(-1f, 1f)
-            val ay = ((v[1] - g) / g).coerceIn(-1f, 1f)
-            val targetX = width * (0.5f + ax * 0.42f)
-            val targetY = height * (0.5f + ay * 0.34f)
-            if (tiltFirst) {
-                tiltFirst = false
-                tiltX = targetX
-                tiltY = targetY
-            } else {
-                tiltX += (targetX - tiltX) * 0.35f
-                tiltY += (targetY - tiltY) * 0.35f
-            }
-            // 触摸期间由指尖高光接管；静止时不触发重绘（只有光斑位置明显变化才更新）
-            if (!specActive && glassMode) {
-                val dx = tiltX - specX
-                val dy = tiltY - specY
-                if (specPaint.shader == null || dx * dx + dy * dy > 9f * density * density) {
-                    updateSpecular(tiltX, tiltY, false)
-                    invalidate()
-                }
-            }
-        }
-        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-    }
     private val glassClip = Path()
     private val iconPath = Path()
     private val waveRatios = floatArrayOf(12f, 32f, 64f, 40f, 18f, 32f, 12f)
@@ -655,37 +606,7 @@ class KeyboardView(context: Context) : View(context) {
         glassSigW = -1
         glassSigH = -1
         glassSigPage = -1
-        specActive = false
-        specPaint.shader = null
-        setTiltActive(false)
         super.onDetachedFromWindow()
-    }
-
-    override fun onWindowVisibilityChanged(visibility: Int) {
-        super.onWindowVisibilityChanged(visibility)
-        // 不再启用倾斜反光：减少传感器唤醒与额外重绘，保证输入流畅
-        setTiltActive(false)
-    }
-
-    private fun setTiltActive(active: Boolean) {
-        if (active == tiltRegistered) return
-        if (active) {
-            val sm = sensorManager ?: (context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)
-                .also { sensorManager = it }
-            val sensor = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            if (sm != null && sensor != null) {
-                tiltFirst = true
-                tiltRegistered = sm.registerListener(tiltListener, sensor, SensorManager.SENSOR_DELAY_UI)
-                if (tiltRegistered) return
-            }
-        } else {
-            if (tiltRegistered) sensorManager?.unregisterListener(tiltListener)
-            tiltRegistered = false
-            if (!specActive && specPaint.shader != null) {
-                specPaint.shader = null
-                invalidate()
-            }
-        }
     }
 
     init {
@@ -753,19 +674,11 @@ class KeyboardView(context: Context) : View(context) {
         subPaint.setShadowLayer(0f, 0f, 0f, 0)
         subPaint.color = if (on) colorSubGlass else colorSub
         glossShader = null
-        if (on) {
-            // 目标样式是纯平涂键帽，不启动倾斜反光
-            specActive = false
-            specPaint.shader = null
-            setTiltActive(false)
-        } else {
-            specActive = false
-            specPaint.shader = null
+        if (!on) {
             pressAnimating = false
             pressLift = 0f
             pressLiftVel = 0f
             pressGlowKey = null
-            setTiltActive(false)
         }
         invalidate()
     }
@@ -977,31 +890,6 @@ class KeyboardView(context: Context) : View(context) {
         val baseline = -(previewTextPaint.descent() + previewTextPaint.ascent()) / 2f
         canvas.drawText(pk.label, 0f, baseline, previewTextPaint)
         canvas.restore()
-    }
-
-    /** 指尖附近的柔和光斑：随触点移动实时重绘，模拟玻璃表面的动态反光 */
-    private fun drawSpecular(canvas: Canvas) {
-        val p = specPaint
-        if (p.shader == null) return
-        canvas.drawCircle(specX, specY, specRadius, p)
-    }
-
-    private fun updateSpecular(x: Float, y: Float, strong: Boolean) {
-        val dx = x - specLastX
-        val dy = y - specLastY
-        if (specPaint.shader != null && dx * dx + dy * dy < 25f * density * density) return
-        specX = x
-        specY = y
-        specLastX = x
-        specLastY = y
-        val c0 = if (strong) 0x30FFFFFF else 0x22FFFFFF
-        val c1 = if (strong) 0x14FFFFFF else 0x0EFFFFFF
-        specPaint.shader = RadialGradient(
-            x, y, specRadius,
-            intArrayOf(c0, c1, 0x00FFFFFF),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
     }
 
     /** 玻璃层签名：尺寸 / 页面 / 透明度 / Shift·Caps·中英·动作键状态 变化时重新烘焙 */

@@ -1162,16 +1162,19 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (clipboardOpen || !NativeBridge.isLoaded || !engineReady) return
         val word = candidateBar?.candidateAt(displayIndex) ?: return
         val index = engineIndex(displayIndex)
-        if (index < 0) return
-        try {
-            val s = NativeBridge.removeCandidateSnapshot(index)
-            if (s.isNotEmpty() && s[0] == "1") {
-                Toast.makeText(this, "已从个人词库删除该词", Toast.LENGTH_SHORT).show()
-                applySnapshot(s, 1)
-                return
+        // 本地联想词（不在引擎列表，index=-1）也允许长按隐藏；既不在引擎也没有本地词时才忽略
+        if (index < 0 && localWordAt(displayIndex) == null) return
+        if (index >= 0) {
+            try {
+                val s = NativeBridge.removeCandidateSnapshot(index)
+                if (s.isNotEmpty() && s[0] == "1") {
+                    Toast.makeText(this, "已从个人词库删除该词", Toast.LENGTH_SHORT).show()
+                    applySnapshot(s, 1)
+                    return
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "长按删除候选失败", t)
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "长按删除候选失败", t)
         }
         if (word.length <= 1) {
             Toast.makeText(this, "单字不可删除", Toast.LENGTH_SHORT).show()
