@@ -312,7 +312,7 @@ class CandidateBar(context: Context) : View(context) {
     /** 剪贴板圆钮与右侧下拉圆钮的圆心距：参考图 149px = 42.6dp */
     private val toolGapClipboardToHide = 42.6f
 
-    /** 候选字号（sp，参考截图 14.5sp；设置页可调，全行统一字号） */
+    /** 候选字号（sp，参考截图 17.5sp；设置页可调，全行统一字号） */
     private var candTextSize = PreferenceRules.CAND_FONT_DEFAULT
     private val preTextSize = 13.5f
     private val gridTextSize = 15.5f

@@ -127,7 +127,7 @@ class SettingsActivity : ComponentActivity() {
             })
         }
         root.addView(fontSeek, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(hintText("默认 14.5 sp（与参考截图一致），可调 12~18 sp；全行统一字号，返回键盘后生效。"))
+        root.addView(hintText("默认 17.5 sp（与参考截图字高一致），可调 12~18 sp；全行统一字号，返回键盘后生效。"))
 
         // ---- 按键预览 ----
         val sw = Switch(this).apply {

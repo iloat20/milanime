@@ -7,7 +7,7 @@ object PreferenceRules {
     const val CAND_MIN = 4
     const val CAND_MAX = 8
     const val CAND_DEFAULT = 8
-    const val CAND_FONT_DEFAULT = 14.5f
+    const val CAND_FONT_DEFAULT = 17.5f
     const val CAND_FONT_MIN = 12f
     const val CAND_FONT_MAX = 18f
     const val HEIGHT_DEFAULT = 1.18f
@@ -28,7 +28,7 @@ object PreferenceRules {
         return if (firstIsWord) minOf(limit, 6) else limit
     }
 
-    /** 候选字号（sp）：12~18，步进 0.5，缺省 14.5（与参考截图一致），损坏/越界回退默认值。 */
+    /** 候选字号（sp）：12~18，步进 0.5，缺省 17.5（参考截图实测字高约 52px@3.5x ≈ 17.5sp），损坏/越界回退默认值。 */
     fun normalizeCandFontSp(raw: Float): Float {
         if (!raw.isFinite()) return CAND_FONT_DEFAULT
         val stepped = kotlin.math.round(raw * 2f) / 2f

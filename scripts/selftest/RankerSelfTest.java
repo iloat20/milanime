@@ -48,10 +48,10 @@ public class RankerSelfTest {
         check(Math.abs(PreferenceRules.INSTANCE.normalizeHeightScale(0.9f) - 1.18f) < 1e-6f, "height migrate");
         check(Math.abs(PreferenceRules.INSTANCE.normalizeHeightScale(1.3f) - 1.3f) < 1e-6f, "height keep");
         check(Math.abs(PreferenceRules.INSTANCE.normalizeHeightScale(2.0f) - 1.4f) < 1e-6f, "height clamp");
-        check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(14.5f) - 14.5f) < 1e-6f, "cand font default");
+        check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(17.5f) - 17.5f) < 1e-6f, "cand font default");
         check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(13.2f) - 13.0f) < 1e-6f, "cand font step 0.5");
-        check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(20f) - 14.5f) < 1e-6f, "cand font clamp");
-        check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(Float.NaN) - 14.5f) < 1e-6f, "cand font nan");
+        check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(20f) - 17.5f) < 1e-6f, "cand font clamp");
+        check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(Float.NaN) - 17.5f) < 1e-6f, "cand font nan");
         check(PreferenceRules.INSTANCE.candidateSlots(8, false) == 8, "single char slots 8");
         check(PreferenceRules.INSTANCE.candidateSlots(8, true) == 6, "word slots 6");
         check(PreferenceRules.INSTANCE.candidateSlots(6, true) == 6, "word slots 6 with max 6");
