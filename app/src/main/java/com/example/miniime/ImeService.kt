@@ -162,6 +162,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             userPhraseSig = ""
             applyLearningMode()
             applyUserPhrases()
+            refreshCandidateBar()
         }
     }
 
@@ -178,8 +179,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             }
             if (ok) learningOn = want else Log.w(TAG, "切换学习开关未生效 want=$want")
         }
-        NativeBridge.setPredictionAllowed(chineseMode && !privateInput)
+        NativeBridge.setPredictionAllowed(predictionAllowed())
     }
+
+    /** 当前是否允许联想：中文模式 + 非敏感输入框 + 设置未关闭 */
+    private fun predictionAllowed(): Boolean = chineseMode && !privateInput && Prefs.predictionEnabled(this)
 
     /** 判断输入框是否属于不应学习/联想的敏感类型（密码、IME_FLAG_NO_PERSONALIZED_LEARNING） */
     private fun isSensitiveInput(attribute: EditorInfo?): Boolean {
@@ -252,6 +256,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             captureClipboard()
             applyLearningMode()
             applyUserPhrases()
+            refreshCandidateBar()
             applyAppearance()
             keyboardView?.applyPrefs()
             candidateBar?.setMaxVisible(Prefs.candMax(this))
@@ -797,8 +802,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         chineseMode = !chineseMode
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
-            // 英文模式/敏感输入框下关掉下一词预测（预测只对上屏汉字有意义），普通中文再开
-            NativeBridge.setPredictionAllowed(chineseMode && !privateInput)
+            // 英文模式/敏感输入框/手动关闭时关掉下一词预测（预测只对上屏汉字有意义），普通中文再开
+            NativeBridge.setPredictionAllowed(predictionAllowed())
         }
         keyboardView?.setChineseMode(chineseMode)
         lastSelStart = -1
@@ -930,7 +935,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         val composing = s[offset] == "1"
         val preedit = s[offset + 1]
-        val predicting = s[offset + 2] == "1" && chineseMode && !privateInput
+        val predicting = s[offset + 2] == "1" && predictionAllowed()
         if (!composing && !predicting) {
             bar.setState("", emptyList())
             return
