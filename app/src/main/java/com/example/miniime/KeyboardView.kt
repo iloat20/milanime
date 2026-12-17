@@ -295,7 +295,9 @@ class KeyboardView(context: Context) : View(context) {
     private var glassSigShift = false
     private var glassSigCaps = false
     private var glassSigAuto = false
-    private var glassSigAction = true
+    private var glassSigOpacity = -1f
+    /** 玻璃透明度档位 0..1（与设置里的面板透明度联动）：决定键帽白色 alpha */
+    private var glassOpacity = 0.5f
     private val glassShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -601,8 +603,8 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        // 只在键盘真正可见时监听倾斜，隐藏/切后台立即注销，避免耗电
-        setTiltActive(glassMode && visibility == View.VISIBLE)
+        // 不再启用倾斜反光：减少传感器唤醒与额外重绘，保证输入流畅
+        setTiltActive(false)
     }
 
     private fun setTiltActive(active: Boolean) {
@@ -707,6 +709,14 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** 同步设置里的透明度档位（0..100 → 0..1）：同时作用于键帽半透明程度 */
+    fun setGlassOpacity(opacityPercent: Int) {
+        val v = (opacityPercent / 100f).coerceIn(0f, 1f)
+        if (v == glassOpacity) return
+        glassOpacity = v
+        if (glassMode) invalidate()
+    }
+
     /** 键帽顶部高光：白色渐变在 55% 键高处淡出，模拟玻璃的镜面反射 */
     private fun glossFor(keyH: Float): Shader {
         val cached = glossShader
@@ -803,7 +813,6 @@ class KeyboardView(context: Context) : View(context) {
     // ---------- 绘制 ----------
 
     override fun onDraw(canvas: Canvas) {
-        if (glassMode && pressAnimating) stepPressSpring()
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         if (glassMode) {
             // 玻璃键帽的光照层：投影 + 玻璃体 + 镜面边缘 + 斜向光泽 + 高光斑，整层缓存成一张位图
@@ -865,9 +874,7 @@ class KeyboardView(context: Context) : View(context) {
         val cached = glassLayer
         val same = cached != null && !cached.isRecycled &&
             glassSigW == width && glassSigH == height &&
-            glassSigPage == page && glassSigShift == shifted &&
-            glassSigCaps == capsLocked && glassSigAuto == autoCaps &&
-            glassSigAction == actionEnabled
+            glassSigPage == page && glassSigOpacity == glassOpacity
         if (same) return cached
         val bmp = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -881,10 +888,7 @@ class KeyboardView(context: Context) : View(context) {
         glassSigW = width
         glassSigH = height
         glassSigPage = page
-        glassSigShift = shifted
-        glassSigCaps = capsLocked
-        glassSigAuto = autoCaps
-        glassSigAction = actionEnabled
+        glassSigOpacity = glassOpacity
         return bmp
     }
 
@@ -912,57 +916,40 @@ class KeyboardView(context: Context) : View(context) {
      * 圆角统一 6dp；无描边、无噪点，整体仍是半透明材质让背景色彩透出。
      * 全部在页面/尺寸/Shift 变化时烘焙到一张位图，按键绘制不再重复计算。
      */
+    /** 键帽玻璃白：随透明度档位变化（默认 50 档约 57% 白，透出背后内容） */
+    private fun glassWhiteColor(): Int {
+        val a = ((0.30f + 0.55f * glassOpacity) * 255f).toInt().coerceIn(60, 235)
+        return (a shl 24) or 0x00FFFFFF
+    }
+
+    /** 启用态动作键与 Shift 的半透明蓝（保持玻璃透感） */
+    private fun glassBlueColor(): Int {
+        val a = ((0.58f + 0.32f * glassOpacity) * 255f).toInt().coerceIn(150, 240)
+        return (a shl 24) or 0x007DA2E0
+    }
+
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
         val radius = keyGlassRadiusDp * density
-        val shiftOn = key.value == KEY_SHIFT && effectiveShift
-        val isAction = key.style == KeyStyle.ACTION
-
-        // 1) 中性灰柔和投影：贴近参考图（键侧略暗、键下垂落约 6dp 后渐隐），无蓝调
-        glassShadowPaint.color = 0x15000000
+        // 1) 中性灰柔和投影（静态烘焙，热路径零开销）
+        glassShadowPaint.color = 0x18000000
         glassShadowPaint.style = Paint.Style.FILL
-        glassShadowPaint.setMaskFilter(BlurMaskFilter(3.2f * density, BlurMaskFilter.Blur.NORMAL))
+        glassShadowPaint.setMaskFilter(BlurMaskFilter(3.0f * density, BlurMaskFilter.Blur.NORMAL))
         glassTmp.set(
             r.left + 0.6f * density,
             r.top + 1.0f * density,
             r.right - 0.6f * density,
-            r.bottom + 2.0f * density,
+            r.bottom + 1.9f * density,
         )
         canvas.drawRoundRect(glassTmp, radius, radius, glassShadowPaint)
         glassShadowPaint.setMaskFilter(null)
 
-        // 2) 平涂键帽：普通键 #FAFAFA，无渐变无高光边；蓝色仅出现在 Shift/启用态动作键
+        // 2) 普通键的静态半透明玻璃底；Shift / 动作键随状态变色，改为每次绘制时动态填色
+        if (key.value == KEY_SHIFT || key.style == KeyStyle.ACTION) return
         glassDetailPaint.style = Paint.Style.FILL
         glassDetailPaint.shader = null
-        when {
-            shiftOn -> {
-                glassDetailPaint.shader = LinearGradient(
-                    0f, r.top, 0f, r.bottom,
-                    intArrayOf(0xFF8CAAE4.toInt(), 0xFF7D9DD7.toInt()),
-                    floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
-                )
-                canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
-                glassDetailPaint.shader = null
-            }
-            isAction && !actionEnabled -> {
-                glassDetailPaint.color = colorGlassActionDisabled
-                canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
-            }
-            isAction -> {
-                // 启用态发送键：参考旧截图约 #96B2E7 → #88A9DE 的浅蓝渐变
-                glassDetailPaint.shader = LinearGradient(
-                    0f, r.top, 0f, r.bottom,
-                    intArrayOf(0xFF99B5E9.toInt(), 0xFF8FAEE4.toInt(), 0xFF85A6DC.toInt()),
-                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
-                )
-                canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
-                glassDetailPaint.shader = null
-            }
-            else -> {
-                glassDetailPaint.color = 0xFFFAFAFA.toInt()
-                canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
-            }
-        }
+        glassDetailPaint.color = glassWhiteColor()
+        canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
     }
 
     private fun drawKey(canvas: Canvas, key: Key) {
@@ -973,14 +960,20 @@ class KeyboardView(context: Context) : View(context) {
         val shiftOn = key.value == KEY_SHIFT && effectiveShift
 
         if (glassMode) {
-            // 玻璃键帽的静态材质在 glassLayer 中；这里只画动态层：弹簧提亮 + 轻微放大
-            if (key === pressGlowKey && pressLift > 0.02f && !shiftOn) {
-                val lift = pressLift.coerceIn(0f, 1.25f)
-                val grow = 1.3f * density * lift
-                glassTmp.set(rect.left - grow, rect.top - grow, rect.right + grow, rect.bottom + grow)
-                val a = ((0.20f + 0.14f * lift.coerceAtMost(1f)) * 255f).toInt().coerceIn(0, 255)
-                keyPaint.color = (a shl 24) or 0x00FFFFFF
-                canvas.drawRoundRect(glassTmp, radius + grow, radius + grow, keyPaint)
+            // 普通键底已烘焙在静态层；Shift / 动作键底色随状态动态绘制，避免整键盘重烘焙
+            if (key.value == KEY_SHIFT || key.style == KeyStyle.ACTION) {
+                keyPaint.color = when {
+                    shiftOn -> glassBlueColor()
+                    key.style == KeyStyle.ACTION && !actionEnabled -> 0xD9C7CBCF.toInt()
+                    key.style == KeyStyle.ACTION -> glassBlueColor()
+                    else -> glassWhiteColor()
+                }
+                canvas.drawRoundRect(rect, radius, radius, keyPaint)
+            }
+            // 按下反馈：直接画在键帽上（无逐帧弹簧动画，输入更跟手）
+            if (pressed && !shiftOn) {
+                keyPaint.color = 0x24000000
+                canvas.drawRoundRect(rect, radius, radius, keyPaint)
             }
         } else {
             // 键帽：纯色圆角矩形，没有渐变/描边/投影
@@ -1157,16 +1150,6 @@ class KeyboardView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 cancelAllPointers()
-                if (glassMode && specActive) {
-                    specActive = false
-                    if (tiltRegistered) {
-                        specLastX = -999f
-                        specLastY = -999f
-                        updateSpecular(tiltX, tiltY, false)
-                    } else {
-                        specPaint.shader = null
-                    }
-                }
                 return true
             }
         }
@@ -1193,16 +1176,6 @@ class KeyboardView(context: Context) : View(context) {
             primarySlot = slot
             pressedKey = key
         }
-        if (glassMode) {
-            specActive = true
-            specLastX = -999f
-            specLastY = -999f
-            updateSpecular(x, y, true)
-            if (key != null) {
-                pressGlowKey = key
-                startPressSpring()
-            }
-        }
         if (key != null) scheduleKeyHold(slot, key)
         invalidate()
     }
@@ -1221,18 +1194,11 @@ class KeyboardView(context: Context) : View(context) {
                 ptrKeys[slot] = current
                 ptrSpaceMoved[slot] = false
                 if (current != null && !ptrConsumed[slot]) {
-                    // 滑到新键：把容错基准与长按锚点更新到当前键，抬手时按当前键生效
-                    ptrDownKeys[slot] = current
-                    ptrDownX[slot] = x
-                    ptrDownY[slot] = y
+                    // 滑到新键：只更新当前键与长按计时；按下基准保持不动，抬手按位移是否超过 tapSlop 决定
                     ptrAnchorX[slot] = x
                     scheduleKeyHold(slot, current)
                 }
-                if (slot == primarySlot) {
-                    pressedKey = current
-                    if (glassMode && current != null) pressGlowKey = current
-                }
-                if (glassMode) startPressSpring()
+                if (slot == primarySlot) pressedKey = current
                 invalidate()
             } else if (current != null && current.value == KEY_SPACE && !ptrConsumed[slot] &&
                 !ptrSpaceMoved[slot] && onCursorMoveListener != null
@@ -1259,14 +1225,6 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
         }
-        if (glassMode && specActive && primarySlot >= 0) {
-            val pIdx = event.findPointerIndex(ptrIds[primarySlot])
-            val px = if (pIdx >= 0) event.getX(pIdx) else event.getX(0)
-            val py = if (pIdx >= 0) event.getY(pIdx) else event.getY(0)
-            val beforeShader = specPaint.shader
-            updateSpecular(px, py, true)
-            if (specPaint.shader !== beforeShader) invalidate()
-        }
     }
 
     private fun handlePointerUp(event: MotionEvent, index: Int) {
@@ -1286,9 +1244,9 @@ class KeyboardView(context: Context) : View(context) {
         var toDispatch: Key? = null
         if (!consumed) {
             val chosen = when {
-                releaseKey != null -> releaseKey
-                // 抬起瞬间指尖滑进键缝/键外一点点：在容错半径内仍按原键生效，不再吞键
+                // 指尖位移在容错半径内：始终按最开始的按下键生效，防止快速点击时指腹轻微滚到邻键导致错键/漏键
                 downKey != null && nearDown -> downKey
+                releaseKey != null -> releaseKey
                 else -> null
             }
             if (chosen != null && !(chosen.value == KEY_SPACE && spaceMoved)) toDispatch = chosen
@@ -1311,17 +1269,6 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
             pressedKey = if (primarySlot >= 0) ptrKeys[primarySlot] else null
-        }
-        if (glassMode) startPressSpring()
-        if (glassMode && specActive && primarySlot < 0) {
-            specActive = false
-            if (tiltRegistered) {
-                specLastX = -999f
-                specLastY = -999f
-                updateSpecular(tiltX, tiltY, false)
-            } else {
-                specPaint.shader = null
-            }
         }
         invalidate()
         if (toDispatch != null) dispatchKey(toDispatch)
