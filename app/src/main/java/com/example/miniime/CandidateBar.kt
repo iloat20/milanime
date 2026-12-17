@@ -550,8 +550,8 @@ class CandidateBar(context: Context) : View(context) {
         if (candidates.isEmpty()) return
 
         val slots = currentSlots()
-        if (!expanded) {
-            // 右侧竖线（候选区与箭头之间的分隔）
+        if (!expanded && candidates.size > visibleCount()) {
+            // 右侧竖线（仅有更多候选、需要展开箭头时才画）
             val dividerX = width - dividerRight * density
             val rowCenter = contentTop + rowH * density / 2f
             canvas.drawLine(dividerX, rowCenter - 10f * density, dividerX, rowCenter + 10f * density, dividerPaint)
