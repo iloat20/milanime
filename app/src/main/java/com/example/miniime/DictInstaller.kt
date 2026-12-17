@@ -16,7 +16,7 @@ object DictInstaller {
     private const val TAG = "MiniIME"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.0.43"
+    const val DATA_VERSION = "2.0.44"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
@@ -26,13 +26,15 @@ object DictInstaller {
 
     /**
      * 运行时必须的文件（引擎要求 msime-pinyin.db 与 msime-english.db 必须在场）。
-     * 数据包里的 msime-bigram.bin / msime-trigram.bin 是整句打分的可选语言模型（各约 12 MB），
-     * 为控制体积未打包；如需提升长句消歧质量，把两个文件放回 assets/dict 并加入此列表即可。
+     * msime-bigram.bin / msime-trigram.bin 是整句词格打分的本地语言模型（各约 12 MB），
+     * 二者同时在场时整句排序与 msime 引擎一致，完全离线运行。
      */
     private val RUNTIME_FILES = listOf(
         "msime-pinyin.db",
         "msime-english.db",
         "msime-scowl_Copyright.txt",
+        "msime-bigram.bin",
+        "msime-trigram.bin",
     )
 
     /** 词典安装目标目录：filesDir/dict */
