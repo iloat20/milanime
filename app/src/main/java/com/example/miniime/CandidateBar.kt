@@ -253,6 +253,19 @@ class CandidateBar(context: Context) : View(context) {
         }
     }
 
+    // 状态切换时的候选行归位动效：仅在空闲↔组字、组字↔联想切换时触发，不干扰逐键输入
+    private var settleStartNs = 0L
+    private var settleRunning = false
+    private val settleRunnable = object : Runnable {
+        override fun run() {
+            if (!settleRunning || !windowVisible) return
+            val ms = (System.nanoTime() - settleStartNs) / 1_000_000f
+            if (ms >= SETTLE_MS) { settleRunning = false }
+            invalidate()
+            if (settleRunning) postOnAnimation(this)
+        }
+    }
+
     // 长按候选：按住选中槽位超过 380ms 触发一次，松手不再上屏
     private var longPressFired = false
     private val longPressRunnable = Runnable {
@@ -301,6 +314,8 @@ class CandidateBar(context: Context) : View(context) {
         } else {
             mainHandler.removeCallbacks(caretRunnable)
             mainHandler.removeCallbacks(longPressRunnable)
+            settleRunning = false
+            removeCallbacks(settleRunnable)
             longPressFired = false
             val hadPress = pressedKind != KIND_NONE
             pressedKind = KIND_NONE
@@ -355,6 +370,8 @@ class CandidateBar(context: Context) : View(context) {
         val pred = prediction && preedit.isEmpty()
         if (shown == this.candidates && preedit == this.preedit && pred == this.prediction) return
         val wasExpanded = expanded
+        val wasIdle = isIdle()
+        val wasComposing = this.preedit.isNotEmpty()
         this.preedit = preedit
         this.candidates = shown
         this.prediction = pred
@@ -375,7 +392,19 @@ class CandidateBar(context: Context) : View(context) {
         // 高度恒定（未展开时与候选数量无关），内容更新只重绘不重新布局；
         // 但若之前是展开网格，折叠回单行后必须重新布局，否则会留下整块网格高度的空白
         if (wasExpanded) requestLayout()
+        // 空闲工具栏↔候选、拼音组字结束→联想：候选行从上方 4dp 缓动归位（120ms），
+        // 同一次组字内的逐键刷新不触发，避免候选行随打字抖动。
+        val nowIdle = isIdle()
+        val composingNow = preedit.isNotEmpty()
+        if (!nowIdle && (wasIdle != nowIdle || wasComposing != composingNow || wasExpanded)) startSettle()
         invalidate()
+    }
+
+    private fun startSettle() {
+        settleStartNs = System.nanoTime()
+        settleRunning = true
+        removeCallbacks(settleRunnable)
+        postOnAnimation(settleRunnable)
     }
 
     // ---------- 几何计算 ----------
@@ -603,6 +632,22 @@ class CandidateBar(context: Context) : View(context) {
         if (candidates.isEmpty()) return
 
         val slots = currentSlots()
+        // 归位动效：候选行整体从 -4dp 处三次缓出落回正常位置（只影响候选行，不动拼音与光标）
+        var settleDy = 0f
+        if (settleRunning) {
+            val t = ((System.nanoTime() - settleStartNs) / 1_000_000f / SETTLE_MS).coerceIn(0f, 1f)
+            if (t >= 1f) {
+                settleRunning = false
+            } else {
+                val inv = 1f - t
+                settleDy = -inv * inv * inv * 4f * density
+            }
+        }
+        val translated = settleDy != 0f
+        if (translated) {
+            canvas.save()
+            canvas.translate(0f, settleDy)
+        }
         if (!expanded && candidates.size > visibleCount()) {
             // 右侧竖线（仅有更多候选、需要展开箭头时才画）
             val dividerX = width - dividerRight * density
@@ -633,6 +678,7 @@ class CandidateBar(context: Context) : View(context) {
                 KIND_TOOL_BASE -> drawToolIcon(canvas, slot.index, slot.rect.centerX(), slot.rect.centerY(), pressed)
             }
         }
+        if (translated) canvas.restore()
     }
 
     /** 折叠态候选：固定字号纯文字（不画任何框），首选用亮一点的蓝色，按下给一层极淡的底 */
@@ -897,6 +943,10 @@ class CandidateBar(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (settleRunning) {
+                    settleRunning = false
+                    removeCallbacks(settleRunnable)
+                }
                 val h = hit(event.x, event.y)
                 downKind = (h ushr 32).toInt()
                 downIndex = (h and 0xFFFFFFFFL).toInt() - 1
@@ -1019,6 +1069,7 @@ class CandidateBar(context: Context) : View(context) {
     companion object {
         /** 一次最多展示并可选中的候选数（与 Rust 侧 MAX_CANDIDATES 对齐） */
         const val MAX_CANDIDATES = 30
+        private const val SETTLE_MS = 120f
 
         /** 展开网格的列数（固定，不随候选长度切换） */
         private const val GRID_COLS = 5

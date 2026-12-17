@@ -1,6 +1,8 @@
 package com.example.miniime
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 
 /**
  * 本地联想增强：记录用户实际连续上屏的汉语词对（A→B），按次数排序预测 B。
@@ -18,12 +20,34 @@ class LocalPredictor(context: Context) {
     private var loadedVersion = -1
     private var pairCount = 0
 
+    // 持久化防抖：连续打字时只更新内存词对，停顿 1.2s 或输入法隐藏/销毁时才合并写一次
+    // SharedPreferences；避免每上屏一个词就在主线程重建数百条字符串集合造成掉帧
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var dirty = false
+    private var persistScheduled = false
+    private val persistRunnable = Runnable { persistNow() }
+    // predict 缓存：输入下一个词的过程中上下文词不变，每按一个字母不必重复排序/分配
+    private var cachePrev: String? = null
+    private var cacheLimit = -1
+    private var cacheList: List<String> = emptyList()
+
     init {
         reload()
     }
 
+    /** 立即落盘待保存的词对（输入框结束、键盘隐藏、服务销毁时调用） */
+    fun flush() {
+        mainHandler.removeCallbacks(persistRunnable)
+        persistScheduled = false
+        persistNow()
+    }
+
     /** 若设置页刚重置过学习数据则清空本地词对 */
     fun reload() {
+        // 切输入框/版本检查前先把未落盘的学习写回，避免丢失刚学到的搭配
+        if (dirty) flush()
+        cachePrev = null
+        cacheList = emptyList()
         val ver = try { prefs.getInt("hidden_words_ver", 0) } catch (_: Throwable) { 0 }
         map.clear()
         pairCount = 0
@@ -58,9 +82,15 @@ class LocalPredictor(context: Context) {
     /** 返回该上下文词之后最常出现的下一词（最多 limit 个） */
     fun predict(prev: String, limit: Int): List<String> {
         if (prev.isEmpty() || limit <= 0) return emptyList()
+        if (prev == cachePrev && limit == cacheLimit) return cacheList
         syncVersion()
-        val inner = map[prev] ?: return emptyList()
-        if (inner.isEmpty()) return emptyList()
+        val inner = map[prev]
+        if (inner == null || inner.isEmpty()) {
+            cachePrev = prev
+            cacheLimit = limit
+            cacheList = emptyList()
+            return cacheList
+        }
         // 条目通常 <= 20，直接排序即可，避免额外结构
         val entries = inner.entries.sortedByDescending { it.value }
         val out = ArrayList<String>(minOf(limit, entries.size))
@@ -68,6 +98,9 @@ class LocalPredictor(context: Context) {
             if (e.key != prev) out.add(e.key)
             if (out.size >= limit) break
         }
+        cachePrev = prev
+        cacheLimit = limit
+        cacheList = out
         return out
     }
 
@@ -87,6 +120,18 @@ class LocalPredictor(context: Context) {
             for (e in keep) inner[e.key] = e.value
         }
         if (pairCount > 600) pruneTo(600)
+        cachePrev = null
+        cacheList = emptyList()
+        dirty = true
+        if (!persistScheduled) {
+            persistScheduled = true
+            mainHandler.postDelayed(persistRunnable, PERSIST_DELAY_MS)
+        }
+    }
+
+    private fun persistNow() {
+        if (!dirty) return
+        dirty = false
         persist()
     }
 
@@ -116,6 +161,7 @@ class LocalPredictor(context: Context) {
     }
 
     companion object {
+        private const val PERSIST_DELAY_MS = 1200L
         fun isHanToken(text: String): Boolean {
             if (text.isEmpty() || text.length > 6) return false
             for (ch in text) {
