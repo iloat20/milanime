@@ -292,7 +292,21 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 系统请求输入视图时创建「候选栏 + 键盘」 */
     override fun onCreateInputView(): View {
         logv { "onCreateInputView" }
-        val bar = CandidateBar(this).also { it.onSelectListener = this }
+        val bar = CandidateBar(this).also {
+            it.onSelectListener = this
+            it.onToolbarListener = { tool ->
+                when (tool) {
+                    CandidateBar.TOOL_EMOJI -> {
+                        closeClipboard()
+                        keyboardView?.let { kb ->
+                            kb.setPage(if (kb.currentPage() == KeyboardView.PAGE_EMOJI) KeyboardView.PAGE_LETTERS else KeyboardView.PAGE_EMOJI)
+                        }
+                    }
+                    CandidateBar.TOOL_CLIPBOARD -> toggleClipboard()
+                    CandidateBar.TOOL_GEAR -> openSettings()
+                }
+            }
+        }
         candidateBar = bar
 
         val clipPanel = ClipboardPanel(this).apply {
@@ -326,8 +340,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         keyboardView = keyboard
 
-        val toolbar = buildToolbar()
-
         // 先尝试打开整块面板的背景模糊（液态玻璃），再按结果决定面板是否半透明
         setupGlass()
 
@@ -343,7 +355,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                     (resources.displayMetrics.density * 0.6f).toInt().coerceAtLeast(1)
                 )
             )
-            addView(toolbar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(clipPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(keyboard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
