@@ -309,6 +309,9 @@ class KeyboardView(context: Context) : View(context) {
     private var glassSigCaps = false
     private var glassSigAuto = false
     private var glassSigOpacity = -1f
+    private var glassSigAction = false
+    private var glassSigChinese = false
+    private var glassSigLabel = ""
     /** 玻璃透明度档位 0..1（与设置里的面板透明度联动）：决定键帽白色 alpha */
     private var glassOpacity = 0.5f
     private val glassShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -870,15 +873,21 @@ class KeyboardView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         if (glassMode) {
-            // 静态玻璃层已烘焙普通键的玻璃体与文字，每帧只补画状态键（Shift/动作/中英）和按下反馈
+            // 静态玻璃层已烘焙全部键（含 Shift/动作/中英键随状态变化的底色与文字），
+            // 按键帧只做 1 次底图拷贝 + 按下键的半透明反馈，不再逐帧重画动态键。
             ensureGlassLayer()?.let { canvas.drawBitmap(it, 0f, 0f, null) }
             val radius = keyGlassRadiusDp * density
+            val pk = pressedKey
+            if (pk != null && pk.rect.width() > 0f) {
+                if (!(pk.value == KEY_SHIFT && effectiveShift)) {
+                    keyPaint.color = 0x24000000
+                    canvas.drawRoundRect(pk.rect, radius, radius, keyPaint)
+                }
+            }
             rows.forEach { row ->
                 row.forEach { key ->
                     if (key.rect.width() <= 0f) return@forEach
-                    if (isDynamicGlassKey(key)) {
-                        drawKey(canvas, key)
-                    } else if (isKeyPressed(key)) {
+                    if (key !== pk && isKeyPressed(key) && !(key.value == KEY_SHIFT && effectiveShift)) {
                         keyPaint.color = 0x24000000
                         canvas.drawRoundRect(key.rect, radius, radius, keyPaint)
                     }
@@ -990,13 +999,17 @@ class KeyboardView(context: Context) : View(context) {
         )
     }
 
-    /** 玻璃层签名：尺寸 / 页面 / Shift 变了就重新烘焙 */
+    /** 玻璃层签名：尺寸 / 页面 / 透明度 / Shift·Caps·中英·动作键状态 变化时重新烘焙 */
     private fun ensureGlassLayer(): Bitmap? {
         if (width <= 0 || height <= 0) return null
         val cached = glassLayer
+        val label = actionKeys.firstOrNull()?.label ?: ""
         val same = cached != null && !cached.isRecycled &&
             glassSigW == width && glassSigH == height &&
-            glassSigPage == page && glassSigOpacity == glassOpacity
+            glassSigPage == page && glassSigOpacity == glassOpacity &&
+            glassSigShift == effectiveShift && glassSigCaps == capsLocked &&
+            glassSigAuto == autoCaps && glassSigAction == actionEnabled &&
+            glassSigChinese == chineseMode && glassSigLabel == label
         if (same) return cached
         val bmp = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -1008,8 +1021,8 @@ class KeyboardView(context: Context) : View(context) {
             row.forEach { key ->
                 if (key.rect.width() > 0f) {
                     drawGlassBody(c, key)
-                    // 普通键的玻璃底和文字一起烘焙；Shift / 动作 / 中英键随状态变化，留到每帧再画
-                    if (!isDynamicGlassKey(key)) drawKey(c, key, staticBake = true)
+                    // 全部键（含 Shift / 动作 / 中英）一起烘焙，按键帧不再重画任一键帽或文字
+                    drawKey(c, key, staticBake = true)
                 }
             }
         }
@@ -1019,6 +1032,12 @@ class KeyboardView(context: Context) : View(context) {
         glassSigH = height
         glassSigPage = page
         glassSigOpacity = glassOpacity
+        glassSigShift = effectiveShift
+        glassSigCaps = capsLocked
+        glassSigAuto = autoCaps
+        glassSigAction = actionEnabled
+        glassSigChinese = chineseMode
+        glassSigLabel = label
         return bmp
     }
 
@@ -1082,9 +1101,6 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
     }
 
-    private fun isDynamicGlassKey(key: Key): Boolean =
-        key.value == KEY_SHIFT || key.style == KeyStyle.ACTION || key.value == KEY_LANG
-
     private fun drawKey(canvas: Canvas, key: Key, staticBake: Boolean = false) {
         val rect = key.rect
         if (rect.width() <= 0f) return
@@ -1093,7 +1109,7 @@ class KeyboardView(context: Context) : View(context) {
         val shiftOn = key.value == KEY_SHIFT && effectiveShift
 
         if (glassMode) {
-            // 普通键底已烘焙在静态层；Shift / 动作键底色随状态动态绘制，避免整键盘重烘焙
+            // 静态烘焙时 Shift / 动作键按当前状态绘制底色；实时绘制（非烘焙）时也会覆盖刷新
             if (key.value == KEY_SHIFT || key.style == KeyStyle.ACTION) {
                 keyPaint.color = when {
                     shiftOn -> glassBlueColor()
