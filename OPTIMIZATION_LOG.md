@@ -57,3 +57,10 @@
 - 验证：`./gradlew :app:lintDebug` → BUILD SUCCESSFUL；errors 0，warnings 38 → 37，DataExtractionRules/FullBackupContent 警告消失。
 - 指标：lint warnings 38 → 37；隐私备份排除覆盖 API 26–37。
 - 结论：保留。风险：极低（allowBackup=false 不变，仅补齐旧系统排除声明）。
+## R8 2026-12-18 00:51–00:54 CST — 设置页 4 处硬编码文案资源化
+- 问题：lint SetTextI18n 4 处警告（滑块标签拼接、神经重排开关文案、个人词库词条行拼接）。
+- 假设：把格式串/文案迁到 strings.xml（settings_slider_label / settings_neural_rerank / settings_phrase_line），用 getString 占位符输出，文案与数值完全不变，消除硬编码并便于多语言。
+- 改动：strings.xml +3 条；SettingsActivity.kt 4 处改用 getString 占位符；+19/-5。
+- 验证：`./gradlew :app:lintDebug` → BUILD SUCCESSFUL；errors 0，warnings 37 → 33，SetTextI18n 4 → 0。
+- 指标：lint warnings 37 → 33（累计 41 → 33）；assembleDebug 待 R9 最终复验。
+- 结论：保留。风险：极低（仅文案资源化，格式参数不变）。
