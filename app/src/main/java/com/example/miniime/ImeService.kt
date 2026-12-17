@@ -424,8 +424,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         containerRef = container
         hairRef = container.getChildAt(0)
         // 一开始毛玻璃还没确认，先用实色外观（与参考截图一致）；模糊生效后再切到玻璃
-        keyboard.setGlassMode(glassEnabled && glassBlurActive)
-        bar.setGlassMode(glassEnabled && glassBlurActive)
+        keyboard.setGlassMode(glassEnabled)
+        bar.setGlassMode(glassEnabled)
         applyAppearance()
 
         // 让最后一排键避开系统导航栏：只认「窗口底边和屏幕底边的实际重叠」和窗口真实 insets，
@@ -471,7 +471,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * - 窗口是全屏、模糊会把整屏糊掉 → 关掉模糊，用 30% 黑的透明玻璃（背后画面是清晰的）。
      */
     private fun panelColor(): Int {
-        if (glassEnabled && glassBlurActive) return COLOR_PANEL_CLEAR
         val alpha = (Prefs.bgOpacity(this) * 255 / 100).coerceIn(0, 255)
         return (alpha shl 24) or (COLOR_PANEL_SOLID and 0x00FFFFFF)
     }
@@ -482,14 +481,19 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * - 毛玻璃不可用 → 与参考输入法截图完全一致的实色 #050505 方底（无圆角、无渐变、无发丝线）。
      */
     private fun panelDrawable(): GradientDrawable {
-        val glass = glassEnabled && glassBlurActive
+        // 液态玻璃为默认外观：即使系统跨窗口模糊不可用，也用半透明浅色磨砂面板 + 顶部大圆角，
+        // 透出背后 App 的实时色彩（不截屏、不申请权限、不逐帧采样）。
+        val glass = glassEnabled
         val corners = glass || Prefs.corners(this)
         val r = if (corners) PANEL_CORNER_DP * resources.displayMetrics.density else 0f
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             if (glass) {
-                colors = intArrayOf(0x52000000, 0x8A000000.toInt())
+                val t = Prefs.bgOpacity(this@ImeService) / 100f
+                val topA = ((0.44f + 0.36f * t) * 255f).toInt().coerceIn(0, 255)
+                val botA = ((0.36f + 0.32f * t) * 255f).toInt().coerceIn(0, 255)
+                colors = intArrayOf((topA shl 24) or 0xF7F8FC, (botA shl 24) or 0xEDEFF6)
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.TOP_BOTTOM
             } else {
@@ -500,9 +504,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 透明度 / 圆角 / 模糊强度变化后刷新面板外观（返回输入法时调用） */
     private fun applyAppearance() {
-        val glass = glassEnabled && glassBlurActive
+        val glass = glassEnabled
         containerRef?.background = panelDrawable()
         hairRef?.setBackgroundColor(hairColor())
+        keyboardView?.setGlassMode(glass)
+        candidateBar?.setGlassMode(glass)
         if (!glass) {
             val rounded = Prefs.corners(this)
             val opaque = Prefs.bgOpacity(this) >= 100
@@ -514,7 +520,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     /** 面板顶部发丝线颜色：只有磨砂玻璃板才画；实色 #050505 时与参考截图一样没有线 */
-    private fun hairColor(): Int = if (glassEnabled && glassBlurActive) COLOR_HAIR_GLASS else 0x00000000
+    private fun hairColor(): Int = 0x00000000
 
     /**
      * 透明液态玻璃：面板与键帽都是半透明玻璃体，背后 App 清晰透出来。
@@ -612,10 +618,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun applyGlassState() {
         containerRef?.background = panelDrawable()
         hairRef?.setBackgroundColor(hairColor())
-        val glassLook = glassEnabled && glassBlurActive
-        keyboardView?.setGlassMode(glassLook)
-        candidateBar?.setGlassMode(glassLook)
-        if (!glassLook) applyAppearance()
+        // 视觉风格恒为液态玻璃；glassBlurActive 只影响是否叠加系统局部模糊子窗口
+        keyboardView?.setGlassMode(glassEnabled)
+        candidateBar?.setGlassMode(glassEnabled)
     }
 
     /**

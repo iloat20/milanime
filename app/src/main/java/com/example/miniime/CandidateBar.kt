@@ -119,12 +119,12 @@ class CandidateBar(context: Context) : View(context) {
     private val colorCell = 0xFF2A2A2A.toInt()
 
     // 液态玻璃：首选胶囊与展开网格也是透明玻璃体 + 1dp 亮边，面板底色由 ImeService 的容器画
-    private val colorChipGlass = 0x0DFFFFFF
-    private val colorCellGlass = 0x0DFFFFFF
-    private val colorPressGlass = 0x2EFFFFFF
-    private val colorRimGlass = 0x3DFFFFFF
-    private val colorAccentGlass = 0xFF8FC2FF.toInt()
-    private val colorGlassShadow = 0x99000000
+    // 浅色液态玻璃配色：深色文字直接画在半透明面板上，强调色用更深的蓝保证对比度
+    private val colorTextGlass = 0xFF17171A.toInt()
+    private val colorSubGlass = 0x99000000.toInt()
+    private val colorAccentGlass = 0xFF2F6FD6.toInt()
+    private val colorChevronGlass = 0xCC17171A.toInt()
+    private val colorGlassShadow = 0x00000000
     private var glassMode = false
 
     // ---------- 画笔 ----------
@@ -281,17 +281,23 @@ class CandidateBar(context: Context) : View(context) {
         val bg = if (on) 0x00000000 else colorBg
         bgPaint.color = bg
         setBackgroundColor(bg)
-        // 玻璃上首选词换成更亮的蓝，其余文字加淡投影，保证亮背景可读
+        // 浅色玻璃：深色文字 + 深蓝强调色，按压态用更亮的白色底
         firstPaint.color = if (on) colorAccentGlass else colorAccent
         collapsePaint.color = if (on) colorAccentGlass else colorAccent
-        val blur = if (on) 2.4f else 0f
-        candPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
-        firstPaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
-        preeditPaint.setShadowLayer(if (on) 1f else 0f, 0f, 0.8f * density, colorGlassShadow)
-        collapsePaint.setShadowLayer(blur, 0f, 1f * density, colorGlassShadow)
-        chevronPaint.color = if (on) 0xCCFFFFFF.toInt() else colorChevron
-        toolBgPaint.color = if (on) 0x1FFFFFFF else 0xFF2A2A2A.toInt()
-        toolBgPressPaint.color = if (on) 0x40FFFFFF else 0xFF3E3E3E.toInt()
+        candPaint.color = if (on) colorTextGlass else colorText
+        preeditPaint.color = if (on) colorSubGlass else colorPreedit
+        caretPaint.color = if (on) colorAccentGlass else 0xFF808080.toInt()
+        candPaint.setShadowLayer(0f, 0f, 0f, 0)
+        firstPaint.setShadowLayer(0f, 0f, 0f, 0)
+        preeditPaint.setShadowLayer(0f, 0f, 0f, 0)
+        collapsePaint.setShadowLayer(0f, 0f, 0f, 0)
+        chevronPaint.color = if (on) colorChevronGlass else colorChevron
+        dividerPaint.color = if (on) 0x33000000 else colorDivider
+        pressPaint.color = if (on) 0x66FFFFFF else 0x1FFFFFFF
+        toolBgPaint.color = if (on) 0x80FFFFFF.toInt() else 0xFF2A2A2A.toInt()
+        toolBgPressPaint.color = if (on) 0xCCFFFFFF.toInt() else 0xFF3E3E3E.toInt()
+        toolStrokePaint.color = if (on) colorTextGlass else 0xFFDEDEDE.toInt()
+        toolFillPaint.color = if (on) colorTextGlass else 0xFFDEDEDE.toInt()
         invalidate()
     }
 
@@ -492,8 +498,8 @@ class CandidateBar(context: Context) : View(context) {
                     else drawCandidate(canvas, slot, slot.index == 0, pressed)
                 }
                 KIND_EXPAND -> {
-                    val normal = if (glassMode) 0xCCFFFFFF.toInt() else colorChevron
-                    chevronPaint.color = if (pressed) 0xFFFFFFFF.toInt() else normal
+                    val normal = if (glassMode) colorChevronGlass else colorChevron
+                    chevronPaint.color = if (pressed) (if (glassMode) 0xFF17171A.toInt() else 0xFFFFFFFF.toInt()) else normal
                     drawChevron(canvas, slot.rect.centerX(), slot.rect.centerY())
                 }
                 KIND_COLLAPSE -> {
