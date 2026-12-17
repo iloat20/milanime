@@ -170,15 +170,30 @@ object CandidateRanker {
                 }
             }
         }
-        // 2) 原始未分段输入：从尾部尝试切出英文词，前缀必须能完整切成至少 2 个拼音音节
+        // 2) 原始未分段输入：从尾部枚举切分点，前缀必须能完整切成至少 2 个拼音音节。
+        // 选择前缀音节数最少的切分（避免把英文词前缀字母误并进拼音，如 woyaomeeti+ng），
+        // 同音节数时优先更长的前缀（如 woyao+meeting 优于 woya+omeeting）。
         val raw = if (lower.indexOf('\'') >= 0) lower.replace("'", "") else lower
         if (raw.length < 4) return null
         val maxTail = minOf(12, raw.length - 2)
-        for (tl in maxTail downTo 2) {
+        var bestPs = 99
+        var bestStart = -1
+        var tl = 2
+        while (tl <= maxTail) {
             val tailStart = raw.length - tl
-            if (tl <= 6 && segmentCountRange(raw, tailStart, raw.length) >= 0) continue
+            if (tl <= 6 && segmentCountRange(raw, tailStart, raw.length) >= 0) {
+                tl++
+                continue
+            }
             val ps = segmentCountRange(raw, 0, tailStart)
-            if (ps >= 2) return Tail(raw.substring(0, tailStart), raw.substring(tailStart), ps)
+            if (ps >= 2 && (ps < bestPs || (ps == bestPs && tailStart > bestStart))) {
+                bestPs = ps
+                bestStart = tailStart
+            }
+            tl++
+        }
+        if (bestStart > 0) {
+            return Tail(raw.substring(0, bestStart), raw.substring(bestStart), bestPs)
         }
         return null
     }

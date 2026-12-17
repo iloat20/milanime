@@ -59,7 +59,14 @@ public class RankerSelfTest {
         check(CandidateRanker.INSTANCE.segmentCount("woyaoqqq") == -1, "segment invalid tail");
         CandidateRanker.Plan mixedPlan = CandidateRanker.INSTANCE.plan("wo'yao'meeting");
         check(mixedPlan.getTail() != null && "meeting".equals(mixedPlan.getTail().getTail())
-                && mixedPlan.getTail().getPrefixSyllables() == 2, "englishTail unseparated");
+                && mixedPlan.getTail().getPrefixSyllables() == 2, "englishTail segmented");
+        CandidateRanker.Plan rawMixed = CandidateRanker.INSTANCE.plan("woyaomeeting");
+        check(rawMixed.getTail() != null && "meeting".equals(rawMixed.getTail().getTail())
+                && rawMixed.getTail().getPrefixSyllables() == 2, "englishTail unseparated meeting");
+        CandidateRanker.Plan rawShort = CandidateRanker.INSTANCE.plan("woyaohi");
+        check(rawShort.getTail() != null && "hi".equals(rawShort.getTail().getTail()), "englishTail unseparated hi");
+        CandidateRanker.Plan rawAbc = CandidateRanker.INSTANCE.plan("nihaoabc");
+        check(rawAbc.getTail() != null && "abc".equals(rawAbc.getTail().getTail()), "englishTail unseparated abc");
 
         // 中英混输补全：wo'yao'meeting -> 我要meeting / 窝腰meeting
         checkRanked("wo'yao'meeting", list("我要", "窝腰"), ids(0, 1), Collections.emptyList(),
