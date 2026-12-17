@@ -1205,6 +1205,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 候选栏长按：优先让引擎从个人词库删除该词；引擎不处理（联想词/静态词）时本地隐藏 */
     private fun handleCandidateLongPress(displayIndex: Int) {
         if (clipboardOpen || !NativeBridge.isLoaded || !engineReady) return
+        // 滑行候选是临时解码列表，与引擎/联想映射无关，长按不能拿旧下标去删个人词库
+        if (swipeCandidates != null) return
         val word = candidateBar?.candidateAt(displayIndex) ?: return
         val index = engineIndex(displayIndex)
         // 本地联想词（不在引擎列表，index=-1）也允许长按隐藏；既不在引擎也没有本地词时才忽略
