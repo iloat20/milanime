@@ -52,6 +52,13 @@ public class RankerSelfTest {
         check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(13.2f) - 13.0f) < 1e-6f, "cand font step 0.5");
         check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(20f) - 14.5f) < 1e-6f, "cand font clamp");
         check(Math.abs(PreferenceRules.INSTANCE.normalizeCandFontSp(Float.NaN) - 14.5f) < 1e-6f, "cand font nan");
+        check(PreferenceRules.INSTANCE.candidateSlots(8, false) == 8, "single char slots 8");
+        check(PreferenceRules.INSTANCE.candidateSlots(8, true) == 6, "word slots 6");
+        check(PreferenceRules.INSTANCE.candidateSlots(6, true) == 6, "word slots 6 with max 6");
+        check(PreferenceRules.INSTANCE.candidateSlots(4, true) == 4, "word slots cap by max 4");
+        check(PreferenceRules.INSTANCE.isWordCandidate("偶遇"), "word candidate");
+        check(!PreferenceRules.INSTANCE.isWordCandidate("看"), "single char candidate");
+        check(!PreferenceRules.INSTANCE.isWordCandidate("\uD83D\uDC40"), "emoji is single code point");
 
         // 音节切分
         check(CandidateRanker.INSTANCE.segmentCount("nihao") == 2, "segment nihao");

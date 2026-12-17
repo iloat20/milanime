@@ -102,7 +102,7 @@ class SettingsActivity : ComponentActivity() {
         root.addView(sectionTitle("候选固定显示个数"))
         candRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(candRow)
-        root.addView(hintText("默认 8 个（与参考截图一致）：每行固定等宽槽位，长候选仅水平方向轻微收缩，不再把本行候选挤少。"))
+        root.addView(hintText("单字候选显示所选个数（默认 8 个），词语候选显示 6 个（与参考截图一致）；固定等宽槽位，长候选仅水平方向轻微收缩。"))
 
         // ---- 候选字号 ----
         root.addView(sectionTitle("候选字号"))

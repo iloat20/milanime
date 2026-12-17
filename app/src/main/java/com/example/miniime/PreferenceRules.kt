@@ -18,6 +18,16 @@ object PreferenceRules {
     fun normalizeCandMax(raw: Int): Int =
         if (raw in CAND_MIN..CAND_MAX) raw else CAND_DEFAULT
 
+    /** 判断首个候选是否为词语（按 Unicode 码点计数，避免把 emoji 误判为多字）。 */
+    fun isWordCandidate(first: String?): Boolean =
+        first != null && first.codePointCount(0, first.length) > 1
+
+    /** 候选槽位数：单字候选使用所选个数（默认 8），词语候选最多 6 个（参考截图）。 */
+    fun candidateSlots(maxVisible: Int, firstIsWord: Boolean): Int {
+        val limit = normalizeCandMax(maxVisible)
+        return if (firstIsWord) minOf(limit, 6) else limit
+    }
+
     /** 候选字号（sp）：12~18，步进 0.5，缺省 14.5（与参考截图一致），损坏/越界回退默认值。 */
     fun normalizeCandFontSp(raw: Float): Float {
         if (!raw.isFinite()) return CAND_FONT_DEFAULT
