@@ -645,3 +645,11 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - **M2 玻璃层位图回收**：`KeyboardView.onDetachedFromWindow` 回收玻璃层 Bitmap 并重置签名。
 - **核实记录**：msime-engine 0.2.0 拼音词库连接已内置 `PRAGMA mmap_size = 128 MiB`（失败忽略回退 pread）；n-gram/octagram/神经缓存已是 LRU（容量 8/4/有界）；学习库已内置 WAL + 4MB journal 上限。低内存 64 MiB 分档需 vendored 引擎源码补丁（约 9MB 源码），列为后续 P1 待实测收益后决定；`sentence_association.neural_keyboard` 按确认保持现状不关闭。
 - 隐私体检 8 项全 OK；APK versionName 0.9.4 / versionCode 46。
+
+
+## 阶段 14z（v0.9.5）：按键热路径去 JNI 往返 + 字母键字符串缓存 + host 延迟基准
+
+- **组字状态本地缓存**：`ImeService` 新增 `composingNow`，由每次快照的 `composing` 字段同步维护；空格、退格、标点收拢组字、动作键、Shift 大写判断不再调用 `NativeBridge.isComposing()`。减少每次标点/空格/动作键一次 JNI 往返及 Rust 侧额外的 `display_snapshot()`；`commitAuxiliaryText` 选完首选后直接复用同一快照的 composing 字段，少一次 JNI。在 reset/切框/切语言/剪贴板上屏等路径同步清零，语义与引擎一致。
+- **字母键零分配**：`pushLetter` 改用静态 `LETTER_KEYS`（26 个小写字母编码字符串缓存），按键热路径不再执行 `Char.toString()`。
+- **host 基准工具**：新增 `rust/examples/host_bench.rs`（不进入 APK），测量 `push_key_snapshot` 单键延迟分布；本机 x86 实测：`nihao` p50≈0.20ms / p95≈0.23ms，`zhongguoren` p50≈0.22ms / p95≈1.8ms（300–500 轮）。
+- 隐私体检 8 项全 OK；APK versionName 0.9.5 / versionCode 47。

@@ -66,6 +66,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 是否中文模式（false = 英文直输模式） */
     private var chineseMode = true
 
+    /**
+     * 当前是否处于引擎组字中：由每次快照的 composing 字段同步维护，
+     * 让空格/退格/标点/动作键/Shift 判断不再额外发 isComposing JNI 往返（Rust 侧还会多一次 display_snapshot）。
+     */
+    private var composingNow = false
+
     /** 当前输入框是否敏感（密码等）：关闭学习、联想与上下文提交 */
     private var privateInput = false
 
@@ -266,6 +272,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 切换输入框时丢弃上一次的未完成组字与联想上下文，避免拼音串/上下文带到新输入框
         contextHistory.setLength(0)
         lastSelStart = -1
+        composingNow = false
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
@@ -282,6 +289,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 离开输入框：丢弃未完成组字、上下文与候选栏
         contextHistory.setLength(0)
         lastSelStart = -1
+        composingNow = false
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
@@ -684,7 +692,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         // 空格：中文且组字中 = 首选上屏；英文连续两次空格（700ms 内）= 补句号，其余上屏半角空格
         if (key == KeyboardView.KEY_SPACE) {
-            if (chineseMode && NativeBridge.isComposing()) {
+            if (chineseMode && composingNow) {
                 lastSpaceAt = 0L
                 selectCandidate(0)
             } else {
@@ -708,7 +716,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         // 退格：中文且组字中 = 交给引擎删拼音；否则删光标前一个字符
         if (key == KeyboardView.KEY_BACKSPACE) {
-            if (chineseMode && NativeBridge.isComposing()) {
+            if (chineseMode && composingNow) {
                 applySnapshot(NativeBridge.pushKeySnapshot(key))
             } else {
                 deleteBackward()
@@ -740,7 +748,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 // 中文模式下按了 Shift：
                 // - 没有组字：作为大写字母直接上屏（如 Wi-Fi 的 W）
                 // - 正在组字：忽略 Shift，按小写字母继续拼拼音，避免把拼音打断
-                if (!NativeBridge.isComposing()) {
+                if (!composingNow) {
                     commitText(key)
                     return
                 }
@@ -758,7 +766,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 把一个字母推给引擎，并刷新候选栏与日志 */
     /** 把一个字母推给引擎并刷新候选栏：一次 JNI 调用拿到完整快照 */
     private fun pushLetter(c: Char) {
-        applySnapshot(NativeBridge.pushKeySnapshot(c.toString()))
+        applySnapshot(NativeBridge.pushKeySnapshot(LETTER_KEYS[c - 'a']))
     }
 
     /**
@@ -766,22 +774,26 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * 再提交辅助文本，避免「标点跑到首选词前面」或拼音组字一直悬挂。
      */
     private fun commitAuxiliaryText(text: String) {
-        if (chineseMode && NativeBridge.isComposing()) {
+        if (chineseMode && composingNow) {
             try {
                 val first = engineIndex(0).coerceAtLeast(0)
                 val s = NativeBridge.selectSnapshot(first)
+                var stillComposing = false
                 if (s.isNotEmpty()) {
                     if (s[0].isNotEmpty()) commitText(s[0])
+                    stillComposing = s.size > 1 && s[1] == "1"
                     applySnapshot(s, 1)
                 }
-                if (NativeBridge.isComposing()) {
+                if (stillComposing) {
                     // 选首选后仍有剩余字母：丢弃余下拼音，避免组字悬挂到标点之后
                     NativeBridge.reset()
+                    composingNow = false
                     refreshCandidateBar()
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "收拢组字失败", t)
                 NativeBridge.reset()
+                composingNow = false
                 refreshCandidateBar()
             }
         }
@@ -829,6 +841,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 中/英切换：切换时丢弃未完成的拼音，避免中文拼音串带进英文模式 */
     private fun toggleLanguage() {
         chineseMode = !chineseMode
+        composingNow = false
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             // 英文模式/敏感输入框/手动关闭时关掉下一词预测（预测只对上屏汉字有意义），普通中文再开
@@ -843,7 +856,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 动作键：有未完成拼音先按首选上屏，再触发编辑器动作（搜索/发送等） */
     private fun performActionKey() {
-        if (chineseMode && NativeBridge.isComposing()) {
+        if (chineseMode && composingNow) {
             selectCandidate(0)
         }
         val ic = currentInputConnection
@@ -958,6 +971,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val bar = candidateBar ?: return
         if (!NativeBridge.isLoaded || !engineReady) {
             displayMap = null
+            composingNow = false
             bar.setState("", emptyList())
             return
         }
@@ -969,10 +983,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val bar = candidateBar ?: return
         if (s.size < offset + 3) {
             displayMap = null
+            composingNow = false
             bar.setState("", emptyList())
             return
         }
         val composing = s[offset] == "1"
+        composingNow = composing
         val preedit = s[offset + 1]
         val predicting = s[offset + 2] == "1" && predictionAllowed()
         if (!composing && !predicting) {
@@ -1194,8 +1210,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private fun pickClipboard(text: String) {
         closeClipboard()
         if (currentInputConnection == null) return
-        if (NativeBridge.isLoaded && NativeBridge.isComposing()) {
+        if (NativeBridge.isLoaded && composingNow) {
             NativeBridge.reset()
+            composingNow = false
             refreshCandidateBar()
         }
         commitText(text)
@@ -1270,6 +1287,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
         /** 引擎会话启动兜底等待（ms）：首帧回调异常时也会在建视图后启动 */
         private const val ENGINE_START_FALLBACK_MS = 500L
+
+        /** 26 个小写字母键的编码字符串缓存：按键热路径不再为每个字母新建 String */
+        private val LETTER_KEYS = Array(26) { ('a' + it).toString() }
         private const val VERBOSE = false
 
         /** 玻璃面板的上圆角（dp），做出悬浮玻璃板的观感 */
