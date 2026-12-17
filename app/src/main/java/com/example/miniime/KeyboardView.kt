@@ -1348,6 +1348,7 @@ class KeyboardView(context: Context) : View(context) {
         const val KEY_BACKSPACE = "backspace"
         const val KEY_LANG = "lang"
         const val KEY_ACTION = "action"
+        const val KEY_NUM_DOT = "numdot"
         const val KEY_SHIFT = "shift"
 
         /** 内部翻页指令：切到符号页 / 切回字母页（不会传给 ImeService） */
