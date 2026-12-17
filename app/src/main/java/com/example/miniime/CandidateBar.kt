@@ -61,6 +61,12 @@ class CandidateBar(context: Context) : View(context) {
 
     private var pressedKind = KIND_NONE
     private var pressedIndex = -1
+    /** 本次按下的原始目标与落点：抬手容错、滑动选词与长按防误触都用这一组状态 */
+    private var downKind = KIND_NONE
+    private var downIndex = -1
+    private var downX = 0f
+    private var downY = 0f
+    private var movedBeyondSlop = false
 
     private class Slot(val kind: Int, val index: Int, val rect: RectF)
 
@@ -75,6 +81,9 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 尺寸（dp，取自参考图） ----------
 
     private val density = resources.displayMetrics.density
+
+    /** 候选栏触摸容错与滑选阈值：8dp */
+    private val touchSlop = 8f * density
 
     /** 候选栏顶部留白 */
     private val topPad = 4f
@@ -303,7 +312,7 @@ class CandidateBar(context: Context) : View(context) {
         collapsePaint.setShadowLayer(0f, 0f, 0f, 0)
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
         dividerPaint.color = if (on) 0x33000000 else colorDivider
-        pressPaint.color = if (on) 0x66FFFFFF else 0x1FFFFFFF
+        pressPaint.color = if (on) 0x18000000 else 0x1FFFFFFF
         toolBgPaint.color = if (on) 0xFFFAFAFA.toInt() else 0xFF2A2A2A.toInt()
         toolBgPressPaint.color = if (on) 0xFFFFFFFF.toInt() else 0xFF3E3E3E.toInt()
         toolStrokePaint.color = if (on) 0xFF181818.toInt() else 0xFFDEDEDE.toInt()
@@ -325,6 +334,9 @@ class CandidateBar(context: Context) : View(context) {
         this.expanded = false
         this.pressedKind = KIND_NONE
         this.pressedIndex = -1
+        this.downKind = KIND_NONE
+        this.downIndex = -1
+        this.movedBeyondSlop = false
         this.longPressFired = false
         mainHandler.removeCallbacks(longPressRunnable)
         restartCaretBlink()
@@ -706,10 +718,39 @@ class CandidateBar(context: Context) : View(context) {
      * 每次 ACTION_DOWN/MOVE/UP 都不再分配 Pair。
      */
     private fun hit(x: Float, y: Float): Long {
-        for (slot in currentSlots()) {
+        val slots = currentSlots()
+        for (slot in slots) {
             if (slot.rect.contains(x, y)) return packHit(slot.kind, slot.index)
         }
-        return packHit(KIND_NONE, -1)
+        // 候选字容错命中：候选槽位之间、网格行间都有窄缝，落在缝里按最近候选算，
+        // 不再出现「明明点到了候选字却因为指尖差几像素而没反应」。
+        var bestKind = KIND_NONE
+        var bestIndex = -1
+        var bestDist = Float.MAX_VALUE
+        val maxGapX = (if (expanded) 5f else 12f) * density
+        val maxGapY = (if (expanded) 6f else 8f) * density
+        for (slot in slots) {
+            if (slot.kind != KIND_SELECT) continue
+            val r = slot.rect
+            val dx = when {
+                x < r.left -> r.left - x
+                x > r.right -> x - r.right
+                else -> 0f
+            }
+            val dy = when {
+                y < r.top -> r.top - y
+                y > r.bottom -> y - r.bottom
+                else -> 0f
+            }
+            if (dx > maxGapX || dy > maxGapY) continue
+            val d = dx * dx + dy * dy
+            if (d < bestDist) {
+                bestDist = d
+                bestKind = slot.kind
+                bestIndex = slot.index
+            }
+        }
+        return packHit(bestKind, bestIndex)
     }
 
     private fun packHit(kind: Int, index: Int): Long =
@@ -719,8 +760,13 @@ class CandidateBar(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val h = hit(event.x, event.y)
-                pressedKind = (h ushr 32).toInt()
-                pressedIndex = (h and 0xFFFFFFFFL).toInt() - 1
+                downKind = (h ushr 32).toInt()
+                downIndex = (h and 0xFFFFFFFFL).toInt() - 1
+                pressedKind = downKind
+                pressedIndex = downIndex
+                downX = event.x
+                downY = event.y
+                movedBeyondSlop = false
                 longPressFired = false
                 mainHandler.removeCallbacks(longPressRunnable)
                 if (pressedKind == KIND_SELECT && pressedIndex >= 0) {
@@ -730,18 +776,31 @@ class CandidateBar(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (!movedBeyondSlop) {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (dx * dx + dy * dy > touchSlop * touchSlop) {
+                        movedBeyondSlop = true
+                        // 手指开始滑动就取消长按计时，避免滑选途中误触发「长按删词/不再推荐」
+                        mainHandler.removeCallbacks(longPressRunnable)
+                    }
+                }
+                if (!movedBeyondSlop || longPressFired) return true
                 val h = hit(event.x, event.y)
                 val k = (h ushr 32).toInt()
                 val i = (h and 0xFFFFFFFFL).toInt() - 1
-                if (k != pressedKind || i != pressedIndex) {
+                if (downKind == KIND_SELECT) {
+                    // 滑选：高亮跟随指尖下的候选；滑出候选区则取消选中
+                    val nk = if (k == KIND_SELECT) k else KIND_NONE
+                    val ni = if (k == KIND_SELECT) i else -1
+                    if (nk != pressedKind || ni != pressedIndex) {
+                        pressedKind = nk
+                        pressedIndex = ni
+                        invalidate()
+                    }
+                } else if (k != pressedKind || i != pressedIndex) {
                     pressedKind = k
                     pressedIndex = i
-                    if (!longPressFired) {
-                        mainHandler.removeCallbacks(longPressRunnable)
-                        if (k == KIND_SELECT && i >= 0) {
-                            mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
-                        }
-                    }
                     invalidate()
                 }
                 return true
@@ -750,22 +809,41 @@ class CandidateBar(context: Context) : View(context) {
                 mainHandler.removeCallbacks(longPressRunnable)
                 if (longPressFired) {
                     longPressFired = false
-                    pressedKind = KIND_NONE
-                    pressedIndex = -1
-                    invalidate()
+                    resetPress()
                     return true
                 }
-                val downK = pressedKind
-                val downI = pressedIndex
                 val h = hit(event.x, event.y)
                 val upK = (h ushr 32).toInt()
                 val upI = (h and 0xFFFFFFFFL).toInt() - 1
-                pressedKind = KIND_NONE
-                pressedIndex = -1
-                invalidate()
-                if (downK == KIND_NONE || downK != upK || downI != upI) return true
-                when (downK) {
-                    KIND_SELECT -> onSelectListener?.onSelect(downI)
+                val dx = event.x - downX
+                val dy = event.y - downY
+                val withinSlop = dx * dx + dy * dy <= touchSlop * touchSlop
+                val dk = downKind
+                val di = downIndex
+                resetPress()
+                if (dk == KIND_NONE) return true
+                var targetKind = KIND_NONE
+                var targetIndex = -1
+                if (dk == KIND_SELECT) {
+                    targetKind = when {
+                        // 轻微抖动仍按最开始按下的候选，不因指尖刚过槽位边界就误选邻居
+                        !movedBeyondSlop && withinSlop -> dk
+                        // 明确滑动后松手：按指尖最后停留的候选上屏
+                        upK == KIND_SELECT -> KIND_SELECT
+                        withinSlop -> dk
+                        else -> KIND_NONE
+                    }
+                    targetIndex = when {
+                        targetKind == KIND_NONE -> -1
+                        upK == KIND_SELECT && movedBeyondSlop -> upI
+                        else -> di
+                    }
+                } else {
+                    targetKind = if ((upK == dk && upI == di) || withinSlop) dk else KIND_NONE
+                    targetIndex = di
+                }
+                when (targetKind) {
+                    KIND_SELECT -> if (targetIndex >= 0) onSelectListener?.onSelect(targetIndex)
                     KIND_EXPAND -> {
                         expanded = true
                         invalidateSlots()
@@ -778,20 +856,26 @@ class CandidateBar(context: Context) : View(context) {
                         requestLayout()
                         invalidate()
                     }
-                    KIND_TOOL_BASE -> onToolbarListener?.invoke(downI)
+                    KIND_TOOL_BASE -> onToolbarListener?.invoke(di)
                 }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 mainHandler.removeCallbacks(longPressRunnable)
                 longPressFired = false
-                pressedKind = KIND_NONE
-                pressedIndex = -1
-                invalidate()
+                downKind = KIND_NONE
+                downIndex = -1
+                resetPress()
                 return true
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun resetPress() {
+        pressedKind = KIND_NONE
+        pressedIndex = -1
+        invalidate()
     }
 
     companion object {
