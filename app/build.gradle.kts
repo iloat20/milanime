@@ -14,8 +14,8 @@ android {
         applicationId = "com.example.miniime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 58
-        versionName = "0.9.16"
+        versionCode = 59
+        versionName = "0.9.17"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         ndk {

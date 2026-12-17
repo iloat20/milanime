@@ -92,7 +92,7 @@ class CandidateBar(context: Context) : View(context) {
     private val preH = 18f
 
     /** 候选行高度 */
-    private val rowH = 32f
+    private val rowH = 40f
 
     /** 底部留白（与键盘顶部留白组合后，面板顶到首排键 216px @density3.5） */
     private val bottomPad = 2.14f
@@ -199,7 +199,7 @@ class CandidateBar(context: Context) : View(context) {
     private val toolRadius = 15.7f
     private val toolSize = 31.4f
     /** 圆钮圆心相对面板顶（候选栏坐标）高度：参考图 105px = 30dp */
-    private val toolbarCenterY = 30f
+    private val toolbarCenterY = 32f
     /** 圆钮圆心到左右屏幕边缘：参考图 110px / 112px */
     private val toolEdgeLeft = 31.4f
     private val toolEdgeRight = 32f
