@@ -17,12 +17,25 @@ object CandidateFilter {
         filter(candidates, hiddenWords, "")
 
     fun filter(candidates: List<String>, hiddenWords: Set<String>, preedit: String): Result {
+        val n = candidates.size
+        if (n == 0) return Result(candidates, null)
         val raw = preedit.replace("'", "").lowercase(Locale.ROOT)
         val completePinyin = raw.isNotEmpty() && raw.length >= 2 &&
             raw.all { it in 'a'..'z' } && CandidateRanker.segmentCount(raw) >= 0
-        if (hiddenWords.isEmpty() && !completePinyin) return Result(candidates, null)
+        if (!completePinyin && hiddenWords.isEmpty()) return Result(candidates, null)
 
-        val n = candidates.size
+        // 零分配预扫描：绝大多数按键既不命中隐藏词、也没有英文候选可后移，
+        // 直接复用原候选列表（同时让 CandidateBar 的引用相等缓存命中，避免重复测宽/重排）。
+        var hasHidden = false
+        var hasAscii = false
+        for (i in 0 until n) {
+            val w = candidates[i]
+            if (hiddenWords.isNotEmpty() && w in hiddenWords) hasHidden = true
+            if (completePinyin && !hasAscii && isPureAsciiWord(w)) hasAscii = true
+            if ((hiddenWords.isEmpty() || hasHidden) && (!completePinyin || hasAscii)) break
+        }
+        if (!hasHidden && !hasAscii) return Result(candidates, null)
+
         val out = ArrayList<String>(n)
         val ids = IntArray(n)
         var count = 0
@@ -30,7 +43,7 @@ object CandidateFilter {
             out.add(candidates[i])
             ids[count++] = i
         }
-        if (completePinyin) {
+        if (hasAscii) {
             // 两趟稳定分区：先汉字/非纯英文，再纯英文，保持各自原有相对顺序
             for (i in 0 until n) {
                 val w = candidates[i]
@@ -49,8 +62,8 @@ object CandidateFilter {
         if (identity) {
             for (i in 0 until n) if (ids[i] != i) { identity = false; break }
         }
-        val map = if (identity) null else ids.copyOf(count)
-        return Result(out, map)
+        // 顺序/元素都没变时返回原列表引用，配合上游 CandidateBar 引用缓存
+        return if (identity) Result(candidates, null) else Result(out, ids.copyOf(count))
     }
 
     private fun isPureAsciiWord(w: String): Boolean {
