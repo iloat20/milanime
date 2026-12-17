@@ -28,3 +28,4 @@
 - R6 CandidateBar/KeyboardView performClick 可访问性（保留）
 - R7 Android 8–11 fullBackupContent 备份排除（保留）
 - R8 设置页文案资源化，SetTextI18n 4 → 0（保留）
+- R9 layoutInDisplayCutoutMode 守卫提升至 API 30，InlinedApi 2 → 0（保留）
