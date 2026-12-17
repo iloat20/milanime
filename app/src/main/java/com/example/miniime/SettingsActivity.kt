@@ -1,6 +1,7 @@
 package com.example.miniime
 
-import android.app.Activity
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.ComposeView
 import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
@@ -28,7 +29,7 @@ import android.widget.Toast
  * 以及隐私/行为/词典说明。
  * 入口：系统「输入法」设置里 MiniIME 详情页；键盘工具栏的 ⚙ 按钮；长按空格。
  */
-class SettingsActivity : Activity() {
+class SettingsActivity : ComponentActivity() {
 
     private lateinit var heightRow: LinearLayout
     private lateinit var candRow: LinearLayout
@@ -58,6 +59,18 @@ class SettingsActivity : Activity() {
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             setPadding(0, dp(4), 0, dp(8))
         })
+
+        // ---- 液态玻璃预览（Vitro）----
+        root.addView(sectionTitle("液态玻璃预览 · Vitro"))
+        root.addView(hintText("由 Vitro 库在 Compose 中渲染的边缘折射、色散与高光（Android 13+ 完整效果，低版本自动降级）。输入法窗口无法读取背后 App 的像素，所以键盘本体使用透明窗口 + 自绘 Canvas；这里用于展示与验证 Vitro 的实际效果。"))
+        val vitroView = ComposeView(this).apply {
+            // ComponentActivity 会自动向 decor 注入 Lifecycle/SavedState/ViewModelStore 宿主
+            setContent { LiquidGlassPreview() }
+        }
+        root.addView(vitroView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6); bottomMargin = dp(8) })
 
         // ---- 键盘高度 ----
         root.addView(sectionTitle("键盘高度"))

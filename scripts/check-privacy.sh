@@ -39,13 +39,21 @@ FORBIDDEN_PERMISSIONS=(
 FORBIDDEN_GRADLE_KEYWORDS=(
   "okhttp"
   "retrofit"
-  "androidx."
   "com.google.android.material"
   "com.squareup"
   "io.ktor"
   "firebase"
   "umeng"
   "bugly"
+)
+
+# 允许的 Gradle 依赖白名单（逐行精确匹配）：仅官方 Compose 运行时 + Vitro 液态玻璃库
+ALLOWED_GRADLE_DEPS=(
+  'implementation(platform("androidx.compose:compose-bom:2026.09.00"))'
+  'implementation("androidx.compose.ui:ui")'
+  'implementation("androidx.compose.foundation:foundation")'
+  'implementation("androidx.activity:activity-compose:1.13.0")'
+  'implementation("io.github.itshedimisawi:vitro:0.1.0")'
 )
 
 # 禁止的 Rust 依赖关键词
@@ -127,8 +135,21 @@ if [[ -f "$GRADLE" ]]; then
       bad "Gradle 依赖出现禁止关键词：$kw"
     fi
   done
-  deps_count="$(grep -cE '^\s*(implementation|api|compileOnly|runtimeOnly)' "$GRADLE" || true)"
-  ok "Gradle 第三方依赖条目数：${deps_count}（期望 0）"
+  unlisted=0
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    allowed=0
+    for a in "${ALLOWED_GRADLE_DEPS[@]}"; do
+      if [[ "$line" == "$a" ]]; then allowed=1; break; fi
+    done
+    if [[ $allowed -eq 0 ]]; then
+      bad "Gradle 依赖不在白名单内：$line"
+      unlisted=$((unlisted + 1))
+    fi
+  done < <(grep -E '^\s*(implementation|api|compileOnly|runtimeOnly|kapt)' "$GRADLE" | sed -E 's/^\s+//; s/\s+$//' | sort -u)
+  if [[ $unlisted -eq 0 ]]; then
+    ok "Gradle 依赖白名单核对通过：官方 Compose 运行时 + Vitro 液态玻璃（无网络/统计/广告库）"
+  fi
 else
   bad "找不到 app/build.gradle.kts"
 fi
