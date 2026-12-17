@@ -92,7 +92,7 @@ class CandidateBar(context: Context) : View(context) {
     private val preH = 18f
 
     /** 候选行高度 */
-    private val rowH = 52f
+    private val rowH = 32f
 
     /** 底部留白（与键盘顶部留白组合后，面板顶到首排键 216px @density3.5） */
     private val bottomPad = 2.14f
@@ -104,7 +104,7 @@ class CandidateBar(context: Context) : View(context) {
     private val chipRadius = 4f
 
     /** 左右留白（与键盘同一套：9dp） */
-    private val sidePad = 9f
+    private val sidePad = 4f
 
     /** 拼音文字左边距（参考图 56px） */
     private val preeditLeft = 18f
@@ -199,7 +199,7 @@ class CandidateBar(context: Context) : View(context) {
     private val toolRadius = 15.7f
     private val toolSize = 31.4f
     /** 圆钮圆心相对面板顶（候选栏坐标）高度：参考图 105px = 30dp */
-    private val toolbarCenterY = 38f
+    private val toolbarCenterY = 30f
     /** 圆钮圆心到左右屏幕边缘：参考图 110px / 112px */
     private val toolEdgeLeft = 31.4f
     private val toolEdgeRight = 32f
@@ -379,7 +379,16 @@ class CandidateBar(context: Context) : View(context) {
         return 1
     }
 
-    private fun usableWidthDp(): Float = (width / density - sidePad - dividerRight).coerceAtLeast(80f)
+    /** 当前行是否需要右侧箭头/竖线位置：只有候选数超过可见槽位上限时才预留右侧 42dp */
+    private fun needsChevronSpace(): Boolean {
+        val slotLimit = if (maxVisible <= 4) 4 else 5
+        return candidates.size > slotLimit
+    }
+
+    private fun usableWidthDp(): Float {
+        val rightPad = if (needsChevronSpace()) dividerRight else sidePad
+        return (width / density - sidePad - rightPad).coerceAtLeast(80f)
+    }
 
     /** 每个候选槽位的固定宽度（dp）：可用宽度平均分给实际槽位数 */
     private fun slotWidthDp(slots: Int): Float = (usableWidthDp() / slots).coerceAtLeast(24f)
