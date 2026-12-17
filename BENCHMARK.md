@@ -69,3 +69,9 @@
 - 校对推理：10→16→1 MLP 改为纯 Kotlin Float/Double 计算，无 JNI/原生 session 初始化开销；5 组参考输入与 ONNX Runtime 输出误差 < 1e-5。
 - 主线程冷路径：词典安装/校验与 `NativeBridge.prepare`（代次复制、日志回放、索引）全部移至后台线程；主线程只做 Session 创建。滑行输入一次 JNI `pushSequenceSnapshot` + 一次快照渲染。
 - 候选召回：取消音节数硬过滤，仅按用户隐藏词过滤并保留 display→engine 映射；`nihao` 恢复「你好像/你好好/你好多」等长候选。
+
+
+## v0.9.38 W2 体验与无障碍补充
+- host 整句输入（7600 键 / 200 轮）复测：avg 241.2 µs / P50 238 µs / P95 300 µs / max 493 µs，峰值 RSS 51.2 MB；仍远低于 10 ms 视觉流畅阈值。
+- 候选质量：完整拼音输入时纯英文混输候选稳定移至末尾；英文混输最小前缀 3 字母（`meeting` / `wifi` / `PDF` 保留，`ni` / `shi` / `de` 不再被英文词挤占第 2 位）。
+- 无障碍：`KeyboardView` 与 `CandidateBar` 暴露 `AccessibilityNodeProvider` 虚拟节点，支持 TalkBack 逐键朗读与点击/长按。

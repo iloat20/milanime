@@ -94,6 +94,25 @@ public class RankerSelfTest {
                 list("你好", "拟好"), Collections.singleton("不存在"));
         check(missing.getWords().equals(list("你好", "拟好")) && missing.getBaseMap() == null,
                 "filter nonmatching hidden leaves identity map null");
+        // 完整拼音输入：混入的纯英文候选稳定移到末尾，保留中文候选顺序与原始引擎下标
+        CandidateFilter.Result enTail = CandidateFilter.INSTANCE.filter(
+                list("你", "night", "泥", "拟", "Ning"), Collections.emptySet(), "ni");
+        check(enTail.getWords().equals(list("你", "泥", "拟", "night", "Ning")),
+                "complete pinyin moves ascii candidates to tail");
+        check(Arrays.equals(enTail.getBaseMap(), ids(0, 2, 3, 1, 4)),
+                "complete pinyin ascii reorder map");
+        // 非完整拼音（英文词/中英混输）：不改顺序
+        CandidateFilter.Result mixed = CandidateFilter.INSTANCE.filter(
+                list("meeting", "wifi", "me"), Collections.emptySet(), "meeting");
+        check(mixed.getWords().equals(list("meeting", "wifi", "me")) && mixed.getBaseMap() == null,
+                "non-pinyin input keeps ascii order");
+        // 隐藏词 + 完整拼音重排叠加：映射仍指向原始引擎下标
+        CandidateFilter.Result both = CandidateFilter.INSTANCE.filter(
+                list("你", "night", "泥", "拟"), Collections.singleton("泥"), "ni");
+        check(both.getWords().equals(list("你", "拟", "night")),
+                "hidden plus ascii tail words");
+        check(Arrays.equals(both.getBaseMap(), ids(0, 3, 1)),
+                "hidden plus ascii tail map");
 
         // 纯 Kotlin MLP 与原始 ONNX 模型参考输出 parity（容差 1e-5）
         float[][] vectors = {

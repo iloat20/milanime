@@ -213,7 +213,9 @@ pub fn init(dict_dir: &str) -> bool {
     // 中英混输：中文组字时把英文词并入候选（如 meeting / wifi / PDF），不要求先切英文模式。
     options.mixed_candidates = true;
     options.english.mixed_candidates = true;
-    options.english.minimum_prefix = 2;
+    // 中文混输的英文词至少 3 个字母才召回：避免 ni/de/le/shi 等短拼音被 night/shipping 等英文词挤到第 2 位；
+    // 完整拼音输入时 Kotlin CandidateFilter 还会把纯英文候选稳定移到末尾（meeting/wifi 等非拼音仍保留混输）。
+    options.english.minimum_prefix = 3;
     options.english.first_page_count = 1;
     // 个人词库：用户在设置里添加的「编码 → 词语/短语」按完整编码并入候选。
     // 首页行数设为 4：短语默认落在第 4 个候选位置，4 槽 / 5 槽候选栏都能直接看到（引擎默认 6 会排到第 6 位被挡住）。

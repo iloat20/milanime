@@ -6,13 +6,19 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 
 /**
  * 微信输入法「深色」一比一复刻候选栏：
@@ -408,6 +414,7 @@ class CandidateBar(context: Context) : View(context) {
         val nowIdle = isIdle()
         val composingNow = preedit.isNotEmpty()
         if (!nowIdle && (wasIdle != nowIdle || wasComposing != composingNow || wasExpanded)) startSettle()
+        notifyAccessibilityChanged()
         invalidate()
     }
 
@@ -1044,18 +1051,8 @@ class CandidateBar(context: Context) : View(context) {
                 }
                 when (targetKind) {
                     KIND_SELECT -> if (targetIndex >= 0) onSelectListener?.onSelect(targetIndex)
-                    KIND_EXPAND -> {
-                        expanded = true
-                        invalidateSlots()
-                        requestLayout()
-                        invalidate()
-                    }
-                    KIND_COLLAPSE -> {
-                        expanded = false
-                        invalidateSlots()
-                        requestLayout()
-                        invalidate()
-                    }
+                    KIND_EXPAND -> setExpanded(true)
+                    KIND_COLLAPSE -> setExpanded(false)
                     KIND_TOOL_BASE -> onToolbarListener?.invoke(di)
                 }
                 return true
@@ -1071,6 +1068,178 @@ class CandidateBar(context: Context) : View(context) {
         }
         return super.onTouchEvent(event)
     }
+
+    private fun setExpanded(value: Boolean) {
+        if (expanded == value) return
+        expanded = value
+        invalidateSlots()
+        requestLayout()
+        notifyAccessibilityChanged()
+        invalidate()
+    }
+
+    // ---------- 无障碍（候选 / 展开 / 工具栏的虚拟节点） ----------
+
+    private var a11yFocusedId = Int.MIN_VALUE
+
+    private fun virtualIdForSlot(slot: Slot): Int = when (slot.kind) {
+        KIND_SELECT -> slot.index + 1
+        KIND_EXPAND -> 100
+        KIND_COLLAPSE -> 101
+        KIND_TOOL_BASE -> 200 + slot.index
+        else -> -1
+    }
+
+    private fun slotForVirtualId(id: Int): Slot? {
+        if (id <= 0) return null
+        for (slot in currentSlots()) {
+            if (virtualIdForSlot(slot) == id) return slot
+        }
+        return null
+    }
+
+    private fun slotLabel(slot: Slot): String = when (slot.kind) {
+        KIND_SELECT -> {
+            val word = candidates.getOrNull(slot.index) ?: ""
+            if (prediction) "联想候选 ${slot.index + 1}：$word" else "候选 ${slot.index + 1}：$word"
+        }
+        KIND_EXPAND -> "展开更多候选"
+        KIND_COLLAPSE -> "收起候选"
+        KIND_TOOL_BASE -> when (slot.index) {
+            TOOL_EMOJI -> "表情"
+            TOOL_CLIPBOARD -> "剪贴板"
+            TOOL_HIDE -> "隐藏键盘"
+            TOOL_VOICE -> "语音输入"
+            else -> "工具"
+        }
+        else -> ""
+    }
+
+    private fun activateSlot(slot: Slot) {
+        when (slot.kind) {
+            KIND_SELECT -> if (slot.index >= 0) onSelectListener?.onSelect(slot.index)
+            KIND_EXPAND -> setExpanded(true)
+            KIND_COLLAPSE -> setExpanded(false)
+            KIND_TOOL_BASE -> onToolbarListener?.invoke(slot.index)
+        }
+    }
+
+    private fun sendVirtualAccessibilityEvent(id: Int, eventType: Int, text: CharSequence? = null) {
+        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        if (manager?.isEnabled != true) return
+        val event = AccessibilityEvent.obtain(eventType)
+        event.packageName = context.packageName
+        event.className = "android.widget.Button"
+        if (text != null) event.contentDescription = text
+        event.setSource(this, id)
+        parent?.requestSendAccessibilityEvent(this, event)
+    }
+
+    private fun notifyAccessibilityChanged() {
+        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        if (manager?.isEnabled == true && isAttachedToWindow) {
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        }
+    }
+
+    private val a11yNodeProvider = object : AccessibilityNodeProvider() {
+        override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+            if (virtualViewId == View.NO_ID) {
+                val info = AccessibilityNodeInfo.obtain(this@CandidateBar)
+                info.packageName = context.packageName
+                info.className = CandidateBar::class.java.name
+                info.contentDescription = when {
+                    preedit.isNotEmpty() -> "候选栏，拼音 $preedit"
+                    prediction -> "联想候选栏"
+                    else -> "候选栏"
+                }
+                info.setParent(null)
+                for (slot in currentSlots()) {
+                    val id = virtualIdForSlot(slot)
+                    if (id > 0) info.addChild(this@CandidateBar, id)
+                }
+                return info
+            }
+            val slot = slotForVirtualId(virtualViewId) ?: return null
+            val info = AccessibilityNodeInfo.obtain()
+            info.setSource(this@CandidateBar, virtualViewId)
+            info.setParent(this@CandidateBar)
+            info.packageName = context.packageName
+            info.className = "android.widget.Button"
+            val label = slotLabel(slot)
+            info.contentDescription = label
+            if (slot.kind == KIND_SELECT) info.text = candidates.getOrNull(slot.index)
+            info.isEnabled = true
+            info.isClickable = true
+            info.isFocusable = true
+            info.isSelected = pressedKind == slot.kind && pressedIndex == slot.index
+            val longClickable = slot.kind == KIND_SELECT && onLongPressListener != null
+            info.isLongClickable = longClickable
+            info.addAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (longClickable) info.addAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
+            info.isAccessibilityFocused = a11yFocusedId == virtualViewId
+            if (a11yFocusedId == virtualViewId) info.addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
+            else info.addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            val bounds = Rect()
+            slot.rect.round(bounds)
+            info.setBoundsInParent(bounds)
+            val screen = Rect(bounds)
+            val loc = IntArray(2)
+            getLocationOnScreen(loc)
+            screen.offset(loc[0], loc[1])
+            info.setBoundsInScreen(screen)
+            info.isVisibleToUser = isShown
+            return info
+        }
+
+        override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
+            if (virtualViewId == View.NO_ID) return false
+            val slot = slotForVirtualId(virtualViewId) ?: return false
+            return when (action) {
+                AccessibilityNodeInfo.ACTION_CLICK -> {
+                    activateSlot(slot)
+                    sendVirtualAccessibilityEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED, slotLabel(slot))
+                    true
+                }
+                AccessibilityNodeInfo.ACTION_LONG_CLICK -> {
+                    if (slot.kind == KIND_SELECT && onLongPressListener != null && slot.index >= 0) {
+                        onLongPressListener?.invoke(slot.index)
+                        sendVirtualAccessibilityEvent(virtualViewId,
+                            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED, slotLabel(slot))
+                        true
+                    } else false
+                }
+                AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
+                    if (a11yFocusedId != virtualViewId) {
+                        a11yFocusedId = virtualViewId
+                        invalidate()
+                        sendVirtualAccessibilityEvent(virtualViewId,
+                            AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED, slotLabel(slot))
+                    }
+                    true
+                }
+                AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> {
+                    if (a11yFocusedId == virtualViewId) {
+                        a11yFocusedId = Int.MIN_VALUE
+                        invalidate()
+                        sendVirtualAccessibilityEvent(virtualViewId,
+                            AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED, slotLabel(slot))
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        override fun findFocus(focus: Int): AccessibilityNodeInfo? {
+            if (focus == AccessibilityNodeInfo.FOCUS_ACCESSIBILITY && a11yFocusedId != Int.MIN_VALUE) {
+                return createAccessibilityNodeInfo(a11yFocusedId)
+            }
+            return null
+        }
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = a11yNodeProvider
 
     private fun resetPress() {
         pressedKind = KIND_NONE
