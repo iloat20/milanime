@@ -509,16 +509,17 @@ class CandidateBar(context: Context) : View(context) {
      * 绝不压缩候选文字。
      */
     private fun effectiveSlotCount(): Int {
-        // 固定槽位数（4~8，默认 8）：与参考截图一致，优先保证每屏候选个数和等宽触摸热区；
-        // 超长候选在槽内做水平方向轻微收缩（字号高度不变），不再因此减少本行候选数。
-        return maxVisible.coerceIn(4, 8)
+        // 与参考截图一致：单字候选行显示所选个数（默认 8），词语候选行显示最多 6 个；
+        // 固定等宽槽位，超长候选仅在槽内做水平方向轻微收缩（字号高度不变）。
+        val first = candidates.firstOrNull()
+        return PreferenceRules.candidateSlots(maxVisible, PreferenceRules.isWordCandidate(first))
     }
 
-    /** 当前行是否需要右侧箭头/竖线位置：仅当候选数超过固定槽位上限时预留右侧 42dp；
-     * 固定槽位下长候选在槽内水平收缩，不再为箭头额外留白。 */
+    /** 当前行是否需要右侧箭头/竖线位置：候选数超过本行槽位数（单字 8 / 词语 6）时预留右侧 42dp；
+     * 固定槽位下长候选在槽内水平收缩，不再为箭头之外额外留白。 */
     private fun needsChevronSpace(): Boolean {
         if (candidates.isEmpty()) return false
-        return candidates.size > maxVisible.coerceIn(4, 8)
+        return candidates.size > effectiveSlotCount()
     }
 
     private fun usableWidthDp(): Float {
