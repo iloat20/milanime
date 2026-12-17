@@ -275,7 +275,13 @@ class KeyboardView(context: Context) : View(context) {
 
     // ---- Liquid Glass 光照层（软件位图缓存：每颗键的投影/玻璃体/镜面边缘/斜向光泽/高光斑一次烘焙） ----
     private var glassLayer: Bitmap? = null
-    private var glassLayerSig: String = ""
+    // 玻璃层缓存签名（用基础字段比较，避免 onDraw 每帧拼接字符串产生分配）
+    private var glassSigW = -1
+    private var glassSigH = -1
+    private var glassSigPage = -1
+    private var glassSigShift = false
+    private var glassSigCaps = false
+    private var glassSigAuto = false
     private val glassShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -573,9 +579,12 @@ class KeyboardView(context: Context) : View(context) {
     /** 玻璃层签名：尺寸 / 页面 / Shift 变了就重新烘焙 */
     private fun ensureGlassLayer(): Bitmap? {
         if (width <= 0 || height <= 0) return null
-        val sig = "${width}x${height}:$page:$shifted:$capsLocked:$autoCaps"
         val cached = glassLayer
-        if (cached != null && glassLayerSig == sig && !cached.isRecycled) return cached
+        val same = cached != null && !cached.isRecycled &&
+            glassSigW == width && glassSigH == height &&
+            glassSigPage == page && glassSigShift == shifted &&
+            glassSigCaps == capsLocked && glassSigAuto == autoCaps
+        if (same) return cached
         val bmp = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         } catch (t: Throwable) {
@@ -585,7 +594,12 @@ class KeyboardView(context: Context) : View(context) {
         rows.forEach { row -> row.forEach { key -> if (key.rect.width() > 0f) drawGlassBody(c, key) } }
         if (cached != null && cached !== bmp) cached.recycle()
         glassLayer = bmp
-        glassLayerSig = sig
+        glassSigW = width
+        glassSigH = height
+        glassSigPage = page
+        glassSigShift = shifted
+        glassSigCaps = capsLocked
+        glassSigAuto = autoCaps
         return bmp
     }
 

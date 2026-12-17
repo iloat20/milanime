@@ -592,3 +592,10 @@ v0.6.5 的多层高光/内缘亮线在黑色背景上变成一颗颗灰色塑料
 - **二次确认**：设置页「重置学习数据」「清空剪贴板历史」增加确认弹窗，防止误触清空本地数据；个人词条保留逻辑不变。
 - **自动造词边界（D11）**：核实 `msime-engine 0.2.0` 的 `SessionOptions` 未暴露自动造词开关（仅 `learning` 总开关）；因此不做自造配置项，维持引擎默认边界，并通过密码等敏感框关闭学习、长按删除已学词、重置学习数据三条路径控制；host 冒烟新增「选联想词后续联想」状态断言通过。
 - 隐私体检 8 项全 OK（零权限）；APK versionName 0.8.8 / versionCode 40。
+
+
+## 阶段 14t（v0.8.9）：绘制热路径零分配优化 + 清理废弃工具栏代码
+
+- **零每帧分配**：`KeyboardView.ensureGlassLayer()` 原先每次 `onDraw` 拼接 `"${width}x${height}:$page:$shifted:$capsLocked:$autoCaps"` 字符串做缓存签名；改为整数/布尔字段逐一比较，玻璃层生效时绘制热路径不再产生任何字符串分配（实色模式本就不进入该分支）。
+- **代码清理**：删除阶段 14p 已不再使用的 `ImeService.buildToolbar()` 与 `ToolbarIconView.kt`，减少死代码与 APK 体积。
+- 编译与隐私体检 8 项全 OK（零权限）；APK versionName 0.8.9 / versionCode 41。
