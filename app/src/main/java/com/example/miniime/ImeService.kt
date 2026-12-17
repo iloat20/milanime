@@ -624,9 +624,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             return
         }
 
-        // 表情：直接上屏
+        // 表情：直接上屏（若中文组字中先把首选上屏，避免表情插在拼音前）
         if (key.startsWith("emoji:")) {
-            commitText(key.removePrefix("emoji:"))
+            commitAuxiliaryText(key.removePrefix("emoji:"))
             return
         }
 
@@ -669,10 +669,36 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         applySnapshot(NativeBridge.pushKeySnapshot(c.toString()))
     }
 
+    /**
+     * 上屏标点 / 数字 / 表情等辅助文本：若中文模式正在组字，先一次 JNI 选中首选上屏并收拢组字，
+     * 再提交辅助文本，避免「标点跑到首选词前面」或拼音组字一直悬挂。
+     */
+    private fun commitAuxiliaryText(text: String) {
+        if (chineseMode && NativeBridge.isComposing()) {
+            try {
+                val s = NativeBridge.selectSnapshot(0)
+                if (s.isNotEmpty()) {
+                    if (s[0].isNotEmpty()) commitText(s[0])
+                    applySnapshot(s, 1)
+                }
+                if (NativeBridge.isComposing()) {
+                    // 选首选后仍有剩余字母：丢弃余下拼音，避免组字悬挂到标点之后
+                    NativeBridge.reset()
+                    refreshCandidateBar()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "收拢组字失败", t)
+                NativeBridge.reset()
+                refreshCandidateBar()
+            }
+        }
+        commitText(text)
+    }
+
     /** 提交数字 / 标点 / 符号：中文模式半角→全角，英文模式全角→半角（符号页的键在英文下也顺手） */
     private fun commitPunctuation(key: String) {
         val text = if (chineseMode) mapChinesePunctuation(key) else mapEnglishPunctuation(key)
-        commitText(text)
+        commitAuxiliaryText(text)
     }
 
     private fun mapEnglishPunctuation(key: String): String = when (key) {
