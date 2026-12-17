@@ -1,0 +1,34 @@
+# MiniIME 端侧性能测试记录（2026-12-17）
+
+环境：Linux x86_64 云主机，Rust release 构建（`opt-level="z"`, LTO），Python ONNX Runtime CPU；用于验证算法与资源量级，真机 arm64 仍需抽样复测。
+
+## 1. 整句拼音逐键延迟与常驻内存
+
+复现命令：`./scripts/bench-host.sh`（输入 `jintiantianqizhenhaowomenyiqichukuaiba`，200 轮共 7600 键，已加载新打包的 bigram/trigram 与合并词库）。
+
+| 指标 | 实测值 |
+|---|---|
+| 单键平均延迟 | 215.3 µs |
+| 单键 P50 | 214 µs |
+| 单键 P95 | 273 µs |
+| 单键最大 | 760 µs |
+| 200 轮总耗时 | 1.67 s |
+| 进程峰值常驻内存（RSS） | 11.8 MB |
+
+说明：远低于 10 ms 级视觉流畅阈值；内存为 mmap/按需加载词典后的 host 进程 RSS，Android 上还需计入数据库页缓存与 ONNX Runtime 常驻体积（APK 内 `libonnxruntime.so` 约 17.6 MB）。
+
+## 2. 端侧 ONNX 神经校对推理延迟
+
+模型：`assets/models/english_proofreader.onnx`（1,051 字节，10→16→1 MLP，opset 17，单线程 CPU）。
+2000 次推理实测：平均 **0.026 ms**、P50 **0.022 ms**、P95 **0.033 ms**。
+
+## 3. 效果抽查
+
+- 词库 SQLite `integrity_check = ok`，拼音词条 581,359 条。
+- ONNX 校对排序（本地词表候选 + 模型打分）：
+  - `teh` → `the`（0.976）
+  - `recieve` → `receive`（0.998）
+  - `helo` → `hello`（0.994）
+  - `wrold` → `world`（0.997）
+  - `speling` → `spelling`（0.998）
+- 训练脚本 `scripts/train_proofreader_onnx.py` 在本地合成错拼集上 40 轮训练准确率 95.54%，样本全部来自项目自带词频表与合成键盘错键规则，不依赖任何联网语料。

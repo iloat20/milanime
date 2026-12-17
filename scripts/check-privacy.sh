@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 隐私与行为体检脚本：确认 MiniIME 仍然「零权限、无网络、无采集、无震动、无音效」。
+# 隐私与行为体检脚本：确认 MiniIME 「最小权限（仅可选麦克风）、无网络、无采集、无震动、无音效」。
 #
 # 用法：scripts/check-privacy.sh [APK 路径]
 #   - 不传 APK 时只检查源码（Manifest + 权限/API 扫描 + 依赖清单）
@@ -15,8 +15,8 @@ CARGO="$ROOT/rust/Cargo.toml"
 SRC="$ROOT/app/src/main/java/com/example/miniime"
 APK="${1:-}"
 
-# 允许声明的权限：空。本工程不需要任何权限（连 VIBRATE 都去掉了）
-ALLOWED_PERMISSIONS=""
+# 允许声明的权限：仅麦克风，用于 Android 本机离线语音识别；永不包含 INTERNET
+ALLOWED_PERMISSIONS="android.permission.RECORD_AUDIO"
 
 # 明确禁止的权限（出现即违规）
 FORBIDDEN_PERMISSIONS=(
@@ -24,7 +24,6 @@ FORBIDDEN_PERMISSIONS=(
   "android.permission.ACCESS_NETWORK_STATE"
   "android.permission.ACCESS_WIFI_STATE"
   "android.permission.VIBRATE"
-  "android.permission.RECORD_AUDIO"
   "android.permission.CAMERA"
   "android.permission.READ_CONTACTS"
   "android.permission.READ_SMS"
@@ -54,6 +53,7 @@ ALLOWED_GRADLE_DEPS=(
   'implementation("androidx.compose.foundation:foundation")'
   'implementation("androidx.activity:activity-compose:1.13.0")'
   'implementation("io.github.itshedimisawi:vitro:0.1.0")'
+  'implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")'
 )
 
 # 禁止的 Rust 依赖关键词
@@ -127,6 +127,11 @@ for api in "${FORBIDDEN_APIS[@]}"; do
   fi
 done
 ok "未使用震动/音效/音频播放 API"
+if grep -rqE "SpeechRecognizer\.createSpeechRecognizer\(" "$SRC" 2>/dev/null; then
+  bad "语音识别只能使用 createOnDeviceSpeechRecognizer，禁止可能联网的 SpeechRecognizer.createSpeechRecognizer"
+else
+  ok "语音识别仅走系统离线 createOnDeviceSpeechRecognizer，无联网回退"
+fi
 
 echo "== 3. Gradle 依赖 =="
 if [[ -f "$GRADLE" ]]; then
@@ -148,7 +153,7 @@ if [[ -f "$GRADLE" ]]; then
     fi
   done < <(grep -E '^\s*(implementation|api|compileOnly|runtimeOnly|kapt)' "$GRADLE" | sed -E 's/^\s+//; s/\s+$//' | sort -u)
   if [[ $unlisted -eq 0 ]]; then
-    ok "Gradle 依赖白名单核对通过：官方 Compose 运行时 + Vitro 液态玻璃（无网络/统计/广告库）"
+    ok "Gradle 依赖白名单核对通过：Compose + Vitro + 本地 ONNX Runtime（无网络/统计/广告库）"
   fi
 else
   bad "找不到 app/build.gradle.kts"
@@ -192,7 +197,11 @@ if [[ -n "$APK" ]]; then
     else
       while IFS= read -r p; do
         [[ -z "$p" ]] && continue
-        bad "APK 出现权限：$p"
+        if [[ "$p" == "$ALLOWED_PERMISSIONS" ]]; then
+          ok "APK 仅含允许的权限：$p"
+        else
+          bad "APK 出现未允许权限：$p"
+        fi
       done <<< "$apk_perms"
     fi
     abi="$("$AAPT2" dump badging "$APK" 2>/dev/null | grep -E "^native-code" || true)"

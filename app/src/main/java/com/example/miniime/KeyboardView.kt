@@ -208,6 +208,9 @@ class KeyboardView(context: Context) : View(context) {
     /** 空格左右滑动移光标 */
     var onCursorMoveListener: ((Int) -> Unit)? = null
 
+    /** 字母区滑行输入：一次连续划过多个字母键，抬手时回传按顺序记录的字母串 */
+    var onSwipeListener: ((String) -> Unit)? = null
+
     /** 是否中文模式（仅用于底部「拼/英」键的显示） */
     private var chineseMode = true
 
@@ -407,6 +410,11 @@ class KeyboardView(context: Context) : View(context) {
     private val ptrAnchorX = FloatArray(MAX_POINTERS)
     private val ptrConsumed = BooleanArray(MAX_POINTERS)
     private val ptrSpaceMoved = BooleanArray(MAX_POINTERS)
+    private val ptrSwipeEligible = BooleanArray(MAX_POINTERS)
+    private val ptrSwipeText = arrayOfNulls<StringBuilder>(MAX_POINTERS)
+    private val ptrSwipeDist = FloatArray(MAX_POINTERS)
+    private val ptrSwipeLastX = FloatArray(MAX_POINTERS)
+    private val ptrSwipeLastY = FloatArray(MAX_POINTERS)
     /** 最近落下/滑动的那根手指的槽位：用于按键放大预览与弹簧提亮 */
     private var primarySlot = -1
     // 最近按下手指的当前键（绘制高亮和预览用）
@@ -517,6 +525,9 @@ class KeyboardView(context: Context) : View(context) {
         ptrDownKeys[slot] = null
         ptrConsumed[slot] = false
         ptrSpaceMoved[slot] = false
+        ptrSwipeEligible[slot] = false
+        ptrSwipeText[slot] = null
+        ptrSwipeDist[slot] = 0f
     }
 
     private fun cancelAllPointers() {
@@ -1200,6 +1211,13 @@ class KeyboardView(context: Context) : View(context) {
         ptrAnchorX[slot] = x
         ptrConsumed[slot] = false
         ptrSpaceMoved[slot] = false
+        // 字母键落下时可进入滑行输入跟踪：连续滑过多个字母键即识别为滑行
+        ptrSwipeEligible[slot] = page == PAGE_LETTERS && key != null &&
+            key.value.length == 1 && key.value[0] in 'a'..'z'
+        ptrSwipeText[slot] = if (ptrSwipeEligible[slot]) StringBuilder().append(key!!.value) else null
+        ptrSwipeDist[slot] = 0f
+        ptrSwipeLastX[slot] = x
+        ptrSwipeLastY[slot] = y
         // 只有按到键的手指才接管高亮/预览；第二根手指落在空白处时不抢走正在按的键
         if (key != null || primarySlot < 0 || ptrIds[primarySlot] < 0) {
             primarySlot = slot
@@ -1252,6 +1270,29 @@ class KeyboardView(context: Context) : View(context) {
                     continue
                 }
             }
+            // 滑行输入：累计轨迹长度并记录依次划过的字母键；超过阈值后不再当作普通按键
+            if (ptrSwipeEligible[slot] && ptrSwipeText[slot] != null) {
+                val sdx = x - ptrSwipeLastX[slot]
+                val sdy = y - ptrSwipeLastY[slot]
+                ptrSwipeDist[slot] += kotlin.math.hypot(sdx.toDouble(), sdy.toDouble()).toFloat()
+                ptrSwipeLastX[slot] = x
+                ptrSwipeLastY[slot] = y
+                val ch = current?.value
+                if (ch != null && ch.length == 1 && ch[0] in 'a'..'z') {
+                    val sb = ptrSwipeText[slot]!!
+                    if (sb.isEmpty() || sb[sb.length - 1] != ch[0]) sb.append(ch[0])
+                }
+                if (ptrSwipeDist[slot] >= 42f * density && (ptrSwipeText[slot]?.length ?: 0) >= 2) {
+                    if (!ptrConsumed[slot]) {
+                        ptrConsumed[slot] = true
+                        cancelSlotTimers(slot)
+                    }
+                    ptrKeys[slot] = current
+                    if (slot == primarySlot) pressedKey = current
+                    invalidate()
+                    continue
+                }
+            }
             if (current !== ptrKeys[slot]) {
                 cancelSlotTimers(slot)
                 ptrKeys[slot] = current
@@ -1299,6 +1340,7 @@ class KeyboardView(context: Context) : View(context) {
         cancelSlotTimers(slot)
         val consumed = ptrConsumed[slot]
         val spaceMoved = ptrSpaceMoved[slot]
+        val swipeTrace = if (consumed && ptrSwipeEligible[slot]) ptrSwipeText[slot]?.toString() else null
         val releaseKey = findKey(x, y)
         val downKey = ptrDownKeys[slot]
         val dx = x - ptrDownX[slot]
@@ -1336,7 +1378,17 @@ class KeyboardView(context: Context) : View(context) {
             pressedKey = if (primarySlot >= 0) ptrKeys[primarySlot] else null
         }
         invalidate()
+        if (swipeTrace != null && swipeTrace.length >= 3) {
+            dispatchSwipe(swipeTrace)
+            return
+        }
         if (toDispatch != null) dispatchKey(toDispatch)
+    }
+
+    /** 滑行抬手：仅在字母区且轨迹足够长、至少划过 3 个不同字母时触发 */
+    private fun dispatchSwipe(trace: String) {
+        val listener = onSwipeListener ?: return
+        listener(trace)
     }
 
     /** 按键抬起后的分发：Shift / 翻页在内部消化，其余交给 ImeService */
