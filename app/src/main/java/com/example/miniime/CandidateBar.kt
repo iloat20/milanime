@@ -84,6 +84,17 @@ class CandidateBar(context: Context) : View(context) {
     private var cachedCandidateWidths = FloatArray(0)
     private var cachedWidthsSource: List<String>? = null
     private var cachedWidthsTextSize = -1f
+    // 字号度量缓存：同一字号的 ascent/descent 只从 Paint 取一次，重绘候选时不再逐字调用
+    private var metricSize = -1f
+    private var metricBaselineOffset = 0f
+    private fun baselineOffset(sizePx: Float): Float {
+        if (metricSize != sizePx) {
+            candPaint.textSize = sizePx
+            metricBaselineOffset = -(candPaint.descent() + candPaint.ascent()) / 2f
+            metricSize = sizePx
+        }
+        return metricBaselineOffset
+    }
 
     private fun ensureCandidateWidths(): FloatArray {
         val sizePx = candTextSize * density
@@ -685,9 +696,10 @@ class CandidateBar(context: Context) : View(context) {
     private fun drawCandidate(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
         if (first && !glassMode) {
             // 黑夜模式首选：深灰圆角底块 + 蓝字（与深色候选栏一致）
-            val text = candidates[slot.index]
-            firstPaint.textSize = candTextSize * density
-            val tw = firstPaint.measureText(text)
+            val widths = ensureCandidateWidths()
+            val limit = minOf(candidates.size, maxVisible.coerceIn(4, 8))
+            val tw = if (slot.index < limit && slot.index < widths.size) widths[slot.index]
+                else { firstPaint.textSize = candTextSize * density; firstPaint.measureText(candidates[slot.index]) }
             val cw = maxOf(tw + 10f * density, 30f * density).coerceAtMost(slot.rect.width())
             val ch = minOf(32f * density, slot.rect.height())
             val cx = slot.rect.centerX()
@@ -714,7 +726,7 @@ class CandidateBar(context: Context) : View(context) {
         paint.textSize = gridTextSize * density
         val text = candidates[slot.index]
         val tw = paint.measureText(text)
-        val baseline = slot.rect.centerY() - (paint.descent() + paint.ascent()) / 2f
+        val baseline = slot.rect.centerY() + baselineOffset(gridTextSize * density)
         if (tw > slot.rect.width()) {
             // 网格里极长候选：高度字号不变，仅水平压缩到格内，保证完整显示
             val save = canvas.save()
@@ -734,7 +746,7 @@ class CandidateBar(context: Context) : View(context) {
      */
     private fun drawFixedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, fixedSize: Float) {
         paint.textSize = fixedSize
-        val baseline = rect.centerY() - (paint.descent() + paint.ascent()) / 2f
+        val baseline = rect.centerY() + baselineOffset(fixedSize)
         // 字号永远不变；槽位数由最长候选决定，候选文本不再被槽位裁切
         canvas.drawText(text, rect.centerX(), baseline, paint)
     }
