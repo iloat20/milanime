@@ -163,6 +163,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             userPhraseSig = ""
             applyLearningMode()
             applyUserPhrases()
+            syncHiddenWordsIfChanged()
             refreshCandidateBar()
         }
     }
@@ -958,8 +959,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
     private val contextHistory = StringBuilder()
 
-    /** 引擎不支持删除的候选（联想词/静态词）长按「不再推荐」时在当前进程内本地隐藏 */
-    private val hiddenWords = HashSet<String>()
+    /** 引擎不支持删除的候选（联想词/静态词）长按「不再推荐」时本地隐藏，并持久化 */
+    private val hiddenWords = LinkedHashSet<String>()
+    private var hiddenWordsVer = -1
 
     /** 英文模式下上一次空格键的按下时刻（用于双击空格补句号） */
     private var lastSpaceAt = 0L
@@ -967,16 +969,25 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 「不再推荐」的本地持久化：仅存用户主动长按的词语，读取/写入均本地 SharedPreferences */
     private fun loadHiddenWords() {
         try {
-            val set = getSharedPreferences("miniime_prefs", MODE_PRIVATE)
-                .getStringSet("hidden_words", null) ?: return
-            hiddenWords.addAll(set)
+            val sp = getSharedPreferences("miniime_prefs", MODE_PRIVATE)
+            hiddenWordsVer = sp.getInt("hidden_words_ver", 0)
+            hiddenWords.clear()
+            sp.getStringSet("hidden_words", null)?.let { hiddenWords.addAll(it) }
+        } catch (_: Throwable) {}
+    }
+
+    /** 设置页重置学习数据会递增版本号，进入输入法时只在版本变化时重新读取 */
+    private fun syncHiddenWordsIfChanged() {
+        try {
+            val ver = getSharedPreferences("miniime_prefs", MODE_PRIVATE).getInt("hidden_words_ver", 0)
+            if (ver != hiddenWordsVer) loadHiddenWords()
         } catch (_: Throwable) {}
     }
 
     private fun persistHiddenWords() {
         try {
             getSharedPreferences("miniime_prefs", MODE_PRIVATE)
-                .edit().putStringSet("hidden_words", HashSet(hiddenWords)).apply()
+                .edit().putStringSet("hidden_words", LinkedHashSet(hiddenWords)).apply()
         } catch (_: Throwable) {}
     }
 
