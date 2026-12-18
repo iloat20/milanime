@@ -59,6 +59,13 @@ if grep -q "supportsInlineSuggestions" app/src/main/res/xml/method.xml && \
 else
   bad "缺少内联自动填充建议接入"
 fi
+if grep -q "hintLocales" app/src/main/java/com/example/miniime/ImeService.kt && \
+   grep -q "HintLocalePolicy" app/src/main/java/com/example/miniime/ImeService.kt && \
+   grep -q "HintLocalePolicy" app/src/main/java/com/example/miniime/HintLocalePolicy.kt; then
+  ok "EditorInfo.hintLocales 语言预切换已接入"
+else
+  bad "缺少 hintLocales 语言预切换接入"
+fi
 
 # 3) 词典数据版本 ↔ Rust DICT_CONTENT_ID 一致
 kv=$(grep -oE 'DATA_VERSION = "[^"]+"' app/src/main/java/com/example/miniime/DictInstaller.kt | cut -d'"' -f2)

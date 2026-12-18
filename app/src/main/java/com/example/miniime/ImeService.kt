@@ -399,10 +399,34 @@ class ImeService : InputMethodService() {
         return false
     }
 
+    /**
+     * 按 EditorInfo.hintLocales（及邮箱/URI/FORCE_ASCII 兜底）预切换中英文链路。
+     * 只在进入新输入框（restarting=false）时应用，避免覆盖用户在同一输入框内手动切换的语言。
+     */
+    private fun applyHintedLanguage(attribute: EditorInfo?, restarting: Boolean) {
+        if (restarting) return
+        val locales = attribute?.hintLocales
+        val tags = if (locales != null && !locales.isEmpty) {
+            (0 until locales.size()).map { locales[it].toLanguageTag() }
+        } else {
+            null
+        }
+        val want = HintLocalePolicy.resolve(tags, attribute?.inputType ?: 0, attribute?.imeOptions ?: 0) ?: return
+        if (want == chineseMode) return
+        chineseMode = want
+        composingNow = false
+        swipeCandidates = null
+        englishWord.setLength(0)
+        composeInput?.setChineseMode(chineseMode)
+        logv { "hintLocales 预切换: ${if (chineseMode) "中文(全拼)" else "英文"}" }
+    }
+
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         // 敏感输入框（密码等）：关闭引擎学习与联想，且不上报任何上下文
         privateInput = isSensitiveInput(attribute)
+        // 新输入框：按 hintLocales 预切换语言（手动切换后同输入框 restart 不会被覆盖）
+        applyHintedLanguage(attribute, restarting)
         // 切换输入框时丢弃上一次的未完成组字与联想上下文，避免拼音串/上下文带到新输入框
         contextHistory.setLength(0)
         lastCommittedToken = ""
