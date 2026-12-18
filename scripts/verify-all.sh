@@ -17,8 +17,8 @@ else
   ok "零网络/遥测/广告源码门禁"
 fi
 perms=$(grep -oE 'android\.permission\.[A-Z_]+' app/src/main/AndroidManifest.xml | sort -u | tr '\n' ' ')
-if [ "$perms" = "android.permission.BIND_INPUT_METHOD android.permission.RECORD_AUDIO " ] || [ "$perms" = "android.permission.RECORD_AUDIO " ] || [ -z "$perms" ]; then
-  ok "权限最小化（仅可选 RECORD_AUDIO，无 INTERNET）"
+if [ "$perms" = "android.permission.BIND_INPUT_METHOD " ] || [ -z "$perms" ]; then
+  ok "零业务权限（无麦克风、无 INTERNET）"
 else
   bad "Manifest 权限超出白名单: $perms"
 fi

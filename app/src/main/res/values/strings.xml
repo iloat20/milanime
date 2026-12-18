@@ -5,7 +5,7 @@
 
     <!-- 关于页 -->
     <string name="settings_title">MiniIME 关于</string>
-    <string name="about_privacy">完全离线：仅可选申请麦克风权限用于系统本机离线语音识别，不申请网络、存储等权限，不采集或上传任何输入数据，也不做输入行为统计。</string>
+    <string name="about_privacy">完全离线、零权限：不申请麦克风、网络、存储等任何权限，不采集或上传任何输入数据，也不做输入行为统计。</string>
     <string name="about_behavior">全拼输入，内置常见模糊音（zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing、ian/iang、uan/uang）；按键无震动、无音效；固定简体。</string>
     <!-- 键盘右下角动作键文案 -->
     <string name="action_send">发送</string>
@@ -21,5 +21,4 @@
     <string name="about_license">词库数据来自水杉输入法数据包 2.0.41：代码 MPL-2.0，词库 GPL-3.0 与 CC-BY-SA-4.0。许可证原文随 APK 打包在 assets/dict/licenses 目录。</string>
     <string name="settings_slider_label">%1$s%2$s</string>
     <string name="settings_neural_rerank">神经整句重排（本地 4MB 模型）</string>
-    <string name="settings_phrase_line">%1$s  →  %2$s</string>
 </resources>

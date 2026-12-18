@@ -32,7 +32,7 @@ import android.view.accessibility.AccessibilityNodeProvider
  */
 class CandidateBar(context: Context) : View(context) {
 
-    /** 候选点击回调：index 为候选项在引擎候选列表中的下标 */
+    /** 候选点击回调：index 为候选项在当前显示列表中的下标 */
     fun interface OnSelectListener {
         fun onSelect(index: Int)
     }
@@ -42,7 +42,7 @@ class CandidateBar(context: Context) : View(context) {
     /** 空闲态候选栏里的工具栏图标点击回调：0=设置 1=剪贴板 2=隐藏键盘 */
     var onToolbarListener: ((Int) -> Unit)? = null
 
-    /** 长按候选回调（用于删除个人词条 / 不再推荐），index 为引擎候选下标 */
+    /** 长按候选回调（用于「不再推荐」本地隐藏），index 为当前显示列表下标 */
     var onLongPressListener: ((Int) -> Unit)? = null
 
     /** 折叠态固定显示几个候选（4~8，固定槽位宽度，不随候选长度伸缩） */
@@ -508,12 +508,14 @@ class CandidateBar(context: Context) : View(context) {
     private fun isIdle(): Boolean = preedit.isEmpty() && candidates.isEmpty()
 
     /**
-     * 折叠态实际使用的槽位数：单字候选默认 8 个、词语候选最多 6 个；
-     * 字号固定、绝不压缩候选文字——如果最长候选在当前槽宽下放不下，就减少槽位数（最低 3 个）。
+     * 折叠态实际使用的槽位数：单字候选默认 8 个、两字词语最多 6 个；
+     * 三字/四字候选固定 5 个（不因宽度回退槽位，也绝不压缩字号/文字）；
+     * 其余词语在最长候选放不下时减少槽位数（最低 3 个）。
      */
     private fun effectiveSlotCount(): Int {
         val first = candidates.firstOrNull()
-        val limit = PreferenceRules.candidateSlots(maxVisible, PreferenceRules.isWordCandidate(first))
+        val limit = PreferenceRules.candidateSlotLimit(maxVisible, first)
+        if (PreferenceRules.prefersFiveSlots(first) && limit >= 5 && candidates.isNotEmpty()) return 5
         val n = minOf(candidates.size, limit)
         if (n <= 0) return limit
         val widths = ensureCandidateWidths()
@@ -522,7 +524,6 @@ class CandidateBar(context: Context) : View(context) {
         val maxWdp = maxW / density
         for (slots in limit downTo 3) {
             val sw = usableWidthForSlots(slots) / slots
-            // 允许 0.5dp 容差，3 字词在常见屏宽下仍保持 6 个槽位
             if (maxWdp <= sw + 0.5f) return slots
         }
         return 3

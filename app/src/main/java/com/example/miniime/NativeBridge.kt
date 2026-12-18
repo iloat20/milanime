@@ -51,12 +51,6 @@ object NativeBridge {
      */
     external fun selectSnapshot(index: Int): Array<String>
 
-    /**
-     * 从个人词库删除第 index 个候选并返回 [handled("1"/"0"), composing, preedit, prediction, 候选...]。
-     * 引擎不处理单字/联想词时 handled=0，由上层做本地隐藏兜底。
-     */
-    external fun removeCandidateSnapshot(index: Int): Array<String>
-
     /** 清空组合状态 */
     external fun reset()
 
@@ -71,9 +65,6 @@ object NativeBridge {
      * 引擎尚未 init 时只记录偏好。
      */
     external fun setNeuralRerankEnabled(enabled: Boolean): Boolean
-
-    /** 个人词库：写入「拼音编码 → 词语/短语」列表，输入完整编码时并入候选；成功返回 true */
-    external fun setUserPhrases(keys: Array<String>, texts: Array<String>): Boolean
 
     /** 学习库超过 20 万条或 20MB 时清理旧记录并重建会话；返回删除行数，0 未超限，-1 重建失败 */
     external fun pruneLearning(): Long

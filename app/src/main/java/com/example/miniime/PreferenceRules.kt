@@ -28,6 +28,21 @@ object PreferenceRules {
         return if (firstIsWord) minOf(limit, 6) else limit
     }
 
+    /** 三字、四字候选固定显示 5 个（受设置上限约束）；其余候选沿用 candidateSlots。 */
+    fun candidateSlotLimit(maxVisible: Int, first: String?): Int {
+        if (!isWordCandidate(first)) return normalizeCandMax(maxVisible)
+        val cp = first!!.codePointCount(0, first.length)
+        if (cp == 3 || cp == 4) return minOf(normalizeCandMax(maxVisible), 5)
+        return candidateSlots(maxVisible, true)
+    }
+
+    /** 三字/四字候选：必须保持 5 个槽位，不能因为字号宽度放不下而减槽位或压缩文字。 */
+    fun prefersFiveSlots(first: String?): Boolean {
+        if (!isWordCandidate(first)) return false
+        val cp = first!!.codePointCount(0, first.length)
+        return cp == 3 || cp == 4
+    }
+
     /** 候选字号（sp）：12~18，步进 0.5，缺省 17.5（参考截图实测字高约 52px@3.5x ≈ 17.5sp），损坏/越界回退默认值。 */
     fun normalizeCandFontSp(raw: Float): Float {
         if (!raw.isFinite()) return CAND_FONT_DEFAULT

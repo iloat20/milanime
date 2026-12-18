@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 隐私与行为体检脚本：确认 MiniIME 「最小权限（仅可选麦克风）、无网络、无采集、无震动、无音效」。
+# 隐私与行为体检脚本：确认 MiniIME 「零业务权限、无网络、无采集、无语音、无震动、无音效」。
 #
 # 用法：scripts/check-privacy.sh [APK 路径]
 #   - 不传 APK 时只检查源码（Manifest + 权限/API 扫描 + 依赖清单）
@@ -15,8 +15,8 @@ CARGO="$ROOT/rust/Cargo.toml"
 SRC="$ROOT/app/src/main/java/com/example/miniime"
 APK="${1:-}"
 
-# 允许声明的权限：仅麦克风，用于 Android 本机离线语音识别；永不包含 INTERNET
-ALLOWED_PERMISSIONS="android.permission.RECORD_AUDIO"
+# 不允许多余业务权限声明：零权限（Manifest 仅保留 BIND_INPUT_METHOD 保护）；永不包含 INTERNET
+ALLOWED_PERMISSIONS=""
 
 # 明确禁止的权限（出现即违规）
 FORBIDDEN_PERMISSIONS=(
@@ -126,10 +126,10 @@ for api in "${FORBIDDEN_APIS[@]}"; do
   fi
 done
 ok "未使用震动/音效/音频播放 API"
-if grep -rqE "SpeechRecognizer\.createSpeechRecognizer\(" "$SRC" 2>/dev/null; then
-  bad "语音识别只能使用 createOnDeviceSpeechRecognizer，禁止可能联网的 SpeechRecognizer.createSpeechRecognizer"
+if grep -rqE "SpeechRecognizer|RecognizerIntent|RECORD_AUDIO" "$SRC" 2>/dev/null; then
+  bad "源码仍残留离线语音/麦克风权限调用"
 else
-  ok "语音识别仅走系统离线 createOnDeviceSpeechRecognizer，无联网回退"
+  ok "无语音识别/麦克风采集残留（离线语音功能已移除）"
 fi
 
 echo "== 3. Gradle 依赖 =="
@@ -152,7 +152,7 @@ if [[ -f "$GRADLE" ]]; then
     fi
   done < <(grep -E '^\s*(implementation|api|compileOnly|runtimeOnly|kapt)' "$GRADLE" | sed -E 's/^\s+//; s/\s+$//' | sort -u)
   if [[ $unlisted -eq 0 ]]; then
-    ok "Gradle 依赖白名单核对通过：Compose + Vitro（无网络/统计/广告库/ONNX Runtime）"
+    ok "Gradle 主依赖白名单核对通过：Compose + Vitro（无网络/统计/广告库/ONNX Runtime；JUnit 仅测试期）"
   fi
 else
   bad "找不到 app/build.gradle.kts"

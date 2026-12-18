@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 学习数据、个人词库与剪贴板历史均属于本机私有数据：禁止云备份与设备迁移带出 -->
+<!-- 学习数据、已上屏记忆与剪贴板历史均属于本机私有数据：禁止云备份与设备迁移带出 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />

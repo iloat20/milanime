@@ -19,8 +19,8 @@ android {
         applicationId = "com.example.miniime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 97
-        versionName = "0.9.55"
+        versionCode = 98
+        versionName = "0.9.56"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         ndk {
@@ -58,4 +58,6 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("io.github.itshedimisawi:vitro:0.1.0")
+    // 仅单元测试期依赖：纯 JVM 验证候选规则/重排/已上屏记忆，不进入 APK
+    testImplementation("junit:junit:4.13.2")
 }
