@@ -153,3 +153,12 @@
 - 验证：Debug/Release 构建、36 项 JUnit、lint、verify-all、隐私体检通过。
 - 指标：主线程上的 TFLite 推理次数 1 → 0（缓存命中后为 0 次推理；首次未命中由后台计算并异步刷新）；按键路径仅保留纯 Kotlin 规则变体与原有 JNI 试算。
 - 结论：保留。风险：低；异步结果到达前候选栏先显示规则/引擎候选，到达后刷新一次；模型结果仍只作为候选串交给引擎择优，不直接覆盖候选。
+
+
+## R19 2026-12-18 13:20 CST — 键间空隙最近键命中，消除触摸死区（v0.9.66）
+- 来源：触摸韧性分析（msime 键间空隙死区）。
+- 问题：Compose 键盘 `onPointerDown` 仅在 `PlacedKey.contains` 精确命中时记录按键，落在键间距/行间距（margin）的触摸得到 `key=null`，抬起被丢弃。
+- 改动：新增 `KeyHitArea.kt` 的 `locateKey`：精确命中优先，空隙按到键矩形最近距离选键并返回把指针钳制进键内的偏移；`Press` 记录 `shiftX/shiftY`，`onPointerDown` 用最近键，`onPointerMove`/`onPointerUp` 用同一偏移做后续命中；新增 4 项 JVM 单测。+约 85 行。
+- 验证：Debug/Release 构建、40 项 JUnit、Rust 4 项、selftest 93 项、lint、verify-all、隐私体检 9/9 通过。
+- 指标：键间空隙触摸丢弃路径 1 → 0；布局和绘制不变。另核对：当前 Compose 指针状态机不依赖 View `pressed` 状态，不存在同键连按被迟到 `setPressed(false)` 吞掉的问题；`onUpdateSelection` 在中文模式直接返回，不会因迟到选区回报取消组字。
+- 结论：保留。风险：低；尚未解决的是 Rust `msime-engine` 同步解码仍在主线程，需独立引擎线程/请求队列重构。

@@ -1202,6 +1202,9 @@ private class Press(
     val downX: Float,
     val downY: Float,
     var anchorX: Float,
+    /** 落点在键间空隙时，把指针平移进最近键的偏移；后续 MOVE/UP 沿用 */
+    val shiftX: Float = 0f,
+    val shiftY: Float = 0f,
     var consumed: Boolean = false,
     var spaceMoved: Boolean = false,
     var swipeEligible: Boolean = false,
@@ -1232,10 +1235,13 @@ private fun onPointerDown(
     density: Float,
     h: Handler,
 ) {
-    val key = keys.firstOrNull { it.contains(x, y) }
+    // 键间空隙不丢弃触摸：交给最近键，并记录把指针平移进该键的偏移
+    val hit = locateKey(keys, x, y, { it.left }, { it.top }, { it.right }, { it.bottom })
+    val key = hit?.item
     val letter = key != null && key.key.value.length == 1 && key.key.value[0] in 'a'..'z' && state.page == KeyboardUi.PAGE_LETTERS
     val p = Press(
         key = key, downKey = key, downX = x, downY = y, anchorX = x,
+        shiftX = hit?.shiftX ?: 0f, shiftY = hit?.shiftY ?: 0f,
         swipeEligible = letter,
         swipeText = if (letter) StringBuilder().append(key!!.key.value) else null,
         swipeLastX = x, swipeLastY = y,
@@ -1305,8 +1311,11 @@ private fun onPointerMove(
     h: Handler,
 ) {
     val p = presses[id] ?: return
+    val hx = x + p.shiftX
+    val hy = y + p.shiftY
     val held = p.key
-    val current = if (held != null && held.contains(x, y)) held else keys.firstOrNull { it.contains(x, y) }
+    val current = if (held != null && held.contains(hx, hy)) held
+        else locateKey(keys, hx, hy, { it.left }, { it.top }, { it.right }, { it.bottom })?.item
     val downKey = p.downKey
     // 退格左滑连删
     if (downKey?.key?.value == KeyboardUi.KEY_BACKSPACE) {
@@ -1407,13 +1416,15 @@ private fun onPointerUp(
     val downKey = p.downKey
     val dx = x - p.downX
     val dy = y - p.downY
+    val hx = x + p.shiftX
+    val hy = y + p.shiftY
     val nearDown = dx * dx + dy * dy <= (16f * density) * (16f * density)
     var toDispatch: PlacedKey? = null
     if (!consumed) {
         val chosen = when {
             downKey?.key?.value == KeyboardUi.KEY_BACKSPACE && dx < 0f -> downKey
             downKey != null && nearDown -> downKey
-            else -> keys.firstOrNull { it.contains(x, y) }
+            else -> locateKey(keys, hx, hy, { it.left }, { it.top }, { it.right }, { it.bottom })?.item
         }
         if (chosen != null && !(chosen.key.value == KeyboardUi.KEY_SPACE && spaceMoved)) toDispatch = chosen
     }
