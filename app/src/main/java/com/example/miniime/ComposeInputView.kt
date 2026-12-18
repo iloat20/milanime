@@ -95,7 +95,13 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
     private val foldedPx = (CandidateUi.FOLDED_HEIGHT_DP * density).toInt()
 
     private val lifecycleOwner = HostLifecycleOwner()
-    private val savedOwner = HostSavedStateOwner(lifecycleOwner).also { it.restore() }
+    private val savedOwner = HostSavedStateOwner(lifecycleOwner).also {
+        // SavedStateRegistry.performAttach 要求 owner 仍处于 INITIALIZED 阶段；
+        // 必须先 restore，再把 Lifecycle 推进到 CREATED，否则会抛
+        // “Restarter must be created only during owner's initialization stage”。
+        it.restore()
+        lifecycleOwner.markCreated()
+    }
     private val viewModelOwner = object : ViewModelStoreOwner {
         override val viewModelStore = ViewModelStore()
     }
@@ -415,7 +421,8 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
     private class HostLifecycleOwner : LifecycleOwner {
         val registry = LifecycleRegistry(this)
         override val lifecycle: Lifecycle get() = registry
-        init { registry.currentState = Lifecycle.State.CREATED }
+        // 保持 LifecycleRegistry 默认 INITIALIZED，等 SavedStateRegistry restore 完成后再推进到 CREATED
+        fun markCreated() { registry.currentState = Lifecycle.State.CREATED }
     }
 
     private class HostSavedStateOwner(private val lo: LifecycleOwner) : SavedStateRegistryOwner, LifecycleOwner by lo {
