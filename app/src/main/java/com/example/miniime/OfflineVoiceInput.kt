@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -26,6 +28,7 @@ class OfflineVoiceInput(
     }
 
     private var recognizer: SpeechRecognizer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun isSupported(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -57,13 +60,14 @@ class OfflineVoiceInput(
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 onInfo(errorMessage(error))
-                cancel()
+                // 避免在系统 RecognitionListener 回调栈内同步 destroy，延后到主线程下一拍
+                mainHandler.post { cancel() }
             }
             override fun onResults(results: Bundle?) {
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val text = list?.firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
                 if (text.isNotEmpty()) onText(text) else onInfo("没有识别到内容")
-                cancel()
+                mainHandler.post { cancel() }
             }
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
