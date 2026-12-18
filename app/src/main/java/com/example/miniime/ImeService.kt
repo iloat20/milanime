@@ -70,8 +70,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 英文滑行/神经校对状态：完全本机运行，不联网 */
     private var swipeCandidates: List<String>? = null
     private val englishWord = StringBuilder()
-    private val neuralProofreader by lazy { NeuralProofreader.get(this) }
-    private val swipeDecoder by lazy { SwipeDecoder(applicationContext) }
+    // 显式后台预热 + volatile 引用：后台初始化未完成时主线程直接降级跳过，绝不等 lazy 锁
+    @Volatile private var neuralProofreader: NeuralProofreader? = null
+    @Volatile private var swipeDecoder: SwipeDecoder? = null
     /** 英文滑行词表 / ONNX 校对器是否已在后台预热，避免首次英文空格或滑行卡主线程 */
     private var auxWarmed = false
     private var offlineVoice: OfflineVoiceInput? = null
@@ -285,13 +286,19 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             initWorker.execute {
                 if (destroyed) return@execute
                 try {
-                    neuralProofreader
+                    if (neuralProofreader == null) {
+                        val p = NeuralProofreader.get(applicationContext)
+                        if (!destroyed) neuralProofreader = p
+                    }
                 } catch (t: Throwable) {
                     Log.w(TAG, "预热神经校对器失败", t)
                 }
                 if (destroyed) return@execute
                 try {
-                    swipeDecoder
+                    if (swipeDecoder == null) {
+                        val d = SwipeDecoder(applicationContext)
+                        if (!destroyed) swipeDecoder = d
+                    }
                 } catch (t: Throwable) {
                     Log.w(TAG, "预热滑行解码器失败", t)
                 }
@@ -1528,7 +1535,13 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 Log.w(TAG, "中文滑行输入失败", t)
             }
         } else {
-            val list = try { swipeDecoder.decode(trace) } catch (t: Throwable) {
+            val decoder = swipeDecoder
+            if (decoder == null) {
+                // 后台词表预热尚未完成：不阻塞主线程，忽略本次滑行，就绪后下一次可用
+                refreshCandidateBar()
+                return
+            }
+            val list = try { decoder.decode(trace) } catch (t: Throwable) {
                 Log.w(TAG, "英文滑行解码失败", t); emptyList()
             }
             if (list.isEmpty()) {
@@ -1546,7 +1559,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val w = englishWord.toString()
         englishWord.setLength(0)
         if (privateInput || w.length < 3) return
-        val fixed = try { neuralProofreader.suggest(w) } catch (t: Throwable) {
+        val proofreader = neuralProofreader ?: return
+        val fixed = try { proofreader.suggest(w) } catch (t: Throwable) {
             Log.w(TAG, "端侧校对失败，保持原文", t); null
         } ?: return
         if (fixed == w) return
