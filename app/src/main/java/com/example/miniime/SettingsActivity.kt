@@ -1,9 +1,9 @@
 package com.example.miniime
 
 import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.ComposeView
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -37,8 +37,30 @@ class SettingsActivity : ComponentActivity() {
     private val ioWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "MiniIME-settings-io")
     }
-    private val llmPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@registerForActivityResult
+    private var pendingLlmImport = false
+
+    /** 使用传统 startActivityForResult，避免在 Activity 构造阶段接触 ActivityResult 注册表 */
+    private fun launchLlmPicker() {
+        try {
+            pendingLlmImport = true
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }, REQ_LLM_PACK)
+        } catch (_: Throwable) {
+            pendingLlmImport = false
+            Toast.makeText(this, "无法打开系统文件选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Classic activity result keeps startup path independent from lifecycle registry")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_LLM_PACK) return
+        pendingLlmImport = false
+        val uri = if (resultCode == RESULT_OK) data?.data else null
+        if (uri == null) return
         llmStatusView?.text = "正在导入本地模型，请稍候…"
         ioWorker.execute {
             val bytes = LlmPack.importFromUri(applicationContext, uri)
@@ -54,8 +76,13 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+    companion object {
+        private const val REQ_LLM_PACK = 4102
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try { LlmPack.applySafetyMigration(this) } catch (_: Throwable) {}
         title = getString(R.string.settings_title)
 
         val density = resources.displayMetrics.density
@@ -251,11 +278,7 @@ class SettingsActivity : ComponentActivity() {
         root.addView(llmStatus)
         refreshLlmStatus()
         root.addView(actionButton("导入本地 GGUF 模型…") {
-            try {
-                llmPicker.launch(arrayOf("*/*"))
-            } catch (_: Throwable) {
-                Toast.makeText(this, "无法打开系统文件选择器", Toast.LENGTH_SHORT).show()
-            }
+            launchLlmPicker()
         })
         root.addView(actionButton("移除增强包") {
             if (!LlmPack.info(this).exists) {
@@ -391,11 +414,15 @@ class SettingsActivity : ComponentActivity() {
 
     private fun refreshLlmStatus() {
         val tv = llmStatusView ?: return
-        val info = LlmPack.info(this)
-        tv.text = when {
-            !info.exists -> "增强包状态：未导入（需自备 GGUF 小模型文件）"
-            !info.valid -> "增强包状态：文件无效或不完整，请重新导入"
-            else -> "增强包状态：${info.name.ifEmpty { "pack.gguf" }} · ${String.format(Locale.ROOT, "%.1f", info.sizeBytes / 1048576f)} MB · ${if (LlmPack.enabled(this)) "已启用" else "已导入未启用"}"
+        try {
+            val info = LlmPack.info(this)
+            tv.text = when {
+                !info.exists -> "增强包状态：未导入（需自备 GGUF 小模型文件）"
+                !info.valid -> "增强包状态：文件无效或不完整，请重新导入"
+                else -> "增强包状态：${info.name.ifEmpty { "pack.gguf" }} · ${String.format(Locale.ROOT, "%.1f", info.sizeBytes / 1048576f)} MB · ${if (LlmPack.enabled(this)) "已启用" else "已导入未启用"}"
+            }
+        } catch (_: Throwable) {
+            tv.text = "增强包状态：暂不可用"
         }
     }
 
