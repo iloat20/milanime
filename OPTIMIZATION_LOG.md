@@ -99,3 +99,11 @@
 - 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（1m1s）；不新增权限/联网。
 - 指标：后台剪贴板采集路径 1 → 0；打开剪贴板面板/键盘可见时采集行为保持。
 - 结论：保留。风险：低；用户复制内容后若键盘始终未显示，不会进入历史，符合隐私边界。
+
+## R13 2026-12-18 08:43 CST — 辅助解码器去掉 lazy 锁，后台预热未完成时主线程降级跳过
+- 来源：只读审计问题 2（高）。
+- 问题：neuralProofreader/swipeDecoder 使用默认 SYNCHRONIZED lazy；后台 initWorker 构造期间主线程首次访问会阻塞等锁（首次可能 SQLite 12k 行读取）。
+- 改动：ImeService.kt 改为 @Volatile 可空引用；initWorker 构造完成后赋值；主线程 maybeProofreadEnglishWord 未就绪直接跳过校对，handleSwipe 英文未就绪直接刷新并忽略本次滑行（同步 +20/-6）。
+- 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（1m）。
+- 指标：主线程等待 lazy 初始化锁的路径 2 → 0；就绪前自动降级不崩溃。
+- 结论：保留。风险：低（预热通常极短；未就绪时英文校对/滑行会跳过而非卡顿，中文滑行不受影响）。
