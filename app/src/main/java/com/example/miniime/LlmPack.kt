@@ -31,7 +31,7 @@ object LlmPack {
      */
     fun applySafetyMigration(ctx: Context) {
         try {
-            val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            val sp = Prefs.prefs(ctx, PREF)
             val ver = sp.getInt(KEY_SAFETY_VERSION, 0)
             if (ver >= SAFETY_VERSION) return
             val editor = sp.edit()
@@ -42,15 +42,15 @@ object LlmPack {
     }
 
     fun enabled(ctx: Context): Boolean =
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+        Prefs.prefs(ctx, PREF).getBoolean(KEY_ENABLED, false)
 
     fun setEnabled(ctx: Context, enabled: Boolean) {
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, enabled).apply()
+        Prefs.prefs(ctx, PREF).edit().putBoolean(KEY_ENABLED, enabled).apply()
     }
 
     fun info(ctx: Context): Info {
         val f = modelFile(ctx)
-        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val sp = Prefs.prefs(ctx, PREF)
         val name = sp.getString(KEY_NAME, "") ?: ""
         if (!f.isFile) return Info(false, false, 0L, name)
         val size = f.length()
@@ -106,7 +106,7 @@ object LlmPack {
                 tmp.delete(); return null
             }
             val display = queryDisplayName(ctx, uri) ?: target.name
-            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            Prefs.prefs(ctx, PREF).edit()
                 .putString(KEY_NAME, display.take(80))
                 .apply()
             total
@@ -118,7 +118,7 @@ object LlmPack {
 
     fun remove(ctx: Context) {
         modelFile(ctx).delete()
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+        Prefs.prefs(ctx, PREF).edit()
             .putBoolean(KEY_ENABLED, false)
             .remove(KEY_NAME)
             .apply()

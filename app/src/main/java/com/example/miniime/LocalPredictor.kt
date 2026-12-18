@@ -12,8 +12,8 @@ import android.os.Looper
  */
 class LocalPredictor(context: Context) {
     private val appCtx = context.applicationContext
-    private val sp = appCtx.getSharedPreferences("miniime_assoc", Context.MODE_PRIVATE)
-    private val prefs = appCtx.getSharedPreferences("miniime_prefs", Context.MODE_PRIVATE)
+    private val sp = Prefs.prefs(appCtx, "miniime_assoc")
+    private val prefs = Prefs.prefs(appCtx)
 
     /** key = 上下文词，value = (下一词 → 次数)，保持插入顺序便于同次数时稳定排序 */
     private val map = HashMap<String, LinkedHashMap<String, Int>>()

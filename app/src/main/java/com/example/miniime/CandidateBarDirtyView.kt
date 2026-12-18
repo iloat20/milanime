@@ -143,6 +143,17 @@ internal class CandidateBarDirtyView(context: Context) : View(context) {
     }
 
     fun update(newSnapshot: CandidateBarSnapshot) {
+        try {
+            updateInternal(newSnapshot)
+        } catch (_: Throwable) {
+            // 缓存/差分绘制异常时清缓存重试一次，绝不让候选栏异常拖垮输入视图
+            layoutCache.clear()
+            oldInputs = null
+            try { updateInternal(newSnapshot) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun updateInternal(newSnapshot: CandidateBarSnapshot) {
         snapshot = newSnapshot
         val w = if (width > 0) width else newSnapshot.widthPx
         val h = if (height > 0) height else newSnapshot.heightPx

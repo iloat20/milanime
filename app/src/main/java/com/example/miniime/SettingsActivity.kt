@@ -1,7 +1,6 @@
 package com.example.miniime
 
-import androidx.activity.ComponentActivity
-import androidx.compose.ui.platform.ComposeView
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Typeface
@@ -28,7 +27,7 @@ import java.util.Locale
  * 以及隐私/行为/词典说明。
  * 入口：系统「输入法」设置里 MiniIME 详情页；键盘工具栏的 ⚙ 按钮；长按空格。
  */
-class SettingsActivity : ComponentActivity() {
+class SettingsActivity : Activity() {
 
     private lateinit var heightRow: LinearLayout
     private lateinit var candRow: LinearLayout
@@ -115,13 +114,25 @@ class SettingsActivity : ComponentActivity() {
         // ---- 液态玻璃预览（Vitro）----
         root.addView(sectionTitle("液态玻璃预览 · Vitro"))
         root.addView(hintText("由 Vitro 库在 Compose 中渲染的边缘折射、色散与高光（Android 13+ 完整效果，低版本自动降级）。键盘面板背景由跨窗口背景模糊负责；Android 17 QPR2（SDK 37.2）+ 的展开候选网格还会使用系统原生 View.setBackdropRenderEffect 实时模糊下方键帽，低版本自动回退实色底。"))
-        val vitroView = ComposeView(this).apply {
-            // ComponentActivity 会自动向 decor 注入 Lifecycle/SavedState/ViewModelStore 宿主
-            setContent { LiquidGlassPreview() }
+        // 设置页不再嵌入 ComposeView：用纯原生 View 绘制预览卡片。
+        // 这样即使输入法进程的 Compose 运行时出现异常，设置页仍能独立打开并显示诊断日志。
+        val vitroPreview = TextView(this).apply {
+            text = "液态玻璃预览"
+            gravity = Gravity.CENTER
+            setTextColor(0xFFF4F4F4.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0x66FFFFFF, 0x1FFFFFFF, 0x44FFFFFF)
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1).coerceAtLeast(1), 0x66FFFFFF)
+            }
         }
-        root.addView(vitroView, LinearLayout.LayoutParams(
+        root.addView(vitroPreview, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
+            dp(84)
         ).apply { topMargin = dp(6); bottomMargin = dp(8) })
 
         // ---- 键盘高度 ----
@@ -322,7 +333,7 @@ class SettingsActivity : ComponentActivity() {
                 .setPositiveButton("重置") { _, _ ->
                     val ok = resetNativeLearning()
                     if (ok) {
-                        val sp = getSharedPreferences("miniime_prefs", MODE_PRIVATE)
+                        val sp = Prefs.prefs(this)
                         sp.edit()
                             .remove("hidden_words")
                             .putInt("hidden_words_ver", sp.getInt("hidden_words_ver", 0) + 1)

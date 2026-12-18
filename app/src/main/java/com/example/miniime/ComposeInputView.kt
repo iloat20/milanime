@@ -94,22 +94,16 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val foldedPx = (CandidateUi.FOLDED_HEIGHT_DP * density).toInt()
 
-    private val lifecycleOwner = HostLifecycleOwner()
-    private val savedOwner = HostSavedStateOwner(lifecycleOwner).also {
-        // SavedStateRegistry.performAttach 要求 owner 仍处于 INITIALIZED 阶段；
-        // 必须先 restore，再把 Lifecycle 推进到 CREATED，否则会抛
-        // “Restarter must be created only during owner's initialization stage”。
-        it.restore()
-        lifecycleOwner.markCreated()
-    }
-    private val viewModelOwner = object : ViewModelStoreOwner {
-        override val viewModelStore = ViewModelStore()
-    }
+    // 两个 ComposeView 各自持有独立的 Lifecycle/SavedState/ViewModel 宿主：
+    // 共用同一宿主会让 SavedStateProvider 键（默认按 view.id 生成）冲突，且任一组合销毁会牵连另一个。
+    private val composeHost = ComposeHost()
+    private val expandedHost = ComposeHost()
 
     private val composeView = ComposeView(context).also {
-        it.setViewTreeLifecycleOwner(lifecycleOwner)
-        it.setViewTreeSavedStateRegistryOwner(savedOwner)
-        it.setViewTreeViewModelStoreOwner(viewModelOwner)
+        it.id = View.generateViewId()
+        it.setViewTreeLifecycleOwner(composeHost)
+        it.setViewTreeSavedStateRegistryOwner(composeHost)
+        it.setViewTreeViewModelStoreOwner(composeHost)
         it.setContent {
             ComposeInputContent(
                 state = state,
@@ -131,9 +125,10 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
     /** Android 17 QPR2 原生 Backdrop 层：只盖展开候选网格，模糊下方键帽 */
     private val backdropView = View(context).apply { visibility = GONE }
     private val expandedComposeView = ComposeView(context).also {
-        it.setViewTreeLifecycleOwner(lifecycleOwner)
-        it.setViewTreeSavedStateRegistryOwner(savedOwner)
-        it.setViewTreeViewModelStoreOwner(viewModelOwner)
+        it.id = View.generateViewId()
+        it.setViewTreeLifecycleOwner(expandedHost)
+        it.setViewTreeSavedStateRegistryOwner(expandedHost)
+        it.setViewTreeViewModelStoreOwner(expandedHost)
         it.visibility = GONE
         it.setContent {
             ExpandedGridContent(
@@ -193,17 +188,17 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        CrashJournal.markStage(context, "ComposeInputView.onAttachedToWindow")
+        composeHost.resume()
+        expandedHost.resume()
     }
 
     override fun onDetachedFromWindow() {
         backdropApplied = false
         NativeBackdrop.clear(backdropView)
         cancelPendingInput()
-        lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-        lifecycleOwner.registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        composeHost.pause()
+        expandedHost.pause()
         super.onDetachedFromWindow()
     }
 
@@ -369,12 +364,6 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
         state.inlineActive = false
     }
 
-    override fun invalidate() {
-        super.invalidate()
-        composeView.invalidate()
-        expandedComposeView.invalidate()
-    }
-
     private fun updateOverlay() {
         val show = state.expanded && state.candidates.isNotEmpty() && !state.keyboardHidden
         val widthPx = width.coerceAtLeast(resources.displayMetrics.widthPixels)
@@ -418,17 +407,35 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
         expandedComposeView.requestLayout()
     }
 
-    private class HostLifecycleOwner : LifecycleOwner {
+    /** 单个 ComposeView 的完整宿主；restore 必须在 Lifecycle 仍是 INITIALIZED 时完成。 */
+    private class ComposeHost : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
         val registry = LifecycleRegistry(this)
-        override val lifecycle: Lifecycle get() = registry
-        // 保持 LifecycleRegistry 默认 INITIALIZED，等 SavedStateRegistry restore 完成后再推进到 CREATED
-        fun markCreated() { registry.currentState = Lifecycle.State.CREATED }
-    }
-
-    private class HostSavedStateOwner(private val lo: LifecycleOwner) : SavedStateRegistryOwner, LifecycleOwner by lo {
         private val controller = SavedStateRegistryController.create(this)
+        override val lifecycle: Lifecycle get() = registry
         override val savedStateRegistry: SavedStateRegistry get() = controller.savedStateRegistry
-        fun restore() { controller.performRestore(null) }
+        override val viewModelStore = ViewModelStore()
+
+        init {
+            controller.performRestore(null)
+            registry.currentState = Lifecycle.State.CREATED
+        }
+
+        fun resume() {
+            if (registry.currentState == Lifecycle.State.RESUMED) return
+            if (!registry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            }
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+
+        fun pause() {
+            if (registry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            }
+            if (registry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            }
+        }
     }
 }
 
