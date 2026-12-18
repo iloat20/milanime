@@ -263,3 +263,12 @@
 - 重新交叉编译 arm64-v8a `libminiime.so`（7,506,872 B 打包后，旧 7,513,256 B）并替换 `jniLibs`，APK 内原生库已确认更新。
 - 验证：cargo test 7/7、JUnit 68/68、JVM selftest 93/93、隐私 9/9；APK 62,456,703 B，sha256 `bf7f2ab5...`。真机仍 BLOCKED（无 adb）。
 - 结论：保留；两项剩余优化（mmap + 候选栏缓存恢复）已补齐，独立 `:llm` 进程在 v0.9.73 起已实现并保留。
+
+## R31 · v0.9.82 原生渲染回归输入视图（根因：IME 窗口没有 View 树生命周期宿主）
+- 真机错误栈确认：`IllegalStateException: Restarter must be created only during owner's initialization stage`
+  来自 `SavedStateRegistryImpl.performAttach()`，由 ComposeView 的 SavedState 注册触发。输入法窗口不是
+  Activity，ViewTreeLifecycleOwner/SavedStateRegistryOwner 只能自建，与 androidx.savedstate 的 attach 约束天然冲突。
+- 处理：恢复 v0.9.60 之前的 Canvas 自绘渲染（`KeyboardView` + `CandidateBar`），用 `NativeInputView`
+  以 `ImeInputView` 接口重新接入 `ImeService`；默认走原生渲染，Compose 降级为设置页可手动开启的实验项，
+  首帧高度为 0 或构造抛异常时自动回落原生渲染。
+- 外观不变（同一套绘制代码：深色键帽、液态玻璃、展开网格、工具栏、按键预览、滑行、长按连删）。

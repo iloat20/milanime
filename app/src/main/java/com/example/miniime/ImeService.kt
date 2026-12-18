@@ -823,7 +823,7 @@ class ImeService : InputMethodService() {
             if (!ok) {
                 Prefs.setFullKeyboardEnabled(applicationContext, false)
                 try {
-                    val safe = buildSafeInputView()
+                    val safe = buildNativeInputView()
                     composeInput = safe
                     containerRef = safe
                     setInputView(safe)
@@ -835,21 +835,27 @@ class ImeService : InputMethodService() {
         }, 600L)
     }
 
-    /** 仅构建安全键盘（不触碰 Compose 路径）。 */
-    private fun buildSafeInputView(): SafeInputView = SafeInputView(this).also {
+    /** 仅构建原生自绘输入视图（不触碰 Compose 路径）。 */
+    private fun buildNativeInputView(): NativeInputView = NativeInputView(this).also {
         it.onKeyListener = { key -> onKey(key) }
+        it.onKeyTouchListener = { key, dx, dy -> onLetterTouch(key, dx, dy) }
         it.onLongPressListener = { openSettings() }
+        it.onCursorMoveListener = { dir -> moveCursor(dir) }
+        it.onSwipeListener = { trace -> handleSwipe(trace) }
         it.onSelectListener = { index -> onSelect(index) }
         it.onCandidateLongPressListener = { index -> handleCandidateLongPress(index) }
         it.onToolbarListener = { tool ->
             when (tool) {
                 CandidateUi.TOOL_SETTINGS -> openSettings()
+                CandidateUi.TOOL_CLIPBOARD -> toggleClipboard()
                 CandidateUi.TOOL_HIDE -> requestHideSelf(0)
             }
         }
         it.setChineseMode(chineseMode)
         it.setActionLabel(resolveActionLabel(actionId))
+        it.applyPrefs()
         it.setMaxVisible(Prefs.candMax(this))
+        it.setCandTextSize(Prefs.candFontSp(this))
     }
 
     /** onCreateInputView 兜底：即使输入视图初始化抛出异常，也让系统仍能弹出一个可读的错误面板并进入设置页。 */
@@ -890,17 +896,18 @@ class ImeService : InputMethodService() {
         val density = resources.displayMetrics.density
         // 默认先给安全键盘：它只用系统原生 View，绝不依赖 Compose/自绘/皮肤线程，
         // 保证「键盘一定能弹出来」。用户主动选择或已确认可用的机器才走完整外观。
-        val wantFull = Prefs.fullKeyboardEnabled(this)
-        val input: ImeInputView = if (wantFull) {
-            try {
+        // 渲染顺序：原生自绘（默认，外观与 Compose 版一致且不需要 View 树生命周期宿主）
+        // → Compose 液态玻璃（用户手动开启的实验项）→ 纯原生安全键盘（最后兜底）。
+        val wantCompose = Prefs.fullKeyboardEnabled(this)
+        val input: ImeInputView = when {
+            !wantCompose -> NativeInputView(this)
+            else -> try {
                 ComposeInputView(this)
             } catch (t: Throwable) {
                 CrashJournal.record(this, t, "ComposeInputView.create")
                 Prefs.setFullKeyboardEnabled(this, false)
-                SafeInputView(this)
+                NativeInputView(this)
             }
-        } else {
-            SafeInputView(this)
         }
         input.also {
             it.onKeyListener = { key -> onKey(key) }
@@ -932,6 +939,7 @@ class ImeService : InputMethodService() {
         hairRef = null
         scheduleActionState()
         if (input is ComposeInputView) verifyInputViewHeight(input)
+        if (input is NativeInputView) CrashJournal.markStage(applicationContext, "nativeInputView.created")
 
         // 先尝试打开整块面板的背景模糊（液态玻璃），再按结果决定面板是否半透明
         setupGlass()

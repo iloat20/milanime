@@ -185,16 +185,16 @@ class SettingsActivity : Activity() {
 
         // ---- 键盘外观模式 ----
         root.addView(sectionTitle("键盘外观模式"))
-        root.addView(hintText("安全模式只用系统原生控件绘制键盘，几乎不可能出现「弹不出来」；完整外观是 Compose 液态玻璃键盘，样式更好看。若完整外观在本机打不开，会自动回到安全模式。"))
+        root.addView(hintText("默认使用原生自绘键盘（Canvas 绘制，样式与液态玻璃一致，不依赖 View 树生命周期宿主，最稳）；「实验：Compose 渲染」是引入 Jetpack Compose 的版本，个别机型会初始化失败，失败会自动回到默认渲染。"))
         val fullSw = Switch(this).apply {
-            text = "使用完整外观（Compose 液态玻璃键盘）"
+            text = "实验：用 Compose 渲染键盘（默认关闭）"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             isChecked = Prefs.fullKeyboardEnabled(this@SettingsActivity)
             setOnCheckedChangeListener { _, checked ->
                 Prefs.setFullKeyboardEnabled(this@SettingsActivity, checked)
                 Toast.makeText(
                     this@SettingsActivity,
-                    if (checked) "已选择完整外观，重新呼出键盘生效（失败会自动回安全模式）" else "已切回安全键盘",
+                    if (checked) "已开启 Compose 渲染，重新呼出键盘生效（失败会自动回原生渲染）" else "已切回原生渲染键盘",
                     Toast.LENGTH_SHORT
                 ).show()
             }
