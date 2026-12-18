@@ -11,6 +11,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -21,10 +22,13 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -53,6 +57,7 @@ class ImeService : InputMethodService() {
     /** 单线程后台执行器：只做词典解压，不碰 native */
     private val initWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "MiniIME-init") }
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainExecutor = Executor { r -> mainHandler.post(r) }
 
     /** 防止服务销毁后回主线程继续 init */
     @Volatile
@@ -139,6 +144,9 @@ class ImeService : InputMethodService() {
     private var insetsGate = InsetsRefreshGate()
     /** 当前输入视图上的 Insets 动画观察器清理函数 */
     private var insetsAnimationCleanup: (() -> Unit)? = null
+
+    /** 内联自动填充建议的响应代次：新一轮响应/开始输入后丢弃旧 inflate 回调 */
+    private var inlineGeneration = 0
 
     /** 布局/窗口回调里复用坐标数组与矩形，避免窗口移动动画期间每帧分配 */
     private val tmpLoc = IntArray(2)
@@ -434,12 +442,46 @@ class ImeService : InputMethodService() {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
         }
+        clearInlineSuggestions()
         refreshCandidateBar()
         logv { "onFinishInput" }
     }
 
+    // ---------- Android 11+ 内联自动填充建议 ----------
+
+    @Suppress("NewApi")
+    override fun onCreateInlineSuggestionsRequest(extras: Bundle): InlineSuggestionsRequest? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        // 只请求 5 个轻量芯片；不读取/不记录建议内容，由系统自动填充服务直接渲染
+        return InlineSuggestionCompat.buildRequest(resources.displayMetrics.density)
+    }
+
+    @Suppress("NewApi")
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val suggestions = InlineSuggestionCompat.suggestionsOf(response)
+        val host = composeInput ?: return true
+        val gen = ++inlineGeneration
+        host.beginInlineSuggestions()
+        if (suggestions.isEmpty()) return true
+        for (suggestion in suggestions) {
+            InlineSuggestionCompat.inflate(this, suggestion, mainExecutor) { view ->
+                if (destroyed || gen != inlineGeneration || host !== composeInput) return@inflate
+                host.addInlineSuggestionView(view)
+            }
+        }
+        return true
+    }
+
+    /** 清空内联建议并作废尚未完成的膨胀回调 */
+    private fun clearInlineSuggestions() {
+        inlineGeneration++
+        composeInput?.clearInlineSuggestions()
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        clearInlineSuggestions()
         // 合并为一条主线程消息：视图挂到窗口后再量底部避让、同步词库与外观（少两次消息调度）
         mainHandler.post {
             refreshBottomPaddingIfIdle()
@@ -547,6 +589,7 @@ class ImeService : InputMethodService() {
         // 输入视图可能因主题/配置变化重建：丢弃旧面板引用与旧 decor 监听，避免新面板挂到已脱离的旧容器
         clipboardPanel = null
         clipboardOpen = false
+        clearInlineSuggestions()
         decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
         decorBoundView = null
         decorLayoutListener = null
@@ -817,6 +860,7 @@ class ImeService : InputMethodService() {
         pendingEngineKeys.clear()
         if (localPredictorInitialized) localPredictor.flush()
         typedHistoryStore?.flush()
+        clearInlineSuggestions()
         closeClipboard()
         glassBlurWindow?.setVisible(false)
         // 进程内首次隐藏时检查一次学习库容量（20 万条 / 20MB 上限）；超限才清理并重建会话，
@@ -907,6 +951,7 @@ class ImeService : InputMethodService() {
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
     private fun onKey(key: String) {
         logv { "onKey len=${key.length}" }
+        clearInlineSuggestions()
         swipeCandidates = null
         val wasSpace = key == KeyboardUi.KEY_SPACE
         if (!wasSpace) lastSpaceAt = 0L

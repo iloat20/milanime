@@ -51,6 +51,14 @@ if grep -q "ViewTreeObserver.WindowInsetsAnimationListener" app/src/main/java/co
 else
   bad "缺少 Android 17 QPR2 Insets 动画接入"
 fi
+if grep -q "supportsInlineSuggestions" app/src/main/res/xml/method.xml && \
+   grep -q "onCreateInlineSuggestionsRequest" app/src/main/java/com/example/miniime/ImeService.kt && \
+   grep -q "onInlineSuggestionsResponse" app/src/main/java/com/example/miniime/ImeService.kt && \
+   grep -q "InlineSuggestionCompat" app/src/main/java/com/example/miniime/InlineSuggestionCompat.kt; then
+  ok "Android 11+ 内联自动填充建议已接入（最多 5 枚）"
+else
+  bad "缺少内联自动填充建议接入"
+fi
 
 # 3) 词典数据版本 ↔ Rust DICT_CONTENT_ID 一致
 kv=$(grep -oE 'DATA_VERSION = "[^"]+"' app/src/main/java/com/example/miniime/DictInstaller.kt | cut -d'"' -f2)

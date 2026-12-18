@@ -1,6 +1,6 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 已上屏记忆的安卓拼音输入法（`v0.9.61` / `versionCode 103`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 已上屏记忆的安卓拼音输入法（`v0.9.62` / `versionCode 104`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + Jetpack Compose 键盘表面（键盘/候选栏/展开网格） + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
@@ -9,6 +9,7 @@
 - **无障碍与跟手性**：按键抬手容错、多指独立跟踪、滑行/连删/长按均原生 Compose 手势实现；Compose 语义树已保留接入位，逐键 TalkBack 虚拟节点仍待补齐
 - **原生 Backdrop 液态玻璃**：编译目标升级到 Android 17 QPR2（SDK 37.2），候选栏展开网格使用 `View.setBackdropRenderEffect()` 实时模糊下方键帽并提升饱和度，叠加半透明磨砂底；旧系统自动回退实色底。键盘背后的其他 App 仍由跨窗口背景模糊（`setBackgroundBlurRadius`）处理
 - **Insets 驱动的显隐动效**：Android 17 QPR2 使用 `ViewTreeObserver.WindowInsetsAnimationListener`（仅 `onPrepare`/`onEnd`，无逐帧回调）观察键盘过渡，并通过 `InputMethodManager.setImeShow/HideAnimationDurationOverrideMillis()` 请求 220ms/180ms 显隐时长；动画期间挂起底部 padding 刷新，结束后补一次，避免每帧重排。API 30–36 回退到 `View.setWindowInsetsAnimationCallback`，`onProgress` 只透传 Insets 不触发布局
+- **内联自动填充建议**：`res/xml/method.xml` 开启 `supportsInlineSuggestions`；Android 11+ 通过 `onCreateInlineSuggestionsRequest()` 请求最多 5 枚轻量芯片，`onInlineSuggestionsResponse()` 把系统自动填充服务返回的 `InlineContentView` 承载在候选栏位置，不新增权限、不读取/记录建议内容；开始输入、切换输入框或隐藏键盘时自动清空
 - **仅 arm64-v8a**
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象
 - **依赖白名单**：Compose BOM（UI/Foundation/Runtime）+ activity-compose + Vitro（设置页玻璃预览）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni`、`msime-engine`、`rusqlite`（无 ONNX Runtime、无网络库）
@@ -42,6 +43,7 @@ MiniIME/
 │       │   ├── ImeService.kt          # 生命周期、按键状态机、JNI 调用、后台预热
 │       │   ├── ComposeInputView.kt    # Compose 键盘表面/候选栏/触摸滑行/展开层
 │       │   ├── ImeInsetsAnimation.kt  # Android 17 QPR2 Insets 动画观察与显隐时长覆盖
+│       │   ├── InlineSuggestionCompat.kt # Android 11+ 内联自动填充建议兼容层
 │       │   ├── InsetsPolicy.kt        # Insets 刷新闸门与底部避让计算
 │       │   ├── （原 KeyboardView/CandidateBar 自绘实现已移除）
 │       │   ├── CandidateRanker.kt     # 候选重排（纯 Kotlin）

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 输入法描述文件：声明默认子类型（中文拼音），系统输入法列表据此显示条目 -->
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
-    android:supportsSwitchingToNextInputMethod="false">
+    android:supportsSwitchingToNextInputMethod="false"
+    android:supportsInlineSuggestions="true">
 
     <subtype
         android:label="@string/subtype_zh"
