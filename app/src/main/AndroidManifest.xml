@@ -37,6 +37,12 @@
                 android:resource="@xml/method" />
         </service>
 
+        <!-- 小 LLM 独立推理进程：崩溃/回收只影响 :llm，不拖垮输入法主进程 -->
+        <service
+            android:name=".LlmService"
+            android:exported="false"
+            android:process=":llm" />
+
         <!-- 极简关于页：不挂桌面图标，入口是系统输入法设置里的小齿轮（API 28+）或键盘上长按空格 -->
         <activity
             android:name=".SettingsActivity"

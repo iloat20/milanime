@@ -226,3 +226,9 @@
   4. 版本 0.9.72 / 114，README 路线状态同步。
 - 验证：`:app:testDebugUnitTest :app:assembleRelease` BUILD SUCCESSFUL（4m07s）；JUnit 68/68（新增 CandidateLayoutCacheTest 3、LlmPendingQueueTest 4）；selftest 93/93；隐私体检 9/9；zipalign 16KB 页对齐通过；APK 62,456,635 B，sha256 `db1c0dd42d27f416a2e79a6462ab15b65f4cb400e951de7dfbbbe6f60cf5dc86`，versionCode 114 / versionName 0.9.72，包名/零权限/arm64-v8a 不变。
 - 结论：保留。限制：整句模型 `sentence-model.safetensors` 仍由 `msime-engine` 一次读入；独立推理进程未拆（线程级隔离 + 失败回落）；真机内存/耗电/帧时间仍 BLOCKED。
+
+## R26 2026-12-18 — 修复输入法启动崩溃：小 LLM 移入独立 :llm 推理进程（v0.9.73）
+- 来源：用户反馈 v0.9.72 输入法启动不了。
+- 根因与修复：主进程在 `ImeService.onStartInput/onWindowShown` 与 `SettingsActivity.onCreate` 直接触发 `LlmNative` 加载，并在 IME 主进程 worker 加载/打分 GGUF；原生库加载或模型推理异常会直接杀死主进程/设置页。新增 `LlmService`（`android:process=":llm"`）承载全部 `LlmNative` 加载、GGUF 映射与批量打分；`LlmEnhancer` 改为 Messenger IPC 客户端，主进程不再引用 `LlmNative`；推理进程崩溃/被回收仅标记 unavailable 并回落基线候选，`SettingsActivity` 不再加载原生库。`syncLlmPack` 增加异常保护。
+- 验证：`:app:testDebugUnitTest :app:assembleRelease` BUILD SUCCESSFUL；JUnit 68/68；selftest 93/93；隐私体检 9/9；zipalign 16 KB 页对齐通过；aapt2 确认 `LlmService` 位于 `:llm` 进程且 exported=false，versionCode 115 / versionName 0.9.73，包名/零权限/仅 arm64-v8a 不变；APK 62,456,687 B，sha256 `ca1a78c78357430df0b94735f685a354e88c8612a014782f0acf1e867b51743e`。
+- 结论：保留。限制：真机验证仍 BLOCKED（无 adb）；`:llm` 进程内存/延迟待真机测量。
