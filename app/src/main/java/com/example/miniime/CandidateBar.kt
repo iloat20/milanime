@@ -511,7 +511,7 @@ class CandidateBar(context: Context) : View(context) {
     /**
      * 折叠态实际使用的槽位数：单字候选默认 8 个、两字词语最多 6 个；
      * 三字/四字候选固定 5 个（不因宽度回退槽位，也绝不压缩字号/文字）；
-     * 其余词语在最长候选放不下时减少槽位数（最低 3 个）。
+     * 其余词语/长短语在最长候选放不下时继续减少槽位数（可降到 1 个），避免固定字号下候选互相重叠。
      */
     private fun effectiveSlotCount(): Int {
         val first = candidates.firstOrNull()
@@ -523,11 +523,11 @@ class CandidateBar(context: Context) : View(context) {
         var maxW = 0f
         for (i in 0 until n) if (widths[i] > maxW) maxW = widths[i]
         val maxWdp = maxW / density
-        for (slots in limit downTo 3) {
+        for (slots in limit downTo 1) {
             val sw = usableWidthForSlots(slots) / slots
             if (maxWdp <= sw + 0.5f) return slots
         }
-        return 3
+        return 1
     }
 
     /**
@@ -604,7 +604,7 @@ class CandidateBar(context: Context) : View(context) {
 
     /**
      * 展开网格列数：优先 5 列；若最长候选在固定字号下放不进格子，则降到 4/3 列，
-     * 保证候选字号始终不缩小、不压缩。
+     * 保证候选字号始终不缩小、不压缩；超长短语最低回退到 2 列，避免格子文字互相重叠。
      */
     private fun gridColumns(): Int {
         if (candidates.isEmpty()) return GRID_COLS
@@ -617,11 +617,11 @@ class CandidateBar(context: Context) : View(context) {
             if (w > maxW) maxW = w
         }
         val maxWdp = maxW / density
-        for (cols in GRID_COLS downTo 3) {
+        for (cols in GRID_COLS downTo 2) {
             val cellW = (avail - gridGap * (cols - 1)) / cols
             if (maxWdp <= cellW + 1f) return cols
         }
-        return 3
+        return 2
     }
 
     private fun gridRowCount(): Int {
