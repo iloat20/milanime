@@ -195,3 +195,13 @@
 - 验证：`:app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease` BUILD SUCCESSFUL（4m13s）；JUnit 54/54（新增 CandidateDiffPlannerTest 5）；Rust 7/7（新增 rerank 3）；selftest 93/93；lint 0 error / 43 warning；`verify-all.sh` 全 OK；隐私体检 9/9；APK 57,348,706 B，sha256 `18ecba08cbe1f57cc6871b081b8fb76126a20c21b9a52e6d8772e69882962764`，versionCode 111 / versionName 0.9.69，包名与零权限不变。
 - 指标：`host_bench`（x86_64 开发机，`nihao` 300 轮 / 1500 键）总解码 avg 194.0 µs / P50 219 µs / P95 252 µs / P99 258 µs / max 298 µs；重排层 P50 45 µs / P99 74 µs；`prefix_kv_reused=4159`、`prefix_computed=1601`、`reranked_snapshots=960`。候选差分单候选变化仅脏对应槽位，光标闪烁 0 脏区。
 - 结论：保留。限制：重排权重为确定性生成、未训练，语义重排质量未评估；真机（云主机与本地 Windows 主机 adb 均无设备）每键/帧异常基线、皮肤线程与每键小层帧时间仍 BLOCKED，需连接设备后跑 `scripts/perf-baseline.sh`。
+
+## R23 2026-12-18 15:10 CST — 统计先验重排权重、hold-out 语义评估与主机 FrameTimeline 回归门禁（v0.9.70）
+- 来源：/goal 自动判定第 2 次未通过的两点——重排权重为随机生成且离线语义能力未评估；「持续」项 FrameTimeline+Perfetto 每键/帧异常 P50/P99 基线未建立。
+- 改动：
+  1. 重排层词表从 VOCAB=64 扩到 1024（token 类型 u8→u16）：`tools/build_rerank_weights.py` 读取本地词典 23 表字频，生成 `rust/src/common_chars_table.rs`（960 个高频汉字独立 token，按 codepoint 排序供二分查表；其余汉字 hash 到 32 个桶）并离线导出 36,944 B `msime-rerank.bin`；嵌入 dim0 编码 log1p 字频、dim1 恒偏置，零 Q/K + 单层 V/O 单位阵实现均匀因果池化，head 取负 → log-Z 为字频先验分数；删除随机权重生成脚本与两次失败训练脚本（`gen_rerank_weights.py`、`train_rerank_head.rs`、`train_rerank_transformer.py`）。
+  2. 新增 `rust/examples/eval_rerank.rs` 用真实量化前向评估候选池；新增 `rust/examples/dump_rerank_data.rs`（335 keys，FNV 80/20 切分）；新增 `rust/examples/frame_timeline_bench.rs`（真实引擎每键耗时驱动 120/60Hz 虚拟 vsync，输出 JSON P50/P99/jank/KV 计数）；`perf/host-frame-baseline.json` 固化为基线；新增 `scripts/perf-regression.sh` 对 P50/P99/jank 与 hold-out 指标做回归门禁。
+  3. `DictInstaller.ensureRerankModel` 改为按 36,944 B 长度校验，旧 6,224 B 权重升级时自动原子替换；`ImeService` 注释同步；版本 0.9.70 / 112；README、PERF_BASELINE 更新。
+- 验证：Gradle 四任务 BUILD SUCCESSFUL（3m22s）；JUnit 54/54；Rust 7/7；selftest 93/93；lint 0 error / 43 warning；verify-all 全 OK；隐私体检 9/9；APK 57,344,758 B，sha256 `575aec439acbefc2334feb89f183a3925c54a44037140fe747336467fdde18a8`，versionCode 112 / versionName 0.9.70，包名/权限不变，内含 36,944 B 重排模型。
+- 指标：`host_bench` 1500 键总解码 avg 243.3 µs / P50 263 µs / P95 355 µs / P99 427 µs，重排层 P50 53 µs / P99 137 µs，KV 复用 4159 / 新算 1601 / 重排触发 320；多词 3720 键 `frame_timeline_bench` 重排 P50 48 µs / P99 97 µs，引擎 P50 247.8 µs / P99 1107.0 µs，120Hz/60Hz 虚拟帧 P50/P99 8333.3/16666.7 µs、jank 0；hold-out 成对排序 307/340=90.29%、首位一致 58/68=85.29%；`perf-regression.sh` 全部 PASS。
+- 结论：保留。限制：真机 FrameTimeline+Perfetto 仍因无 adb 设备 BLOCKED（脚本保留并在无设备时输出 BLOCKED），主机夹具不能替代真机轨迹；重排权重为字频先验统计编码而非深度语义训练，通用语义仍依赖 4 MB 整句模型与 TFLite 纠错。

@@ -251,7 +251,7 @@ class ImeService : InputMethodService() {
                 return@execute
             }
             if (destroyed) return@execute
-            // 旧安装目录可能缺 msime-rerank.bin：只补这一 6 KB 小文件，不触发大词典重装
+            // 旧安装目录可能缺 msime-rerank.bin 或长度不符：只补这一 36 KB 小文件，不触发大词典重装
             DictInstaller.ensureRerankModel(applicationContext)
             val dictDir = DictInstaller.targetDir(applicationContext).absolutePath
             val prepared = try {

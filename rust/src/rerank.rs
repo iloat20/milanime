@@ -7,12 +7,17 @@
 //! - 用 log Z 标量回归头（`w·h + b`）替代全词表 softmax，避免大输出矩阵与数十 MB 脏堆；
 //! - 候选池打分复用前缀 KV，仅在置信差超过阈值时才改序，避免小模型噪声破坏引擎原排序。
 //!
-//! 状态内存：KV 缓存 2 × MAX_LEN × D_MODEL × 4B × LAYERS ≈ 8 KiB（远低于 338 KiB 预算）。
+//! 状态内存：KV 缓存 2 × MAX_LEN × D_MODEL × 4B × LAYERS ≈ 8 KiB（远低于 338 KiB 预算）；
+//! 权重约 36 KB mmap 只读映射，词表 1024（高频汉字独立 token + 兜底 hash 桶）。
 
 use std::path::Path;
 use std::time::Instant;
 
-pub const VOCAB: usize = 64;
+include!("common_chars_table.rs");
+
+pub const VOCAB: usize = 1024;
+/// 词典高频汉字映射到 32..991，其余汉字 hash 到 992..1023
+const COMMON_CHAR_TOKENS: usize = 960;
 pub const D_MODEL: usize = 32;
 pub const HEADS: usize = 2;
 pub const LAYERS: usize = 1;
@@ -223,7 +228,7 @@ impl Weights {
     }
 
     /// 单步前向：读取权重 int8 行，写入 KV 缓存，返回 (量化归一化隐藏向量, log Z)。
-    fn forward_step_hidden(&self, tok: u8, state: &mut KvState, pos: usize) -> ([f32; D_MODEL], f32) {
+    fn forward_step_hidden(&self, tok: u16, state: &mut KvState, pos: usize) -> ([f32; D_MODEL], f32) {
         let emb = self.i8_slice(self.emb_off + (tok as usize) * D_MODEL, D_MODEL);
         let mut x = [0f32; D_MODEL];
         for i in 0..D_MODEL {
@@ -299,21 +304,26 @@ impl Weights {
         (feature, log_z)
     }
 
-    fn forward_step(&self, tok: u8, state: &mut KvState, pos: usize) -> f32 {
+    fn forward_step(&self, tok: u16, state: &mut KvState, pos: usize) -> f32 {
         self.forward_step_hidden(tok, state, pos).1
     }
 }
 
-pub fn token_of(c: char) -> u8 {
+pub fn token_of(c: char) -> u16 {
     if c.is_ascii_lowercase() {
-        return (c as u8 - b'a' + 1) as u8;
+        return (c as u8 - b'a' + 1) as u16;
     }
     if c.is_ascii_digit() {
-        return 27 + (c as u8 - b'0');
+        return (27 + (c as u8 - b'0')) as u16;
     }
-    let mut h = (c as u32).wrapping_mul(2654435761);
+    let cp = c as u32;
+    if let Ok(idx) = COMMON_CHARS.binary_search_by_key(&cp, |&(k, _)| k) {
+        return COMMON_CHARS[idx].1;
+    }
+    let mut h = cp.wrapping_mul(2654435761);
     h ^= h >> 16;
-    (32 + ((h as usize) % (VOCAB - 32))) as u8
+    let base = 32 + COMMON_CHAR_TOKENS;
+    (base + ((h as usize) % (VOCAB - base))) as u16
 }
 
 fn quantize(v: &[f32; D_MODEL]) -> ([i8; D_MODEL], f32) {
@@ -347,7 +357,7 @@ fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
 
 pub struct Reranker {
     w: Weights,
-    prefix_tokens: Vec<u8>,
+    prefix_tokens: Vec<u16>,
     prefix_kv: KvState,
     pub stats: RerankStats,
 }
@@ -373,7 +383,7 @@ impl Reranker {
     }
 
     /// 把 UTF-16 字符/拼音字母映射到 64 词表：a-z → 1..26，其他字符走稳定 hash → 32..63。
-    pub fn token_of(c: char) -> u8 {
+    pub fn token_of(c: char) -> u16 {
         token_of(c)
     }
 
@@ -395,7 +405,24 @@ impl Reranker {
         feature
     }
 
-    fn update_prefix(&mut self, tokens: &[u8]) {
+    /// 对单个候选计算 log Z（越低越优）；供离线评估/训练使用，不改变引擎候选顺序。
+    pub fn score_candidate(&mut self, preedit: &str, context: &str, candidate: &str) -> Option<f32> {
+        let tokens = self.build_prefix_tokens(preedit, context);
+        self.update_prefix(&tokens);
+        let mut state = self.prefix_kv;
+        let mut pos = self.prefix_tokens.len();
+        let mut last = None;
+        for ch in candidate.chars().take(CANDIDATE_CHARS) {
+            if pos >= MAX_LEN {
+                break;
+            }
+            last = Some(self.w.forward_step(token_of(ch), &mut state, pos));
+            pos += 1;
+        }
+        last
+    }
+
+    fn update_prefix(&mut self, tokens: &[u16]) {
         let t0 = Instant::now();
         let common = self
             .prefix_tokens
@@ -423,7 +450,7 @@ impl Reranker {
         self.stats.last_prefix_us = t0.elapsed().as_micros() as u64;
     }
 
-    fn build_prefix_tokens(&self, preedit: &str, context: &str) -> Vec<u8> {
+    fn build_prefix_tokens(&self, preedit: &str, context: &str) -> Vec<u16> {
         let mut tokens = Vec::with_capacity(MAX_LEN);
         let ctx_chars: Vec<char> = context.chars().rev().take(4).collect();
         for &c in ctx_chars.iter().rev() {
