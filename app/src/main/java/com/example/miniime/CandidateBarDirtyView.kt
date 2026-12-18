@@ -127,6 +127,7 @@ internal class CandidateBarDirtyView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouchEvent(event)
 
     override fun onDetachedFromWindow() {
+        layoutCache.clear()
         handler.removeCallbacks(caretBlink)
         super.onDetachedFromWindow()
     }
@@ -165,18 +166,25 @@ internal class CandidateBarDirtyView(context: Context) : View(context) {
         val wf = w.toFloat()
         val hf = h.toFloat()
         val idle = newSnapshot.preedit.isEmpty() && newSnapshot.candidates.isEmpty() && !newSnapshot.inlineActive
-        // 槽位几何跨帧缓存：preedit 文本/光标闪烁不参与 key，命中时不重新 measureText
-        val layout = layoutCache.getOrCompute(
-            newSnapshot.candidates, idle, newSnapshot.inlineActive,
-            wf, density, newSnapshot.candTextSize, newSnapshot.maxVisible
-        ) {
+        // 槽位几何跨帧缓存：preedit 文本/光标闪烁不参与 key，命中时不重新 measureText。
+        // 任何缓存/测量异常都回退一次直算，绝不让候选栏首帧因缓存失败而崩溃。
+        fun computeLayout(): CachedBarLayout {
             val computedSlots = if (newSnapshot.inlineActive) emptyList()
                 else CandidateUi.collapsedSlots(layoutState, wf, density, paint)
             val visible = computedSlots.count { it.kind == CandidateUi.KIND_SELECT }
             val top = CandidateUi.usesTopChevron(
                 newSnapshot.candidates, wf, density, newSnapshot.candTextSize, newSnapshot.maxVisible, paint
             )
-            CachedBarLayout(computedSlots, visible, top, newSnapshot.candidates.size > visible && !top)
+            return CachedBarLayout(computedSlots, visible, top, newSnapshot.candidates.size > visible && !top)
+        }
+        val layout = try {
+            layoutCache.getOrCompute(
+                newSnapshot.candidates, idle, newSnapshot.inlineActive,
+                wf, density, newSnapshot.candTextSize, newSnapshot.maxVisible
+            ) { computeLayout() }
+        } catch (_: Throwable) {
+            layoutCache.clear()
+            computeLayout()
         }
         val slots = layout.slots
         currentSlots = slots

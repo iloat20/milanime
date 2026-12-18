@@ -79,6 +79,7 @@ class ImeService : InputMethodService() {
     /** 可选小 LLM 增强包：独立 MiniIME-llm 线程，停顿后异步重排；默认关闭、无包自动跳过 */
     private var llmEnhancer: LlmEnhancer? = null
     private var llmConfiguredStamp: String = ""
+    private var llmBindRunnable: Runnable? = null
     private var llmPackUsable: Boolean = false
     private var llmSeq: Long = 0L
     private var llmDebounce: Runnable? = null
@@ -204,7 +205,10 @@ class ImeService : InputMethodService() {
         }
         registerClipboardListener()
 
-        llmEnhancer = LlmEnhancer(applicationContext, mainHandler) { seq, scores -> onLlmScores(seq, scores) }
+        // 小 LLM 增强包绝不在 onCreate 构造/绑定：升级安全迁移先关闭旧版遗留的“已启用”，
+        // 真正需要时在键盘显示后再懒创建；这样启动阶段不接触 :llm 进程与 libminiime_llm.so。
+        try { LlmPack.applySafetyMigration(this) } catch (_: Throwable) {}
+        llmPackUsable = false
 
         if (!NativeBridge.isLoaded) Log.w(TAG, "native 未加载，稍后重试")
         // 会话建立推迟到输入视图首帧之后（scheduleEngineStart），onCreate 不再做词典检查/建会话，
@@ -1521,7 +1525,29 @@ class ImeService : InputMethodService() {
             val stamp = if (usable) "${LlmPack.modelFile(this).absolutePath}|${info.sizeBytes}" else ""
             if (stamp == llmConfiguredStamp) return
             llmConfiguredStamp = stamp
-            llmEnhancer?.configure(usable, if (usable) LlmPack.modelFile(this).absolutePath else null)
+            llmBindRunnable?.let { mainHandler.removeCallbacks(it) }
+            llmBindRunnable = null
+            if (!usable) {
+                llmEnhancer?.configure(false, null)
+                return
+            }
+            val path = LlmPack.modelFile(this).absolutePath
+            // 绑定/加载放在键盘首帧之后延迟执行，避免启动路径被服务绑定阻塞或牵连
+            val task = Runnable {
+                if (destroyed || !llmPackUsable || llmConfiguredStamp != stamp) return@Runnable
+                val enhancer = llmEnhancer ?: try {
+                    LlmEnhancer(applicationContext, mainHandler) { seq, scores -> onLlmScores(seq, scores) }
+                        .also { llmEnhancer = it }
+                } catch (_: Throwable) {
+                    llmPackUsable = false
+                    null
+                }
+                try { enhancer?.configure(true, path) } catch (_: Throwable) {
+                    llmPackUsable = false
+                }
+            }
+            llmBindRunnable = task
+            mainHandler.postDelayed(task, 900L)
         } catch (_: Throwable) {
             llmPackUsable = false
             llmConfiguredStamp = ""
@@ -2350,7 +2376,9 @@ class ImeService : InputMethodService() {
             clearLlmPresentation()
             llmConfiguredStamp = ""
             llmPackUsable = false
-            llmEnhancer?.configure(false, null)
+            llmBindRunnable?.let { mainHandler.removeCallbacks(it) }
+            llmBindRunnable = null
+            try { llmEnhancer?.configure(false, null) } catch (_: Throwable) {}
             logv { "内存压力 $level：释放小 LLM 模型（窗口可见时可按需重载）" }
         }
     }
@@ -2374,7 +2402,9 @@ class ImeService : InputMethodService() {
         hairRef = null
         composeInput = null
         clearLlmPresentation()
-        llmEnhancer?.shutdown()
+        llmBindRunnable?.let { mainHandler.removeCallbacks(it) }
+        llmBindRunnable = null
+        try { llmEnhancer?.shutdown() } catch (_: Throwable) {}
         llmEnhancer = null
         mainHandler.removeCallbacksAndMessages(null)
         correctionWorker.shutdownNow()

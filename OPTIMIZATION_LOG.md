@@ -232,3 +232,13 @@
 - 根因与修复：主进程在 `ImeService.onStartInput/onWindowShown` 与 `SettingsActivity.onCreate` 直接触发 `LlmNative` 加载，并在 IME 主进程 worker 加载/打分 GGUF；原生库加载或模型推理异常会直接杀死主进程/设置页。新增 `LlmService`（`android:process=":llm"`）承载全部 `LlmNative` 加载、GGUF 映射与批量打分；`LlmEnhancer` 改为 Messenger IPC 客户端，主进程不再引用 `LlmNative`；推理进程崩溃/被回收仅标记 unavailable 并回落基线候选，`SettingsActivity` 不再加载原生库。`syncLlmPack` 增加异常保护。
 - 验证：`:app:testDebugUnitTest :app:assembleRelease` BUILD SUCCESSFUL；JUnit 68/68；selftest 93/93；隐私体检 9/9；zipalign 16 KB 页对齐通过；aapt2 确认 `LlmService` 位于 `:llm` 进程且 exported=false，versionCode 115 / versionName 0.9.73，包名/零权限/仅 arm64-v8a 不变；APK 62,456,687 B，sha256 `ca1a78c78357430df0b94735f685a354e88c8612a014782f0acf1e867b51743e`。
 - 结论：保留。限制：真机验证仍 BLOCKED（无 adb）；`:llm` 进程内存/延迟待真机测量。
+
+## R27 2026-12-18 — 修复 v0.9.71–v0.9.73 升级后输入法无法启动（v0.9.75）
+- 来源：用户反馈 v0.9.72/v0.9.73 均无法启动输入法，且明确要求不回退。
+- 修复：
+  - `ImeService.onCreate` 不再构造 `LlmEnhancer`/不接触 `:llm` 与 `libminiime_llm.so`；增强包改为键盘显示后延迟 900 ms 懒创建并绑定，异常只关闭增强。
+  - `LlmPack.applySafetyMigration` 升级时一次性关闭旧版遗留的 `llm_pack_enabled`（保留已导入模型文件），避免每次弹出键盘自动拉起推理进程；用户可在设置页重新启用。
+  - `SettingsActivity` 移除构造阶段 `registerForActivityResult`，改用传统 `startActivityForResult` 导入 GGUF；LLM 状态刷新增加异常保护。
+  - `CandidateBarDirtyView` 布局缓存调用增加异常回退直算，离开窗口清理缓存。
+- 验证：JUnit 68/68、JVM selftest 93/93、隐私 9/9、zipalign 通过；Release 62,456,687 B，sha256 `63ef86b1...`。真机验证仍 BLOCKED（无 adb）。
+- 结论：保留；用户重新安装后先在未启用增强包状态下确认键盘可启动，再按需重新启用。

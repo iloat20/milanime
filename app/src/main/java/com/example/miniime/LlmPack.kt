@@ -21,6 +21,26 @@ object LlmPack {
 
     fun modelFile(ctx: Context): File = File(File(ctx.filesDir, "llm"), "pack.gguf")
 
+    private const val KEY_SAFETY_VERSION = "llm_safety_version"
+    private const val SAFETY_VERSION = 2
+
+    /**
+     * 升级安全迁移：v0.9.71–v0.9.73 曾在键盘启动路径自动绑定增强包，若旧版本留下
+     * “已启用”状态，升级后仍会在每次弹出键盘时启动推理进程。迁移只把开关置为关闭，
+     * 不删除已导入模型；用户确认键盘可正常启动后可在设置页重新打开。
+     */
+    fun applySafetyMigration(ctx: Context) {
+        try {
+            val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            val ver = sp.getInt(KEY_SAFETY_VERSION, 0)
+            if (ver >= SAFETY_VERSION) return
+            val editor = sp.edit()
+            if (sp.getBoolean(KEY_ENABLED, false)) editor.putBoolean(KEY_ENABLED, false)
+            editor.putInt(KEY_SAFETY_VERSION, SAFETY_VERSION)
+            editor.commit()
+        } catch (_: Throwable) {}
+    }
+
     fun enabled(ctx: Context): Boolean =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
 
