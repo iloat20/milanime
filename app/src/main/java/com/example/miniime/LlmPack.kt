@@ -1,0 +1,114 @@
+package com.example.miniime
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * 可选小 LLM 增强包：用户通过系统文件选择器本地导入 GGUF 模型，复制到应用私有目录。
+ * 不申请存储权限、不联网、不上传；只保存本地文件名与大小。
+ */
+object LlmPack {
+    private const val PREF = "miniime_prefs"
+    private const val KEY_ENABLED = "llm_pack_enabled"
+    private const val KEY_NAME = "llm_pack_name"
+    private const val MIN_BYTES = 4L * 1024 * 1024
+    private const val MAGIC = "GGUF"
+
+    data class Info(val exists: Boolean, val valid: Boolean, val sizeBytes: Long, val name: String)
+
+    fun modelFile(ctx: Context): File = File(File(ctx.filesDir, "llm"), "pack.gguf")
+
+    fun enabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+
+    fun setEnabled(ctx: Context, enabled: Boolean) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, enabled).apply()
+    }
+
+    fun info(ctx: Context): Info {
+        val f = modelFile(ctx)
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val name = sp.getString(KEY_NAME, "") ?: ""
+        if (!f.isFile) return Info(false, false, 0L, name)
+        val size = f.length()
+        return Info(true, size >= MIN_BYTES && hasGgufMagic(f), size, name)
+    }
+
+    fun hasValidPack(ctx: Context): Boolean = info(ctx).valid
+
+    private fun hasGgufMagic(f: File): Boolean = try {
+        val head = ByteArray(4)
+        f.inputStream().use { input ->
+            if (input.read(head) != 4) return false
+        }
+        String(head, Charsets.US_ASCII) == MAGIC
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** 在后台线程调用：复制并校验 GGUF，原子替换旧增强包。返回 null 表示失败。 */
+    fun importFromUri(ctx: Context, uri: Uri): Long? {
+        val dir = File(ctx.filesDir, "llm")
+        if (!dir.exists() && !dir.mkdirs()) return null
+        val tmp = File(dir, "pack.gguf.tmp")
+        val target = File(dir, "pack.gguf")
+        return try {
+            var total = 0L
+            var magicOk = false
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tmp).use { out ->
+                    val buf = ByteArray(256 * 1024)
+                    val first = ByteArray(4)
+                    var firstLen = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        if (firstLen < 4) {
+                            val take = minOf(4 - firstLen, n)
+                            System.arraycopy(buf, 0, first, firstLen, take)
+                            firstLen += take
+                        }
+                        out.write(buf, 0, n)
+                        total += n
+                    }
+                    out.fd.sync()
+                    magicOk = firstLen == 4 && String(first, Charsets.US_ASCII) == MAGIC
+                }
+            }
+            if (!magicOk || total < MIN_BYTES) {
+                tmp.delete(); return null
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.delete(); return null
+            }
+            val display = queryDisplayName(ctx, uri) ?: target.name
+            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                .putString(KEY_NAME, display.take(80))
+                .apply()
+            total
+        } catch (_: Throwable) {
+            tmp.delete()
+            null
+        }
+    }
+
+    fun remove(ctx: Context) {
+        modelFile(ctx).delete()
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_ENABLED, false)
+            .remove(KEY_NAME)
+            .apply()
+    }
+
+    private fun queryDisplayName(ctx: Context, uri: Uri): String? = try {
+        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    } catch (_: Throwable) {
+        null
+    }
+}

@@ -76,6 +76,17 @@ class ImeService : InputMethodService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { r -> mainHandler.post(r) }
 
+    /** 可选小 LLM 增强包：独立 MiniIME-llm 线程，停顿后异步重排；默认关闭、无包自动跳过 */
+    private var llmEnhancer: LlmEnhancer? = null
+    private var llmConfiguredStamp: String = ""
+    private var llmPackUsable: Boolean = false
+    private var llmSeq: Long = 0L
+    private var llmDebounce: Runnable? = null
+    private var llmPresentedPreedit: String = ""
+    private var llmPresentedWords: List<String> = emptyList()
+    private var llmPresentedMap: IntArray? = null
+    private var llmPresentedLocal: Array<String?>? = null
+
     /** 防止服务销毁后回主线程继续 init */
     @Volatile
     private var destroyed = false
@@ -192,6 +203,8 @@ class ImeService : InputMethodService() {
             }
         }
         registerClipboardListener()
+
+        llmEnhancer = LlmEnhancer(mainHandler) { seq, scores -> onLlmScores(seq, scores) }
 
         if (!NativeBridge.isLoaded) Log.w(TAG, "native 未加载，稍后重试")
         // 会话建立推迟到输入视图首帧之后（scheduleEngineStart），onCreate 不再做词典检查/建会话，
@@ -567,6 +580,9 @@ class ImeService : InputMethodService() {
         swipeCandidates = null
         englishWord.setLength(0)
         clearRecentTouches()
+        clearLlmPresentation()
+        llmConfiguredStamp = ""
+        syncLlmPack()
         if (NativeBridge.isLoaded) {
             invalidateEngineSnapshots()
             engineCall {
@@ -590,6 +606,7 @@ class ImeService : InputMethodService() {
         selectionEchoTracker.reset()
         composingNow = false
         pendingEngineKeys.clear()
+        clearLlmPresentation()
         if (localPredictorInitialized) localPredictor.flush()
         typedHistoryStore?.flush()
         currentPreedit = ""
@@ -1030,6 +1047,8 @@ class ImeService : InputMethodService() {
         // 窗口刚显示时子窗口的 token 才可用；稍等一帧让布局稳定
         mainHandler.removeCallbacks(syncGlassRunnable)
         mainHandler.postDelayed(syncGlassRunnable, 60L)
+        // 小 LLM 增强包：若之前因真实内存压力释放了模型，窗口可见后按需重载；失败自动回落基线候选
+        syncLlmPack()
     }
 
     override fun onWindowHidden() {
@@ -1039,6 +1058,8 @@ class ImeService : InputMethodService() {
         composeInput?.cancelPendingInput()
         // 键盘隐藏说明用户已离开当前输入态：丢弃尚未回放的冷启动按键，避免下次弹出时突然插入旧字符
         pendingEngineKeys.clear()
+        // 键盘隐藏只停异步重排任务，保留已加载模型暖缓存（UI_HIDDEN 不是内存压力）
+        clearLlmPresentation()
         if (localPredictorInitialized) localPredictor.flush()
         typedHistoryStore?.flush()
         clearInlineSuggestions()
@@ -1490,9 +1511,88 @@ class ImeService : InputMethodService() {
         return filtered ?: raw
     }
 
+    /** 同步增强包开关/模型文件到独立线程：变化时才加载或卸载，避免每键触发 JNI */
+    private fun syncLlmPack() {
+        val enabled = LlmPack.enabled(this)
+        val info = LlmPack.info(this)
+        val usable = enabled && info.valid && LlmNative.isLoaded
+        llmPackUsable = usable
+        val stamp = if (usable) "${LlmPack.modelFile(this).absolutePath}|${info.sizeBytes}" else ""
+        if (stamp == llmConfiguredStamp) return
+        llmConfiguredStamp = stamp
+        llmEnhancer?.configure(usable, if (usable) LlmPack.modelFile(this).absolutePath else null)
+    }
+
+    /** 展示组字候选的统一入口：记录当前列表快照，并在停顿后触发小 LLM 语义重排 */
+    private fun presentComposingCandidates(preedit: String, words: List<String>, map: IntArray?, local: Array<String?>?) {
+        displayMap = map
+        localWordsByDisplay = local
+        llmSeq++
+        cancelLlmDebounce()
+        llmPresentedPreedit = preedit
+        llmPresentedWords = words
+        llmPresentedMap = map
+        llmPresentedLocal = local
+        composeInput?.setState(preedit, words, false)
+        scheduleLlmRerank(preedit, words)
+    }
+
+    private fun clearLlmPresentation() {
+        llmSeq++
+        cancelLlmDebounce()
+        llmEnhancer?.cancel()
+        llmPresentedPreedit = ""
+        llmPresentedWords = emptyList()
+        llmPresentedMap = null
+        llmPresentedLocal = null
+    }
+
+    private fun cancelLlmDebounce() {
+        llmDebounce?.let { mainHandler.removeCallbacks(it) }
+        llmDebounce = null
+    }
+
+    /** 只有普通输入框、已启用且本地包有效时才调度；敏感框/关闭时直接跳过，零网络零落盘 */
+    private fun scheduleLlmRerank(preedit: String, words: List<String>) {
+        if (privateInput || !chineseMode || preedit.isEmpty() || words.size < 2) return
+        if (!llmPackUsable) return
+        val enhancer = llmEnhancer ?: return
+        val seq = llmSeq
+        val context = contextHistory.toString().takeLast(48)
+        val prompt = "上文：${context.ifEmpty { "（无）" }}\n拼音：$preedit\n最合适的候选词是："
+        val candidates = words.take(LlmRerankPolicy.MAX_CANDIDATES)
+        val task = Runnable {
+            if (seq != llmSeq || privateInput || destroyed) return@Runnable
+            enhancer.submit(seq, prompt, candidates)
+        }
+        llmDebounce = task
+        mainHandler.postDelayed(task, 380L)
+    }
+
+    /** MiniIME-llm 打分回到主线程：序号/拼音/敏感态任一变化即丢弃，仅重排当前展示，不改引擎与词库 */
+    private fun onLlmScores(seq: Long, scores: List<Float>) {
+        if (destroyed || privateInput || seq != llmSeq) return
+        val words = llmPresentedWords
+        if (words.size < 2 || llmPresentedPreedit.isEmpty() || llmPresentedPreedit != currentPreedit) return
+        val order = LlmRerankPolicy.reorder(scores.toFloatArray(), words.size)
+        if (order.indices.all { order[it] == it }) return
+        val newWords = order.map { words[it] }
+        val newMap = llmPresentedMap?.let { m -> IntArray(order.size) { m[order[it]] } }
+        val newLocal = llmPresentedLocal?.let { l -> Array<String?>(order.size) { l[order[it]] } }
+        llmPresentedWords = newWords
+        llmPresentedMap = newMap
+        llmPresentedLocal = newLocal
+        displayMap = newMap
+        localWordsByDisplay = newLocal
+        llmSeq++ // 防止同一结果重复应用；下一次按键快照会重新递增序号
+        composeInput?.setState(llmPresentedPreedit, newWords, false)
+        logv { "小 LLM 候选重排已应用" }
+    }
+
     private fun showLocalPredictions() {
         val bar = composeInput ?: return
         clearRecentTouches()
+        clearLlmPresentation()
         currentPreedit = ""
         val preds = if (predictionAllowed()) localPredictions(8) else emptyList()
         if (preds.isEmpty()) {
@@ -1535,6 +1635,7 @@ class ImeService : InputMethodService() {
             localWordsByDisplay = null
             composingNow = false
             currentPreedit = ""
+            clearLlmPresentation()
             bar.setState("", emptyList())
             return
         }
@@ -1575,6 +1676,7 @@ class ImeService : InputMethodService() {
             localWordsByDisplay = null
             composingNow = false
             currentPreedit = ""
+            clearLlmPresentation()
             bar.setState("", emptyList())
             return
         }
@@ -1589,6 +1691,7 @@ class ImeService : InputMethodService() {
             displayMap = null
             localWordsByDisplay = null
             currentPreedit = ""
+            clearLlmPresentation()
             bar.setState("", emptyList())
             return
         }
@@ -1635,9 +1738,7 @@ class ImeService : InputMethodService() {
                     outMap = promoted.map
                     outLocal = promoted.localWords
                 }
-                displayMap = outMap
-                localWordsByDisplay = outLocal
-                bar.setState(preedit, outWords, false)
+                presentComposingCandidates(preedit, outWords, outMap, outLocal)
                 return
             }
         }
@@ -1671,6 +1772,7 @@ class ImeService : InputMethodService() {
                     if (mergedMap[i] != i) { identity = false; break }
                 }
             }
+            clearLlmPresentation()
             displayMap = if (identity) null else mergedMap.toIntArray()
             localWordsByDisplay = mergedLocal.toTypedArray()
             bar.setState("", merged, true)
@@ -1688,21 +1790,22 @@ class ImeService : InputMethodService() {
             }
             val promoted = promoteRemembered(preedit, words, map)
             if (promoted != null) {
-                displayMap = promoted.map
-                localWordsByDisplay = promoted.localWords
-                bar.setState(preedit, promoted.words, false)
+                presentComposingCandidates(preedit, promoted.words, promoted.map, promoted.localWords)
                 return
             }
             if (corrected != null) {
-                displayMap = map
-                localWordsByDisplay = local
-                bar.setState(preedit, words, false)
+                presentComposingCandidates(preedit, words, map, local)
                 return
             }
         }
-        displayMap = baseMap
-        localWordsByDisplay = null
-        bar.setState(if (composing) preedit else "", list, (predicting || (!composing && localPreds.isNotEmpty())) && !composing)
+        if (composing) {
+            presentComposingCandidates(preedit, list, baseMap, null)
+        } else {
+            clearLlmPresentation()
+            displayMap = baseMap
+            localWordsByDisplay = null
+            bar.setState("", list, (predicting || localPreds.isNotEmpty()) && !composing)
+        }
     }
 
     /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
@@ -2231,6 +2334,22 @@ class ImeService : InputMethodService() {
         }
     }
 
+    /** 区分 UI_HIDDEN 与真实内存压力：只有后者释放小 LLM 模型，避免每次切应用都冷加载 */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (TrimMemoryPolicy.isHidden(level)) {
+            clearLlmPresentation()
+            return
+        }
+        if (TrimMemoryPolicy.shouldReleaseLlm(level) && llmEnhancer != null) {
+            clearLlmPresentation()
+            llmConfiguredStamp = ""
+            llmPackUsable = false
+            llmEnhancer?.configure(false, null)
+            logv { "内存压力 $level：释放小 LLM 模型（窗口可见时可按需重载）" }
+        }
+    }
+
     override fun onDestroy() {
         destroyed = true
         if (localPredictorInitialized) localPredictor.flush()
@@ -2249,6 +2368,9 @@ class ImeService : InputMethodService() {
         containerRef = null
         hairRef = null
         composeInput = null
+        clearLlmPresentation()
+        llmEnhancer?.shutdown()
+        llmEnhancer = null
         mainHandler.removeCallbacksAndMessages(null)
         correctionWorker.shutdownNow()
         modelHintInFlight.clear()
