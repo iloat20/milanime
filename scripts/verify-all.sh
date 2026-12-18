@@ -67,6 +67,14 @@ else
   bad "缺少 hintLocales 语言预切换接入"
 fi
 
+if [ -s app/src/main/assets/models/pinyin_seq2seq.tflite ] && \
+   grep -q "PinyinSeq2SeqCorrector" app/src/main/java/com/example/miniime/ImeService.kt && \
+   grep -q "tensorflow-lite" app/build.gradle.kts; then
+  ok "离线注意力 Seq2Seq 拼音纠错模型已内置并接入（$(stat -c%s app/src/main/assets/models/pinyin_seq2seq.tflite) B）"
+else
+  bad "缺少离线拼音纠错模型或接入"
+fi
+
 # 3) 词典数据版本 ↔ Rust DICT_CONTENT_ID 一致
 kv=$(grep -oE 'DATA_VERSION = "[^"]+"' app/src/main/java/com/example/miniime/DictInstaller.kt | cut -d'"' -f2)
 rv=$(grep -oE 'DICT_CONTENT_ID: &str = "dict-v[^"]+"' rust/src/engine.rs | cut -d'"' -f2)

@@ -1644,8 +1644,13 @@ class ImeService : InputMethodService() {
                 }
             }
             val variants = PinyinCorrection.variants(preedit, dx, dy)
-            if (variants.isNotEmpty() && NativeBridge.isLoaded && engineReady) {
-                val arr = NativeBridge.probeCorrections(variants.joinToString(" "))
+            // 内置注意力 Seq2Seq 拼音纠错模型优先输出一个纠正后的拼音串，再与规则变体合并试算
+            val modelHint = PinyinSeq2SeqCorrector.get(this).correct(preedit)
+            val probes = ArrayList<String>(variants.size + 1)
+            if (!modelHint.isNullOrEmpty()) probes.add(modelHint)
+            for (v in variants) if (v != modelHint) probes.add(v)
+            if (probes.isNotEmpty() && NativeBridge.isLoaded && engineReady) {
+                val arr = NativeBridge.probeCorrections(probes.take(PinyinCorrection.MAX_VARIANTS).joinToString(" "))
                 if (arr.size > 1) {
                     val out = ArrayList<String>(4)
                     for (i in 1 until arr.size) {

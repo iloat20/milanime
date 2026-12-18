@@ -1,6 +1,6 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 已上屏记忆的安卓拼音输入法（`v0.9.63` / `versionCode 105`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 注意力 Seq2Seq 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.64` / `versionCode 106`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + Jetpack Compose 键盘表面（键盘/候选栏/展开网格） + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
@@ -13,7 +13,7 @@
 - **hintLocales 语言预切换**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；同一输入框内 `restarting=true` 不覆盖用户手动切换
 - **仅 arm64-v8a**
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象
-- **依赖白名单**：Compose BOM（UI/Foundation/Runtime）+ activity-compose + Vitro（设置页玻璃预览）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni`、`msime-engine`、`rusqlite`（无 ONNX Runtime、无网络库）
+- **依赖白名单**：Compose BOM（UI/Foundation/Runtime）+ activity-compose + Vitro（设置页玻璃预览）+ TensorFlow Lite 2.16.1（仅端侧拼音纠错推理，随 APK 内置 arm64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni`、`msime-engine`、`rusqlite`（无 ONNX Runtime、无网络库）
 
 ## 已实现能力
 
@@ -22,6 +22,7 @@
 | 全拼输入 | 26 键全键盘 + 常见模糊音（zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing、ian/iang、uan/uang）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
 | 候选栏 | 固定高度两行（上拼音/下候选），单字默认 **8 个**、两字词最多 6 个；**三字/四字候选固定显示 5 个且不压缩字号/文字**（设置页 4/6/8），首选高亮块 + 展开网格（最多 30 个），状态切换 120ms 缓出动效 |
 | 候选重排 | `CandidateRanker`：纯英文精确匹配置顶、末尾英文混输补全（`wo'yao'meeting` → `我要meeting`）、末尾重复字母纠错（`zhong'guoo`/`shijiee` → 中国/世界）、本地搭配前置、重复候选去重 |
+| 拼音纠错（Seq2Seq） | 内置 `models/pinyin_seq2seq.tflite`（271 KB，动态范围 int8，约 5.3M MACs）：Encoder 自注意力 + 每字符 3 槽位的交叉注意力 Decoder，对切不成合法全拼的含噪串（如 `zhonngguo` → `zhongguo`、`nihoa` → `nihao`）在拼音层做序列转录；输出串优先与 `PinyinCorrection` 规则变体合并后交给 Rust 引擎结合词频/上下文试算，模型不可用时静默降级；不联网、不记录输入内容 |
 | 本地学习 | 仅保留自学习词库（已取消个人词库）：引擎词频、next-word prediction、`LocalPredictor` 本地词对（最多 600 对）；`TypedHistory` 记录同一拼音上次上屏的字/词，下次输入自动置顶（最多 300 组，600ms 防抖落盘）；密码 / `IME_FLAG_NO_PERSONALIZED_LEARNING` 输入框关闭学习、联想、上下文与校对 |
 | 中英混输 / 英文 | 中文组字时并入英文词；`拼/英` 切换直接英文上屏；英文空格前经纯 Kotlin 端侧小模型校对（权重由 ONNX 模型离线导出并做 parity 校验）（编辑距离 ≤2 候选 + 有界 DP + 复用缓冲，模型缺失静默降级） |
 | 滑行输入 | 中文把轨迹整串喂引擎一次刷新；英文由 `SwipeDecoder` 用本地 SCOWL 前 12000 高频词打分（按真实 QWERTY 三行邻键，Top-8 插入、零分配 LCS）；滑行词表与校对器在引擎就绪后后台预热 |
@@ -39,7 +40,7 @@ MiniIME/
 │       ├── AndroidManifest.xml
 │       ├── assets/
 │       │   ├── dict/            # msime-pinyin.db / english.db / bigram.bin / trigram.bin + 许可证
-│       │   └── models/          # english_proofreader.onnx（10→16→1 MLP）
+│       │   └── models/          # english_proofreader.onnx（10→16→1 MLP）+ pinyin_seq2seq.tflite（271 KB 离线拼音纠错）
 │       ├── java/com/example/miniime/
 │       │   ├── ImeService.kt          # 生命周期、按键状态机、JNI 调用、后台预热
 │       │   ├── ComposeInputView.kt    # Compose 键盘表面/候选栏/触摸滑行/展开层
@@ -53,6 +54,8 @@ MiniIME/
 │       │   ├── Prefs.kt               # SharedPreferences 偏好
 │       │   ├── LocalPredictor.kt      # 本地词对联想与防抖持久化
 │       │   ├── NeuralProofreader.kt   # 端侧英文校对（纯 Kotlin MLP）
+│       │   ├── PinyinSeq2SeqCorrector.kt # TFLite 离线拼音纠错推理
+│       │   ├── PinyinSeq2SeqCodec.kt  # 模型 token 编解码（可 JVM 单测）
 │       │   ├── SwipeDecoder.kt        # 英文滑行解码
 │       │   ├── TypedHistory.kt        # 已上屏文本记忆与持久化（同拼音置顶）
 │       │   ├── DictInstaller.kt       # 词典原子安装与校验
@@ -73,7 +76,8 @@ MiniIME/
 │   ├── bench-host.sh
 │   ├── export_proofreader_weights.py  # ONNX 权重 → 纯 Kotlin 模型
 │   ├── verify-all.sh                  # 零网络/JNI/数据版本/Rust/JVM 一键门禁
-│   └── train_proofreader_onnx.py
+│   ├── train_proofreader_onnx.py
+│   └── train_pinyin_seq2seq.py        # 离线训练/量化导出拼音纠错模型
 ├── README.md
 ├── OFFLINE_ARCHITECTURE_AUDIT.md
 ├── BENCHMARK.md
