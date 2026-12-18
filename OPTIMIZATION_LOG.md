@@ -216,3 +216,13 @@
 - 验证：`:app:assembleRelease` BUILD SUCCESSFUL；`:app:testDebugUnitTest` 61/61；selftest 93/93；隐私体检 9/9（零权限、仅 arm64-v8a）；zipalign 16KB 页对齐通过，`libminiime_llm.so` LOAD 对齐 0x4000；包名 `.ImeService`/签名不变。宿主机同源 JNI 冒烟：极小 GGUF 打分有限且可区分；Qwen2.5-0.5B-Instruct-Q4_K_M（491,400,032 B）2 线程 5 候选批量打分约 1.3–2.0 s，语义分数合理（公园/公园里 -8.10/-7.59，公员/工院/供圆 -11.35/-11.28/-11.31），卸载后重载分数一致。
 - 指标：APK 57,344,758 → 62,456,635 B（+5.1 MB，模型不随包）；sha256 `738f7b434d89189080439d2d51fb53121247b61ea906bc19af7d9b9ebc7435fa`。
 - 结论：保留。限制：不内置 GGUF，用户需自备模型；安卓真机延迟/内存（约 300–500 MB 映射页，实际物理占用取决于 OS 页回收）/耗电与 SAF 导入流程尚无设备可验证（BLOCKED）；当前宿主实测延迟对即时重排偏高，仅在停顿后异步生效、连打时存在被下一键丢弃的可能。
+
+## R25 2026-12-18 17:05 CST — 按键热路径与内存后台逐项审计（v0.9.72）
+- 来源：用户追加《内存与生命周期 / 功耗与后台 / 按键路径 / 候选栏与网格 / 架构韧性》并作为工程依据。
+- 改动：
+  1. 新增 `LlmPendingQueue` 并重构 `LlmEnhancer` 为「单 worker + 唯一待执行槽位」：执行期间快速连打的提交只覆盖待执行项，旧序号丢弃，线程池不再堆积过时重排任务；取消/配置/销毁同步清空。
+  2. 新增 `CandidateLayoutCache` 并接入 `CandidateBarDirtyView`：按候选列表、空闲态、inline、宽度、密度、字号、可见槽数缓存槽位几何与 chevron 判定，preedit 文本变化与光标闪烁命中缓存不重测文本；与既有 Bitmap + `CandidateDiffPlanner` 脏矩形互补。
+  3. 新增 `MEMORY_BACKGROUND_AUDIT.md`：逐项记录 `TrimMemoryPolicy`、`onWindowHidden/Shown`、无周期轮询、26 键无九键、前缀不单独解整句、候选上限 30 且单 Canvas 无批量 View、SQLite/索引/重排/GGUF mmap、整句模型剩余项、线程级隔离回退的证据；新增 `CandidateLayoutCacheTest`(3)、`LlmPendingQueueTest`(4)。
+  4. 版本 0.9.72 / 114，README 路线状态同步。
+- 验证：`:app:testDebugUnitTest :app:assembleRelease` BUILD SUCCESSFUL（4m07s）；JUnit 68/68（新增 CandidateLayoutCacheTest 3、LlmPendingQueueTest 4）；selftest 93/93；隐私体检 9/9；zipalign 16KB 页对齐通过；APK 62,456,635 B，sha256 `db1c0dd42d27f416a2e79a6462ab15b65f4cb400e951de7dfbbbe6f60cf5dc86`，versionCode 114 / versionName 0.9.72，包名/零权限/arm64-v8a 不变。
+- 结论：保留。限制：整句模型 `sentence-model.safetensors` 仍由 `msime-engine` 一次读入；独立推理进程未拆（线程级隔离 + 失败回落）；真机内存/耗电/帧时间仍 BLOCKED。

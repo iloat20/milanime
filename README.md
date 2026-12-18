@@ -140,6 +140,7 @@ adb shell ime set com.example.miniime/.ImeService
 - 候选栏固定高度、字号全行统一、不压缩字形；默认方角，圆角可选；保留工具栏图标布局几何。
 - 无震动、无按键音、无系统彩色 emoji；不做繁体转换。
 - 已知限制：真机 TalkBack 完整走查与 Android 17 QPR2 展开候选视觉验收仍待真机完成；首次词典解压期间的按键会排队回放（最多 64 个），不再丢失；无 adb 真机时 FrameTimeline/Perfetto 基线记为 BLOCKED，当前只有主机侧基准与端侧聚合采集代码。
+- 路线状态（v0.9.72）：按《内存与生命周期 / 功耗与后台 / 按键路径 / 候选栏与网格》完成逐项审计（见 `MEMORY_BACKGROUND_AUDIT.md`）：新增 `LlmPendingQueue` 单飞背压（同时最多 1 个执行中 + 1 个待执行，旧请求覆盖丢弃）与 `CandidateLayoutCache` 候选栏槽位几何跨帧缓存；确认 `onTrimMemory` 仅真实内存压力释放小 LLM、`UI_HIDDEN` 保留暖缓存，隐藏期间无周期轮询；26 键无九键路径；候选上限 30 且单 Canvas 绘制，无需批量建 View；词库 SQLite `mmap_size`、n-gram/gram 索引与重排/GGUF 权重均只读 mmap；整句模型 4.5 MB 仍由第三方引擎读入，列为剩余优化项。
 - 路线状态（v0.9.71）：新增可选小 LLM 语义增强包（默认关闭、需本地导入 GGUF；独立线程+单飞背压，失败/关闭自动回落现有 n-gram/整句重排基线）；`onTrimMemory` 区分 `UI_HIDDEN` 与真实内存压力，隐藏时仅停异步任务并保留暖缓存，内存压力才释放模型，窗口重新可见按需重载。无真机，真机内存/延迟/耗电仍 BLOCKED。
 - 路线状态（v0.9.70）：已落地主线程外解码/异步预解码缓存/选区回声与键间死区/候选栏脏矩形差分绘制/每键独立按压小层/独立皮肤渲染线程；因果 Transformer 重排层（VOCAB=1024、36,944 B mmap int8 权重、高频汉字查表、前缀 KV 缓存复用、log-Z 回归头、NEON）已接入并测得主机重排 P50 48–53 µs/P99 97–137 µs；权重由本地词典字频统计离线构建（非随机），hold-out 成对排序 90.29%、首位一致 85.29%，并纳入 `scripts/perf-regression.sh` 回归门禁。限制：重量级神经语义能力仍由现有 4 MB int8 整句重排与 TFLite Seq2Seq 纠错承担；真机 FrameTimeline/Perfetto 与每键 P50/P99 因无 adb 设备仍 BLOCKED，主机确定性夹具不能替代真机轨迹。
 - P1/P2 收尾（v0.9.47）：自动学习/自动造词开关、学习库 20 万条/20MB 自动淘汰、个人短语后台同步、Rime `.dict.yaml` 词库导入已完成。

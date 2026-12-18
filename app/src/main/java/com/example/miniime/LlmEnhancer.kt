@@ -1,15 +1,20 @@
 package com.example.miniime
 
 import android.os.Handler
-import android.os.Looper
 import java.util.concurrent.Executors
 
 /**
  * 小 LLM 增强包调度器：独立单线程 MiniIME-llm 负责模型加载与候选择优打分。
  * 只在普通输入框停顿后异步触发；按键不等待，结果按请求序号丢弃过期回调；不记录输入内容。
+ *
+ * 背压：worker 执行一次打分期间，后续提交只覆盖唯一待执行槽位（[LlmPendingQueue]），
+ * 不会把快速连打产生的过时重排任务堆进线程池；模型慢但输入不排队。
  */
 class LlmEnhancer(private val mainHandler: Handler, private val onResult: (Long, List<Float>) -> Unit) {
+    private data class Request(val seq: Long, val prompt: String, val candidates: List<String>)
+
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "MiniIME-llm") }
+    private val queue = LlmPendingQueue<Request>()
     @Volatile private var handle: Long = 0L
     @Volatile private var latestSeq: Long = -1L
     @Volatile private var wantEnabled = false
@@ -21,6 +26,7 @@ class LlmEnhancer(private val mainHandler: Handler, private val onResult: (Long,
         wantEnabled = enabled
         wantModelPath = modelPath
         latestSeq = -1L
+        queue.clear()
         worker.execute {
             if (!enabled || modelPath.isNullOrEmpty() || !LlmNative.isLoaded) {
                 unloadLocked()
@@ -46,15 +52,22 @@ class LlmEnhancer(private val mainHandler: Handler, private val onResult: (Long,
         }
     }
 
-    /** 提交一次停顿后重排；同一时间只保留最新序号，过期任务在候选间放弃。 */
+    /** 提交一次停顿后重排；队列中最多保留一个最新请求，旧请求被直接覆盖丢弃。 */
     fun submit(seq: Long, prompt: String, candidates: List<String>) {
         latestSeq = seq
-        worker.execute {
-            if (handle == 0L || latestSeq != seq) return@execute
+        queue.offer(seq, Request(seq, prompt, candidates)) {
+            worker.execute { drain() }
+        }
+    }
+
+    private fun drain() {
+        while (true) {
+            val (seq, req) = queue.takeLatest() ?: return
+            if (seq != latestSeq || handle == 0L) continue
             val arr = try {
-                LlmNative.nativeScoreCandidates(handle, prompt, candidates.toTypedArray())
+                LlmNative.nativeScoreCandidates(handle, req.prompt, req.candidates.toTypedArray())
             } catch (_: Throwable) { null }
-            if (arr == null || arr.size != candidates.size) return@execute
+            if (arr == null || arr.size != req.candidates.size) continue
             val scores = arr.toList()
             if (latestSeq == seq) {
                 mainHandler.post { if (latestSeq == seq) onResult(seq, scores) }
@@ -62,10 +75,14 @@ class LlmEnhancer(private val mainHandler: Handler, private val onResult: (Long,
         }
     }
 
-    fun cancel() { latestSeq = -1L }
+    fun cancel() {
+        latestSeq = -1L
+        queue.clear()
+    }
 
     fun shutdown() {
         latestSeq = -1L
+        queue.clear()
         worker.execute { unloadLocked(); state = "off" }
         worker.shutdown()
     }
