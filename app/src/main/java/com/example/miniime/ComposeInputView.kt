@@ -21,9 +21,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -34,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -41,8 +49,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -914,212 +924,50 @@ private fun ExpandedGridContent(state: ComposeInputState, callbacks: ComposeCall
 // 候选栏 Compose 画布
 // ======================================================================
 
-/** 折叠候选栏一帧的布局结果：候选槽位、是否使用顶部展开键、可见候选数。 */
-private data class CollapsedLayout(
-    val slots: List<CandidateUi.Slot>,
-    val topMode: Boolean,
-    val visibleCount: Int,
-)
-
-/**
- * 候选栏布局缓存：候选文本、宽度、字号、密度、preedit 均未变时直接复用槽位，
- * 避免光标闪烁/按压态重绘时重复 measureText 与 distributeWidths。
- */
-private class CandidateLayoutCache {
-    private var lastCandidates: List<String>? = null
-    private var lastPreedit = ""
-    private var lastWidthPx = -1f
-    private var lastDensity = -1f
-    private var lastTextSize = -1f
-    private var lastMaxVisible = -1
-    private var lastInline = false
-    private var lastResult: CollapsedLayout? = null
-
-    fun get(state: ComposeInputState, widthPx: Float, density: Float, paint: Paint): CollapsedLayout {
-        val cached = lastResult
-        if (cached != null && lastWidthPx == widthPx && lastDensity == density &&
-            lastTextSize == state.candTextSize && lastMaxVisible == state.maxVisible &&
-            lastInline == state.inlineActive && lastPreedit == state.preedit &&
-            (lastCandidates === state.candidates || lastCandidates == state.candidates)) {
-            return cached
-        }
-        val slots = CandidateUi.collapsedSlots(state, widthPx, density, paint)
-        val visible = slots.count { it.kind == CandidateUi.KIND_SELECT }
-        val topMode = CandidateUi.usesTopChevron(
-            state.candidates, widthPx, density, state.candTextSize, state.maxVisible, paint
-        )
-        val result = CollapsedLayout(slots, topMode, visible)
-        lastCandidates = state.candidates
-        lastPreedit = state.preedit
-        lastWidthPx = widthPx
-        lastDensity = density
-        lastTextSize = state.candTextSize
-        lastMaxVisible = state.maxVisible
-        lastInline = state.inlineActive
-        lastResult = result
-        return result
-    }
-}
-
 @Composable
 private fun CandidateBarCanvas(state: ComposeInputState, callbacks: ComposeCallbacks, modifier: Modifier) {
     val density = LocalDensity.current.density
-    val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) } }
-    val prePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.NORMAL) } }
-    val caretPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val dividerPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val textPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            textAlign = Paint.Align.CENTER
+    val viewRef = remember { mutableStateOf<CandidateBarDirtyView?>(null) }
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            CandidateBarDirtyView(ctx).also { v ->
+                v.onSelect = { callbacks.onSelect(it) }
+                v.onCandidateLongPress = { callbacks.onCandidateLongPress(it) }
+                v.onExpandedChanged = { callbacks.onExpandedChanged(it) }
+                v.onToolbar = { callbacks.onToolbar(it) }
+                viewRef.value = v
+            }
+        },
+        update = { v ->
+            v.onSelect = { callbacks.onSelect(it) }
+            v.onCandidateLongPress = { callbacks.onCandidateLongPress(it) }
+            v.onExpandedChanged = { callbacks.onExpandedChanged(it) }
+            v.onToolbar = { callbacks.onToolbar(it) }
         }
-    }
-    val chipPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
-    val chevronPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-    }
-    val chevronPath = remember { Path() }
-    val layoutCache = remember { CandidateLayoutCache() }
-    var caretOn by remember { mutableStateOf(true) }
-    LaunchedEffect(state.preedit, state.windowVisible) {
-        caretOn = true
-        if (state.preedit.isNotEmpty() && state.windowVisible) {
-            while (true) {
-                delay(530)
-                caretOn = !caretOn
-            }
-        }
-    }
-    // 候选栏拆成「内容层 + 光标层」两张同尺寸 Canvas：光标闪烁只让极小的光标层失效重绘，
-    // 不再重画候选文字/芯片/箭头；候选更新也不会触碰光标层（配合 CandidateLayoutCache 实现局部失效）。
-    Box(
-        modifier = modifier
-            .pointerInput(state.preedit, state.candidates, state.expanded, state.candTextSize, state.maxVisible) {
-                detectTapGestures(
-                    onTap = { off ->
-                        val slots = CandidateUi.collapsedSlots(state, size.width.toFloat(), density, paint)
-                        val hit = hitSlot(slots, off.x, off.y, 12f * density, 8f * density)
-                        if (hit != null) {
-                            when (hit.kind) {
-                                CandidateUi.KIND_SELECT -> callbacks.onSelect(hit.index)
-                                CandidateUi.KIND_EXPAND -> callbacks.onExpandedChanged(true)
-                                CandidateUi.KIND_COLLAPSE -> callbacks.onExpandedChanged(false)
-                                CandidateUi.KIND_TOOL -> callbacks.onToolbar(hit.index)
-                            }
-                        }
-                    },
-                    onLongPress = { off ->
-                        val slots = CandidateUi.collapsedSlots(state, size.width.toFloat(), density, paint)
-                        val hit = hitSlot(slots, off.x, off.y, 12f * density, 8f * density)
-                        if (hit?.kind == CandidateUi.KIND_SELECT) callbacks.onCandidateLongPress(hit.index)
-                    }
-                )
-            }
-    ) {
-        ComposeCanvas(Modifier.matchParentSize()) {
-            if (state.inlineActive) return@ComposeCanvas
-            val c = drawContext.canvas.nativeCanvas
-            val w = size.width.toFloat()
-            // 拼音行文本（不含光标）
-            if (state.preedit.isNotEmpty()) {
-                prePaint.color = if (state.glassMode) 0xFF5E5E5E.toInt() else 0xFF9A9A9A.toInt()
-                prePaint.textSize = CandidateUi.PRE_TEXT_SP * density
-                prePaint.textAlign = Paint.Align.LEFT
-                val baseline = (CandidateUi.TOP_PAD_DP + 10.2f) * density
-                val x = 18f * density
-                c.drawText(state.preedit, x, baseline, prePaint)
-            }
-            val idle = state.preedit.isEmpty() && state.candidates.isEmpty()
-            if (idle) {
-                val cy = CandidateUi.TOOL_CENTER_Y_DP * density
-                val hideCx = w - CandidateUi.TOOL_EDGE_RIGHT_DP * density
-                drawTool(c, CandidateUi.TOOL_SETTINGS, CandidateUi.TOOL_EDGE_LEFT_DP * density, cy, state, paint, density)
-                drawTool(c, CandidateUi.TOOL_CLIPBOARD, hideCx - CandidateUi.TOOL_GAP_CLIP_HIDE_DP * density, cy, state, paint, density)
-                drawTool(c, CandidateUi.TOOL_HIDE, hideCx, cy, state, paint, density)
-                return@ComposeCanvas
-            }
-            if (state.candidates.isEmpty()) return@ComposeCanvas
-            val layout = layoutCache.get(state, w, density, paint)
-            val slots = layout.slots
-            val visibleCount = layout.visibleCount
-            val topMode = layout.topMode
-            if (state.candidates.size > visibleCount && !topMode) {
-                dividerPaint.color = if (state.glassMode) 0x33000000 else 0x22FFFFFF
-                dividerPaint.strokeWidth = 1f * density
-                val dividerX = w - CandidateUi.DIVIDER_RIGHT_DP * density
-                val rowCenter = (CandidateUi.TOP_PAD_DP + CandidateUi.PRE_H_DP + CandidateUi.ROW_H_DP / 2f) * density
-                c.drawLine(dividerX, rowCenter - 10f * density, dividerX, rowCenter + 10f * density, dividerPaint)
-            }
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            textPaint.textSize = state.candTextSize * density
-            for (slot in slots) {
-                when (slot.kind) {
-                    CandidateUi.KIND_SELECT -> {
-                        val first = slot.index == 0
-                        if (first && !state.glassMode) {
-                            textPaint.textSize = state.candTextSize * density
-                            val tw = textPaint.measureText(state.candidates[slot.index])
-                            val cw = max(tw + 10f * density, 30f * density).coerceAtMost(slot.right - slot.left + 4f * density)
-                            val ch = min(32f * density, slot.bottom - slot.top)
-                            val cx = (slot.left + slot.right) / 2f
-                            val cy = (slot.top + slot.bottom) / 2f
-                            chipPaint.color = 0xFF2A2A2A.toInt()
-                            c.drawRoundRect(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f, 6f * density, 6f * density, chipPaint)
-                        }
-                        textPaint.color = when {
-                            first && state.glassMode -> 0xFF1D5FBF.toInt()
-                            first -> 0xFF78A8F5.toInt()
-                            state.glassMode -> 0xFF151515.toInt()
-                            else -> 0xFFE9E9E9.toInt()
-                        }
-                        textPaint.textSize = state.candTextSize * density
-                        val baseline = (slot.top + slot.bottom) / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
-                        c.drawText(state.candidates[slot.index], (slot.left + slot.right) / 2f, baseline, textPaint)
-                    }
-                    CandidateUi.KIND_EXPAND -> {
-                        chevronPaint.color = if (state.glassMode) 0xFF6E6E6E.toInt() else 0xFFB0B0B0.toInt()
-                        chevronPaint.strokeWidth = 1.15f * density
-                        val cx = (slot.left + slot.right) / 2f
-                        val cy = (slot.top + slot.bottom) / 2f
-                        chevronPath.reset()
-                        chevronPath.moveTo(cx - 8f * density, cy - 4.5f * density)
-                        chevronPath.lineTo(cx, cy + 4.5f * density)
-                        chevronPath.lineTo(cx + 8f * density, cy - 4.5f * density)
-                        c.drawPath(chevronPath, chevronPaint)
-                    }
-                    CandidateUi.KIND_COLLAPSE -> {
-                        textPaint.color = if (state.glassMode) 0xFF1D5FBF.toInt() else 0xFF8FB4F0.toInt()
-                        textPaint.textSize = CandidateUi.GRID_TEXT_SP * density
-                        val baseline = (slot.top + slot.bottom) / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
-                        c.drawText("收起", (slot.left + slot.right) / 2f, baseline, textPaint)
-                    }
-                }
-            }
-        }
-        ComposeCanvas(Modifier.matchParentSize()) {
-            if (state.inlineActive || !caretOn || state.preedit.isEmpty()) return@ComposeCanvas
-            val c = drawContext.canvas.nativeCanvas
-            val w = size.width.toFloat()
-            val baseline = (CandidateUi.TOP_PAD_DP + 10.2f) * density
-            val x = 18f * density
-            prePaint.textSize = CandidateUi.PRE_TEXT_SP * density
-            prePaint.textAlign = Paint.Align.LEFT
-            val pw = prePaint.measureText(state.preedit)
-            val caretX = (x + pw + 2f * density).coerceAtMost(w * 0.72f)
-            val cy = baseline - 3.9f * density
-            val half = 8f * density
-            caretPaint.color = if (state.glassMode) 0xFF2E6BD6.toInt() else 0xFF808080.toInt()
-            c.drawRoundRect(caretX, cy - half, caretX + 1.5f * density, cy + half, 0.8f * density, 0.8f * density, caretPaint)
-        }
+    )
+    LaunchedEffect(viewRef.value) {
+        val v = viewRef.value ?: return@LaunchedEffect
+        snapshotFlow {
+            CandidateBarSnapshot(
+                preedit = state.preedit,
+                candidates = state.candidates,
+                expanded = state.expanded,
+                inlineActive = state.inlineActive,
+                glassMode = state.glassMode,
+                chineseMode = state.chineseMode,
+                candTextSize = state.candTextSize,
+                maxVisible = state.maxVisible,
+                widthPx = v.width,
+                heightPx = v.height,
+                density = density,
+                windowVisible = state.windowVisible
+            )
+        }.collect { v.update(it) }
     }
 }
 
-private fun hitSlot(slots: List<CandidateUi.Slot>, x: Float, y: Float, maxGapX: Float, maxGapY: Float): CandidateUi.Slot? {
+internal fun hitSlot(slots: List<CandidateUi.Slot>, x: Float, y: Float, maxGapX: Float, maxGapY: Float): CandidateUi.Slot? {
     for (s in slots) if (s.contains(x, y)) return s
     var best: CandidateUi.Slot? = null
     var bestD = Float.MAX_VALUE
@@ -1189,7 +1037,7 @@ private fun drawTool(c: Canvas, icon: Int, cx: Float, cy: Float, state: ComposeI
 // 键盘 Compose 画布 + 多点触控
 // ======================================================================
 
-private class KeyboardPaints {
+internal class KeyboardPaints {
     val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -1218,6 +1066,7 @@ private class KeyboardPaints {
 private fun KeyboardCanvas(state: ComposeInputState, callbacks: ComposeCallbacks, modifier: Modifier) {
     val density = LocalDensity.current.density
     var widthPx by remember { mutableIntStateOf(0) }
+    var heightPx by remember { mutableIntStateOf(0) }
     val placed = remember(widthPx, state.page, state.heightScale, state.actionLabel) {
         layoutKeyboard(widthPx.toFloat(), density, state)
     }
@@ -1227,20 +1076,44 @@ private fun KeyboardCanvas(state: ComposeInputState, callbacks: ComposeCallbacks
     SideEffect { cbRef[0] = callbacks }
 
     val paints = remember { KeyboardPaints() }
+    val skinRenderer = remember { KeyboardSkinRenderer(density) }
+    var skinBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val skinParams = KeyboardSkinParams(
+        glass = state.glassMode,
+        shiftOn = state.effectiveShift,
+        glassOpacity = state.glassOpacity,
+        actionEnabled = state.actionEnabled,
+        chineseMode = state.chineseMode,
+        page = state.page,
+        capsLocked = state.capsLocked
+    )
     val handler = remember { Handler(Looper.getMainLooper()) }
+    LaunchedEffect(widthPx, heightPx, placed, skinParams) {
+        if (widthPx <= 0 || heightPx <= 0) return@LaunchedEffect
+        skinRenderer.request(widthPx, heightPx, placed, skinParams) { bmp ->
+            val prev = skinBitmap
+            skinBitmap = bmp
+            if (prev != null && prev !== bmp) {
+                // 延迟一帧余量再回收旧皮肤，避免绘制中的 Bitmap 被提前释放
+                handler.postDelayed({ if (skinBitmap !== prev) prev.recycle() }, 200L)
+            }
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             handler.removeCallbacksAndMessages(null)
+            skinRenderer.close()
             state.pressedIds = emptySet()
             state.previewKeyId = null
         }
     }
 
-    // 键盘分为「静态键面层 + 按压/预览层」两张同尺寸 Canvas：
-    // 按下/抬起只让按压层失效重绘，静态键面（按键底、字母、图标、阴影）不再整屏重画。
+    // 键盘分为「静态键面层 + 每键独立按压层 + 独立预览层」：
+    // 静态键面只在布局/皮肤变化时绘制；按下/抬起只 invalidate 对应按键的小层，
+    // 其他键的 RenderNode 不重录，实现真正的按键级脏区重绘。
     Box(
         modifier = modifier
-            .onSizeChanged { widthPx = it.width }
+            .onSizeChanged { widthPx = it.width; heightPx = it.height }
             .pointerInput(state.cancelToken) {
                 val presses = HashMap<Long, Press>()
                 val h = handler
@@ -1274,16 +1147,67 @@ private fun KeyboardCanvas(state: ComposeInputState, callbacks: ComposeCallbacks
                 }
             }
     ) {
-        ComposeCanvas(Modifier.matchParentSize()) {
+        ComposeCanvas(Modifier.matchParentSize().graphicsLayer()) {
             val w = size.width.toFloat()
             val h = size.height.toFloat()
-            drawKeyboardBase(drawContext.canvas.nativeCanvas, w, h, placed, state, density, paints)
+            val cached = skinBitmap
+            if (cached != null && !cached.isRecycled) {
+                drawContext.canvas.nativeCanvas.drawBitmap(cached, 0f, 0f, null)
+            } else {
+                // 仅首帧皮肤尚未就绪时回退一次；之后静态键面全部来自皮肤线程缓存 Bitmap
+                drawKeyboardBase(drawContext.canvas.nativeCanvas, w, h, placed, skinParams, density, paints)
+            }
         }
-        ComposeCanvas(Modifier.matchParentSize()) {
-            val w = size.width.toFloat()
-            val h = size.height.toFloat()
-            drawKeyboardPressedLayer(drawContext.canvas.nativeCanvas, w, h, placed, state, density, paints)
+        for (pk in placed) {
+            key(pressId(pk)) {
+                val isPressed by remember(pk) {
+                    derivedStateOf { state.pressedIds.contains(pressId(pk)) }
+                }
+                ComposeCanvas(
+                    Modifier
+                        .offset { IntOffset(pk.left.toInt(), pk.top.toInt()) }
+                        .size((pk.width / density).dp, (pk.height / density).dp)
+                        .graphicsLayer()
+                ) {
+                    if (isPressed) {
+                        val c = drawContext.canvas.nativeCanvas
+                        c.save()
+                        c.translate(-pk.left, -pk.top)
+                        drawPressedKey(c, pk, state, density, paints)
+                        c.restore()
+                    }
+                }
+            }
         }
+        KeyboardPreviewOverlay(state, placed, widthPx, density, paints)
+    }
+}
+
+/** 预览层独立读取 previewKeyId，按键按下时只重组这个小覆盖层，不重组整张键盘 */
+@Composable
+private fun KeyboardPreviewOverlay(
+    state: ComposeInputState, placed: List<PlacedKey>, widthPx: Int, density: Float, paints: KeyboardPaints
+) {
+    if (widthPx <= 0) return
+    val previewId = state.previewKeyId
+    val previewPk = if (state.previewEnabled && previewId != null && state.page != KeyboardUi.PAGE_EMOJI)
+        placed.firstOrNull { pressId(it) == previewId && it.key.style == CKeyStyle.LETTER && it.key.label.isNotEmpty() }
+    else null
+    if (previewPk == null) return
+    val geo = remember(previewPk, widthPx, density) {
+        previewGeometry(previewPk, widthPx.toFloat(), density)
+    }
+    ComposeCanvas(
+        Modifier
+            .offset { IntOffset(geo.left.toInt(), geo.top.toInt()) }
+            .size((geo.width / density).dp, (geo.height / density).dp)
+            .graphicsLayer()
+    ) {
+        val c = drawContext.canvas.nativeCanvas
+        c.save()
+        c.translate(-geo.left, -geo.top)
+        drawKeyPreview(c, previewPk, geo, widthPx.toFloat(), density, paints, state.glassMode)
+        c.restore()
     }
 }
 
@@ -1589,21 +1513,31 @@ private fun ComposeInputState.setPageInternal(p: Int) {
 // 键盘绘制
 // ======================================================================
 
-private fun drawKeyboardBase(
-    c: Canvas, w: Float, h: Float, keys: List<PlacedKey>, state: ComposeInputState, density: Float,
+internal data class KeyboardSkinParams(
+    val glass: Boolean,
+    val shiftOn: Boolean,
+    val glassOpacity: Float,
+    val actionEnabled: Boolean,
+    val chineseMode: Boolean,
+    val page: Int,
+    val capsLocked: Boolean
+)
+
+internal fun drawKeyboardBase(
+    c: Canvas, w: Float, h: Float, keys: List<PlacedKey>, params: KeyboardSkinParams, density: Float,
     paints: KeyboardPaints
 ) {
-    val glass = state.glassMode
-    val shiftOn = state.effectiveShift
+    val glass = params.glass
+    val shiftOn = params.shiftOn
     val keyPaint = paints.keyPaint
     val stroke = paints.stroke
     val textPaint = paints.textPaint
     val subPaint = paints.subPaint
     val labelPaint = paints.labelPaint
     val radius = (if (glass) 6f else 7.5f) * density
-    val whiteGlassA = ((0.30f + 0.55f * state.glassOpacity) * 255f).toInt().coerceIn(60, 235)
+    val whiteGlassA = ((0.30f + 0.55f * params.glassOpacity) * 255f).toInt().coerceIn(60, 235)
     val whiteGlass = (whiteGlassA shl 24) or 0x00FFFFFF
-    val blueGlassA = ((0.58f + 0.32f * state.glassOpacity) * 255f).toInt().coerceIn(150, 240)
+    val blueGlassA = ((0.58f + 0.32f * params.glassOpacity) * 255f).toInt().coerceIn(150, 240)
     val blueGlass = (blueGlassA shl 24) or 0x007DA2E0
     val colorText = 0xFFE9E9E9.toInt()
     val colorSub = 0xFF7F7F7F.toInt()
@@ -1616,7 +1550,7 @@ private fun drawKeyboardBase(
         if (glass) {
             keyPaint.color = when {
                 isShift -> blueGlass
-                k.style == CKeyStyle.ACTION && !state.actionEnabled -> 0xE0C7CBCF.toInt()
+                k.style == CKeyStyle.ACTION && !params.actionEnabled -> 0xE0C7CBCF.toInt()
                 k.style == CKeyStyle.ACTION -> blueGlass
                 else -> whiteGlass
             }
@@ -1626,7 +1560,7 @@ private fun drawKeyboardBase(
         } else {
             keyPaint.color = when {
                 isShift -> colorText
-                k.style == CKeyStyle.ACTION && !state.actionEnabled -> 0xFF2A2A2A.toInt()
+                k.style == CKeyStyle.ACTION && !params.actionEnabled -> 0xFF2A2A2A.toInt()
                 k.style == CKeyStyle.ACTION -> 0xFF5789DA.toInt()
                 else -> 0xFF2A2A2A.toInt()
             }
@@ -1634,7 +1568,7 @@ private fun drawKeyboardBase(
         }
         val fg = when {
             isShift -> 0xFFFFFFFF.toInt()
-            k.style == CKeyStyle.ACTION && !state.actionEnabled -> if (glass) 0xFF8C9093.toInt() else 0xFFA8A8A8.toInt()
+            k.style == CKeyStyle.ACTION && !params.actionEnabled -> if (glass) 0xFF8C9093.toInt() else 0xFFA8A8A8.toInt()
             glass -> colorGlassText
             else -> colorText
         }
@@ -1642,7 +1576,7 @@ private fun drawKeyboardBase(
         when {
             k.icon == CKeyIcon.SHIFT -> drawShiftIcon(c, pk, fg, stroke, density, paints.iconPath)
             k.icon == CKeyIcon.BACKSPACE -> drawBackspaceIcon(c, pk, fg, stroke, density, paints.iconPath)
-            k.value == KeyboardUi.KEY_LANG -> drawLangKey(c, pk, state.chineseMode, glass, labelPaint, stroke, density)
+            k.value == KeyboardUi.KEY_LANG -> drawLangKey(c, pk, params.chineseMode, glass, labelPaint, stroke, density)
             k.style == CKeyStyle.ACTION -> drawCenteredLabel(c, pk, k.label, fg, kh * 0.355f, labelPaint)
             k.sub != null -> {
                 textPaint.color = fg
@@ -1656,68 +1590,68 @@ private fun drawKeyboardBase(
                 c.drawText(k.sub, pk.cx, subBase, subPaint)
             }
             else -> {
-                val size = if (state.page == KeyboardUi.PAGE_NUM && k.label.length == 1 && k.label[0] in '0'..'9') kh * 0.50f else kh * 0.355f
+                val size = if (params.page == KeyboardUi.PAGE_NUM && k.label.length == 1 && k.label[0] in '0'..'9') kh * 0.50f else kh * 0.355f
                 drawCenteredLabel(c, pk, k.label, fg, size, labelPaint)
             }
         }
-        if (k.value == KeyboardUi.KEY_SHIFT && state.capsLocked) {
+        if (k.value == KeyboardUi.KEY_SHIFT && params.capsLocked) {
             keyPaint.color = if (shiftOn) 0xFFFFFFFF.toInt() else if (glass) colorGlassText else colorText
             c.drawCircle(pk.cx, pk.bottom - 9f * density, 1.8f * density, keyPaint)
         }
     }
 }
 
-/** 独立按压/预览层：只绘制当前按下的键和放大预览，不触碰静态键面缓存 */
-private fun drawKeyboardPressedLayer(
-    c: Canvas, w: Float, h: Float, keys: List<PlacedKey>, state: ComposeInputState, density: Float,
-    paints: KeyboardPaints
+/** 单键按压层：只绘制该键自己的按压底色，不触碰静态键面与其他键 */
+private fun drawPressedKey(
+    c: Canvas, pk: PlacedKey, state: ComposeInputState, density: Float, paints: KeyboardPaints
 ) {
-    val pressedIds = state.pressedIds
-    val previewId = state.previewKeyId
-    val hasPreview = state.previewEnabled && previewId != null && state.page != KeyboardUi.PAGE_EMOJI
-    if (pressedIds.isEmpty() && !hasPreview) return
+    val k = pk.key
     val glass = state.glassMode
     val shiftOn = state.effectiveShift
-    val keyPaint = paints.keyPaint
-    val textPaint = paints.textPaint
+    if (k.value == KeyboardUi.KEY_SHIFT && shiftOn) return
     val radius = (if (glass) 6f else 7.5f) * density
-    for (pk in keys) {
-        if (!pressedIds.contains(pressId(pk))) continue
-        val k = pk.key
-        val isShift = k.value == KeyboardUi.KEY_SHIFT && shiftOn
-        if (isShift) continue
-        if (glass) {
-            keyPaint.color = 0x24000000
+    val keyPaint = paints.keyPaint
+    if (glass) {
+        keyPaint.color = 0x24000000
+        c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, keyPaint)
+    } else if (k.style == CKeyStyle.ACTION) {
+        if (state.actionEnabled) {
+            keyPaint.color = 0xFF4B7BCC.toInt()
             c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, keyPaint)
-        } else if (k.style == CKeyStyle.ACTION) {
-            if (state.actionEnabled) {
-                keyPaint.color = 0xFF4B7BCC.toInt()
-                c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, keyPaint)
-            }
-        } else {
-            keyPaint.color = 0xFF3C3C3C.toInt()
-            c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, keyPaint)
-            paints.pressedOverlayPaint.color = 0x22FFFFFF
-            c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, paints.pressedOverlayPaint)
         }
+    } else {
+        keyPaint.color = 0xFF3C3C3C.toInt()
+        c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, keyPaint)
+        paints.pressedOverlayPaint.color = 0x22FFFFFF
+        c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, paints.pressedOverlayPaint)
     }
-    if (hasPreview) {
-        val pk = keys.firstOrNull { pressId(it) == previewId && it.key.style == CKeyStyle.LETTER }
-        if (pk != null && pk.key.label.isNotEmpty()) {
-            val keyH = pk.height
-            val pw = maxOf(pk.width * 1.12f, 48f * density)
-            val ph = keyH * 1.16f
-            val cx = pk.cx.coerceIn(pw / 2f + 4f * density, w - pw / 2f - 4f * density)
-            var top = pk.top - ph - 6f * density
-            if (top < 2f * density) top = pk.top + 2f * density
-            paints.previewBgPaint.color = if (glass) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
-            c.drawRoundRect(cx - pw / 2f, top, cx + pw / 2f, top + ph, 9f * density, 9f * density, paints.previewBgPaint)
-            textPaint.color = if (glass) 0xFF151515.toInt() else 0xFFECECEC.toInt()
-            textPaint.textSize = keyH * 0.52f
-            val base = top + ph / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
-            c.drawText(pk.key.label, cx, base, textPaint)
-        }
-    }
+}
+
+private data class PreviewGeo(val left: Float, val top: Float, val width: Float, val height: Float)
+
+private fun previewGeometry(pk: PlacedKey, w: Float, density: Float): PreviewGeo {
+    val keyH = pk.height
+    val pw = maxOf(pk.width * 1.12f, 48f * density)
+    val ph = keyH * 1.16f
+    val cx = pk.cx.coerceIn(pw / 2f + 4f * density, w - pw / 2f - 4f * density)
+    var top = pk.top - ph - 6f * density
+    if (top < 2f * density) top = pk.top + 2f * density
+    return PreviewGeo(cx - pw / 2f, top, pw, ph)
+}
+
+private fun drawKeyPreview(
+    c: Canvas, pk: PlacedKey, geo: PreviewGeo, w: Float, density: Float,
+    paints: KeyboardPaints, glass: Boolean
+) {
+    val radius = 9f * density
+    paints.previewBgPaint.color = if (glass) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
+    c.drawRoundRect(geo.left, geo.top, geo.left + geo.width, geo.top + geo.height, radius, radius, paints.previewBgPaint)
+    paints.textPaint.color = if (glass) 0xFF151515.toInt() else 0xFFECECEC.toInt()
+    paints.textPaint.textSize = pk.height * 0.52f
+    paints.textPaint.textAlign = Paint.Align.CENTER
+    val centerX = geo.left + geo.width / 2f
+    val base = geo.top + geo.height / 2f - (paints.textPaint.descent() + paints.textPaint.ascent()) / 2f
+    c.drawText(pk.key.label, centerX, base, paints.textPaint)
 }
 
 private fun drawCenteredLabel(c: Canvas, pk: PlacedKey, text: String, color: Int, size: Float, paint: Paint) {

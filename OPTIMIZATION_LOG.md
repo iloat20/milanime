@@ -183,3 +183,15 @@
 - 验证：`:app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease` BUILD SUCCESSFUL（3m57s）；JUnit 49 项全通过（新增 SelectionEchoTracker 5 + PerformanceMetrics 4）；Rust 4 项通过；selftest 93 项通过；lint 0 error / 35 warning；`verify-all.sh` 全 OK；隐私体检 9/9；APK 57,278,772 B。
 - 指标：`host_bench`（开发机 x86_64，含 4 MB int8 神经整句重排）`nihao` 300 轮 / 1500 键：avg 0.150 ms，P50 0.168 ms，P95 0.194 ms，P99 0.241 ms，max 1.299 ms；主线程同步引擎调用降为 0（按键热路径异步提交），`scripts/perf-baseline.sh` 在本机无 adb 输出 BLOCKED。
 - 结论：保留。风险：中低；引擎线程迁移改变调用时序为串行队列，需真机验证快速连打与选词交互；真机 FrameTimeline/Perfetto 基线无 adb 仍 BLOCKED；KV 缓存复用与 0.14 ms log-Z 重排层未实现。
+
+
+## R22 2026-12-18 14:25 CST — KV 缓存重排层、真正脏矩形差分绘制与独立皮肤线程（v0.9.69）
+- 来源：/goal 第二步 KV 缓存复用 + 0.14 ms 量级重排层、第三步候选栏差分绘制/复杂皮肤独立链路，以及用户对“只重绘变化的键区域”的批注确认。
+- 改动：
+  1. Rust 新增 `rerank.rs`：单层因果 Transformer（VOCAB 64/D_MODEL 32/HEADS 2/MAX_LEN 32），只读 mmap int8 权重（6,224 B `msime-rerank.bin`）、NEON `sdot` 行点积、log-Z 回归头、前缀 KV 缓存（最长公共前缀复用，只解码新增 token）；`Engine` 在快照路径应用，保留首选仅尾部按阈值改序；`host_bench` 输出重排 P50/P99 与 KV 复用计数；`DictInstaller` 仅补拷 6 KB 模型不触发 80 MB 整包重装。
+  2. 候选栏改为自绘 `CandidateBarDirtyView`（AndroidView 承载）与纯 Kotlin `CandidateDiffPlanner`：内容缓存 ARGB Bitmap，按槽位新旧矩形并集做脏矩形 clip/CLEAR/局部重画 + `View.invalidate(l,t,r,b)`；光标闪烁独立小矩形 invalidate，不进入内容层；新增 5 项 JVM 单测。
+  3. 键盘按压层从整张覆盖层改为每键独立 `graphicsLayer` 小 Canvas（`derivedStateOf` 隔离每键按压态），仅被按键重绘；预览层拆为独立重组作用域 `KeyboardPreviewOverlay`；新增 `KeyboardSkinRenderer`（专用 `MiniIME-skin` 线程离线渲染静态键面 Bitmap，代际计数丢弃过期请求，主线程只 blit，旧 Bitmap 延迟 200 ms 回收）；`perf-baseline.sh` 自动探测 SDK platform-tools 内 adb。
+  4. 版本 0.9.69 / 111；README、PERF_BASELINE 更新。
+- 验证：`:app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease` BUILD SUCCESSFUL（4m13s）；JUnit 54/54（新增 CandidateDiffPlannerTest 5）；Rust 7/7（新增 rerank 3）；selftest 93/93；lint 0 error / 43 warning；`verify-all.sh` 全 OK；隐私体检 9/9；APK 57,348,706 B，sha256 `18ecba08cbe1f57cc6871b081b8fb76126a20c21b9a52e6d8772e69882962764`，versionCode 111 / versionName 0.9.69，包名与零权限不变。
+- 指标：`host_bench`（x86_64 开发机，`nihao` 300 轮 / 1500 键）总解码 avg 194.0 µs / P50 219 µs / P95 252 µs / P99 258 µs / max 298 µs；重排层 P50 45 µs / P99 74 µs；`prefix_kv_reused=4159`、`prefix_computed=1601`、`reranked_snapshots=960`。候选差分单候选变化仅脏对应槽位，光标闪烁 0 脏区。
+- 结论：保留。限制：重排权重为确定性生成、未训练，语义重排质量未评估；真机（云主机与本地 Windows 主机 adb 均无设备）每键/帧异常基线、皮肤线程与每键小层帧时间仍 BLOCKED，需连接设备后跑 `scripts/perf-baseline.sh`。

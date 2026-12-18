@@ -25,6 +25,10 @@ fn main() {
     }
 
     let mut key_us: Vec<u128> = Vec::with_capacity(rounds * text.len());
+    let mut rerank_us: Vec<u128> = Vec::with_capacity(rounds * text.len());
+    let mut prev_reused = 0u64;
+    let mut prev_computed = 0u64;
+    let mut prev_reranked = 0u64;
     // 预热，避免首次绑定/缓存建立计入统计
     for _ in 0..20 {
         for ch in text.chars() {
@@ -39,6 +43,11 @@ fn main() {
             let t0 = Instant::now();
             let snap = miniime::engine::push_key_snapshot(&ch.to_string());
             key_us.push(t0.elapsed().as_micros());
+            let (p_us, s_us, reused, computed, reranked) = miniime::engine::rerank_metrics();
+            rerank_us.push((p_us + s_us) as u128);
+            prev_reused = reused;
+            prev_computed = computed;
+            prev_reranked = reranked;
             std::hint::black_box(snap.candidates.len());
         }
         miniime::engine::reset();
@@ -51,6 +60,9 @@ fn main() {
     let p99 = percentile(&mut sorted, 0.99);
     let max = *sorted.last().unwrap_or(&0);
     let avg = key_us.iter().sum::<u128>() as f64 / key_us.len().max(1) as f64;
+    let mut rsorted = rerank_us.clone();
+    let rp50 = percentile(&mut rsorted, 0.50);
+    let rp99 = percentile(&mut rsorted, 0.99);
 
     println!(
         "text={text} rounds={rounds} keys={} avg={:.1}us p50={}us p95={}us p99={}us max={}us total={}ms",
@@ -61,6 +73,10 @@ fn main() {
         p99,
         max,
         elapsed_ms
+    );
+    println!(
+        "rerank: p50={}us p99={}us prefix_kv_reused={} computed={} reranked_snapshots={}",
+        rp50, rp99, prev_reused, prev_computed, prev_reranked
     );
     miniime::engine::shutdown();
 }
