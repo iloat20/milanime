@@ -39,7 +39,7 @@ if [ -n "$missing" ]; then bad "JNI 未导出声明:$missing"; else ok "JNI Kotl
 # 2.5) Android 17 QPR2 原生 Backdrop 液态玻璃接入
 if grep -q "minorApiLevel = 2" app/build.gradle.kts && \
    grep -q "setBackdropRenderEffect" app/src/main/java/com/example/miniime/NativeBackdrop.kt && \
-   grep -q "NativeBackdrop.applyLiquidGlass" app/src/main/java/com/example/miniime/CandidateBar.kt; then
+   grep -q "NativeBackdrop.applyLiquidGlass" app/src/main/java/com/example/miniime/ComposeInputView.kt; then
   ok "Android 17 QPR2 (SDK 37.2) 原生 Backdrop API 已接入"
 else
   bad "缺少 Android 17 QPR2 Backdrop 接入"

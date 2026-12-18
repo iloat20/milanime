@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 最小输入法服务（阶段 8：液态玻璃键盘 + 两行候选栏 + 全拼模糊音 + 中英切换 + 动作键）。
  *
- * 视图结构：垂直 LinearLayout = CandidateBar（候选栏：上拼音/下候选，空时自动隐藏）+ KeyboardView（键盘）。
+ * 视图结构：ComposeInputView = Compose 候选栏（上拼音/下候选，空时显示工具栏）+ Compose 键盘表面，展开候选为覆盖层。
  *
  * 初始化流程（阶段 5）：
  * 1. onCreate 时若词典未安装 → 后台线程把 assets/dict 解压到 filesDir/dict
@@ -48,7 +48,7 @@ import java.util.concurrent.TimeUnit
  *
  * 阶段 7 约束保持：零权限、无震动、无音效、无繁体、无联网。
  */
-class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBar.OnSelectListener {
+class ImeService : InputMethodService() {
 
     /** 单线程后台执行器：只做词典解压，不碰 native */
     private val initWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "MiniIME-init") }
@@ -63,8 +63,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private var engineReady = false
 
     /** 候选栏与键盘引用；onCreateInputView 之前为 null */
-    private var candidateBar: CandidateBar? = null
-    private var keyboardView: KeyboardView? = null
+    private var composeInput: ComposeInputView? = null
 
     /** 英文滑行/神经校对状态：完全本机运行，不联网 */
     private var swipeCandidates: List<String>? = null
@@ -99,7 +98,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private var actionNeedsText = false
 
     /** 面板根容器与顶部发丝线，用于玻璃模式换色和底部避让改 padding */
-    private var containerRef: LinearLayout? = null
+    private var containerRef: View? = null
     private var hairRef: View? = null
 
     /** 是否处于透明玻璃外观：浅色模式为液态玻璃，系统深色模式自动切回实色黑夜键盘 */
@@ -447,9 +446,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             val night = systemNightMode()
             if (night != darkTheme) setupGlass(night)
             applyAppearance()
-            keyboardView?.applyPrefs()
-            candidateBar?.setMaxVisible(Prefs.candMax(this))
-            candidateBar?.setCandTextSize(Prefs.candFontSp(this))
+            composeInput?.applyPrefs()
+            composeInput?.setMaxVisible(Prefs.candMax(this))
+            composeInput?.setCandTextSize(Prefs.candFontSp(this))
             applyInputType(info?.inputType)
             updateAutoCaps()
             updateActionEnabled()
@@ -459,12 +458,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 输入框类型联动：纯数字/电话输入框自动切到九宫格数字键盘，其余回 26 键 */
     private fun applyInputType(type: Int?) {
-        val kb = keyboardView ?: return
+        val kb = composeInput ?: return
         val cls = type?.and(EditorInfo.TYPE_MASK_CLASS)
         if (cls == EditorInfo.TYPE_CLASS_NUMBER || cls == EditorInfo.TYPE_CLASS_PHONE) {
-            kb.setPage(KeyboardView.PAGE_NUM)
+            kb.setPage(KeyboardUi.PAGE_NUM)
         } else {
-            kb.setPage(KeyboardView.PAGE_LETTERS)
+            kb.setPage(KeyboardUi.PAGE_LETTERS)
         }
     }
 
@@ -491,7 +490,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     private fun updateAutoCaps() {
-        val kb = keyboardView ?: return
+        val kb = composeInput ?: return
         if (chineseMode) {
             kb.setAutoCaps(false)
             return
@@ -525,7 +524,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     private fun updateActionEnabled() {
-        val kb = keyboardView ?: return
+        val kb = composeInput ?: return
         kb.setActionEnabled(!actionNeedsText || hasInputText())
     }
 
@@ -537,7 +536,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
-    /** 系统请求输入视图时创建「候选栏 + 键盘」 */
+    /** 系统请求输入视图时创建 Compose 键盘表面（候选栏 + 键盘 + 展开层由 ComposeInputView 统一承载） */
     override fun onCreateInputView(): View {
         logv { "onCreateInputView" }
         // 输入视图可能因主题/配置变化重建：丢弃旧面板引用与旧 decor 监听，避免新面板挂到已脱离的旧容器
@@ -546,88 +545,45 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
         decorBoundView = null
         decorLayoutListener = null
-        val bar = CandidateBar(this).also {
-            it.onSelectListener = this
-            it.onLongPressListener = { idx -> handleCandidateLongPress(idx) }
+
+        val density = resources.displayMetrics.density
+        val input = ComposeInputView(this).also {
+            it.onKeyListener = { key -> onKey(key) }
+            it.onKeyTouchListener = { key, dx, dy -> onLetterTouch(key, dx, dy) }
+            it.onLongPressListener = { openSettings() }
+            it.onCursorMoveListener = { dir -> moveCursor(dir) }
+            it.onSwipeListener = { trace -> handleSwipe(trace) }
+            it.onSelectListener = { index -> onSelect(index) }
+            it.onCandidateLongPressListener = { index -> handleCandidateLongPress(index) }
             it.onToolbarListener = { tool ->
                 when (tool) {
-                    CandidateBar.TOOL_SETTINGS -> {
+                    CandidateUi.TOOL_SETTINGS -> {
                         if (clipboardOpen) closeClipboard()
                         openSettings()
                     }
-                    CandidateBar.TOOL_CLIPBOARD -> toggleClipboard()
-                    CandidateBar.TOOL_HIDE -> requestHideSelf(0)
+                    CandidateUi.TOOL_CLIPBOARD -> toggleClipboard()
+                    CandidateUi.TOOL_HIDE -> requestHideSelf(0)
                 }
             }
-        }
-        val density0 = resources.displayMetrics.density
-        bar.setBackdropBlur((Prefs.blurDp(this) * 0.55f * density0).coerceIn(8f * density0, 32f * density0))
-        candidateBar = bar
-
-        val keyboard = KeyboardView(this).also {
-            it.onKeyListener = this
-            it.onKeyTouchListener = { key, dx, dy -> onLetterTouch(key, dx, dy) }
-            it.onLongPressListener = { openSettings() }
             it.setChineseMode(chineseMode)
             it.setActionLabel(resolveActionLabel(actionId))
-            it.onCursorMoveListener = { dir -> moveCursor(dir) }
-            it.onSwipeListener = { trace -> handleSwipe(trace) }
             it.applyPrefs()
+            it.setMaxVisible(Prefs.candMax(this))
+            it.setCandTextSize(Prefs.candFontSp(this))
+            it.setBackdropBlur((Prefs.blurDp(this) * 0.55f * density).coerceIn(8f * density, 32f * density))
         }
-        keyboardView = keyboard
+        composeInput = input
+        containerRef = input
+        hairRef = null
         scheduleActionState()
 
         // 先尝试打开整块面板的背景模糊（液态玻璃），再按结果决定面板是否半透明
         setupGlass()
-
-        val density = resources.displayMetrics.density
-        val hairH = (density * 0.6f).toInt().coerceAtLeast(1)
-        // 竖向列只给候选栏留「折叠态」固定高度；展开网格作为上层覆盖视图向下盖住键盘，
-        // 不再撑高容器把键盘往下推（也不会让键盘在展开时重排跳动）。
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackground(panelDrawable())
-            // 面板顶部一根发丝线（候选栏隐藏时也保留，和参考图的键盘上边缘一致）
-            val hair = View(this@ImeService).apply { setBackgroundColor(hairColor()) }
-            addView(
-                hair,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    hairH
-                )
-            )
-            // 折叠候选栏占位（真正的 CandidateBar 在上层 FrameLayout 里，可向下展开覆盖键盘）
-            addView(
-                View(this@ImeService),
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    (CandidateBar.FOLDED_HEIGHT_DP * density).toInt()
-                )
-            )
-            addView(keyboard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        }
-        containerRef = container
-        hairRef = container.getChildAt(0)
-        // 根布局 FrameLayout：候选栏叠在竖向列上方，顶部对齐发丝线下方；
-        // 折叠/展开只改 CandidateBar 自身高度，容器和键盘键位保持不动。
-        val root = FrameLayout(this).apply {
-            addView(container, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-            addView(
-                bar,
-                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = hairH
-                }
-            )
-        }
-        // 一开始毛玻璃还没确认，先用实色外观（与参考截图一致）；模糊生效后再切到玻璃
-        keyboard.setGlassMode(glassEnabled)
-        bar.setGlassMode(glassEnabled)
+        input.setGlassMode(glassEnabled)
         applyAppearance()
 
-        // 让最后一排键避开系统导航栏：只认「窗口底边和屏幕底边的实际重叠」和窗口真实 insets，
-        // 两者都为 0 就一点都不加。ColorOS 等系统自带「键盘抬高」时窗口本身已经上移，
-        // 这里再补固定的 navigation_bar_height 就会把键盘整体顶高。
-        root.setOnApplyWindowInsetsListener { v, insets ->
+        // 底部避让：监听系统 insets 与窗口实际重叠，只补真正需要的高度
+        input.setOnApplyWindowInsetsListener { _, insets ->
             navInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 insets.getInsets(WindowInsets.Type.navigationBars()).bottom
             } else {
@@ -637,18 +593,16 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             updateBottomPadding()
             insets
         }
-        root.requestApplyInsets()
-        // 键盘卡片的位置/大小一变，同步毛玻璃子窗口的矩形（候选栏高度、底部避让变化都会触发）
-        container.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or0, ob ->
+        input.requestApplyInsets()
+        input.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or0, ob ->
             if (l != ol || t != ot || r != or0 || b != ob) {
-                // 合并同一帧内的多次布局回调，避免键盘移动动画时重复排队
                 mainHandler.removeCallbacks(syncGlassRunnable)
                 mainHandler.post(syncGlassRunnable)
             }
         }
-        container.post(syncGlassRunnable)
+        input.post(syncGlassRunnable)
         // 首帧之后再建立引擎会话（500ms 兜底）
-        scheduleEngineStart(root)
+        scheduleEngineStart(input)
         // 系统抬高键盘会重新布局输入法窗口：窗口位置/尺寸一变就重算底部避让
         val decor = window?.window?.decorView
         if (decor != null && decorBoundView !== decor) {
@@ -659,7 +613,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             decorLayoutListener = listener
             decor.addOnLayoutChangeListener(listener)
         }
-        return root
+        return input
     }
 
     /**
@@ -712,10 +666,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val glass = glassEnabled
         containerRef?.background = panelDrawable()
         hairRef?.setBackgroundColor(hairColor())
-        keyboardView?.setGlassMode(glass)
-        keyboardView?.setGlassOpacity(Prefs.bgOpacity(this))
-        candidateBar?.setGlassMode(glass)
-        candidateBar?.setBackdropBlur(
+        composeInput?.setGlassMode(glass)
+        composeInput?.setGlassOpacity(Prefs.bgOpacity(this))
+        composeInput?.setBackdropBlur(
             (Prefs.blurDp(this) * 0.55f * resources.displayMetrics.density)
                 .coerceIn(8f * resources.displayMetrics.density, 32f * resources.displayMetrics.density)
         )
@@ -724,8 +677,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             val opaque = Prefs.bgOpacity(this) >= 100
             val childBg = if (darkTheme) COLOR_PANEL_SOLID
             else if (rounded || !opaque) Color.TRANSPARENT else COLOR_PANEL_SOLID
-            keyboardView?.setPanelBg(childBg)
-            candidateBar?.setPanelBg(childBg)
+            composeInput?.setPanelBg(childBg)
         }
         syncGlassBlur()
     }
@@ -750,8 +702,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (night == darkTheme) return
         setupGlass(night)
         applyAppearance()
-        keyboardView?.invalidate()
-        candidateBar?.invalidate()
+        composeInput?.invalidate()
     }
 
     private fun setupGlass(night: Boolean = systemNightMode()) {
@@ -827,7 +778,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     override fun onWindowShown() {
         super.onWindowShown()
-        candidateBar?.setWindowVisible(true)
+        composeInput?.setWindowVisible(true)
         // 窗口刚显示时子窗口的 token 才可用；稍等一帧让布局稳定
         mainHandler.removeCallbacks(syncGlassRunnable)
         mainHandler.postDelayed(syncGlassRunnable, 60L)
@@ -835,8 +786,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     override fun onWindowHidden() {
         mainHandler.removeCallbacks(syncGlassRunnable)
-        candidateBar?.setWindowVisible(false)
-        keyboardView?.cancelPendingInput()
+        composeInput?.setWindowVisible(false)
+        composeInput?.cancelPendingInput()
         // 键盘隐藏说明用户已离开当前输入态：丢弃尚未回放的冷启动按键，避免下次弹出时突然插入旧字符
         pendingEngineKeys.clear()
         if (localPredictorInitialized) localPredictor.flush()
@@ -927,26 +878,26 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
-    override fun onKey(key: String) {
+    private fun onKey(key: String) {
         logv { "onKey len=${key.length}" }
         swipeCandidates = null
-        val wasSpace = key == KeyboardView.KEY_SPACE
+        val wasSpace = key == KeyboardUi.KEY_SPACE
         if (!wasSpace) lastSpaceAt = 0L
         if (clipboardOpen) closeClipboard()
 
         // 中/英切换（不依赖引擎，冷启动期间也立即生效）
-        if (key == KeyboardView.KEY_LANG) {
+        if (key == KeyboardUi.KEY_LANG) {
             toggleLanguage()
             return
         }
         // 动作键：发送 / 搜索 / 前往 / 完成…
-        if (key == KeyboardView.KEY_ACTION) {
+        if (key == KeyboardUi.KEY_ACTION) {
             performActionKey()
             return
         }
         if (!NativeBridge.isLoaded || !engineReady) {
             if (NativeBridge.isLoaded && pendingEngineKeys.size < maxPendingEngineKeys &&
-                (key == KeyboardView.KEY_SPACE || key == KeyboardView.KEY_BACKSPACE || key.length == 1)
+                (key == KeyboardUi.KEY_SPACE || key == KeyboardUi.KEY_BACKSPACE || key.length == 1)
             ) {
                 pendingEngineKeys.addLast(key)
                 logv { "引擎启动中，按键入队 len=${key.length} queue=${pendingEngineKeys.size}" }
@@ -956,7 +907,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             return
         }
         // 空格：中文且组字中 = 首选上屏；英文连续两次空格（700ms 内）= 补句号，其余上屏半角空格
-        if (key == KeyboardView.KEY_SPACE) {
+        if (key == KeyboardUi.KEY_SPACE) {
             if (chineseMode && composingNow) {
                 lastSpaceAt = 0L
                 selectCandidate(0)
@@ -981,7 +932,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             return
         }
         // 退格：中文且组字中 = 交给引擎删拼音；否则删光标前一个字符
-        if (key == KeyboardView.KEY_BACKSPACE) {
+        if (key == KeyboardUi.KEY_BACKSPACE) {
             if (chineseMode && composingNow) {
                 popRecentTouch()
                 applySnapshot(NativeBridge.pushKeySnapshot(key))
@@ -999,7 +950,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
 
         // 数字键盘的小数点：中文模式下也固定输出半角「.」（不映射成句号）
-        if (key == KeyboardView.KEY_NUM_DOT) {
+        if (key == KeyboardUi.KEY_NUM_DOT) {
             commitAuxiliaryText(".")
             return
         }
@@ -1126,7 +1077,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             // 英文模式/敏感输入框/手动关闭时关掉下一词预测（预测只对上屏汉字有意义），普通中文再开
             NativeBridge.setPredictionAllowed(predictionAllowed())
         }
-        keyboardView?.setChineseMode(chineseMode)
+        composeInput?.setChineseMode(chineseMode)
         lastSelStart = -1
         updateAutoCaps()
         refreshCandidateBar()
@@ -1167,8 +1118,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (multiline || raw == EditorInfo.IME_NULL) {
             actionId = EditorInfo.IME_NULL
             actionNeedsText = false
-            keyboardView?.setActionLabel(getString(R.string.action_enter))
-            keyboardView?.setActionEnabled(true)
+            composeInput?.setActionLabel(getString(R.string.action_enter))
+            composeInput?.setActionEnabled(true)
             return
         }
         actionId = when (raw) {
@@ -1182,7 +1133,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             else -> EditorInfo.IME_ACTION_DONE
         }
         actionNeedsText = actionId == EditorInfo.IME_ACTION_SEND && !multiline
-        keyboardView?.setActionLabel(resolveActionLabel(actionId))
+        composeInput?.setActionLabel(resolveActionLabel(actionId))
         scheduleActionState()
     }
 
@@ -1197,7 +1148,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     /** CandidateBar 的点击回调：选中第 index 个候选并上屏 */
-    override fun onSelect(index: Int) {
+    private fun onSelect(index: Int) {
         if (clipboardOpen) closeClipboard()
         val swiped = swipeCandidates
         if (swiped != null) {
@@ -1273,7 +1224,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     }
 
     private fun showLocalPredictions() {
-        val bar = candidateBar ?: return
+        val bar = composeInput ?: return
         clearRecentTouches()
         currentPreedit = ""
         val preds = if (predictionAllowed()) localPredictions(8) else emptyList()
@@ -1294,7 +1245,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (clipboardOpen || !NativeBridge.isLoaded || !engineReady) return
         // 滑行候选是临时解码列表，与引擎联想映射无关，长按不能按旧下标隐藏
         if (swipeCandidates != null) return
-        val word = candidateBar?.candidateAt(displayIndex) ?: return
+        val word = composeInput?.candidateAt(displayIndex) ?: return
         val index = engineIndex(displayIndex)
         if (index < 0 && localWordAt(displayIndex) == null) return
         if (word.length <= 1) {
@@ -1311,7 +1262,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 用引擎当前快照刷新候选栏；未组字或未就绪时清空（自动隐藏） */
     private fun refreshCandidateBar() {
-        val bar = candidateBar ?: return
+        val bar = composeInput ?: return
         if (!NativeBridge.isLoaded || !engineReady) {
             displayMap = null
             localWordsByDisplay = null
@@ -1341,7 +1292,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, 候选...]）并推给候选栏 */
     private fun applySnapshot(s: Array<String>, offset: Int = 0) {
-        val bar = candidateBar ?: return
+        val bar = composeInput ?: return
         if (s.size < offset + 3) {
             displayMap = null
             localWordsByDisplay = null
@@ -1721,7 +1672,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 return
             }
             swipeCandidates = list
-            candidateBar?.setState("", list, true)
+            composeInput?.setState("", list, true)
         }
     }
 
@@ -1851,8 +1802,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 剪贴板面板首次打开时才创建（非核心模块懒加载，减轻键盘首帧的视图构建） */
     private fun ensureClipboardPanel(): ClipboardPanel? {
         clipboardPanel?.let { return it }
-        val container = containerRef ?: return null
-        val keyboard = keyboardView ?: return null
+        val input = composeInput ?: return null
         val panel = ClipboardPanel(this).apply {
             visibility = View.GONE
             onPick = { text -> pickClipboard(text) }
@@ -1873,25 +1823,16 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             }
         }
         clipboardPanel = panel
-        val idx = container.indexOfChild(keyboard).let { if (it < 0) container.childCount else it }
-        container.addView(panel, idx, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
+        input.attachOverlay(panel)
         return panel
     }
 
     private fun openClipboard() {
         val panel = ensureClipboardPanel() ?: return
-        val keyboard = keyboardView ?: return
+        val input = composeInput ?: return
         captureClipboard()
         refreshClipboardPanel()
-        // 和键盘同高，避免面板底部留大块空白或超出
-        val h = keyboard.height
-        if (h > 0) {
-            panel.layoutParams = panel.layoutParams.apply { height = h }
-        }
-        keyboard.visibility = View.GONE
+        input.setKeyboardHiddenForClipboard(true)
         panel.visibility = View.VISIBLE
         clipboardOpen = true
         mainHandler.post { syncGlassBlur() }
@@ -1903,7 +1844,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (!clipboardOpen) return
         clipboardOpen = false
         panel.visibility = View.GONE
-        keyboardView?.visibility = View.VISIBLE
+        composeInput?.setKeyboardHiddenForClipboard(false)
         mainHandler.post { syncGlassBlur() }
     }
 
@@ -1972,8 +1913,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         clipboardOpen = false
         containerRef = null
         hairRef = null
-        candidateBar = null
-        keyboardView = null
+        composeInput = null
         mainHandler.removeCallbacksAndMessages(null)
         initWorker.shutdownNow()
         try {
