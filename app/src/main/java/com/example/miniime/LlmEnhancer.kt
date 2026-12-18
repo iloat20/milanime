@@ -1,95 +1,184 @@
 package com.example.miniime
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Bundle
 import android.os.Handler
-import java.util.concurrent.Executors
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 
 /**
- * 小 LLM 增强包调度器：独立单线程 MiniIME-llm 负责模型加载与候选择优打分。
- * 只在普通输入框停顿后异步触发；按键不等待，结果按请求序号丢弃过期回调；不记录输入内容。
+ * 小 LLM 增强包客户端（运行在输入法主进程）。
  *
- * 背压：worker 执行一次打分期间，后续提交只覆盖唯一待执行槽位（[LlmPendingQueue]），
- * 不会把快速连打产生的过时重排任务堆进线程池；模型慢但输入不排队。
+ * 只负责绑定独立 :llm 推理进程（[LlmService]）并转发配置/候选请求；主进程不加载
+ * libminiime_llm.so、不映射 GGUF 权重。推理进程崩溃或被回收时，回调断开并标记
+ * unavailable，输入法候选继续走原有词库/n-gram/整句基线，不受影响。
+ * 请求序号过期结果在客户端与服务端双重丢弃；服务端最多保留一个待执行请求。
  */
-class LlmEnhancer(private val mainHandler: Handler, private val onResult: (Long, List<Float>) -> Unit) {
-    private data class Request(val seq: Long, val prompt: String, val candidates: List<String>)
-
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "MiniIME-llm") }
-    private val queue = LlmPendingQueue<Request>()
-    @Volatile private var handle: Long = 0L
+class LlmEnhancer(
+    context: Context,
+    private val mainHandler: Handler,
+    private val onResult: (Long, List<Float>) -> Unit
+) {
+    private val appContext = context.applicationContext
     @Volatile private var latestSeq: Long = -1L
     @Volatile private var wantEnabled = false
-    @Volatile private var wantModelPath: String? = null
+    @Volatile private var wantPath: String? = null
+    @Volatile private var serviceMessenger: Messenger? = null
+    private var bound = false
+    private var shutdownCalled = false
     @Volatile var state: String = "off"
         private set
 
-    fun configure(enabled: Boolean, modelPath: String?) {
-        wantEnabled = enabled
-        wantModelPath = modelPath
-        latestSeq = -1L
-        queue.clear()
-        worker.execute {
-            if (!enabled || modelPath.isNullOrEmpty() || !LlmNative.isLoaded) {
-                unloadLocked()
-                state = if (enabled && modelPath.isNullOrEmpty()) "no_pack" else if (enabled && !LlmNative.isLoaded) "native_unavailable" else "off"
-                return@execute
+    private val incoming = Messenger(Handler(Looper.getMainLooper()) { msg ->
+        if (msg.what == LlmService.MSG_RESULT) {
+            val data = msg.data
+            val seq = data.getLong(LlmService.KEY_SEQ, -1L)
+            val scores = data.getFloatArray(LlmService.KEY_SCORES)
+            if (scores != null && seq == latestSeq) {
+                mainHandler.post { if (seq == latestSeq) onResult(seq, scores.toList()) }
             }
-            if (handle != 0L && wantModelPath == modelPath) {
-                state = "ready"
-                return@execute
+        }
+        true
+    })
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            if (service == null) {
+                state = "unavailable"
+                releaseBinding(stop = true)
+                return
             }
-            unloadLocked()
-            state = "loading"
-            val h = try {
-                LlmNative.nativeLoadModel(modelPath, 512, 2)
-            } catch (_: Throwable) { 0L }
-            if (h != 0L && wantEnabled && wantModelPath == modelPath) {
-                handle = h
+            bound = true
+            serviceMessenger = Messenger(service)
+            val enabled = wantEnabled
+            val path = wantPath
+            if (enabled && !path.isNullOrEmpty()) {
                 state = "ready"
+                sendConfig(true, path)
             } else {
-                if (h != 0L) try { LlmNative.nativeUnloadModel(h) } catch (_: Throwable) {}
-                state = if (h == 0L) "load_failed" else "off"
+                sendConfig(false, null)
+                releaseBinding(stop = true)
             }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            // 推理进程崩溃或被杀：仅标记不可用，主进程键盘保持可用
+            serviceMessenger = null
+            state = "unavailable"
+            releaseBinding(stop = true)
+        }
+
+        override fun onBindingDied(name: ComponentName?) {
+            serviceMessenger = null
+            state = "unavailable"
+            releaseBinding(stop = true)
+        }
+
+        override fun onNullBinding(name: ComponentName?) {
+            serviceMessenger = null
+            state = "unavailable"
+            releaseBinding(stop = true)
         }
     }
 
-    /** 提交一次停顿后重排；队列中最多保留一个最新请求，旧请求被直接覆盖丢弃。 */
+    fun configure(enabled: Boolean, modelPath: String?) {
+        if (shutdownCalled) return
+        wantEnabled = enabled
+        wantPath = modelPath
+        latestSeq = -1L
+        if (!enabled || modelPath.isNullOrEmpty()) {
+            sendConfig(false, null)
+            releaseBinding(stop = true)
+            state = if (enabled && modelPath.isNullOrEmpty()) "no_pack" else "off"
+            return
+        }
+        if (serviceMessenger != null) {
+            state = "ready"
+            sendConfig(true, modelPath)
+            return
+        }
+        state = "connecting"
+        if (!bound) bindLlmProcess()
+    }
+
+    private fun bindLlmProcess() {
+        if (shutdownCalled || bound) return
+        val intent = Intent(appContext, LlmService::class.java)
+        bound = try {
+            appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        } catch (_: Throwable) {
+            state = "unavailable"
+            false
+        }
+    }
+
+    /** 提交一次停顿后重排；只转发最新请求，过期序号不进入推理进程。 */
     fun submit(seq: Long, prompt: String, candidates: List<String>) {
+        if (shutdownCalled || !wantEnabled) return
         latestSeq = seq
-        queue.offer(seq, Request(seq, prompt, candidates)) {
-            worker.execute { drain() }
+        val messenger = serviceMessenger ?: return
+        val data = Bundle().apply {
+            putLong(LlmService.KEY_SEQ, seq)
+            putString(LlmService.KEY_PROMPT, prompt)
+            putStringArray(LlmService.KEY_CANDIDATES, candidates.toTypedArray())
         }
-    }
-
-    private fun drain() {
-        while (true) {
-            val (seq, req) = queue.takeLatest() ?: return
-            if (seq != latestSeq || handle == 0L) continue
-            val arr = try {
-                LlmNative.nativeScoreCandidates(handle, req.prompt, req.candidates.toTypedArray())
-            } catch (_: Throwable) { null }
-            if (arr == null || arr.size != req.candidates.size) continue
-            val scores = arr.toList()
-            if (latestSeq == seq) {
-                mainHandler.post { if (latestSeq == seq) onResult(seq, scores) }
-            }
+        val msg = Message.obtain(null, LlmService.MSG_SCORE).apply {
+            this.data = data
+            replyTo = incoming
+        }
+        try {
+            messenger.send(msg)
+        } catch (_: Throwable) {
+            serviceMessenger = null
+            state = "unavailable"
         }
     }
 
     fun cancel() {
         latestSeq = -1L
-        queue.clear()
+        val messenger = serviceMessenger ?: return
+        try {
+            messenger.send(Message.obtain(null, LlmService.MSG_CANCEL))
+        } catch (_: Throwable) {}
     }
 
     fun shutdown() {
+        shutdownCalled = true
+        wantEnabled = false
         latestSeq = -1L
-        queue.clear()
-        worker.execute { unloadLocked(); state = "off" }
-        worker.shutdown()
+        cancel()
+        sendConfig(false, null)
+        releaseBinding(stop = true)
+        state = "off"
     }
 
-    private fun unloadLocked() {
-        val h = handle
-        handle = 0L
-        if (h != 0L) try { LlmNative.nativeUnloadModel(h) } catch (_: Throwable) {}
+    private fun sendConfig(enabled: Boolean, path: String?) {
+        val messenger = serviceMessenger ?: return
+        val data = Bundle().apply {
+            putBoolean(LlmService.KEY_ENABLED, enabled)
+            if (path != null) putString(LlmService.KEY_PATH, path)
+        }
+        try {
+            messenger.send(Message.obtain(null, LlmService.MSG_CONFIG).apply { this.data = data })
+        } catch (_: Throwable) {
+            serviceMessenger = null
+            state = "unavailable"
+        }
+    }
+
+    private fun releaseBinding(stop: Boolean) {
+        if (bound) {
+            try { appContext.unbindService(connection) } catch (_: Throwable) {}
+            bound = false
+        }
+        serviceMessenger = null
+        if (stop) {
+            try { appContext.stopService(Intent(appContext, LlmService::class.java)) } catch (_: Throwable) {}
+        }
     }
 }

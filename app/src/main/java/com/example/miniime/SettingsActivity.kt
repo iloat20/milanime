@@ -251,10 +251,6 @@ class SettingsActivity : ComponentActivity() {
         root.addView(llmStatus)
         refreshLlmStatus()
         root.addView(actionButton("导入本地 GGUF 模型…") {
-            if (!LlmNative.isLoaded) {
-                Toast.makeText(this, "当前安装包未包含 LLM 运行时", Toast.LENGTH_SHORT).show()
-                return@actionButton
-            }
             try {
                 llmPicker.launch(arrayOf("*/*"))
             } catch (_: Throwable) {
@@ -397,7 +393,6 @@ class SettingsActivity : ComponentActivity() {
         val tv = llmStatusView ?: return
         val info = LlmPack.info(this)
         tv.text = when {
-            !LlmNative.isLoaded -> "增强包状态：当前安装包未包含 LLM 运行时"
             !info.exists -> "增强包状态：未导入（需自备 GGUF 小模型文件）"
             !info.valid -> "增强包状态：文件无效或不完整，请重新导入"
             else -> "增强包状态：${info.name.ifEmpty { "pack.gguf" }} · ${String.format(Locale.ROOT, "%.1f", info.sizeBytes / 1048576f)} MB · ${if (LlmPack.enabled(this)) "已启用" else "已导入未启用"}"

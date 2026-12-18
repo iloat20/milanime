@@ -204,7 +204,7 @@ class ImeService : InputMethodService() {
         }
         registerClipboardListener()
 
-        llmEnhancer = LlmEnhancer(mainHandler) { seq, scores -> onLlmScores(seq, scores) }
+        llmEnhancer = LlmEnhancer(applicationContext, mainHandler) { seq, scores -> onLlmScores(seq, scores) }
 
         if (!NativeBridge.isLoaded) Log.w(TAG, "native 未加载，稍后重试")
         // 会话建立推迟到输入视图首帧之后（scheduleEngineStart），onCreate 不再做词典检查/建会话，
@@ -1511,16 +1511,21 @@ class ImeService : InputMethodService() {
         return filtered ?: raw
     }
 
-    /** 同步增强包开关/模型文件到独立线程：变化时才加载或卸载，避免每键触发 JNI */
+    /** 同步增强包开关/模型文件到独立 :llm 推理进程；任何异常都只关闭增强，不影响键盘启动 */
     private fun syncLlmPack() {
-        val enabled = LlmPack.enabled(this)
-        val info = LlmPack.info(this)
-        val usable = enabled && info.valid && LlmNative.isLoaded
-        llmPackUsable = usable
-        val stamp = if (usable) "${LlmPack.modelFile(this).absolutePath}|${info.sizeBytes}" else ""
-        if (stamp == llmConfiguredStamp) return
-        llmConfiguredStamp = stamp
-        llmEnhancer?.configure(usable, if (usable) LlmPack.modelFile(this).absolutePath else null)
+        try {
+            val enabled = LlmPack.enabled(this)
+            val info = LlmPack.info(this)
+            val usable = enabled && info.valid
+            llmPackUsable = usable
+            val stamp = if (usable) "${LlmPack.modelFile(this).absolutePath}|${info.sizeBytes}" else ""
+            if (stamp == llmConfiguredStamp) return
+            llmConfiguredStamp = stamp
+            llmEnhancer?.configure(usable, if (usable) LlmPack.modelFile(this).absolutePath else null)
+        } catch (_: Throwable) {
+            llmPackUsable = false
+            llmConfiguredStamp = ""
+        }
     }
 
     /** 展示组字候选的统一入口：记录当前列表快照，并在停顿后触发小 LLM 语义重排 */
