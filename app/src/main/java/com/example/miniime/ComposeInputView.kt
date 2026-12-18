@@ -13,6 +13,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -140,6 +142,22 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
         clipChildren = true
     }
 
+    /** 内联自动填充建议条：覆盖在折叠候选栏位置，不改变键盘高度 */
+    private val inlineRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding((10f * density).toInt(), 0, (10f * density).toInt(), 0)
+    }
+    private val inlineScroll = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        isFillViewport = true
+        addView(inlineRow, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+    }
+    private val inlineContainer = FrameLayout(context).apply {
+        visibility = GONE
+        addView(inlineScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
     private val candidatePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = CandidateUi.CAND_TEXT_SP * density
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -154,6 +172,7 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
         addView(backdropView, LayoutParams(LayoutParams.MATCH_PARENT, 0))
         addView(expandedComposeView, LayoutParams(LayoutParams.MATCH_PARENT, 0))
         addView(overlayContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { topMargin = foldedPx })
+        addView(inlineContainer, LayoutParams(LayoutParams.MATCH_PARENT, foldedPx))
     }
 
     override fun onAttachedToWindow() {
@@ -186,6 +205,7 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
         for (i in 0 until childCount) {
             val c = getChildAt(i)
             when (c) {
+                inlineContainer -> c.measure(widthSpec, MeasureSpec.makeMeasureSpec(foldedPx, MeasureSpec.EXACTLY))
                 overlayContainer -> c.measure(widthSpec, MeasureSpec.makeMeasureSpec(kbH, MeasureSpec.EXACTLY))
                 backdropView, expandedComposeView -> {
                     val oh = (c.layoutParams as LayoutParams).height.coerceAtLeast(0)
@@ -204,6 +224,7 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
         for (i in 0 until childCount) {
             val c = getChildAt(i)
             when (c) {
+                inlineContainer -> c.layout(ox, oy, ox + w, oy + foldedPx)
                 overlayContainer -> c.layout(ox, oy + foldedPx, ox + w, oy + foldedPx + currentKeyboardHeightPx)
                 backdropView, expandedComposeView -> {
                     val oh = (c.layoutParams as LayoutParams).height.coerceAtLeast(0)
@@ -298,6 +319,40 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
         overlayContainer.addView(v, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
+    // ---------- 内联自动填充建议（Android 11+） ----------
+
+    /** 新一轮响应开始：清掉旧芯片，先恢复原候选栏；等第一枚芯片膨胀成功再覆盖。 */
+    fun beginInlineSuggestions() {
+        inlineRow.removeAllViews()
+        inlineContainer.visibility = GONE
+        state.inlineActive = false
+    }
+
+    /** 添加一枚系统提供的 InlineContentView；最多 5 枚，超出忽略。 */
+    fun addInlineSuggestionView(v: View) {
+        if (inlineRow.childCount >= InlineSuggestionCompat.MAX_SUGGESTIONS) return
+        (v.parent as? ViewGroup)?.removeView(v)
+        val w = (InlineSuggestionCompat.CHIP_MAX_WIDTH_DP * density).toInt()
+        val h = (InlineSuggestionCompat.CHIP_HEIGHT_DP * density).toInt()
+        val lp = LinearLayout.LayoutParams(w, h).apply {
+            marginEnd = (6f * density).toInt()
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        inlineRow.addView(v, lp)
+        if (inlineContainer.visibility != VISIBLE) {
+            inlineContainer.visibility = VISIBLE
+            state.inlineActive = true
+            requestLayout()
+        }
+    }
+
+    fun clearInlineSuggestions() {
+        if (inlineContainer.visibility != VISIBLE && inlineRow.childCount == 0) return
+        inlineRow.removeAllViews()
+        inlineContainer.visibility = GONE
+        state.inlineActive = false
+    }
+
     override fun invalidate() {
         super.invalidate()
         composeView.invalidate()
@@ -382,6 +437,7 @@ class ComposeInputState {
     var backdropBlurPx by mutableFloatStateOf(0f)
     var windowVisible by mutableStateOf(true)
     var keyboardHidden by mutableStateOf(false)
+    var inlineActive by mutableStateOf(false)
     var backdropActive by mutableStateOf(false)
     var pressedIds by mutableStateOf<Set<Long>>(emptySet())
     var previewKeyId by mutableStateOf<Long?>(null)
@@ -898,6 +954,7 @@ private fun CandidateBarCanvas(state: ComposeInputState, callbacks: ComposeCallb
                 )
             }
     ) {
+        if (state.inlineActive) return@ComposeCanvas
         val c = drawContext.canvas.nativeCanvas
         val w = size.width.toFloat()
         val h = size.height.toFloat()
