@@ -115,3 +115,11 @@
 - 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（1m6s）。
 - 指标：视图重建后旧面板引用 1 → 0；decor listener 泄漏 1 → 0；recycled bitmap 绘制崩溃路径 2 → 0。
 - 结论：保留。风险：低（await 最多等 300ms；位图失败走已有 drawKey 兜底）。
+
+## R15 2026-12-18 08:48 CST — 设置页弹窗生命周期与学习占用线程治理
+- 来源：只读审计问题 9、10（中）。
+- 问题：AlertDialog 未在 Activity 销毁时 dismiss 可能 WindowLeaked；refreshLearningSize 每次 new Thread 强持有 Activity 且无取消。
+- 改动：SettingsActivity.kt 新增 activeDialog + showManagedDialog + onDestroy dismiss；新增单线程 ioWorker 并在 onDestroy shutdownNow；refreshLearningSize 改用 ioWorker。+26/-8。
+- 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（57s）。
+- 指标：弹窗泄漏路径 2 → 0；每次刷新新建线程 1 → 复用单线程且随 Activity 销毁关闭。
+- 结论：保留。风险：低（后台目录扫描结束前 onDestroy 会 shutdownNow，回调仍检查 isFinishing/isDestroyed）。
