@@ -254,5 +254,12 @@
 - 真机日志（v0.9.77 兜底面板）：`ImeService.onCreateInputView` → `IllegalStateException: Restarter must be created only during owner's initialization stage` → `SavedStateRegistryImpl.performAttach`。
 - 根因：`ComposeInputView.HostLifecycleOwner` 在初始化时立即把 `LifecycleRegistry.currentState` 设为 `CREATED`，随后 `HostSavedStateOwner.restore()` 调用 `SavedStateRegistryController.performRestore()`；`SavedStateRegistry.performAttach()` 要求生命周期仍为 `INITIALIZED`，因此键盘每次创建输入视图必崩。该问题自 Compose 重写（v0.9.60）潜伏，真机安装后才暴露。
 - 修复：`HostLifecycleOwner` 保持默认 `INITIALIZED`，新增 `markCreated()`；先 `savedOwner.restore()`，成功后再推进到 `CREATED`；其余 ComposeView 绑定顺序不变。
-- 验证：JUnit 68/68、JVM selftest 93/93、隐私 9/9；APK 62,456,703 B，sha256 `e1c...`；真机待用户安装确认。
+- 验证：JUnit 68/68、JVM selftest 93/93、隐私 9/9；APK 62,456,703 B，sha256 `73e9a02b...`；真机待用户安装确认。
 - 结论：保留；v0.9.77 兜底错误面板与 CrashJournal 保留用于后续诊断。
+
+## R30 2026-12-18 — 恢复候选栏缓存 + 整句模型只读 mmap（v0.9.79）
+- 恢复 `CandidateBarDirtyView` 的 `CandidateLayoutCache` 跨帧槽位缓存（v0.9.72 实现）；真机崩溃根因已由 R29 定位为 Compose SavedState/Lifecycle 顺序，与缓存无关。
+- vendor `msime-engine 0.2.0` 到 `rust/vendor/msime-engine` 并以 `[patch.crates-io]` 指向本地；`src/lattice/neural.rs::load_model` 对 `sentence-model.safetensors` 使用 `memmap2::MmapOptions` 只读映射（加 `#[allow(unsafe_code)]`），映射失败/0 字节时回退原有界 `read_to_end`，缺失/超大/损坏仍返回 None；`SentenceModel::load(&mapped)` 解析后持有权重的语义不变。
+- 重新交叉编译 arm64-v8a `libminiime.so`（7,506,872 B 打包后，旧 7,513,256 B）并替换 `jniLibs`，APK 内原生库已确认更新。
+- 验证：cargo test 7/7、JUnit 68/68、JVM selftest 93/93、隐私 9/9；APK 62,456,703 B，sha256 `bf7f2ab5...`。真机仍 BLOCKED（无 adb）。
+- 结论：保留；两项剩余优化（mmap + 候选栏缓存恢复）已补齐，独立 `:llm` 进程在 v0.9.73 起已实现并保留。
