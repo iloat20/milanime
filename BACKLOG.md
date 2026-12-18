@@ -10,7 +10,7 @@
 - [x] R4 日志脱敏与 release 关闭调试日志
 - [x] R5 InputConnection/监听器泄漏清理
 - [x] R6 候选/词典路径主线程 IO 检查与小改动
-- [ ] R7 Gradle testDebugUnitTest 从 NO-SOURCE 补强为可执行单元测试（离线缓存无 JUnit，未改 Gradle 依赖）
+- [x] R7 决策：不新增 JUnit 依赖，保持 selftest 96 项门禁（testDebugUnitTest 仍 NO-SOURCE）
 - [x] R8 资源/可访问性/Jetifier 警告清理（ClickableViewAccessibility 等）
 - [x] R9 文档与 MORNING_REPORT.md
 
@@ -29,3 +29,12 @@
 - R7 Android 8–11 fullBackupContent 备份排除（保留）
 - R8 设置页文案资源化，SetTextI18n 4 → 0（保留）
 - R9 layoutInDisplayCutoutMode 守卫提升至 API 30，InlinedApi 2 → 0（保留）
+
+## 补充轮次（用户授权自主决策后，R11–R16）
+- [x] R11 离线语音在 onFinishInput/onWindowHidden 取消，识别回调内延后 destroy
+- [x] R12 剪贴板仅键盘可见时采集（隐私守卫）
+- [x] R13 移除 NeuralProofreader/SwipeDecoder lazy 锁，未就绪降级跳过
+- [x] R14 输入视图重建清理、decor listener 移除、位图失败兜底、onDestroy awaitTermination
+- [x] R15 设置页弹窗生命周期 + 学习占用单线程 executor
+- [x] R16 个人词库导入读取/解析后台化
+- 最终验证：lint 0 errors/31 warnings；selftest 96/96；privacy 9/9；assembleDebug/release 成功；设备测试 BLOCKED。
