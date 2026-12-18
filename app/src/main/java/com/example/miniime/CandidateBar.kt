@@ -119,6 +119,7 @@ class CandidateBar(context: Context) : View(context) {
     private var cachedSlotCount = -1         // 折叠态槽位数
     private var cachedSlotVisible = -1       // 折叠态候选数
     private var cachedSlotChevron = false    // 折叠态是否显示展开箭头
+    private var cachedSlotTopMode = false    // 4 字候选 5 槽时展开箭头是否移到拼音行右侧
     private var cachedSlotTotal = -1         // 展开态候选总数
     private var cachedPreeditWidth = -1f
 
@@ -529,22 +530,48 @@ class CandidateBar(context: Context) : View(context) {
         return 3
     }
 
+    /**
+     * 四字（或含四字）候选在 5 槽下，正常右侧箭头区 42dp 会把候选槽压到约 62dp，
+     * 四字词在固定 17.5sp 下需要约 70dp，导致首尾贴边/拥挤。此时把展开箭头移到拼音行右侧，
+     * 候选行拿回完整宽度；折叠箭头与展开态「收起」仍保持同一位置。
+     */
+    private fun usesTopChevron(): Boolean {
+        if (candidates.size <= 5) return false
+        val first = candidates.firstOrNull() ?: return false
+        if (!PreferenceRules.prefersFiveSlots(first)) return false
+        if (PreferenceRules.candidateSlotLimit(maxVisible, first) < 5) return false
+        val widths = ensureCandidateWidths()
+        val n = minOf(candidates.size, 5)
+        var maxW = 0f
+        for (i in 0 until n) if (widths[i] > maxW) maxW = widths[i]
+        val normalSlotDp = ((width / density - sidePad - dividerRight) / 5f).coerceAtLeast(1f)
+        return maxW / density > normalSlotDp + 0.5f
+    }
+
     /** 给 slots 个槽位时每行可用宽度（dp）：候选多于槽位时要预留右侧展开箭头 42dp */
     private fun usableWidthForSlots(slots: Int): Float {
-        val rightPad = if (candidates.size > slots) dividerRight else sidePad
+        val reserveDivider = candidates.size > slots && !usesTopChevron()
+        val rightPad = if (reserveDivider) dividerRight else sidePad
         return (width / density - sidePad - rightPad).coerceAtLeast(80f)
     }
 
     /** 当前行是否需要右侧箭头/竖线位置：候选数超过本行实际槽位数时预留右侧 42dp */
     private fun needsChevronSpace(): Boolean {
         if (candidates.isEmpty()) return false
-        return candidates.size > effectiveSlotCount()
+        return candidates.size > effectiveSlotCount() && !usesTopChevron()
     }
 
     private fun usableWidthDp(): Float {
         val rightPad = if (needsChevronSpace()) dividerRight else sidePad
         return (width / density - sidePad - rightPad).coerceAtLeast(80f)
     }
+
+    /** 顶部箭头/收起按钮热区：折叠与展开完全同位同尺寸（拼音行右侧 40dp 宽） */
+    private fun topChevronRect(): RectF =
+        RectF(width - 40f * density, topPad * density, width.toFloat(), contentTop)
+
+    /** 展开网格首行可放候选数：顶部箭头模式把「收起」放在拼音行，首行可放满 cols 个 */
+    private fun gridFirstRow(cols: Int): Int = if (usesTopChevron()) cols else cols - 1
 
     /** 每个候选槽位的宽度（dp）：可用宽度平均分给实际槽位数 */
     private fun slotWidthDp(slots: Int): Float = (usableWidthForSlots(slots) / slots).coerceAtLeast(24f)
@@ -601,8 +628,8 @@ class CandidateBar(context: Context) : View(context) {
         val cols = gridColumns()
         val n = candidates.size
         if (n <= 0) return 1
-        // 首行右侧一格固定留给「收起」按钮（与折叠态展开箭头同一位置），首行只放 cols-1 个候选
-        val firstRow = cols - 1
+        // 常规模式首行右侧一格留给「收起」按钮；顶部箭头模式下抽离到拼音行，首行放满
+        val firstRow = gridFirstRow(cols)
         if (n <= firstRow) return 1
         return 1 + (n - firstRow + cols - 1) / cols
     }
@@ -636,10 +663,14 @@ class CandidateBar(context: Context) : View(context) {
             out += Slot(KIND_SELECT, i, RectF(cx - halfW, top, cx + halfW, top + rowH * density))
         }
         if (showChevron) {
-            out += Slot(
-                KIND_EXPAND, -1,
-                RectF(chevronCx - 20f * density, rowCenter - rowH * density / 2f, width.toFloat(), rowCenter + rowH * density / 2f)
-            )
+            if (usesTopChevron()) {
+                out += Slot(KIND_EXPAND, -1, topChevronRect())
+            } else {
+                out += Slot(
+                    KIND_EXPAND, -1,
+                    RectF(chevronCx - 20f * density, rowCenter - rowH * density / 2f, width.toFloat(), rowCenter + rowH * density / 2f)
+                )
+            }
         }
         return out
     }
@@ -648,7 +679,8 @@ class CandidateBar(context: Context) : View(context) {
     private fun gridSlots(): List<Slot> {
         val n = candidates.size
         val cols = gridColumns()
-        val firstRow = cols - 1
+        val topMode = usesTopChevron()
+        val firstRow = gridFirstRow(cols)
         val cellW = (width - sidePad * 2f * density - gridGap * density * (cols - 1)) / cols
         val out = ArrayList<Slot>(n + 1)
         val top0 = contentTop
@@ -666,25 +698,31 @@ class CandidateBar(context: Context) : View(context) {
             val t = top0 + r * (gridRowH + gridGap) * density
             out += Slot(KIND_SELECT, i, RectF(l, t, l + cellW, t + gridRowH * density))
         }
-        // 收起热区与折叠态展开箭头 slot 完全一致（同一 center、同一宽高）
-        val chevronCx = width - chevronRight * density
-        val rowCenter = top0 + rowH * density / 2f
-        out += Slot(
-            KIND_COLLAPSE, -1,
-            RectF(chevronCx - 20f * density, rowCenter - rowH * density / 2f, width.toFloat(), rowCenter + rowH * density / 2f)
-        )
+        // 收起热区与折叠态展开箭头 slot 完全一致（常规在候选行右侧；四字拥挤模式在拼音行右侧）
+        if (topMode) {
+            out += Slot(KIND_COLLAPSE, -1, topChevronRect())
+        } else {
+            val chevronCx = width - chevronRight * density
+            val rowCenter = top0 + rowH * density / 2f
+            out += Slot(
+                KIND_COLLAPSE, -1,
+                RectF(chevronCx - 20f * density, rowCenter - rowH * density / 2f, width.toFloat(), rowCenter + rowH * density / 2f)
+            )
+        }
         return out
     }
 
     private fun currentSlots(): List<Slot> {
         if (!expanded && isIdle()) return toolbarSlots()
         val cached = cachedSlots
+        val topMode = usesTopChevron()
         if (!expanded) {
             val slotsCount = effectiveSlotCount()
             val n = minOf(candidates.size, slotsCount)
             val chevron = candidates.size > n
             if (cached != null && cachedSlotsWidth == width && cachedSlotMode == 0 &&
-                cachedSlotCount == slotsCount && cachedSlotVisible == n && cachedSlotChevron == chevron) {
+                cachedSlotCount == slotsCount && cachedSlotVisible == n && cachedSlotChevron == chevron &&
+                cachedSlotTopMode == topMode) {
                 return cached
             }
             val built = collapsedSlots(slotsCount, n)
@@ -694,9 +732,11 @@ class CandidateBar(context: Context) : View(context) {
             cachedSlotCount = slotsCount
             cachedSlotVisible = n
             cachedSlotChevron = chevron
+            cachedSlotTopMode = topMode
             return built
         }
-        if (cached != null && cachedSlotsWidth == width && cachedSlotMode == 1 && cachedSlotTotal == candidates.size) {
+        if (cached != null && cachedSlotsWidth == width && cachedSlotMode == 1 &&
+            cachedSlotTotal == candidates.size && cachedSlotTopMode == topMode) {
             return cached
         }
         val built = gridSlots()
@@ -704,6 +744,7 @@ class CandidateBar(context: Context) : View(context) {
         cachedSlotsWidth = width
         cachedSlotMode = 1
         cachedSlotTotal = candidates.size
+        cachedSlotTopMode = topMode
         return built
     }
 
@@ -768,8 +809,8 @@ class CandidateBar(context: Context) : View(context) {
             canvas.save()
             canvas.translate(0f, settleDy)
         }
-        if (!expanded && candidates.size > visibleCount()) {
-            // 右侧竖线（仅有更多候选、需要展开箭头时才画）
+        if (!expanded && candidates.size > visibleCount() && !usesTopChevron()) {
+            // 右侧竖线（仅有更多候选且箭头留在候选行时才画）
             val dividerX = width - dividerRight * density
             val rowCenter = contentTop + rowH * density / 2f
             canvas.drawLine(dividerX, rowCenter - 10f * density, dividerX, rowCenter + 10f * density, dividerPaint)
