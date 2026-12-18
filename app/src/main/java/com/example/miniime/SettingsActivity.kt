@@ -183,6 +183,27 @@ class SettingsActivity : Activity() {
             bottomMargin = dp(8)
         })
 
+        // ---- 键盘外观模式 ----
+        root.addView(sectionTitle("键盘外观模式"))
+        root.addView(hintText("安全模式只用系统原生控件绘制键盘，几乎不可能出现「弹不出来」；完整外观是 Compose 液态玻璃键盘，样式更好看。若完整外观在本机打不开，会自动回到安全模式。"))
+        val fullSw = Switch(this).apply {
+            text = "使用完整外观（Compose 液态玻璃键盘）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.fullKeyboardEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setFullKeyboardEnabled(this@SettingsActivity, checked)
+                Toast.makeText(
+                    this@SettingsActivity,
+                    if (checked) "已选择完整外观，重新呼出键盘生效（失败会自动回安全模式）" else "已切回安全键盘",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        root.addView(fullSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+            bottomMargin = dp(10)
+        })
+
         // ---- 通透质感与透明度调节 ----
         root.addView(sectionTitle("通透质感与透明度调节"))
         root.addView(hintText("调节后返回聊天界面重新呼出键盘即刻生效（0% 全透明 ~ 100% 实色）；高斯模糊仅在系统支持局部窗口模糊的设备上生效，不支持时保持清晰半透明底。"))

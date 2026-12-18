@@ -79,17 +79,8 @@ import kotlin.math.sqrt
  * 展开网格、工具栏和原生 Backdrop 均通过 Compose 状态驱动；分词/词库/整句重排仍保留离线
  * Rust msime-engine，纠错、学习与上下文编排继续在 Kotlin 层完成。
  */
-class ComposeInputView(context: Context) : FrameLayout(context) {
+class ComposeInputView(context: Context) : ImeInputView(context) {
     val state = ComposeInputState()
-
-    var onKeyListener: ((String) -> Unit)? = null
-    var onKeyTouchListener: ((key: String, dx: Float, dy: Float) -> Unit)? = null
-    var onLongPressListener: (() -> Unit)? = null
-    var onCursorMoveListener: ((Int) -> Unit)? = null
-    var onSwipeListener: ((String) -> Unit)? = null
-    var onSelectListener: ((Int) -> Unit)? = null
-    var onCandidateLongPressListener: ((Int) -> Unit)? = null
-    var onToolbarListener: ((Int) -> Unit)? = null
 
     private val density = resources.displayMetrics.density
     private val foldedPx = (CandidateUi.FOLDED_HEIGHT_DP * density).toInt()
@@ -248,35 +239,35 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
 
     // ---------- 与旧视图对齐的公开 API ----------
 
-    fun applyPrefs() {
+    override fun applyPrefs() {
         state.heightScale = Prefs.heightScale(context.applicationContext)
         state.previewEnabled = Prefs.keyPreview(context.applicationContext)
         requestLayout()
     }
 
-    fun setPage(p: Int) {
+    override fun setPage(p: Int) {
         if (state.page == p) return
         state.page = p
         state.shifted = false
         state.capsLocked = false
     }
 
-    fun currentPage(): Int = state.page
-    fun setAutoCaps(on: Boolean) { state.autoCaps = on }
-    fun setPanelBg(color: Int) { if (!state.glassMode) state.panelBg = color }
-    fun setGlassMode(on: Boolean) {
+    override fun currentPage(): Int = state.page
+    override fun setAutoCaps(on: Boolean) { state.autoCaps = on }
+    override fun setPanelBg(color: Int) { if (!state.glassMode) state.panelBg = color }
+    override fun setGlassMode(on: Boolean) {
         if (state.glassMode == on) return
         state.glassMode = on
         updateOverlay()
     }
-    fun setGlassOpacity(opacityPercent: Int) {
+    override fun setGlassOpacity(opacityPercent: Int) {
         state.glassOpacity = (opacityPercent / 100f).coerceIn(0f, 1f)
     }
-    fun setChineseMode(chinese: Boolean) { state.chineseMode = chinese }
-    fun setActionLabel(label: String) { state.actionLabel = label }
-    fun setActionEnabled(enabled: Boolean) { state.actionEnabled = enabled }
-    fun setMaxVisible(n: Int) { state.maxVisible = PreferenceRules.normalizeCandMax(n) }
-    fun setCandTextSize(sp: Float) {
+    override fun setChineseMode(chinese: Boolean) { state.chineseMode = chinese }
+    override fun setActionLabel(label: String) { state.actionLabel = label }
+    override fun setActionEnabled(enabled: Boolean) { state.actionEnabled = enabled }
+    override fun setMaxVisible(n: Int) { state.maxVisible = PreferenceRules.normalizeCandMax(n) }
+    override fun setCandTextSize(sp: Float) {
         val v = PreferenceRules.normalizeCandFontSp(sp)
         if (state.candTextSize != v) {
             state.candTextSize = v
@@ -284,12 +275,12 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
             updateOverlay()
         }
     }
-    fun setBackdropBlur(radiusPx: Float) {
+    override fun setBackdropBlur(radiusPx: Float) {
         state.backdropBlurPx = radiusPx.coerceAtLeast(0f)
         updateOverlay()
     }
-    fun setWindowVisible(visible: Boolean) { state.windowVisible = visible }
-    fun setState(preedit: String, candidates: List<String>, prediction: Boolean = false) {
+    override fun setWindowVisible(visible: Boolean) { state.windowVisible = visible }
+    override fun setState(preedit: String, candidates: List<String>, prediction: Boolean) {
         val shown = if (candidates.size > CandidateUi.MAX_CANDIDATES) {
             candidates.subList(0, CandidateUi.MAX_CANDIDATES).toList()
         } else candidates.toList()
@@ -303,29 +294,29 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
             updateOverlay()
         }
     }
-    fun candidateAt(index: Int): String? = state.candidates.getOrNull(index)
+    override fun candidateAt(index: Int): String? = state.candidates.getOrNull(index)
 
-    fun setExpanded(expanded: Boolean) {
+    override fun setExpanded(expanded: Boolean) {
         val want = expanded && state.candidates.isNotEmpty()
         if (state.expanded == want) return
         state.expanded = want
         updateOverlay()
     }
 
-    fun cancelPendingInput() {
+    override fun cancelPendingInput() {
         state.cancelToken++
         state.pressedIds = emptySet()
         state.previewKeyId = null
     }
 
     /** 剪贴板打开时隐藏 Compose 键盘表面（候选栏折叠区仍保留） */
-    fun setKeyboardHiddenForClipboard(hidden: Boolean) {
+    override fun setKeyboardHiddenForClipboard(hidden: Boolean) {
         state.keyboardHidden = hidden
     }
 
-    fun keyboardHeightPx(): Int = currentKeyboardHeightPx
+    override fun keyboardHeightPx(): Int = currentKeyboardHeightPx
 
-    fun attachOverlay(v: View) {
+    override fun attachOverlay(v: View) {
         overlayContainer.removeAllViews()
         overlayContainer.addView(v, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
@@ -333,14 +324,14 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
     // ---------- 内联自动填充建议（Android 11+） ----------
 
     /** 新一轮响应开始：清掉旧芯片，先恢复原候选栏；等第一枚芯片膨胀成功再覆盖。 */
-    fun beginInlineSuggestions() {
+    override fun beginInlineSuggestions() {
         inlineRow.removeAllViews()
         inlineContainer.visibility = GONE
         state.inlineActive = false
     }
 
     /** 添加一枚系统提供的 InlineContentView；最多 5 枚，超出忽略。 */
-    fun addInlineSuggestionView(v: View) {
+    override fun addInlineSuggestionView(v: View) {
         if (inlineRow.childCount >= InlineSuggestionCompat.MAX_SUGGESTIONS) return
         (v.parent as? ViewGroup)?.removeView(v)
         val w = (InlineSuggestionCompat.CHIP_MAX_WIDTH_DP * density).toInt()
@@ -357,7 +348,7 @@ class ComposeInputView(context: Context) : FrameLayout(context) {
         }
     }
 
-    fun clearInlineSuggestions() {
+    override fun clearInlineSuggestions() {
         if (inlineContainer.visibility != VISIBLE && inlineRow.childCount == 0) return
         inlineRow.removeAllViews()
         inlineContainer.visibility = GONE

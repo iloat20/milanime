@@ -97,7 +97,7 @@ class ImeService : InputMethodService() {
     private var engineReady = false
 
     /** 候选栏与键盘引用；onCreateInputView 之前为 null */
-    private var composeInput: ComposeInputView? = null
+    private var composeInput: ImeInputView? = null
 
     /** 英文滑行/神经校对状态：完全本机运行，不联网 */
     private var swipeCandidates: List<String>? = null
@@ -811,6 +811,47 @@ class ImeService : InputMethodService() {
         }
     }
 
+    /**
+     * 完整外观首帧自愈：Compose 视图若因运行时问题测出 0 高度或不可见，
+     * 说明本机渲染不出来，立刻退回安全键盘并记住（下次启动直接安全模式）。
+     */
+    private fun verifyInputViewHeight(input: ComposeInputView) {
+        input.postDelayed({
+            if (destroyed || composeInput !== input) return@postDelayed
+            val ok = input.height > 0 && input.width > 0 && input.isShown
+            CrashJournal.markStage(applicationContext, "compose.firstFrame ok=$ok ${input.width}x${input.height}")
+            if (!ok) {
+                Prefs.setFullKeyboardEnabled(applicationContext, false)
+                try {
+                    val safe = buildSafeInputView()
+                    composeInput = safe
+                    containerRef = safe
+                    setInputView(safe)
+                    applyAppearance()
+                } catch (t: Throwable) {
+                    CrashJournal.record(applicationContext, t, "fallback.toSafeInputView")
+                }
+            }
+        }, 600L)
+    }
+
+    /** 仅构建安全键盘（不触碰 Compose 路径）。 */
+    private fun buildSafeInputView(): SafeInputView = SafeInputView(this).also {
+        it.onKeyListener = { key -> onKey(key) }
+        it.onLongPressListener = { openSettings() }
+        it.onSelectListener = { index -> onSelect(index) }
+        it.onCandidateLongPressListener = { index -> handleCandidateLongPress(index) }
+        it.onToolbarListener = { tool ->
+            when (tool) {
+                CandidateUi.TOOL_SETTINGS -> openSettings()
+                CandidateUi.TOOL_HIDE -> requestHideSelf(0)
+            }
+        }
+        it.setChineseMode(chineseMode)
+        it.setActionLabel(resolveActionLabel(actionId))
+        it.setMaxVisible(Prefs.candMax(this))
+    }
+
     /** onCreateInputView 兜底：即使输入视图初始化抛出异常，也让系统仍能弹出一个可读的错误面板并进入设置页。 */
     private fun buildFallbackInputView(t: Throwable): View {
         val box = android.widget.LinearLayout(this).apply {
@@ -847,7 +888,21 @@ class ImeService : InputMethodService() {
         insetsAnimationCleanup = null
 
         val density = resources.displayMetrics.density
-        val input = ComposeInputView(this).also {
+        // 默认先给安全键盘：它只用系统原生 View，绝不依赖 Compose/自绘/皮肤线程，
+        // 保证「键盘一定能弹出来」。用户主动选择或已确认可用的机器才走完整外观。
+        val wantFull = Prefs.fullKeyboardEnabled(this)
+        val input: ImeInputView = if (wantFull) {
+            try {
+                ComposeInputView(this)
+            } catch (t: Throwable) {
+                CrashJournal.record(this, t, "ComposeInputView.create")
+                Prefs.setFullKeyboardEnabled(this, false)
+                SafeInputView(this)
+            }
+        } else {
+            SafeInputView(this)
+        }
+        input.also {
             it.onKeyListener = { key -> onKey(key) }
             it.onKeyTouchListener = { key, dx, dy -> onLetterTouch(key, dx, dy) }
             it.onLongPressListener = { openSettings() }
@@ -876,6 +931,7 @@ class ImeService : InputMethodService() {
         containerRef = input
         hairRef = null
         scheduleActionState()
+        if (input is ComposeInputView) verifyInputViewHeight(input)
 
         // 先尝试打开整块面板的背景模糊（液态玻璃），再按结果决定面板是否半透明
         setupGlass()
