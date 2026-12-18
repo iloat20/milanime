@@ -20,18 +20,29 @@ object CrashJournal {
         val app = context.applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            try {
-                val sw = StringWriter()
-                PrintWriter(sw).use { pw ->
-                    pw.println("time=" + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date()))
-                    pw.println("device=" + Build.MANUFACTURER + " " + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT)
-                    pw.println("thread=" + thread.name)
-                    error.printStackTrace(pw)
-                }
-                File(app.filesDir, FILE_NAME).writeText(sw.toString().take(16_000))
-            } catch (_: Throwable) {}
+            try { record(app, error, "thread=" + thread.name) } catch (_: Throwable) {}
             previous?.uncaughtException(thread, error)
         }
+    }
+
+    /** 主动记录一次可恢复异常（例如初始化失败被兜底捕获时），同时尝试写到应用专属外部目录方便取回。 */
+    fun record(context: Context, error: Throwable, note: String = "caught") {
+        try {
+            val app = context.applicationContext
+            val sw = StringWriter()
+            PrintWriter(sw).use { pw ->
+                pw.println("time=" + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date()))
+                pw.println("device=" + Build.MANUFACTURER + " " + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT)
+                pw.println(note)
+                error.printStackTrace(pw)
+            }
+            val text = sw.toString().take(16_000)
+            try { File(app.filesDir, FILE_NAME).writeText(text) } catch (_: Throwable) {}
+            try {
+                val ext = app.getExternalFilesDir(null)
+                if (ext != null) File(ext, FILE_NAME).writeText(text)
+            } catch (_: Throwable) {}
+        } catch (_: Throwable) {}
     }
 
     fun summary(context: Context): String = try {
