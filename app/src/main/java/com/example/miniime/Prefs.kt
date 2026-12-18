@@ -27,6 +27,7 @@ object Prefs {
     private const val KEY_LEARNING = "learning_enabled"
     private const val KEY_NEURAL_RERANK = "neural_rerank_enabled"
     private const val KEY_CAND_FONT = "cand_font_sp"
+    private const val KEY_FULL_KEYBOARD = "full_keyboard_enabled"
 
     /** 液态玻璃面板不透明度：0（更通透）~ 100（更实），默认 50 呈现高透明 Liquid Glass */
     fun bgOpacity(ctx: Context): Int =
@@ -122,6 +123,17 @@ object Prefs {
 
     fun setNeuralRerankEnabled(ctx: Context, v: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_NEURAL_RERANK, v).apply()
+    }
+
+    /**
+     * 是否尝试完整外观（Compose 键盘表面）。默认关闭：先保证键盘一定能弹出。
+     * 只有用户在安全键盘上主动点「试完整外观」才会置为 true；完整外观构建/首帧失败时自动复位。
+     */
+    fun fullKeyboardEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_FULL_KEYBOARD, false)
+
+    fun setFullKeyboardEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_FULL_KEYBOARD, v).apply()
     }
 
     fun keyPreview(ctx: Context): Boolean =

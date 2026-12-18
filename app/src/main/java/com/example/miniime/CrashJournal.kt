@@ -25,6 +25,15 @@ object CrashJournal {
         } catch (_: Throwable) {}
     }
 
+    /** 单行启动阶段，用于键盘状态条直接展示。 */
+    fun stageLine(context: Context): String = try {
+        val f = File(context.applicationContext.filesDir, STAGE_FILE)
+        val text = if (f.isFile) f.readText().trim() else ""
+        if (text.isEmpty()) "无阶段记录" else text.take(60)
+    } catch (_: Throwable) {
+        "无阶段记录"
+    }
+
     private fun stageSummary(context: Context): String = try {
         val f = File(context.applicationContext.filesDir, STAGE_FILE)
         val text = if (f.isFile) f.readText().trim() else ""
