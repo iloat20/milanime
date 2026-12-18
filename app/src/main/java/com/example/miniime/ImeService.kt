@@ -28,6 +28,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * 最小输入法服务（阶段 8：液态玻璃键盘 + 两行候选栏 + 全拼模糊音 + 中英切换 + 动作键）。
@@ -142,6 +143,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private val tmpLoc = IntArray(2)
     private val glassBounds = Rect()
     private var decorBoundView: View? = null
+    private var decorLayoutListener: View.OnLayoutChangeListener? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -579,6 +581,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     /** 系统请求输入视图时创建「候选栏 + 键盘」 */
     override fun onCreateInputView(): View {
         logv { "onCreateInputView" }
+        // 输入视图可能因主题/配置变化重建：丢弃旧面板引用与旧 decor 监听，避免新面板挂到已脱离的旧容器
+        clipboardPanel = null
+        clipboardOpen = false
+        decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
+        decorBoundView = null
+        decorLayoutListener = null
         val bar = CandidateBar(this).also {
             it.onSelectListener = this
             it.onLongPressListener = { idx -> handleCandidateLongPress(idx) }
@@ -685,9 +693,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         val decor = window?.window?.decorView
         if (decor != null && decorBoundView !== decor) {
             decorBoundView = decor
-            decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 updateBottomPadding()
             }
+            decorLayoutListener = listener
+            decor.addOnLayoutChangeListener(listener)
         }
         return root
     }
@@ -1856,8 +1866,22 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         unregisterClipboardListener()
         glassBlurWindow?.dispose()
         glassBlurWindow = null
+        decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
+        decorLayoutListener = null
+        decorBoundView = null
+        clipboardPanel = null
+        clipboardOpen = false
+        containerRef = null
+        hairRef = null
+        candidateBar = null
+        keyboardView = null
         mainHandler.removeCallbacksAndMessages(null)
         initWorker.shutdownNow()
+        try {
+            // 给后台 prepare/预热一个短等待窗口，尽量避免 native shutdown 与后台任务竞态
+            initWorker.awaitTermination(300, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+        }
         super.onDestroy()
         if (NativeBridge.isLoaded) {
             // 丢弃会话（写下学习）并停掉引擎后台写线程

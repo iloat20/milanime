@@ -377,6 +377,9 @@ class CandidateBar(context: Context) : View(context) {
         super.onDetachedFromWindow()
         mainHandler.removeCallbacks(caretRunnable)
         mainHandler.removeCallbacks(longPressRunnable)
+        mainHandler.removeCallbacks(settleRunnable)
+        settleRunning = false
+        windowVisible = false
     }
 
     private fun restartCaretBlink() {

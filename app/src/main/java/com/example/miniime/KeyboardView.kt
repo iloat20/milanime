@@ -841,7 +841,14 @@ class KeyboardView(context: Context) : View(context) {
             baseSigCaps == capsLocked && baseSigAction == actionEnabled &&
             baseSigChinese == chineseMode
         if (same) return cached
-        val bmp = try { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) } catch (t: Throwable) { return cached }
+        val bmp = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (t: Throwable) {
+            // 旧位图可能已 recycled 或尺寸/状态已过期，不能回退返回它，否则 drawBitmap 会崩溃
+            if (cached != null && !cached.isRecycled) cached.recycle()
+            baseLayer = null
+            return null
+        }
         val c = Canvas(bmp)
         rows.forEach { row -> row.forEach { key -> if (key.rect.width() > 0f) drawKey(c, key, staticBake = true) } }
         if (cached != null && cached !== bmp) cached.recycle()
@@ -907,7 +914,9 @@ class KeyboardView(context: Context) : View(context) {
         val bmp = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         } catch (t: Throwable) {
-            return cached
+            if (cached != null && !cached.isRecycled) cached.recycle()
+            glassLayer = null
+            return null
         }
         val c = Canvas(bmp)
         rows.forEach { row ->

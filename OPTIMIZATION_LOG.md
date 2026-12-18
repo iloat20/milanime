@@ -107,3 +107,11 @@
 - 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（1m）。
 - 指标：主线程等待 lazy 初始化锁的路径 2 → 0；就绪前自动降级不崩溃。
 - 结论：保留。风险：低（预热通常极短；未就绪时英文校对/滑行会跳过而非卡顿，中文滑行不受影响）。
+
+## R14 2026-12-18 08:45 CST — 输入视图重建清理、监听器反注册与位图失败路径修复
+- 来源：只读审计问题 7、13、14、16、17（中/低）。
+- 问题：onCreateInputView 重建时未清 clipboardPanel/clipboardOpen（新面板可能挂旧容器）；decor 布局监听器未反注册、onDestroy 未置空 View 引用；CandidateBar 分离时 settle 动画/可见标志未复位；KeyboardView 位图创建失败时 catch 返回已 recycled 或过期 Bitmap 可能崩溃；onDestroy 未等待 initWorker 结束就 native shutdown。
+- 改动：ImeService.kt（视图重建清理、保存/移除 decor listener、onDestroy 置空引用并 awaitTermination 300ms）；CandidateBar.kt（onDetached 清 settleRunnable/windowVisible）；KeyboardView.kt（位图创建失败回收旧图、置空并返回 null 走 drawKey 兜底）。共 +39/-3。
+- 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（1m6s）。
+- 指标：视图重建后旧面板引用 1 → 0；decor listener 泄漏 1 → 0；recycled bitmap 绘制崩溃路径 2 → 0。
+- 结论：保留。风险：低（await 最多等 300ms；位图失败走已有 drawKey 兜底）。
