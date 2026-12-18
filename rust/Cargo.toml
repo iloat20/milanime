@@ -25,3 +25,6 @@ lto = true
 codegen-units = 1
 # 保留 unwind：jni 0.22 的 with_env 依赖 catch_unwind 把 panic 转成 Java 异常，不能设 panic = "abort"
 strip = "symbols"
+
+[patch.crates-io]
+msime-engine = { path = "vendor/msime-engine" }
