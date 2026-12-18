@@ -51,6 +51,12 @@ object NativeBridge {
      */
     external fun selectSnapshot(index: Int): Array<String>
 
+    /**
+     * 上下文感知拼音纠错探测：传入空格分隔的小写纠错候选串，返回 [胜出纠错串, 候选词...]。
+     * 引擎会在当前会话临时试算各纠错串（含上下文/学习排序）并恢复原组字；无可用纠错返回空数组。
+     */
+    external fun probeCorrections(variants: String): Array<String>
+
     /** 清空组合状态 */
     external fun reset()
 

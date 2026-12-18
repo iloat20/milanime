@@ -431,6 +431,95 @@ pub fn remove_candidate_snapshot(index: usize) -> (bool, UiSnapshot) {
     })
 }
 
+/// 上下文感知拼音纠错探测（供 Kotlin PinyinCorrection 调用）：
+/// 当前输入是引擎自身无法纠正的非法拼音时，Kotlin 生成若干候选纠错串（含触点预解码偏好），
+/// 这里在当前会话里临时试算每个纠错串：取各候选串的首选词频权重最高者，返回其前几条候选，
+/// 最后恢复用户原本的组字（Cancel 后重放原字母），不改学习数据、不 commit。
+/// 返回值第一项为胜出的纠错串，随后是该纠错串的候选词；没有可用纠错时返回空。
+pub fn probe_corrections(variants: &str) -> Vec<String> {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return Vec::new();
+        };
+        let snap = engine.session.display_snapshot();
+        // 注意：引擎可能把低质量结果也标成 corrected_from（如 nihkao → 您靠，weight 很低），
+        // 所以这里不因存在 corrected_from 就放弃，而是对所有纠错串按首选权重重新择优。
+        let preedit = snap.preedit.to_string();
+        let original: String = preedit.chars().filter(|c| c.is_ascii_lowercase()).collect();
+        if original.len() < 3 || original.len() > 24 {
+            return Vec::new();
+        }
+        // 声母简拼（每段只有一个字母，如 w's'y'w）不是错拼，不做纠错探测
+        if preedit.contains('\'') && preedit.split('\'').all(|seg| seg.len() <= 1) {
+            return Vec::new();
+        }
+        // 期望词长（汉字数）：取当前组字候选里第一个纯汉字词的长度（如 nihkao 的「您靠」=2），
+        // 用于排除删字后变短的错误变体（如 hao 的「好」字频权重很高，但只有 1 字，不应压过「你好」）。
+        let is_han_word = |w: &str| !w.is_empty() && w.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        let expected_len = snap
+            .candidates
+            .iter()
+            .find(|c| is_han_word(&c.word))
+            .map(|c| c.word.chars().count())
+            .unwrap_or_else(|| preedit.split('\'').filter(|seg| !seg.is_empty()).count());
+        let orig_score = snap
+            .candidates
+            .iter()
+            .find(|c| is_han_word(&c.word) && c.word.chars().count() == expected_len)
+            .map(|c| c.weight)
+            .unwrap_or(i64::MIN);
+        let mut best_variant = String::new();
+        let mut best_words: Vec<String> = Vec::new();
+        let mut best_score = i64::MIN;
+        for variant in variants.split_whitespace().take(8) {
+            if variant.len() < 2 || variant.len() > 24 || variant == original {
+                continue;
+            }
+            if !variant.bytes().all(|b| b.is_ascii_lowercase()) {
+                continue;
+            }
+            engine.session.command(Command::Cancel);
+            for b in variant.bytes() {
+                engine.session.character(b, false);
+            }
+            let probe = engine.session.display_snapshot();
+            let Some(top) = probe
+                .candidates
+                .iter()
+                .find(|c| is_han_word(&c.word) && c.word.chars().count() == expected_len)
+            else {
+                continue;
+            };
+            let score = top.weight;
+            if score > best_score {
+                best_score = score;
+                best_variant = variant.to_owned();
+                best_words = probe
+                    .candidates
+                    .iter()
+                    .filter(|c| !c.word.is_empty())
+                    .take(6)
+                    .map(|c| c.word.to_string())
+                    .collect();
+            }
+        }
+        // 恢复原组字状态：先 Cancel 再按原字母重放，保证引擎里的候选下标仍然对应用户当前组字
+        engine.session.command(Command::Cancel);
+        for b in original.bytes() {
+            engine.session.character(b, false);
+        }
+        // 只有探测结果明显优于引擎当前首选（词频权重更高）才接管，避免把引擎已有的好纠错改坏
+        if best_words.is_empty() || best_score <= orig_score {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(best_words.len() + 1);
+        out.push(best_variant);
+        out.extend(best_words);
+        out
+    })
+}
+
 /// reset()：丢弃当前组字（Command::Cancel 的语义与引擎注释一致：“丢弃组字”）。
 /// 不动学习数据，也不重建会话。
 pub fn reset() {

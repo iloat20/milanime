@@ -121,6 +121,7 @@ class CandidateBar(context: Context) : View(context) {
     private var cachedSlotChevron = false    // 折叠态是否显示展开箭头
     private var cachedSlotTopMode = false    // 4 字候选 5 槽时展开箭头是否移到拼音行右侧
     private var cachedSlotTotal = -1         // 展开态候选总数
+    private var cachedSlotsSource: List<String>? = null // 候选文字变化时槽位几何必须失效（可变槽宽）
     private var cachedPreeditWidth = -1f
 
     /** 候选文字宽度缓存：每批候选只 measureText 一次，供槽位数/箭头判定/网格列数复用 */
@@ -517,15 +518,12 @@ class CandidateBar(context: Context) : View(context) {
         val first = candidates.firstOrNull()
         val limit = PreferenceRules.candidateSlotLimit(maxVisible, first)
         if (PreferenceRules.prefersFiveSlots(first) && limit >= 5 && candidates.isNotEmpty()) return 5
-        val n = minOf(candidates.size, limit)
-        if (n <= 0) return limit
         val widths = ensureCandidateWidths()
-        var maxW = 0f
-        for (i in 0 until n) if (widths[i] > maxW) maxW = widths[i]
-        val maxWdp = maxW / density
         for (slots in limit downTo 1) {
-            val sw = usableWidthForSlots(slots) / slots
-            if (maxWdp <= sw + 0.5f) return slots
+            val n = minOf(candidates.size, slots)
+            if (n <= 0) return limit
+            val usablePx = usableWidthForSlots(slots) * density
+            if (CandidateSpacing.fits(widths, n, usablePx, density)) return slots
         }
         return 1
     }
@@ -541,11 +539,8 @@ class CandidateBar(context: Context) : View(context) {
         if (!PreferenceRules.prefersFiveSlots(first)) return false
         if (PreferenceRules.candidateSlotLimit(maxVisible, first) < 5) return false
         val widths = ensureCandidateWidths()
-        val n = minOf(candidates.size, 5)
-        var maxW = 0f
-        for (i in 0 until n) if (widths[i] > maxW) maxW = widths[i]
-        val normalSlotDp = ((width / density - sidePad - dividerRight) / 5f).coerceAtLeast(1f)
-        return maxW / density > normalSlotDp + 0.5f
+        val normalAvailPx = ((width / density - sidePad - dividerRight).coerceAtLeast(1f)) * density
+        return CandidateSpacing.needsTopChevron(widths, normalAvailPx, density)
     }
 
     /** 给 slots 个槽位时每行可用宽度（dp）：候选多于槽位时要预留右侧展开箭头 42dp */
@@ -656,11 +651,21 @@ class CandidateBar(context: Context) : View(context) {
         val chevronCx = width - chevronRight * density
         val showChevron = candidates.size > n
 
-        val sw = slotWidthDp(slotsCount) * density
+        // 可变槽宽：按每个候选文字宽度分配槽位，剩余宽度平均外扩；
+        // 4 字词占更宽、3 字词占更窄，后续候选自然右移，候选词之间保持同一舒适间距。
+        val widths = ensureCandidateWidths()
+        val availablePx = usableWidthForSlots(slotsCount) * density
+        val slotWidths = CandidateSpacing.distributeWidths(widths, n, availablePx)
+        var x = sidePad * density
         for (i in 0 until n) {
-            val cx = sidePad * density + sw * (i + 0.5f)
-            val halfW = sw / 2f - 2f * density
+            val sw = slotWidths[i]
+            val tw = if (i < widths.size) widths[i] else sw
+            val extra = sw - tw
+            val inset = minOf(2f * density, maxOf(0f, extra * 0.25f))
+            val cx = x + sw / 2f
+            val halfW = maxOf(1f * density, sw / 2f - inset)
             out += Slot(KIND_SELECT, i, RectF(cx - halfW, top, cx + halfW, top + rowH * density))
+            x += sw
         }
         if (showChevron) {
             if (usesTopChevron()) {
@@ -722,11 +727,12 @@ class CandidateBar(context: Context) : View(context) {
             val chevron = candidates.size > n
             if (cached != null && cachedSlotsWidth == width && cachedSlotMode == 0 &&
                 cachedSlotCount == slotsCount && cachedSlotVisible == n && cachedSlotChevron == chevron &&
-                cachedSlotTopMode == topMode) {
+                cachedSlotTopMode == topMode && cachedSlotsSource === candidates) {
                 return cached
             }
             val built = collapsedSlots(slotsCount, n)
             cachedSlots = built
+            cachedSlotsSource = candidates
             cachedSlotsWidth = width
             cachedSlotMode = 0
             cachedSlotCount = slotsCount
@@ -736,11 +742,13 @@ class CandidateBar(context: Context) : View(context) {
             return built
         }
         if (cached != null && cachedSlotsWidth == width && cachedSlotMode == 1 &&
-            cachedSlotTotal == candidates.size && cachedSlotTopMode == topMode) {
+            cachedSlotTotal == candidates.size && cachedSlotTopMode == topMode &&
+            cachedSlotsSource === candidates) {
             return cached
         }
         val built = gridSlots()
         cachedSlots = built
+        cachedSlotsSource = candidates
         cachedSlotsWidth = width
         cachedSlotMode = 1
         cachedSlotTotal = candidates.size

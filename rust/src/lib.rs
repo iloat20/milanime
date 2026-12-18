@@ -257,6 +257,23 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_snapshot<'local>(
 }
 
 
+/// probeCorrections(variants: String) -> Array<String>：上下文感知纠错探测。
+/// variants 为空格分隔的小写纠错候选串；返回 [胜出纠错串, 候选词...]，无可用纠错时返回空数组。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_miniime_NativeBridge_probeCorrections<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    variants: JString<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let v = variants.try_to_string(env)?;
+            let result = engine::probe_corrections(&v);
+            to_string_array(env, &result)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// setUserPhrases(keys: Array<String>, texts: Array<String>) -> Boolean：写入个人词库（编码 → 词语/短语）
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_example_miniime_NativeBridge_setUserPhrases<'local>(
