@@ -44,6 +44,13 @@ if grep -q "minorApiLevel = 2" app/build.gradle.kts && \
 else
   bad "缺少 Android 17 QPR2 Backdrop 接入"
 fi
+if grep -q "ViewTreeObserver.WindowInsetsAnimationListener" app/src/main/java/com/example/miniime/ImeInsetsAnimation.kt && \
+   grep -q "setImeShowAnimationDurationOverrideMillis" app/src/main/java/com/example/miniime/ImeInsetsAnimation.kt && \
+   grep -q "ImeInsetsAnimationCompat.install" app/src/main/java/com/example/miniime/ImeService.kt; then
+  ok "Android 17 QPR2 (SDK 37.2) Insets 动画观察器与显隐时长覆盖已接入"
+else
+  bad "缺少 Android 17 QPR2 Insets 动画接入"
+fi
 
 # 3) 词典数据版本 ↔ Rust DICT_CONTENT_ID 一致
 kv=$(grep -oE 'DATA_VERSION = "[^"]+"' app/src/main/java/com/example/miniime/DictInstaller.kt | cut -d'"' -f2)

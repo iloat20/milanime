@@ -135,6 +135,11 @@ class ImeService : InputMethodService() {
     /** 窗口 navigationBars 底部 insets，和窗口实际重叠量一起决定底部避让 */
     private var navInset = 0
 
+    /** Insets 动画期间挂起 padding 刷新，结束后补一次，避免每帧重排 */
+    private var insetsGate = InsetsRefreshGate()
+    /** 当前输入视图上的 Insets 动画观察器清理函数 */
+    private var insetsAnimationCleanup: (() -> Unit)? = null
+
     /** 布局/窗口回调里复用坐标数组与矩形，避免窗口移动动画期间每帧分配 */
     private val tmpLoc = IntArray(2)
     private val glassBounds = Rect()
@@ -437,7 +442,7 @@ class ImeService : InputMethodService() {
         super.onStartInputView(info, restarting)
         // 合并为一条主线程消息：视图挂到窗口后再量底部避让、同步词库与外观（少两次消息调度）
         mainHandler.post {
-            updateBottomPadding()
+            refreshBottomPaddingIfIdle()
             syncClipboardFromStore()
             captureClipboard()
             applyLearningMode()
@@ -545,6 +550,8 @@ class ImeService : InputMethodService() {
         decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
         decorBoundView = null
         decorLayoutListener = null
+        insetsAnimationCleanup?.invoke()
+        insetsAnimationCleanup = null
 
         val density = resources.displayMetrics.density
         val input = ComposeInputView(this).also {
@@ -582,17 +589,33 @@ class ImeService : InputMethodService() {
         input.setGlassMode(glassEnabled)
         applyAppearance()
 
-        // 底部避让：监听系统 insets 与窗口实际重叠，只补真正需要的高度
+        // 底部避让：监听系统 insets 与窗口实际重叠，只补真正需要的高度。
+        // 动画进行中不在 onProgress 里改 padding，统一推迟到动画结束后的最终 Insets 再刷新一次。
+        val gate = InsetsRefreshGate()
+        insetsGate = gate
         input.setOnApplyWindowInsetsListener { _, insets ->
+            if (gate !== insetsGate) return@setOnApplyWindowInsetsListener insets
             navInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 insets.getInsets(WindowInsets.Type.navigationBars()).bottom
             } else {
                 @Suppress("DEPRECATION")
                 insets.systemWindowInsetBottom
             }
-            updateBottomPadding()
+            refreshBottomPaddingIfIdle()
             insets
         }
+        insetsAnimationCleanup = ImeInsetsAnimationCompat.install(
+            view = input,
+            gate = gate,
+            isCurrent = { gate === insetsGate },
+            onFinished = {
+                input.post {
+                    if (!destroyed && gate === insetsGate && containerRef === input && input.isAttachedToWindow) {
+                        updateBottomPadding()
+                    }
+                }
+            }
+        )
         input.requestApplyInsets()
         input.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or0, ob ->
             if (l != ol || t != ot || r != or0 || b != ob) {
@@ -608,7 +631,7 @@ class ImeService : InputMethodService() {
         if (decor != null && decorBoundView !== decor) {
             decorBoundView = decor
             val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                updateBottomPadding()
+                refreshBottomPaddingIfIdle()
             }
             decorLayoutListener = listener
             decor.addOnLayoutChangeListener(listener)
@@ -779,6 +802,8 @@ class ImeService : InputMethodService() {
     override fun onWindowShown() {
         super.onWindowShown()
         composeInput?.setWindowVisible(true)
+        // Android 17 QPR2：请求与 MiniIME 动效匹配的显隐时长（仅影响系统 IME 窗口过渡，不改应用侧 Insets 动画语义）
+        (window?.window?.decorView ?: composeInput)?.let { ImeInsetsAnimationCompat.applyDurationOverrides(it) }
         // 窗口刚显示时子窗口的 token 才可用；稍等一帧让布局稳定
         mainHandler.removeCallbacks(syncGlassRunnable)
         mainHandler.postDelayed(syncGlassRunnable, 60L)
@@ -827,6 +852,15 @@ class ImeService : InputMethodService() {
     }
 
     /**
+     * Insets 动画中先挂起 padding 刷新，避免每帧 setPadding 触发输入视图重排；
+     * 动画结束后由回调补一次最终刷新。
+     */
+    private fun refreshBottomPaddingIfIdle() {
+        val gate = insetsGate
+        if (gate.onInsetsApply()) updateBottomPadding()
+    }
+
+    /**
      * 底部导航栏避让：取「窗口底边与屏幕底边的重叠量」和「窗口 navigationBars insets」的较大值。
      * 二者都是 0 说明系统已经把输入法窗口抬到导航栏之上（例如 ColorOS 的键盘抬高），此时不加任何内边距。
      */
@@ -862,15 +896,8 @@ class ImeService : InputMethodService() {
             val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
             if (id > 0) resources.getDimensionPixelSize(id) else (32f * resources.displayMetrics.density).toInt()
         }
-        // 系统占用的底部高度：导航栏 / 系统抬高后的底部保留区（取各来源最大值）
-        val systemBottom = maxOf(overlap, navInset, sysNav, navRes)
-        // overlap = 屏幕底 - 窗口底。ColorOS「键盘位置=抬高」如果由系统移动输入法窗口实现，
-        // overlap 就是系统抬高量：此时只补「还不够导航栏的那部分」再留 LIFT_DP，不重复加一段；
-        // 系统没有抬高窗口（overlap=0）时按导航栏高度 + LIFT_DP 正常避让。
-        val raise = overlap
-        val need = (systemBottom - raise).coerceAtLeast(0)
         val lift = (LIFT_DP * resources.displayMetrics.density).toInt()
-        val pad = need + lift
+        val pad = bottomPaddingPx(overlap, navInset, sysNav, navRes, lift)
         if (container.paddingBottom != pad) {
             container.setPadding(0, 0, 0, pad)
             logv { "底部避让 overlap=$overlap inset=$navInset sysNav=$sysNav navRes=$navRes -> padding=$pad" }
@@ -1906,6 +1933,8 @@ class ImeService : InputMethodService() {
         unregisterClipboardListener()
         glassBlurWindow?.dispose()
         glassBlurWindow = null
+        insetsAnimationCleanup?.invoke()
+        insetsAnimationCleanup = null
         decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
         decorLayoutListener = null
         decorBoundView = null
