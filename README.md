@@ -1,6 +1,6 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 注意力 Seq2Seq 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.69` / `versionCode 111`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 注意力 Seq2Seq 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.70` / `versionCode 112`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + Jetpack Compose 键盘表面（键盘/候选栏/展开网格） + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
@@ -31,7 +31,7 @@
 | 外观 | 深色扁平键盘 + 浅色/深色液态玻璃（Compose 状态驱动绘制 + 窗口模糊子窗口 `TYPE_APPLICATION_MEDIA`，不支持模糊自动回退清晰半透明）；可选圆角、背景不透明度、模糊强度、键盘高度 1.10/1.24/1.38、候选字号 12~18sp、按键预览 |
 | 触摸韧性 | Compose 画布级多点触控；按键间隙/行间距按最近键命中并将指针坐标平移进该键，后续 MOVE/UP 沿用同一偏移，消除布局 margin 死区；多指独立跟踪，不依赖 View pressed 状态 |
 | 按键/解码线程 | 所有 `NativeBridge` 引擎调用串行到专用 `MiniIME-engine` 线程（Rust `thread_local` 会话固定归属该线程）；按键热路径异步提交并只应用最新一代快照，主线程不再同步跑词典查询/解码；`SelectionEchoTracker` 忽略自己提交后的迟到选区回声，只有光标明确移出有效组字范围才取消组字；键间空隙由 `KeyHitArea` 最近键命中兜底 |
-| 性能基线 | 端侧 `PerformanceMetrics` 内存环形缓冲记录每键延迟、引擎解码耗时与 `FrameMetrics` 帧总耗时，输出 P50/P99 与 jank 比例（不写盘、不记录输入内容）；`scripts/perf-baseline.sh` 提供 adb FrameTimeline/Perfetto 真机采集流程（无设备输出 BLOCKED）；`host_bench` 输出主机侧解码与重排分位数（v0.9.69 开发机 x86_64 `nihao` 1500 键：总解码 P50 0.219 ms / P99 0.258 ms，独立 log-Z 重排层 P50 45 µs / P99 74 µs，KV 前缀复用 4159 / 新算 1601；真机数据待采集） |
+| 性能基线 | 端侧 `PerformanceMetrics` 内存环形缓冲记录每键延迟、引擎解码耗时与 `FrameMetrics` 帧总耗时，输出 P50/P99 与 jank 比例（不写盘、不记录输入内容）；`scripts/perf-baseline.sh` 提供 adb FrameTimeline/Perfetto 真机采集流程（无设备输出 BLOCKED）；`scripts/perf-regression.sh` 跑主机确定性 FrameTimeline 夹具 + 重排 held-out 评估并对照 `perf/host-frame-baseline.json` 做 P50/P99/掉帧回归门禁（v0.9.70 开发机 x86_64：`host_bench` 1500 键总解码 P50 0.263 ms / P99 0.427 ms，重排层 P50 53 µs / P99 137 µs；多词 3720 键夹具重排 P50 48 µs / P99 97 µs、120/60Hz 虚拟 vsync 掉帧 0；重排 hold-out 成对排序 307/340=90.29%、首位一致 58/68=85.29%；真机数据仍待设备采集） |
 | 行为 | 无震动、无音效、不做简繁转换、无统计；候选与上屏固定简体 |
 
 ## 目录结构
@@ -138,6 +138,6 @@ adb shell ime set com.example.miniime/.ImeService
 - 候选栏固定高度、字号全行统一、不压缩字形；默认方角，圆角可选；保留工具栏图标布局几何。
 - 无震动、无按键音、无系统彩色 emoji；不做繁体转换。
 - 已知限制：真机 TalkBack 完整走查与 Android 17 QPR2 展开候选视觉验收仍待真机完成；首次词典解压期间的按键会排队回放（最多 64 个），不再丢失；无 adb 真机时 FrameTimeline/Perfetto 基线记为 BLOCKED，当前只有主机侧基准与端侧聚合采集代码。
-- 路线状态（v0.9.69）：已落地主线程外解码/异步预解码缓存/选区回声与键间死区/候选栏脏矩形差分绘制/每键独立按压小层/独立皮肤渲染线程；因果 Transformer 重排层（mmap int8 权重、前缀 KV 缓存复用、log-Z 回归头、NEON）已接入并测得主机 P50 45 µs/P99 74 µs。限制：`msime-rerank.bin` 为确定性生成权重而非训练权重，语义重排质量未评估；真机 FrameTimeline/Perfetto 与每键 P50/P99 因无 adb 设备仍 BLOCKED；现有 4 MB int8 整句重排与 TFLite Seq2Seq 纠错继续作为离线语义层。
+- 路线状态（v0.9.70）：已落地主线程外解码/异步预解码缓存/选区回声与键间死区/候选栏脏矩形差分绘制/每键独立按压小层/独立皮肤渲染线程；因果 Transformer 重排层（VOCAB=1024、36,944 B mmap int8 权重、高频汉字查表、前缀 KV 缓存复用、log-Z 回归头、NEON）已接入并测得主机重排 P50 48–53 µs/P99 97–137 µs；权重由本地词典字频统计离线构建（非随机），hold-out 成对排序 90.29%、首位一致 85.29%，并纳入 `scripts/perf-regression.sh` 回归门禁。限制：重量级神经语义能力仍由现有 4 MB int8 整句重排与 TFLite Seq2Seq 纠错承担；真机 FrameTimeline/Perfetto 与每键 P50/P99 因无 adb 设备仍 BLOCKED，主机确定性夹具不能替代真机轨迹。
 - P1/P2 收尾（v0.9.47）：自动学习/自动造词开关、学习库 20 万条/20MB 自动淘汰、个人短语后台同步、Rime `.dict.yaml` 词库导入已完成。
 - 神经整句重排（v0.9.48）：已接入 chinese-ime-lm 4M 本地 int8 模型（设置页可开关，缺失/关闭自动回退 n-gram）；扁平 ByteArray JNI 按收益暂不做，低内存 mmap 分档需本地补丁引擎，未纳入。

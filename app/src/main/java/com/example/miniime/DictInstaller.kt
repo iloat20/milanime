@@ -31,8 +31,9 @@ object DictInstaller {
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
 
-    /** 离线因果重排层权重（约 6 KB，旧版安装目录缺失时由 ensureRerankModel 单独补齐，不触发整包重装） */
+    /** 离线因果重排层权重（约 36 KB，VOCAB=1024；旧版缺失或版本/长度不符时由 ensureRerankModel 单独补齐，不触发整包重装） */
     private const val RERANK_FILE = "msime-rerank.bin"
+    private const val RERANK_FILE_BYTES = 36_944L
 
     /** 安装完成标记文件名，内容为 DATA_VERSION */
     private const val MARKER_NAME = ".ready"
@@ -78,7 +79,7 @@ object DictInstaller {
     fun ensureRerankModel(context: Context): Boolean {
         val dir = targetDir(context)
         val target = File(dir, RERANK_FILE)
-        if (target.isFile && target.length() > 0L) return true
+        if (target.isFile && target.length() == RERANK_FILE_BYTES) return true
         if (!dir.exists() && !dir.mkdirs()) return false
         return try {
             val tmp = File(dir, "$RERANK_FILE.tmp")
