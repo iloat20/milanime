@@ -114,3 +114,33 @@
 - `./gradlew :app:connectedDebugAndroidTest`：**未执行**（当前环境无 adb、无设备/模拟器，已写入 `BLOCKED.md`，不伪造通过）。
 - 真机键盘冒烟测试：**未执行**（同上，BLOCKED）。
 - 仅执行了主机侧验证：assembleDebug、assembleRelease、testDebugUnitTest（NO-SOURCE）、lintDebug、verify-all.sh、JVM selftest 96/96、check-privacy.sh 9/9。
+
+---
+
+# 补充轮次（用户回复「全部你来决定」后执行，R11–R16，2026-12-18 08:38–08:55 CST）
+
+## 决策结论（主代理自主决定）
+1. **不新增 JUnit / 不联网下载测试依赖**：保持现有 `scripts/selftest/RankerSelfTest.java` 96 项作为 JVM 门禁；`testDebugUnitTest` 仍记录为 NO-SOURCE，不伪造通过，不改 Gradle 依赖。
+2. **NeuralProofreader / SwipeDecoder 不做异步改写流程**：保留英文空格即时校对与滑行即时出候选的同步语义；只消除后台预热未完成时主线程等待 lazy 锁的风险（R13：未就绪时校对跳过、英文滑行本次忽略并刷新候选）。
+3. **剪贴板仅键盘可见时采集**（R12：`isInputViewShown` 守卫），避免在其它 App 复制密码/验证码时后台落盘；保留应用私有 SharedPreferences 存储、已排除备份、无网络/无权限，不做 Keystore 加密迁移（避免破坏现有历史与引入额外风险）。
+4. **日志门控保持 `private const val VERBOSE = false`**，不开启 `BuildConfig`；logv 模板已全部脱敏（只记长度/字符数）。
+5. **`NativeBridge.pruneLearning()` / 设置页 `resetNativeLearning()` 保持主线程**：Rust 引擎 thread_local 约束，不能直接后台化；仅保留隐藏键盘后的主线程 post。
+6. **其余安全小项按审计修复**：离线语音取消、输入视图重建清理、位图失败兜底、设置页弹窗/线程治理、导入后台化。
+
+## R11–R16 保留改动与验证
+- **R11**：`ImeService.kt` onFinishInput/onWindowHidden 取消离线语音；`OfflineVoiceInput.kt` 识别回调内延后 `cancel()`；`assembleDebug` SUCCESS、verify-all OK、selftest 96/96。
+- **R12**：`ImeService.kt` captureClipboard 增加 `!isInputViewShown` 守卫；`compileDebugKotlin` SUCCESS。
+- **R13**：`ImeService.kt` 移除 NeuralProofreader/SwipeDecoder 的 SYNCHRONIZED lazy，改显式后台预热 + @Volatile 可空引用，主线程未就绪时降级跳过；`compileDebugKotlin` SUCCESS。
+- **R14**：`ImeService.kt` 输入视图重建清 clipboardPanel/open、保存并移除 decor listener、onDestroy 置空 View 引用并 `awaitTermination(300ms)`；`CandidateBar.kt` onDetached 清 settleRunnable/windowVisible；`KeyboardView.kt` 位图创建失败回收旧图并返回 null 走 drawKey 兜底；`compileDebugKotlin` SUCCESS。
+- **R15**：`SettingsActivity.kt` 新增 activeDialog/showManagedDialog/onDestroy dismiss；学习占用改为单线程 ioWorker 并在 onDestroy shutdownNow；`compileDebugKotlin` SUCCESS。
+- **R16**：`SettingsActivity.kt` 个人词库导入文件读取与解析迁到 ioWorker，主线程只做合并/保存/UI 刷新；`compileDebugKotlin` SUCCESS。
+
+## 补充轮次后的最终指标（截至 08:55 CST）
+- `assembleDebug + testDebugUnitTest + lintDebug + assembleRelease`：BUILD SUCCESSFUL（3m53s；testDebugUnitTest NO-SOURCE）
+- lint：**0 errors / 31 warnings**（与 R10 相同，无新增）
+- `check-privacy.sh`：**9/9 OK**；`run-selftest.sh`：**96/96**；`verify-all.sh`：全 OK
+- APK 大小：debug 64,143,219 B；release 53,559,435 B
+- 最终 SHA256：debug `4f579d4e498eb58faaa57cb1caf1183ea3ee95f987687ee01c1cd173ea93838e`；release `15817009512c0391c392836b54c59dedfd3634af309042b01e92443af8e738c7`
+- 新增修改文件：`app/src/main/java/com/example/miniime/OfflineVoiceInput.kt`（R11；其余修改沿用前述文件）
+- 设备测试/键盘冒烟：仍 **未执行（BLOCKED，无 adb/设备）**；未伪造通过。
+- 仍需你后续提供真机时验证：剪贴板可见性守卫时机、输入视图重建后面板、语音取消、TalkBack、QPR2 Backdrop、输入延迟/内存。

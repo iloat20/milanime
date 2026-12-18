@@ -131,3 +131,8 @@
 - 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（57s）。
 - 指标：导入主线程文件 IO + 解析 1 → 0；词库合并仍在主线程，避免与用户手动编辑并发覆盖。
 - 结论：保留。风险：低（空文件/异常行为与旧版一致；不新增权限，仍走系统文件选择器）。
+
+## R16 后最终验证（约 08:55 CST）
+- `assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease` → BUILD SUCCESSFUL（3m53s；testDebugUnitTest NO-SOURCE）
+- lint 0 errors / 31 warnings；check-privacy 9/9；run-selftest 96/96；verify-all 全 OK
+- 用户「全部你来决定」的决策已写入 MORNING_REPORT.md 补充章节与 BLOCKED.md
