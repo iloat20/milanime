@@ -91,3 +91,11 @@
 - 验证：`./gradlew :app:assembleDebug` → BUILD SUCCESSFUL（1m20s）；verify-all 全 OK，selftest 96/96。
 - 指标：语音会话在 2 个额外退出路径被清理；主线程回调销毁重入风险消除。
 - 结论：保留。风险：低（权限/联网规则不变）。
+
+## R12 2026-12-18 08:41 CST — 剪贴板仅在键盘可见时采集
+- 来源：只读审计问题 4（高，隐私）。
+- 问题：OnPrimaryClipChangedListener 在键盘不可见时仍调用 captureClipboard 读取系统剪贴板并持久化，可能记录其它 App 的密码/验证码。
+- 改动：ImeService.captureClipboard 增加 `!isInputViewShown` 守卫（+2/-1）。
+- 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（1m1s）；不新增权限/联网。
+- 指标：后台剪贴板采集路径 1 → 0；打开剪贴板面板/键盘可见时采集行为保持。
+- 结论：保留。风险：低；用户复制内容后若键盘始终未显示，不会进入历史，符合隐私边界。

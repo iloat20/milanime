@@ -1687,7 +1687,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 读取系统剪贴板并记入历史（输入法有焦点时可读，不需要权限） */
     private fun captureClipboard() {
-        if (!clipLoaded) return
+        // 键盘不可见时不采集系统剪贴板：避免在其它 App 复制密码/验证码时后台落盘明文
+        if (!clipLoaded || !isInputViewShown) return
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
             val clip = cm.primaryClip ?: return
