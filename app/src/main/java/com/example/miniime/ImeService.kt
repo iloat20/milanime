@@ -785,6 +785,38 @@ class ImeService : InputMethodService() {
 
     /** 系统请求输入视图时创建 Compose 键盘表面（候选栏 + 键盘 + 展开层由 ComposeInputView 统一承载） */
     override fun onCreateInputView(): View {
+        return try {
+            createInputViewInternal()
+        } catch (t: Throwable) {
+            CrashJournal.record(this, t, "ImeService.onCreateInputView")
+            buildFallbackInputView(t)
+        }
+    }
+
+    /** onCreateInputView 兜底：即使输入视图初始化抛出异常，也让系统仍能弹出一个可读的错误面板并进入设置页。 */
+    private fun buildFallbackInputView(t: Throwable): View {
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 72, 48, 72)
+            setBackgroundColor(0xFF101010.toInt())
+        }
+        val tv = android.widget.TextView(this).apply {
+            text = "MiniIME 输入法界面初始化失败\n" + t.javaClass.simpleName + ": " + (t.message ?: "") +
+                "\n\n" + t.stackTrace.take(4).joinToString("\n") { it.toString() }
+            setTextColor(0xFFFFFFFF.toInt())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextIsSelectable(true)
+        }
+        box.addView(tv)
+        val btn = android.widget.Button(this).apply {
+            text = "打开 MiniIME 设置 / 查看日志"
+            setOnClickListener { openSettings() }
+        }
+        box.addView(btn)
+        return box
+    }
+
+    private fun createInputViewInternal(): View {
         logv { "onCreateInputView" }
         // 输入视图可能因主题/配置变化重建：丢弃旧面板引用与旧 decor 监听，避免新面板挂到已脱离的旧容器
         clipboardPanel = null

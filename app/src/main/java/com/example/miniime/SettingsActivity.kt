@@ -82,6 +82,15 @@ class SettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            buildSettingsUi()
+        } catch (t: Throwable) {
+            CrashJournal.record(this, t, "SettingsActivity.onCreate")
+            showFallbackError(t)
+        }
+    }
+
+    private fun buildSettingsUi() {
         try { LlmPack.applySafetyMigration(this) } catch (_: Throwable) {}
         title = getString(R.string.settings_title)
 
@@ -379,6 +388,25 @@ class SettingsActivity : ComponentActivity() {
         setContentView(scroll)
         scroll.requestApplyInsets()
         refreshChips()
+    }
+
+    private fun showFallbackError(t: Throwable) {
+        val msg = getString(R.string.settings_title) + " 初始化失败\n" +
+            t.javaClass.simpleName + ": " + (t.message ?: "") + "\n\n" +
+            t.stackTrace.take(4).joinToString("\n") { it.toString() }
+        val tv = TextView(this).apply {
+            text = msg
+            setTextColor(0xFFFFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(48, 96, 48, 48)
+            setTextIsSelectable(true)
+        }
+        try {
+            val r = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.colorBackground, r, true)
+            tv.setBackgroundColor(r.data)
+        } catch (_: Throwable) {}
+        setContentView(tv)
     }
 
     private fun refreshChips() {
