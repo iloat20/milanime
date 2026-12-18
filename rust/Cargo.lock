@@ -468,8 +468,6 @@ dependencies = [
 [[package]]
 name = "msime-engine"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1e5b9239db2da4a6e29bca5999f18601d59c191921d099547d2b426a28ed8e3"
 dependencies = [
  "chinese-ime-lm",
  "chinese-number",
