@@ -123,3 +123,11 @@
 - 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（57s）。
 - 指标：弹窗泄漏路径 2 → 0；每次刷新新建线程 1 → 复用单线程且随 Activity 销毁关闭。
 - 结论：保留。风险：低（后台目录扫描结束前 onDestroy 会 shutdownNow，回调仍检查 isFinishing/isDestroyed）。
+
+## R16 2026-12-18 08:51 CST — 个人词库导入文件读取/解析后台化
+- 来源：只读审计问题 8 前半（中）。
+- 问题：importPhrasesFrom 在主线程读取最多 64KB 文本并执行 PhraseImport.parse，大文件导入会阻塞设置页 UI。
+- 改动：SettingsActivity.kt 使用现有 ioWorker 读取/解析，主线程仅做 UserPhrases.load/merge/save 与 refreshPhrases/Toast；异常与销毁状态均做保护。+55/-31。
+- 验证：`:app:compileDebugKotlin` BUILD SUCCESSFUL（57s）。
+- 指标：导入主线程文件 IO + 解析 1 → 0；词库合并仍在主线程，避免与用户手动编辑并发覆盖。
+- 结论：保留。风险：低（空文件/异常行为与旧版一致；不新增权限，仍走系统文件选择器）。

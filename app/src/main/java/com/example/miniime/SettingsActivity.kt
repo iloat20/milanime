@@ -460,40 +460,64 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun importPhrasesFrom(uri: Uri) {
-        try {
-            val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
-                val sb = StringBuilder()
-                var total = 0
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    if (total + line.length > MAX_IMPORT_CHARS) break
-                    sb.append(line).append('\n')
-                    total += line.length + 1
+        // 文件读取与解析放设置页 ioWorker，主线程只做词库合并/保存与 UI 刷新，避免导入大文件卡 UI
+        ioWorker.execute {
+            val text = try {
+                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                    val sb = StringBuilder()
+                    var total = 0
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (total + line.length > MAX_IMPORT_CHARS) break
+                        sb.append(line).append('\n')
+                        total += line.length + 1
+                    }
+                    sb.toString()
+                } ?: return@execute
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "导入失败：${t.message ?: "读取错误"}", Toast.LENGTH_SHORT).show()
+                    }
                 }
-                sb.toString()
-            } ?: return
-            val list = UserPhrases.load(this)
-            val parsed = PhraseImport.parse(text)
-            var added = 0
-            var skipped = 0
-            for (item in parsed) {
-                val idx = list.indexOfFirst { it.key == item.key }
-                if (idx >= 0) {
-                    list[idx] = UserPhrase(item.key, item.text)
-                    added++
-                } else if (list.size < UserPhrases.MAX_ITEMS) {
-                    list.add(UserPhrase(item.key, item.text))
-                    added++
-                } else {
-                    skipped++
+                return@execute
+            }
+            val parsed = try {
+                PhraseImport.parse(text)
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "导入失败：${t.message ?: "解析错误"}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                return@execute
+            }
+            val blankLines = if (parsed.isEmpty()) text.lineSequence().count { it.isNotBlank() } else 0
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                try {
+                    val list = UserPhrases.load(this)
+                    var added = 0
+                    var skipped = blankLines
+                    for (item in parsed) {
+                        val idx = list.indexOfFirst { it.key == item.key }
+                        if (idx >= 0) {
+                            list[idx] = UserPhrase(item.key, item.text)
+                            added++
+                        } else if (list.size < UserPhrases.MAX_ITEMS) {
+                            list.add(UserPhrase(item.key, item.text))
+                            added++
+                        } else {
+                            skipped++
+                        }
+                    }
+                    if (added > 0) UserPhrases.save(this, list)
+                    refreshPhrases()
+                    Toast.makeText(this, "已导入 $added 条，跳过 $skipped 条", Toast.LENGTH_SHORT).show()
+                } catch (t: Throwable) {
+                    Toast.makeText(this, "导入失败：${t.message ?: "读取错误"}", Toast.LENGTH_SHORT).show()
                 }
             }
-            if (parsed.isEmpty()) skipped = text.lineSequence().count { it.isNotBlank() }
-            if (added > 0) UserPhrases.save(this, list)
-            refreshPhrases()
-            Toast.makeText(this, "已导入 $added 条，跳过 $skipped 条", Toast.LENGTH_SHORT).show()
-        } catch (t: Throwable) {
-            Toast.makeText(this, "导入失败：${t.message ?: "读取错误"}", Toast.LENGTH_SHORT).show()
         }
     }
 
