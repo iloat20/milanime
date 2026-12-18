@@ -38,6 +38,10 @@ class SettingsActivity : ComponentActivity() {
     private lateinit var phraseEmpty: TextView
     private var pendingExportText: String? = null
     private var pendingExportCount: Int = 0
+    private var activeDialog: AlertDialog? = null
+    private val ioWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "MiniIME-settings-io")
+    }
 
     /** 系统文件选择器结果回调（Activity Result API，替代已废弃的 startActivityForResult） */
     private val exportLauncher =
@@ -298,7 +302,7 @@ class SettingsActivity : ComponentActivity() {
                 Toast.makeText(this, "引擎未加载，无法重置", Toast.LENGTH_SHORT).show()
                 return@actionButton
             }
-            AlertDialog.Builder(this)
+            showManagedDialog(AlertDialog.Builder(this)
                 .setTitle("重置学习数据")
                 .setMessage("将清空个人词频、联想学习记录与「不再推荐」词表（自定义词条保留），确定继续？")
                 .setNegativeButton("取消", null)
@@ -317,8 +321,7 @@ class SettingsActivity : ComponentActivity() {
                         Toast.LENGTH_SHORT
                     ).show()
                     refreshLearningSize(sizeText)
-                }
-                .show()
+                })
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
             bottomMargin = dp(8)
@@ -326,15 +329,14 @@ class SettingsActivity : ComponentActivity() {
 
         // ---- 清空剪贴板历史 ----
         root.addView(actionButton("清空剪贴板历史") {
-            AlertDialog.Builder(this)
+            showManagedDialog(AlertDialog.Builder(this)
                 .setTitle("清空剪贴板历史")
                 .setMessage("将删除输入法本地保存的全部剪贴板历史，确定继续？")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清空") { _, _ ->
                     ClipboardStore.save(this, emptyList())
                     Toast.makeText(this, "剪贴板历史已清空", Toast.LENGTH_SHORT).show()
-                }
-                .show()
+                })
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
             bottomMargin = dp(20)
@@ -513,7 +515,8 @@ class SettingsActivity : ComponentActivity() {
     }
 
     private fun refreshLearningSize(tv: TextView) {
-        Thread {
+        ioWorker.execute {
+            if (isFinishing || isDestroyed) return@execute
             var bytes = 0L
             try {
                 val dir = java.io.File(filesDir, "msime/user")
@@ -532,7 +535,22 @@ class SettingsActivity : ComponentActivity() {
                 String.format(Locale.ROOT, "学习数据占用：%.1f KB", bytes / 1024f)
             }
             runOnUiThread { if (!isFinishing && !isDestroyed) tv.text = text }
-        }.start()
+        }
+    }
+
+    private fun showManagedDialog(builder: AlertDialog.Builder) {
+        activeDialog?.dismiss()
+        val dialog = builder.create()
+        activeDialog = dialog
+        dialog.setOnDismissListener { if (activeDialog === dialog) activeDialog = null }
+        dialog.show()
+    }
+
+    override fun onDestroy() {
+        activeDialog?.dismiss()
+        activeDialog = null
+        ioWorker.shutdownNow()
+        super.onDestroy()
     }
 
     private fun fillChips(row: LinearLayout, labels: List<String>, selected: Int, onClick: (Int) -> Unit) {
