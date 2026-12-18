@@ -162,3 +162,11 @@
 - 验证：Debug/Release 构建、40 项 JUnit、Rust 4 项、selftest 93 项、lint、verify-all、隐私体检 9/9 通过。
 - 指标：键间空隙触摸丢弃路径 1 → 0；布局和绘制不变。另核对：当前 Compose 指针状态机不依赖 View `pressed` 状态，不存在同键连按被迟到 `setPressed(false)` 吞掉的问题；`onUpdateSelection` 在中文模式直接返回，不会因迟到选区回报取消组字。
 - 结论：保留。风险：低；尚未解决的是 Rust `msime-engine` 同步解码仍在主线程，需独立引擎线程/请求队列重构。
+
+
+## R20 2026-12-18 13:35 CST — 渲染热路径：候选布局缓存与绘制对象复用（v0.9.67）
+- 来源：渲染层流畅性分析（候选宽度计算耗时、每帧重绘与对象分配）。
+- 改动：ComposeInputView 新增 `CandidateLayoutCache`，按候选列表/宽度/密度/字号/可见数/preedit 缓存折叠候选栏槽位、展开键位置和可见数，光标闪烁重绘不再重复 measureText/distributeWidths；候选栏把 caret/divider/text/chip/chevron Paint 与 chevron Path 提升为 remembered 并每帧仅改属性；键盘新增 `KeyboardPaints` 复用 Paint/iconPath，移除按键循环内每键创建 shadow/pressed/预览 Paint 的分配。已有键盘与候选栏为两个独立 ComposeCanvas，候选变化不触发键盘重绘。
+- 验证：Debug/Release 构建、40 项 JUnit、Rust 4 项、selftest 93 项、lint（0 error）、verify-all、隐私体检 9/9 通过。
+- 指标：候选栏每帧 measureText 从多次降为缓存未命中时一次；按键绘制每帧新分配 Paint 从每个按键数个降为 0（复用 remembered 对象）。
+- 结论：保留。风险：低；候选缓存以内容/尺寸为键，候选、字号、宽度或 preedit 变化会重建；真机帧率仍待设备验证。
