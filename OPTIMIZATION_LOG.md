@@ -145,3 +145,11 @@
 - 验证：32 → 36 项 JUnit（新增 4 项编解码单测）、Rust 4 项、selftest 93 项、lint、verify-all、隐私体检 9/9 通过；TFLite sanity `zhonngguo→zhongguo`、`nihoa→nihao`、`shijiee→shijie`、`woshinihao→woshinihao`。
 - 指标：APK +约 3.68 MB（TFLite arm64 原生库 3.4 MB + 模型 271 KB）；模型大小约为目标 1.5 MB 的 18%。held-out 合成噪声 exact-match 451/2000（22.55%，测试集随机 1–2 编辑、存在多个合法拼音歧义；模型输出仅作为候选之一由引擎重排）。
 - 结论：保留。风险：中低；无真机 adb，端侧延迟与真实键盘候选命中率待真机验证。
+
+
+## R18 2026-12-18 13:05 CST — 拼音纠错模型移出按键路径（v0.9.65）
+- 目标：把重计算放到按键之外，避免 TFLite 推理与首次模型加载占用主线程按键/候选刷新。
+- 改动：ImeService 新增单线程 `correctionWorker` 与 64 条 LRU 纠错缓存；`pinyinModelHint` 按键路径只查内存缓存，未命中时提交后台 `PinyinSeq2SeqCorrector.correct`，完成后回主线程刷新当前候选；`warmAuxiliaryDecoders` 在引擎 initWorker 中预热模型加载与一次推理；onDestroy 关闭 worker 并清理缓存。+约 70 行。
+- 验证：Debug/Release 构建、36 项 JUnit、lint、verify-all、隐私体检通过。
+- 指标：主线程上的 TFLite 推理次数 1 → 0（缓存命中后为 0 次推理；首次未命中由后台计算并异步刷新）；按键路径仅保留纯 Kotlin 规则变体与原有 JNI 试算。
+- 结论：保留。风险：低；异步结果到达前候选栏先显示规则/引擎候选，到达后刷新一次；模型结果仍只作为候选串交给引擎择优，不直接覆盖候选。

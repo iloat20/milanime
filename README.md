@@ -1,6 +1,6 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 注意力 Seq2Seq 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.64` / `versionCode 106`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 注意力 Seq2Seq 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.65` / `versionCode 107`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + Jetpack Compose 键盘表面（键盘/候选栏/展开网格） + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
@@ -22,7 +22,7 @@
 | 全拼输入 | 26 键全键盘 + 常见模糊音（zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing、ian/iang、uan/uang）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
 | 候选栏 | 固定高度两行（上拼音/下候选），单字默认 **8 个**、两字词最多 6 个；**三字/四字候选固定显示 5 个且不压缩字号/文字**（设置页 4/6/8），首选高亮块 + 展开网格（最多 30 个），状态切换 120ms 缓出动效 |
 | 候选重排 | `CandidateRanker`：纯英文精确匹配置顶、末尾英文混输补全（`wo'yao'meeting` → `我要meeting`）、末尾重复字母纠错（`zhong'guoo`/`shijiee` → 中国/世界）、本地搭配前置、重复候选去重 |
-| 拼音纠错（Seq2Seq） | 内置 `models/pinyin_seq2seq.tflite`（271 KB，动态范围 int8，约 5.3M MACs）：Encoder 自注意力 + 每字符 3 槽位的交叉注意力 Decoder，对切不成合法全拼的含噪串（如 `zhonngguo` → `zhongguo`、`nihoa` → `nihao`）在拼音层做序列转录；输出串优先与 `PinyinCorrection` 规则变体合并后交给 Rust 引擎结合词频/上下文试算，模型不可用时静默降级；不联网、不记录输入内容 |
+| 拼音纠错（Seq2Seq） | 内置 `models/pinyin_seq2seq.tflite`（271 KB，动态范围 int8，约 5.3M MACs）：Encoder 自注意力 + 每字符 3 槽位的交叉注意力 Decoder，对切不成合法全拼的含噪串（如 `zhonngguo` → `zhongguo`、`nihoa` → `nihao`）在拼音层做序列转录；输出串优先与 `PinyinCorrection` 规则变体合并后交给 Rust 引擎结合词频/上下文试算，模型不可用时静默降级；TFLite 推理放到按键之外的单线程后台预计算并缓存结果，按键路径只查内存，完成后回主线程刷新候选；不联网、不记录输入内容 |
 | 本地学习 | 仅保留自学习词库（已取消个人词库）：引擎词频、next-word prediction、`LocalPredictor` 本地词对（最多 600 对）；`TypedHistory` 记录同一拼音上次上屏的字/词，下次输入自动置顶（最多 300 组，600ms 防抖落盘）；密码 / `IME_FLAG_NO_PERSONALIZED_LEARNING` 输入框关闭学习、联想、上下文与校对 |
 | 中英混输 / 英文 | 中文组字时并入英文词；`拼/英` 切换直接英文上屏；英文空格前经纯 Kotlin 端侧小模型校对（权重由 ONNX 模型离线导出并做 parity 校验）（编辑距离 ≤2 候选 + 有界 DP + 复用缓冲，模型缺失静默降级） |
 | 滑行输入 | 中文把轨迹整串喂引擎一次刷新；英文由 `SwipeDecoder` 用本地 SCOWL 前 12000 高频词打分（按真实 QWERTY 三行邻键，Top-8 插入、零分配 LCS）；滑行词表与校对器在引擎就绪后后台预热 |

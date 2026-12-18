@@ -56,6 +56,8 @@ class ImeService : InputMethodService() {
 
     /** 单线程后台执行器：只做词典解压，不碰 native */
     private val initWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "MiniIME-init") }
+    /** 单线程后台执行器：按键之外的拼音纠错模型预计算（不碰 native、不记录输入内容） */
+    private val correctionWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "MiniIME-correct") }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { r -> mainHandler.post(r) }
 
@@ -305,6 +307,13 @@ class ImeService : InputMethodService() {
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "预热滑行解码器失败", t)
+                }
+                if (destroyed) return@execute
+                try {
+                    // 预热内置拼音纠错模型：加载 TFLite 解释器并跑一次无效样例，避免首次按键时临时初始化
+                    PinyinSeq2SeqCorrector.get(applicationContext).correct("zzz")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "预热拼音纠错模型失败", t)
                 }
                 if (destroyed) return@execute
                 try {
@@ -1543,6 +1552,11 @@ class ImeService : InputMethodService() {
     /** 上次纠错探测对应的 preedit 与结果，避免重绘/重复刷新时反复 JNI 探测 */
     private var correctionPreedit: String = ""
     private var correctionWords: List<String> = emptyList()
+    /** 异步预计算的 TFLite 纠错结果（仅内存、最多 64 条；null 也缓存，避免反复调度） */
+    private val modelHintCache = object : LinkedHashMap<String, String?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String?>?): Boolean = size > 64
+    }
+    private val modelHintInFlight = HashSet<String>()
 
     private fun onLetterTouch(key: String, dx: Float, dy: Float) {
         if (key.length != 1) return
@@ -1622,6 +1636,41 @@ class ImeService : InputMethodService() {
     }
 
     /**
+     * 取模型纠错结果：有缓存直接返回；否则安排到后台线程预计算，完成后再刷新当前候选。
+     * 按键路径只走内存查表，TFLite 推理不占用主线程。
+     */
+    private fun pinyinModelHint(preedit: String): String? {
+        if (modelHintCache.containsKey(preedit)) return modelHintCache[preedit]
+        if (preedit !in modelHintInFlight) {
+            modelHintInFlight.add(preedit)
+            val appCtx = applicationContext
+            try {
+                correctionWorker.execute {
+                    val hint = try {
+                        PinyinSeq2SeqCorrector.get(appCtx).correct(preedit)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "异步拼音纠错失败", t)
+                        null
+                    }
+                    mainHandler.post {
+                        modelHintInFlight.remove(preedit)
+                        if (destroyed) return@post
+                        modelHintCache[preedit] = hint
+                        if (currentPreedit == preedit) {
+                            correctionPreedit = ""
+                            refreshCandidateBar()
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                modelHintInFlight.remove(preedit)
+                Log.w(TAG, "提交异步拼音纠错失败", t)
+            }
+        }
+        return null
+    }
+
+    /**
      * 上下文感知拼音纠错：仅当当前 preedit 不是合法全拼/简拼时，生成含噪纠错候选串交给引擎原会话试算，
      * 结合词频、本机上下文与触点预解码结果选出更优纠错词（map=-1 合成候选）。结果按 preedit 缓存。
      */
@@ -1644,8 +1693,8 @@ class ImeService : InputMethodService() {
                 }
             }
             val variants = PinyinCorrection.variants(preedit, dx, dy)
-            // 内置注意力 Seq2Seq 拼音纠错模型优先输出一个纠正后的拼音串，再与规则变体合并试算
-            val modelHint = PinyinSeq2SeqCorrector.get(this).correct(preedit)
+            // 内置注意力 Seq2Seq 拼音纠错：只读预计算缓存，未命中时后台计算并在完成后刷新候选
+            val modelHint = pinyinModelHint(preedit)
             val probes = ArrayList<String>(variants.size + 1)
             if (!modelHint.isNullOrEmpty()) probes.add(modelHint)
             for (v in variants) if (v != modelHint) probes.add(v)
@@ -2018,9 +2067,13 @@ class ImeService : InputMethodService() {
         hairRef = null
         composeInput = null
         mainHandler.removeCallbacksAndMessages(null)
+        correctionWorker.shutdownNow()
+        modelHintInFlight.clear()
+        modelHintCache.clear()
         initWorker.shutdownNow()
         try {
             // 给后台 prepare/预热一个短等待窗口，尽量避免 native shutdown 与后台任务竞态
+            correctionWorker.awaitTermination(100, TimeUnit.MILLISECONDS)
             initWorker.awaitTermination(300, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
         }
