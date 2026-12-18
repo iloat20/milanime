@@ -9,3 +9,4 @@ rust/target/
 app/src/main/jniLibs/
 *.apk
 *.zip
+app/.cxx/

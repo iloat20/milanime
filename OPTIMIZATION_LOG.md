@@ -205,3 +205,14 @@
 - 验证：Gradle 四任务 BUILD SUCCESSFUL（3m22s）；JUnit 54/54；Rust 7/7；selftest 93/93；lint 0 error / 43 warning；verify-all 全 OK；隐私体检 9/9；APK 57,344,758 B，sha256 `575aec439acbefc2334feb89f183a3925c54a44037140fe747336467fdde18a8`，versionCode 112 / versionName 0.9.70，包名/权限不变，内含 36,944 B 重排模型。
 - 指标：`host_bench` 1500 键总解码 avg 243.3 µs / P50 263 µs / P95 355 µs / P99 427 µs，重排层 P50 53 µs / P99 137 µs，KV 复用 4159 / 新算 1601 / 重排触发 320；多词 3720 键 `frame_timeline_bench` 重排 P50 48 µs / P99 97 µs，引擎 P50 247.8 µs / P99 1107.0 µs，120Hz/60Hz 虚拟帧 P50/P99 8333.3/16666.7 µs、jank 0；hold-out 成对排序 307/340=90.29%、首位一致 58/68=85.29%；`perf-regression.sh` 全部 PASS。
 - 结论：保留。限制：真机 FrameTimeline+Perfetto 仍因无 adb 设备 BLOCKED（脚本保留并在无设备时输出 BLOCKED），主机夹具不能替代真机轨迹；重排权重为字频先验统计编码而非深度语义训练，通用语义仍依赖 4 MB 整句模型与 TFLite 纠错。
+
+## R24 2026-12-18 16:25 CST — 可选小 LLM 增强包与内存/可见性生命周期（v0.9.71）
+- 来源：用户指令「增加小 LLM 增强包」及「内存与生命周期：区分键盘隐藏和内存紧张」。
+- 改动：
+  1. 新增 `app/src/main/cpp/llama.cpp`（裁剪 llama.cpp CPU 源码，保留许可证）与 `llm_jni.cpp`：静态编译 llama/ggml 为 `libminiime_llm.so`（arm64-v8a，纯 CPU、零网络），JNI 提供模型加载/卸载与批量候选打分；`llama_backend_init` 只初始化一次；prompt 仅前向一次并复制末位 logits，候选间回滚/复用 prompt KV，权重默认只读 mmap，最终 APK 原生库 5,085,176 B，APK 62,456,635 B。
+  2. 新增 `LlmNative`/`LlmPack`/`LlmEnhancer`/`LlmRerankPolicy`：设置页经系统 SAF `OpenDocument` 导入本地 GGUF 到 `filesDir/llm/pack.gguf`（校验 GGUF magic 与 ≥4 MB），可开关/移除；默认关闭。独立 `MiniIME-llm` 单线程按需加载，普通输入框停顿 380 ms 后对前 5 候选批量打分，按键不等待、序号过期丢弃（单飞背压）；仅当候选超过引擎首选 0.35 平均 log-prob 裕量才改首位，否则只重排尾部；敏感输入框/英文模式/窗口隐藏禁用，不改引擎与词库；无新增依赖与权限。
+  3. 新增 `TrimMemoryPolicy` 并接入 `ImeService.onTrimMemory/onWindowHidden/onWindowShown`：`UI_HIDDEN` 只停异步重排并保留暖缓存；真实内存压力（RUNNING_MODERATE/LOW/CRITICAL、BACKGROUND、COMPLETE）释放模型，窗口再次可见按需重载，失败回落基线。项目无周期性轮询，唯一周期候选路径为按键触发。
+  4. 新增 JUnit `LlmRerankPolicyTest`(4)、`TrimMemoryPolicyTest`(3)；版本 0.9.71 / 113；README、`.gitignore` 同步。
+- 验证：`:app:assembleRelease` BUILD SUCCESSFUL；`:app:testDebugUnitTest` 61/61；selftest 93/93；隐私体检 9/9（零权限、仅 arm64-v8a）；zipalign 16KB 页对齐通过，`libminiime_llm.so` LOAD 对齐 0x4000；包名 `.ImeService`/签名不变。宿主机同源 JNI 冒烟：极小 GGUF 打分有限且可区分；Qwen2.5-0.5B-Instruct-Q4_K_M（491,400,032 B）2 线程 5 候选批量打分约 1.3–2.0 s，语义分数合理（公园/公园里 -8.10/-7.59，公员/工院/供圆 -11.35/-11.28/-11.31），卸载后重载分数一致。
+- 指标：APK 57,344,758 → 62,456,635 B（+5.1 MB，模型不随包）；sha256 `738f7b434d89189080439d2d51fb53121247b61ea906bc19af7d9b9ebc7435fa`。
+- 结论：保留。限制：不内置 GGUF，用户需自备模型；安卓真机延迟/内存（约 300–500 MB 映射页，实际物理占用取决于 OS 页回收）/耗电与 SAF 导入流程尚无设备可验证（BLOCKED）；当前宿主实测延迟对即时重排偏高，仅在停顿后异步生效、连打时存在被下一键丢弃的可能。

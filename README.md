@@ -1,6 +1,6 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 注意力 Seq2Seq 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.70` / `versionCode 112`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 注意力 Seq2Seq 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.71` / `versionCode 113`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + Jetpack Compose 键盘表面（键盘/候选栏/展开网格） + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
@@ -22,6 +22,7 @@
 | 全拼输入 | 26 键全键盘 + 常见模糊音（zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing、ian/iang、uan/uang）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
 | 候选栏 | 固定高度两行（上拼音/下候选），单字默认 **8 个**、两字词最多 6 个；**三字/四字候选固定显示 5 个且不压缩字号/文字**（设置页 4/6/8），首选高亮块 + 展开网格（最多 30 个），状态切换 120ms 缓出动效 |
 | 候选重排 | `CandidateRanker`：纯英文精确匹配置顶、末尾英文混输补全（`wo'yao'meeting` → `我要meeting`）、末尾重复字母纠错（`zhong'guoo`/`shijiee` → 中国/世界）、本地搭配前置、重复候选去重 |
+| 小 LLM 增强包（可选） | 不内置大模型权重；设置页通过系统文件选择器导入本地 GGUF 小模型（如 Qwen2.5-0.5B-Instruct Q4_K_M 约 469 MB，默认关闭）。裁剪版 llama.cpp 纯 CPU 静态库（`libminiime_llm.so`）mmap 加载，独立 `MiniIME-llm` 线程；普通输入框停顿 380 ms 后对前 5 个候选批量打分（prompt 只前向一次、候选间复用 prompt KV），仅当候选超过引擎首选 0.35 平均 log-prob 裕量才改首位，否则只重排尾部；敏感输入框/英文模式/键盘隐藏时禁用，按键不等待、过期结果按序号丢弃；`onTrimMemory` 仅在真实内存压力（排除 `UI_HIDDEN`）释放模型，窗口可见后按需重载；无网络权限、不上传不记录输入内容 |
 | 拼音纠错（Seq2Seq） | 内置 `models/pinyin_seq2seq.tflite`（271 KB，动态范围 int8，约 5.3M MACs）：Encoder 自注意力 + 每字符 3 槽位的交叉注意力 Decoder，对切不成合法全拼的含噪串（如 `zhonngguo` → `zhongguo`、`nihoa` → `nihao`）在拼音层做序列转录；输出串优先与 `PinyinCorrection` 规则变体合并后交给 Rust 引擎结合词频/上下文试算，模型不可用时静默降级；TFLite 推理放到按键之外的单线程后台预计算并缓存结果，按键路径只查内存，完成后回主线程刷新候选；不联网、不记录输入内容 |
 | 本地学习 | 仅保留自学习词库（已取消个人词库）：引擎词频、next-word prediction、`LocalPredictor` 本地词对（最多 600 对）；`TypedHistory` 记录同一拼音上次上屏的字/词，下次输入自动置顶（最多 300 组，600ms 防抖落盘）；密码 / `IME_FLAG_NO_PERSONALIZED_LEARNING` 输入框关闭学习、联想、上下文与校对 |
 | 中英混输 / 英文 | 中文组字时并入英文词；`拼/英` 切换直接英文上屏；英文空格前经纯 Kotlin 端侧小模型校对（权重由 ONNX 模型离线导出并做 parity 校验）（编辑距离 ≤2 候选 + 有界 DP + 复用缓冲，模型缺失静默降级） |
@@ -129,7 +130,8 @@ adb shell ime set com.example.miniime/.ImeService
 - 英文校对模型：`english_proofreader.onnx`（1,051 字节，仅作权重来源与 parity 基准；运行时由 `EnglishProofreaderModel` 纯 Kotlin 推理，`MIN_SCORE=0.88` 且需领先次优）。
 - 首次启用会后台解压 `assets/dict` 到 `filesDir/dict`，随后引擎复制代次词库到 `filesDir/msime/user/dictionaries/`；之后启动零拷贝。
 - 神经整句重排：`sentence-model.safetensors`（chinese-ime-lm 4M int8，4.5 MB，Apache-2.0，全部本地推理，无网络）。
-- 当前 release APK 约 **53.6 MB**（arm64-v8a 单 ABI；R8 压缩后）。
+- 小 LLM 增强包：不随 APK 分发模型权重（避免安装包膨胀与许可证绑定），由用户自备 GGUF 并通过设置页导入到 `filesDir/llm/pack.gguf`（校验 `GGUF` magic 与 ≥4 MB，可一键移除）；运行时为 `libminiime_llm.so`（llama.cpp 纯 CPU 裁剪源码，MIT，许可证保留在 `app/src/main/cpp/llama.cpp/licenses/`），权重经 mmap 映射，不反序列化进 Java 堆。主机 x86_64 2 线程实测 Qwen2.5-0.5B-Instruct-Q4_K_M 批量打分 5 个候选约 1.7–2.0 s（prompt 前向占主要成本，候选间回滚/复用 prompt KV）；Qwen 对“公园/公园里”评分显著高于同音错词（-8.10/-7.59 vs -11.35/-11.28/-11.31）。安卓真机延迟与内存占用因无设备尚未测量（BLOCKED）。
+- 当前 release APK 约 **59.6 MB**（62,456,635 B；arm64-v8a 单 ABI；R8 压缩后，含新增 5.1 MB `libminiime_llm.so`）。
 
 ## 设计约束
 
@@ -138,6 +140,7 @@ adb shell ime set com.example.miniime/.ImeService
 - 候选栏固定高度、字号全行统一、不压缩字形；默认方角，圆角可选；保留工具栏图标布局几何。
 - 无震动、无按键音、无系统彩色 emoji；不做繁体转换。
 - 已知限制：真机 TalkBack 完整走查与 Android 17 QPR2 展开候选视觉验收仍待真机完成；首次词典解压期间的按键会排队回放（最多 64 个），不再丢失；无 adb 真机时 FrameTimeline/Perfetto 基线记为 BLOCKED，当前只有主机侧基准与端侧聚合采集代码。
+- 路线状态（v0.9.71）：新增可选小 LLM 语义增强包（默认关闭、需本地导入 GGUF；独立线程+单飞背压，失败/关闭自动回落现有 n-gram/整句重排基线）；`onTrimMemory` 区分 `UI_HIDDEN` 与真实内存压力，隐藏时仅停异步任务并保留暖缓存，内存压力才释放模型，窗口重新可见按需重载。无真机，真机内存/延迟/耗电仍 BLOCKED。
 - 路线状态（v0.9.70）：已落地主线程外解码/异步预解码缓存/选区回声与键间死区/候选栏脏矩形差分绘制/每键独立按压小层/独立皮肤渲染线程；因果 Transformer 重排层（VOCAB=1024、36,944 B mmap int8 权重、高频汉字查表、前缀 KV 缓存复用、log-Z 回归头、NEON）已接入并测得主机重排 P50 48–53 µs/P99 97–137 µs；权重由本地词典字频统计离线构建（非随机），hold-out 成对排序 90.29%、首位一致 85.29%，并纳入 `scripts/perf-regression.sh` 回归门禁。限制：重量级神经语义能力仍由现有 4 MB int8 整句重排与 TFLite Seq2Seq 纠错承担；真机 FrameTimeline/Perfetto 与每键 P50/P99 因无 adb 设备仍 BLOCKED，主机确定性夹具不能替代真机轨迹。
 - P1/P2 收尾（v0.9.47）：自动学习/自动造词开关、学习库 20 万条/20MB 自动淘汰、个人短语后台同步、Rime `.dict.yaml` 词库导入已完成。
 - 神经整句重排（v0.9.48）：已接入 chinese-ime-lm 4M 本地 int8 模型（设置页可开关，缺失/关闭自动回退 n-gram）；扁平 ByteArray JNI 按收益暂不做，低内存 mmap 分档需本地补丁引擎，未纳入。

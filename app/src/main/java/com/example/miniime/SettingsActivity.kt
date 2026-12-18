@@ -1,6 +1,7 @@
 package com.example.miniime
 
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.ComposeView
 import android.app.AlertDialog
 import android.graphics.Typeface
@@ -32,8 +33,25 @@ class SettingsActivity : ComponentActivity() {
     private lateinit var heightRow: LinearLayout
     private lateinit var candRow: LinearLayout
     private var activeDialog: AlertDialog? = null
+    private var llmStatusView: TextView? = null
     private val ioWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "MiniIME-settings-io")
+    }
+    private val llmPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        llmStatusView?.text = "正在导入本地模型，请稍候…"
+        ioWorker.execute {
+            val bytes = LlmPack.importFromUri(applicationContext, uri)
+            runOnUiThread {
+                if (bytes == null) {
+                    Toast.makeText(this, "导入失败：需要有效的 GGUF 模型文件（≥4MB）", Toast.LENGTH_LONG).show()
+                } else {
+                    LlmPack.setEnabled(this, true)
+                    Toast.makeText(this, "增强包已导入（${String.format(Locale.ROOT, "%.1f", bytes / 1048576f)} MB），返回键盘后生效", Toast.LENGTH_LONG).show()
+                }
+                refreshLlmStatus()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -210,6 +228,57 @@ class SettingsActivity : ComponentActivity() {
             topMargin = dp(6)
         })
         root.addView(hintText("本地 chinese-ime-lm 4M int8 模型整句重排，完全离线；关闭或模型缺失时自动使用 n-gram 排序。切换在返回键盘后生效。"))
+        // ---- 可选小 LLM 增强包 ----
+        root.addView(sectionTitle("小 LLM 语义增强（可选增强包）"))
+        root.addView(hintText("可选：导入本地 GGUF 小语言模型（如 Qwen3-0.6B / Qwen2.5-0.5B 的 Q4/IQ4 量化，约 300–400 MB），仅在普通输入框停顿约 0.4 秒后对前 5 个候选做上下文语义重排；按键不等待，敏感输入框禁用。模型只在本地读取，不联网、不上传；关闭开关即释放模型内存。"))
+        val llmSw = Switch(this).apply {
+            text = "启用小 LLM 语义增强"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = LlmPack.enabled(this@SettingsActivity) && LlmPack.hasValidPack(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                if (checked && !LlmPack.hasValidPack(this@SettingsActivity)) {
+                    isChecked = false
+                    Toast.makeText(this@SettingsActivity, "请先导入本地 GGUF 增强包", Toast.LENGTH_SHORT).show()
+                } else {
+                    LlmPack.setEnabled(this@SettingsActivity, checked)
+                    refreshLlmStatus()
+                }
+            }
+        }
+        root.addView(llmSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        val llmStatus = hintText("增强包状态：读取中…")
+        llmStatusView = llmStatus
+        root.addView(llmStatus)
+        refreshLlmStatus()
+        root.addView(actionButton("导入本地 GGUF 模型…") {
+            if (!LlmNative.isLoaded) {
+                Toast.makeText(this, "当前安装包未包含 LLM 运行时", Toast.LENGTH_SHORT).show()
+                return@actionButton
+            }
+            try {
+                llmPicker.launch(arrayOf("*/*"))
+            } catch (_: Throwable) {
+                Toast.makeText(this, "无法打开系统文件选择器", Toast.LENGTH_SHORT).show()
+            }
+        })
+        root.addView(actionButton("移除增强包") {
+            if (!LlmPack.info(this).exists) {
+                Toast.makeText(this, "尚未导入增强包", Toast.LENGTH_SHORT).show()
+                return@actionButton
+            }
+            showManagedDialog(AlertDialog.Builder(this)
+                .setTitle("移除增强包")
+                .setMessage("将删除输入法私有目录中的本地 GGUF 模型并关闭小 LLM 增强，确定继续？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("移除") { _, _ ->
+                    LlmPack.remove(this)
+                    llmSw.isChecked = false
+                    refreshLlmStatus()
+                    Toast.makeText(this, "增强包已移除", Toast.LENGTH_SHORT).show()
+                })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
         val sizeText = hintText("学习数据占用：统计中…")
         root.addView(sizeText)
         refreshLearningSize(sizeText)
@@ -321,6 +390,17 @@ class SettingsActivity : ComponentActivity() {
             return NativeBridge.resetLearning()
         } catch (t: Throwable) {
             return false
+        }
+    }
+
+    private fun refreshLlmStatus() {
+        val tv = llmStatusView ?: return
+        val info = LlmPack.info(this)
+        tv.text = when {
+            !LlmNative.isLoaded -> "增强包状态：当前安装包未包含 LLM 运行时"
+            !info.exists -> "增强包状态：未导入（需自备 GGUF 小模型文件）"
+            !info.valid -> "增强包状态：文件无效或不完整，请重新导入"
+            else -> "增强包状态：${info.name.ifEmpty { "pack.gguf" }} · ${String.format(Locale.ROOT, "%.1f", info.sizeBytes / 1048576f)} MB · ${if (LlmPack.enabled(this)) "已启用" else "已导入未启用"}"
         }
     }
 
