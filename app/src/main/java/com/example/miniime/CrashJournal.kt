@@ -15,6 +15,23 @@ import java.util.Locale
  */
 object CrashJournal {
     private const val FILE_NAME = "last_crash.txt"
+    private const val STAGE_FILE = "last_stage.txt"
+
+    /** 仅记录启动阶段名（绝不包含输入内容），用于定位主线程卡在初始化哪一步。 */
+    fun markStage(context: Context, stage: String) {
+        try {
+            val line = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date()) + " " + stage
+            File(context.applicationContext.filesDir, STAGE_FILE).writeText(line.take(300))
+        } catch (_: Throwable) {}
+    }
+
+    private fun stageSummary(context: Context): String = try {
+        val f = File(context.applicationContext.filesDir, STAGE_FILE)
+        val text = if (f.isFile) f.readText().trim() else ""
+        if (text.isEmpty()) "启动阶段：暂无记录" else "最后启动阶段（仅本机）：$text"
+    } catch (_: Throwable) {
+        "启动阶段：暂无记录"
+    }
 
     fun install(context: Context) {
         val app = context.applicationContext
@@ -45,15 +62,19 @@ object CrashJournal {
         } catch (_: Throwable) {}
     }
 
-    fun summary(context: Context): String = try {
-        val f = File(context.filesDir, FILE_NAME)
-        if (!f.isFile || f.length() <= 0L) "启动诊断：暂无异常记录"
-        else {
-            val text = f.readText().take(4_000)
-            val lines = text.lineSequence().filter { it.isNotBlank() }.take(6).joinToString("\n")
-            "上次异常记录（仅本机）：\n$lines"
+    fun summary(context: Context): String {
+        val stage = stageSummary(context)
+        val crash = try {
+            val f = File(context.applicationContext.filesDir, FILE_NAME)
+            if (!f.isFile || f.length() <= 0L) "启动诊断：暂无异常记录"
+            else {
+                val text = f.readText().take(4_000)
+                val lines = text.lineSequence().filter { it.isNotBlank() }.take(6).joinToString("\n")
+                "上次异常记录（仅本机）：\n$lines"
+            }
+        } catch (_: Throwable) {
+            "启动诊断：暂无异常记录"
         }
-    } catch (_: Throwable) {
-        "启动诊断：暂无异常记录"
+        return stage + "\n" + crash
     }
 }

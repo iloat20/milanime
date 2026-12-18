@@ -377,40 +377,55 @@ class ImeService : InputMethodService() {
     /** 每个输入法进程只检查一次学习库容量，避免每次隐藏都打开 SQLite */
     private var learningPruneChecked = false
 
-    /** 在主线程调用 NativeBridge.init，并记录耗时 */
+    /**
+     * 异步初始化引擎：NativeBridge.init 可能耗时较长，绝不能阻塞主线程等待 FutureTask；
+     * 放到专用引擎线程执行，完成后回主线程切 engineReady 并回放冷启动按键。
+     */
     private fun doInit(startTime: Long) {
         val dictDir = DictInstaller.targetDir(this).absolutePath
         // 建会话前先把学习开关偏好传给引擎（未 init 时只记偏好），避免密码框首次弹出时
         // 先建 learning=true 会话又立刻重建一次
         val wantLearning = learningAllowed()
         val wantNeural = Prefs.neuralRerankEnabled(this)
-        val ok = try {
-            engineCall {
+        CrashJournal.markStage(applicationContext, "engine.init.start")
+        try {
+            engineWorker.execute {
+                var ok = false
                 try {
-                    NativeBridge.setLearningEnabled(wantLearning)
-                    NativeBridge.setNeuralRerankEnabled(wantNeural)
+                    try {
+                        NativeBridge.setLearningEnabled(wantLearning)
+                        NativeBridge.setNeuralRerankEnabled(wantNeural)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "预设引擎开关失败", t)
+                    }
+                    ok = NativeBridge.init(dictDir)
                 } catch (t: Throwable) {
-                    Log.w(TAG, "预设引擎开关失败", t)
+                    Log.w(TAG, "引擎初始化失败", t)
                 }
-                NativeBridge.init(dictDir)
+                val finalOk = ok
+                CrashJournal.markStage(applicationContext, "engine.init.end:$finalOk")
+                mainHandler.post {
+                    if (destroyed) return@post
+                    engineReady = finalOk
+                    engineStarting = false
+                    logv { "native init($dictDir) -> $finalOk 用时 ${SystemClock.elapsedRealtime() - startTime} ms" }
+                    if (finalOk) {
+                        learningOn = wantLearning
+                        neuralRerankOn = wantNeural
+                        applyLearningMode()
+                        syncHiddenWordsIfChanged()
+                        refreshCandidateBar()
+                        updateAutoCaps()
+                        drainPendingEngineKeys()
+                        warmAuxiliaryDecoders()
+                    } else {
+                        pendingEngineKeys.clear()
+                    }
+                }
             }
         } catch (t: Throwable) {
-            Log.w(TAG, "引擎初始化失败", t)
-            false
-        }
-        engineReady = ok
-        engineStarting = false
-        logv { "native init($dictDir) -> $ok 用时 ${SystemClock.elapsedRealtime() - startTime} ms" }
-        if (ok) {
-            learningOn = wantLearning
-            neuralRerankOn = wantNeural
-            applyLearningMode()
-            syncHiddenWordsIfChanged()
-            refreshCandidateBar()
-            updateAutoCaps()
-            drainPendingEngineKeys()
-            warmAuxiliaryDecoders()
-        } else {
+            engineStarting = false
+            Log.w(TAG, "提交引擎初始化失败", t)
             pendingEngineKeys.clear()
         }
     }
@@ -786,7 +801,10 @@ class ImeService : InputMethodService() {
     /** 系统请求输入视图时创建 Compose 键盘表面（候选栏 + 键盘 + 展开层由 ComposeInputView 统一承载） */
     override fun onCreateInputView(): View {
         return try {
-            createInputViewInternal()
+            CrashJournal.markStage(applicationContext, "ImeService.onCreateInputView.start")
+            val view = createInputViewInternal()
+            CrashJournal.markStage(applicationContext, "ImeService.onCreateInputView.end")
+            view
         } catch (t: Throwable) {
             CrashJournal.record(this, t, "ImeService.onCreateInputView")
             buildFallbackInputView(t)
@@ -2100,7 +2118,7 @@ class ImeService : InputMethodService() {
     /** 「不再推荐」的本地持久化：仅存用户主动长按的词语，读取/写入均本地 SharedPreferences */
     private fun loadHiddenWords() {
         try {
-            val sp = getSharedPreferences("miniime_prefs", MODE_PRIVATE)
+            val sp = Prefs.prefs(this)
             hiddenWordsVer = sp.getInt("hidden_words_ver", 0)
             hiddenWords.clear()
             sp.getStringSet("hidden_words", null)?.let { hiddenWords.addAll(it) }
@@ -2110,14 +2128,14 @@ class ImeService : InputMethodService() {
     /** 设置页重置学习数据会递增版本号，进入输入法时只在版本变化时重新读取 */
     private fun syncHiddenWordsIfChanged() {
         try {
-            val ver = getSharedPreferences("miniime_prefs", MODE_PRIVATE).getInt("hidden_words_ver", 0)
+            val ver = Prefs.prefs(this).getInt("hidden_words_ver", 0)
             if (ver != hiddenWordsVer) loadHiddenWords()
         } catch (_: Throwable) {}
     }
 
     private fun persistHiddenWords() {
         try {
-            getSharedPreferences("miniime_prefs", MODE_PRIVATE)
+            Prefs.prefs(this)
                 .edit().putStringSet("hidden_words", LinkedHashSet(hiddenWords)).apply()
         } catch (_: Throwable) {}
     }

@@ -20,7 +20,7 @@ object ClipboardStore {
     fun load(context: Context): MutableList<String> {
         val out = ArrayList<String>()
         try {
-            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+            val raw = Prefs.prefs(context, PREFS).getString(KEY, null)
             if (!raw.isNullOrEmpty()) {
                 val arr = JSONArray(raw)
                 for (i in 0 until arr.length()) {
@@ -37,7 +37,7 @@ object ClipboardStore {
         try {
             val arr = JSONArray()
             for (s in items.take(MAX)) arr.put(s)
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            Prefs.prefs(context, PREFS).edit()
                 .putString(KEY, arr.toString()).apply()
             generation++
         } catch (_: Throwable) {
