@@ -31,6 +31,9 @@ object DictInstaller {
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
 
+    /** 离线因果重排层权重（约 6 KB，旧版安装目录缺失时由 ensureRerankModel 单独补齐，不触发整包重装） */
+    private const val RERANK_FILE = "msime-rerank.bin"
+
     /** 安装完成标记文件名，内容为 DATA_VERSION */
     private const val MARKER_NAME = ".ready"
 
@@ -71,6 +74,27 @@ object DictInstaller {
         }
     }
 
+    /** 旧版已安装目录没有重排权重时，单独补齐这一小文件（不改变 .ready，不重装大词典） */
+    fun ensureRerankModel(context: Context): Boolean {
+        val dir = targetDir(context)
+        val target = File(dir, RERANK_FILE)
+        if (target.isFile && target.length() > 0L) return true
+        if (!dir.exists() && !dir.mkdirs()) return false
+        return try {
+            val tmp = File(dir, "$RERANK_FILE.tmp")
+            val copied = copyAssetToTmp(context.assets, RERANK_FILE, tmp)
+            if (copied <= 0L || !replaceAtomically(tmp, target)) {
+                tmp.delete()
+                false
+            } else {
+                true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "补齐重排权重失败", e)
+            false
+        }
+    }
+
     /**
      * 同步拷贝 assets/dict 到 filesDir/dict。耗时较长，调用方必须放在后台线程。
      * 每个文件先写 .tmp 并 fsync，再原子改名；全部成功后才写 .ready 标记；中途失败下次会整体重来。
@@ -89,7 +113,7 @@ object DictInstaller {
         val totalStart = SystemClock.elapsedRealtime()
         var totalBytes = 0L
         try {
-            for (name in RUNTIME_FILES) {
+            for (name in RUNTIME_FILES + RERANK_FILE) {
                 val start = SystemClock.elapsedRealtime()
                 val target = File(dir, name)
                 val tmp = File(dir, "$name.tmp")

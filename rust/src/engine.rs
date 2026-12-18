@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, TransactionBehavior};
 
+use crate::rerank::Reranker;
 use msime_engine::{
     Command, DictionaryAccess, FrequencyAdjustmentMode, FrequencyAdjustmentOptions,
     FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session, SessionOptions, fuzzy_rule,
@@ -137,6 +138,10 @@ struct Engine {
     phrases: Vec<(String, String)>,
     /// 当前会话是否允许学习（敏感输入框会临时关闭，需重建会话）
     learning: bool,
+    /// 离线因果 Transformer 重排层（权重缺失时 None，完全回退引擎原排序）
+    reranker: Option<Reranker>,
+    /// 最近上屏上下文（最多 8 个字符），供重排层前缀 KV 使用
+    context: String,
 }
 
 thread_local! {
@@ -242,6 +247,7 @@ pub fn init(dict_dir: &str) -> bool {
 
     ENGINE.with(|cell| {
         // 先丢弃旧会话（会写下学习并归还连接），再放入新会话
+        let reranker = Reranker::load(&resources.join("msime-rerank.bin"));
         *cell.borrow_mut() = Some(Engine {
             dict_dir: dict_dir.to_owned(),
             paths,
@@ -249,6 +255,8 @@ pub fn init(dict_dir: &str) -> bool {
             session,
             phrases: Vec::new(),
             learning,
+            reranker,
+            context: String::new(),
         });
     });
     true
@@ -331,6 +339,19 @@ fn snapshot_of(engine: &Engine) -> UiSnapshot {
     }
 }
 
+/// 把重排层的候选池 log Z 精排应用到快照（权重缺失或未启用时原样返回）。
+fn rerank_snapshot(engine: &mut Engine, snap: &mut UiSnapshot) {
+    if snap.candidates.len() < 2 {
+        return;
+    }
+    let pre = snap.preedit.clone();
+    let pred = snap.prediction;
+    let Engine { reranker, context, .. } = engine;
+    if let Some(rr) = reranker.as_mut() {
+        rr.rerank(&pre, pred, context, &mut snap.candidates);
+    }
+}
+
 /// pushKeySnapshot(key)：推入按键并一次性返回组成状态 + 预编辑串 + 是否联想 + 候选列表。
 /// 替代原来 pushKey + isComposing + preedit + candidates 的 4 次 JNI 往返与 4 次 display_snapshot。
 pub fn push_key_snapshot(key: &str) -> UiSnapshot {
@@ -340,7 +361,9 @@ pub fn push_key_snapshot(key: &str) -> UiSnapshot {
             return UiSnapshot::default();
         };
         apply_key(engine, key);
-        snapshot_of(engine)
+        let mut snap = snapshot_of(engine);
+        rerank_snapshot(engine, &mut snap);
+        snap
     })
 }
 
@@ -356,14 +379,20 @@ pub fn push_sequence_snapshot(keys: &str) -> UiSnapshot {
                 engine.session.character(b, false);
             }
         }
-        snapshot_of(engine)
+        let mut snap = snapshot_of(engine);
+        rerank_snapshot(engine, &mut snap);
+        snap
     })
 }
 
 /// snapshot()：只读当前展示快照（select / reset 之后刷新候选栏用）
 pub fn snapshot() -> UiSnapshot {
-    ENGINE.with(|cell| match cell.borrow().as_ref() {
-        Some(engine) => snapshot_of(engine),
+    ENGINE.with(|cell| match cell.borrow_mut().as_mut() {
+        Some(engine) => {
+            let mut snap = snapshot_of(engine);
+            rerank_snapshot(engine, &mut snap);
+            snap
+        }
         None => UiSnapshot::default(),
     })
 }
@@ -413,7 +442,8 @@ pub fn select_snapshot(index: usize) -> (String, UiSnapshot) {
             return (String::new(), UiSnapshot::default());
         };
         let text = engine.session.select(index).commit.unwrap_or_default();
-        let snap = snapshot_of(engine);
+        let mut snap = snapshot_of(engine);
+        rerank_snapshot(engine, &mut snap);
         (text, snap)
     })
 }
@@ -426,7 +456,8 @@ pub fn remove_candidate_snapshot(index: usize) -> (bool, UiSnapshot) {
             return (false, UiSnapshot::default());
         };
         let handled = engine.session.remove(index).handled;
-        let snap = snapshot_of(engine);
+        let mut snap = snapshot_of(engine);
+        rerank_snapshot(engine, &mut snap);
         (handled, snap)
     })
 }
@@ -629,8 +660,25 @@ pub fn set_rescoring_context(context: &str) {
     ENGINE.with(|cell| {
         if let Some(engine) = cell.borrow_mut().as_mut() {
             engine.session.set_rescoring_context(context);
+            let tail: Vec<char> = context.chars().rev().take(8).collect();
+            engine.context = tail.into_iter().rev().collect();
         }
     });
+}
+
+/// 读取最近一次重排层的耗时与 KV 复用统计（主机基准/回归用；不暴露输入内容）。
+/// 返回 (prefix_us, score_us, prefix_reused_tokens, prefix_computed_tokens) 及重排次数。
+pub fn rerank_metrics() -> (u64, u64, u64, u64, u64) {
+    ENGINE.with(|cell| match cell.borrow().as_ref().and_then(|e| e.reranker.as_ref()) {
+        Some(rr) => (
+            rr.stats.last_prefix_us,
+            rr.stats.last_score_us,
+            rr.stats.prefix_reused_tokens,
+            rr.stats.prefix_computed_tokens,
+            rr.stats.reranked_snapshots,
+        ),
+        None => (0, 0, 0, 0, 0),
+    })
 }
 
 /// setUserPhrases(keys, texts)：把「拼音编码 → 词语/短语」写入引擎的宿主短语表。
