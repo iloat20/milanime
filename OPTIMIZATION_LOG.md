@@ -136,3 +136,12 @@
 - `assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease` → BUILD SUCCESSFUL（3m53s；testDebugUnitTest NO-SOURCE）
 - lint 0 errors / 31 warnings；check-privacy 9/9；run-selftest 96/96；verify-all 全 OK
 - 用户「全部你来决定」的决策已写入 MORNING_REPORT.md 补充章节与 BLOCKED.md
+
+
+## R17 2026-12-18 12:50 CST — 内置注意力 Seq2Seq 拼音纠错模型（v0.9.64）
+- 目标：把轻量离线拼音纠错模型接入 Rust 引擎既有纠错试算链路，作为默认纠错引擎，随 APK 内置。
+- 训练：`tools/train_pinyin_seq2seq.py` 从本地 `msime-pinyin.db` 高频 key 合成噪声（重复/漏字/颠倒/邻键替换/插入），训练 Encoder 自注意力 + 每输入字符 3 槽位交叉注意力 Decoder（vocab 27、d_model 64、2 层、共享输入复制先验），动态范围 int8 量化导出到 `assets/models/pinyin_seq2seq.tflite`（271,648 B，约 5.3M MACs）。
+- 接入：`PinyinSeq2SeqCorrector`（TFLite 2.16.1，单线程，无网络/磁盘写入）+ `PinyinSeq2SeqCodec`；仅处理切不成合法全拼的串，模型纠正串优先于规则变体，经 `NativeBridge.probeCorrections` 在引擎原会话结合词频/上下文择优；模型缺失/异常静默回退现有规则纠错。
+- 验证：32 → 36 项 JUnit（新增 4 项编解码单测）、Rust 4 项、selftest 93 项、lint、verify-all、隐私体检 9/9 通过；TFLite sanity `zhonngguo→zhongguo`、`nihoa→nihao`、`shijiee→shijie`、`woshinihao→woshinihao`。
+- 指标：APK +约 3.68 MB（TFLite arm64 原生库 3.4 MB + 模型 271 KB）；模型大小约为目标 1.5 MB 的 18%。held-out 合成噪声 exact-match 451/2000（22.55%，测试集随机 1–2 编辑、存在多个合法拼音歧义；模型输出仅作为候选之一由引擎重排）。
+- 结论：保留。风险：中低；无真机 adb，端侧延迟与真实键盘候选命中率待真机验证。
