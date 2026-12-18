@@ -914,11 +914,76 @@ private fun ExpandedGridContent(state: ComposeInputState, callbacks: ComposeCall
 // 候选栏 Compose 画布
 // ======================================================================
 
+/** 折叠候选栏一帧的布局结果：候选槽位、是否使用顶部展开键、可见候选数。 */
+private data class CollapsedLayout(
+    val slots: List<CandidateUi.Slot>,
+    val topMode: Boolean,
+    val visibleCount: Int,
+)
+
+/**
+ * 候选栏布局缓存：候选文本、宽度、字号、密度、preedit 均未变时直接复用槽位，
+ * 避免光标闪烁/按压态重绘时重复 measureText 与 distributeWidths。
+ */
+private class CandidateLayoutCache {
+    private var lastCandidates: List<String>? = null
+    private var lastPreedit = ""
+    private var lastWidthPx = -1f
+    private var lastDensity = -1f
+    private var lastTextSize = -1f
+    private var lastMaxVisible = -1
+    private var lastInline = false
+    private var lastResult: CollapsedLayout? = null
+
+    fun get(state: ComposeInputState, widthPx: Float, density: Float, paint: Paint): CollapsedLayout {
+        val cached = lastResult
+        if (cached != null && lastWidthPx == widthPx && lastDensity == density &&
+            lastTextSize == state.candTextSize && lastMaxVisible == state.maxVisible &&
+            lastInline == state.inlineActive && lastPreedit == state.preedit &&
+            (lastCandidates === state.candidates || lastCandidates == state.candidates)) {
+            return cached
+        }
+        val slots = CandidateUi.collapsedSlots(state, widthPx, density, paint)
+        val visible = slots.count { it.kind == CandidateUi.KIND_SELECT }
+        val topMode = CandidateUi.usesTopChevron(
+            state.candidates, widthPx, density, state.candTextSize, state.maxVisible, paint
+        )
+        val result = CollapsedLayout(slots, topMode, visible)
+        lastCandidates = state.candidates
+        lastPreedit = state.preedit
+        lastWidthPx = widthPx
+        lastDensity = density
+        lastTextSize = state.candTextSize
+        lastMaxVisible = state.maxVisible
+        lastInline = state.inlineActive
+        lastResult = result
+        return result
+    }
+}
+
 @Composable
 private fun CandidateBarCanvas(state: ComposeInputState, callbacks: ComposeCallbacks, modifier: Modifier) {
     val density = LocalDensity.current.density
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) } }
     val prePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif", Typeface.NORMAL) } }
+    val caretPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val dividerPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val textPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val chipPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val chevronPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+    }
+    val chevronPath = remember { Path() }
+    val layoutCache = remember { CandidateLayoutCache() }
     var caretOn by remember { mutableStateOf(true) }
     LaunchedEffect(state.preedit, state.windowVisible) {
         caretOn = true
@@ -971,10 +1036,8 @@ private fun CandidateBarCanvas(state: ComposeInputState, callbacks: ComposeCallb
                 val caretX = (x + pw + 2f * density).coerceAtMost(w * 0.72f)
                 val cy = baseline - 3.9f * density
                 val half = 8f * density
-                val cp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (state.glassMode) 0xFF2E6BD6.toInt() else 0xFF808080.toInt()
-                }
-                c.drawRoundRect(caretX, cy - half, caretX + 1.5f * density, cy + half, 0.8f * density, 0.8f * density, cp)
+                caretPaint.color = if (state.glassMode) 0xFF2E6BD6.toInt() else 0xFF808080.toInt()
+                c.drawRoundRect(caretX, cy - half, caretX + 1.5f * density, cy + half, 0.8f * density, 0.8f * density, caretPaint)
             }
         }
         val idle = state.preedit.isEmpty() && state.candidates.isEmpty()
@@ -987,29 +1050,21 @@ private fun CandidateBarCanvas(state: ComposeInputState, callbacks: ComposeCallb
             return@ComposeCanvas
         }
         if (state.candidates.isEmpty()) return@ComposeCanvas
-        val slots = CandidateUi.collapsedSlots(state, w, density, paint)
-        val visibleCount = slots.count { it.kind == CandidateUi.KIND_SELECT }
-        val topMode = CandidateUi.usesTopChevron(
-            state.candidates, w, density, state.candTextSize, state.maxVisible, paint
-        )
+        val layout = layoutCache.get(state, w, density, paint)
+        val slots = layout.slots
+        val visibleCount = layout.visibleCount
+        val topMode = layout.topMode
         if (state.candidates.size > visibleCount && !topMode) {
-            val dp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (state.glassMode) 0x33000000 else 0x22FFFFFF
-                strokeWidth = 1f * density
-            }
+            dividerPaint.color = if (state.glassMode) 0x33000000 else 0x22FFFFFF
+            dividerPaint.strokeWidth = 1f * density
             val dividerX = w - CandidateUi.DIVIDER_RIGHT_DP * density
             val rowCenter = (CandidateUi.TOP_PAD_DP + CandidateUi.PRE_H_DP + CandidateUi.ROW_H_DP / 2f) * density
-            c.drawLine(dividerX, rowCenter - 10f * density, dividerX, rowCenter + 10f * density, dp)
+            c.drawLine(dividerX, rowCenter - 10f * density, dividerX, rowCenter + 10f * density, dividerPaint)
         }
         val firstBg = if (state.glassMode) 0 else 0xFF1F1F1F.toInt()
-        val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (state.glassMode) 0x18000000 else 0x33FFFFFF
-        }
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            textAlign = Paint.Align.CENTER
-            textSize = state.candTextSize * density
-        }
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textPaint.textSize = state.candTextSize * density
         for (slot in slots) {
             when (slot.kind) {
                 CandidateUi.KIND_SELECT -> {
@@ -1021,8 +1076,8 @@ private fun CandidateBarCanvas(state: ComposeInputState, callbacks: ComposeCallb
                         val ch = min(32f * density, slot.bottom - slot.top)
                         val cx = (slot.left + slot.right) / 2f
                         val cy = (slot.top + slot.bottom) / 2f
-                        val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2A2A2A.toInt() }
-                        c.drawRoundRect(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f, 6f * density, 6f * density, chip)
+                        chipPaint.color = 0xFF2A2A2A.toInt()
+                        c.drawRoundRect(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f, 6f * density, 6f * density, chipPaint)
                     }
                     textPaint.color = when {
                         first && state.glassMode -> 0xFF1D5FBF.toInt()
@@ -1035,21 +1090,15 @@ private fun CandidateBarCanvas(state: ComposeInputState, callbacks: ComposeCallb
                     c.drawText(state.candidates[slot.index], (slot.left + slot.right) / 2f, baseline, textPaint)
                 }
                 CandidateUi.KIND_EXPAND -> {
-                    val cp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = if (state.glassMode) 0xFF6E6E6E.toInt() else 0xFFB0B0B0.toInt()
-                        style = Paint.Style.STROKE
-                        strokeWidth = 1.15f * density
-                        strokeCap = Paint.Cap.ROUND
-                        strokeJoin = Paint.Join.ROUND
-                    }
+                    chevronPaint.color = if (state.glassMode) 0xFF6E6E6E.toInt() else 0xFFB0B0B0.toInt()
+                    chevronPaint.strokeWidth = 1.15f * density
                     val cx = (slot.left + slot.right) / 2f
                     val cy = (slot.top + slot.bottom) / 2f
-                    val path = Path().apply {
-                        moveTo(cx - 8f * density, cy - 4.5f * density)
-                        lineTo(cx, cy + 4.5f * density)
-                        lineTo(cx + 8f * density, cy - 4.5f * density)
-                    }
-                    c.drawPath(path, cp)
+                    chevronPath.reset()
+                    chevronPath.moveTo(cx - 8f * density, cy - 4.5f * density)
+                    chevronPath.lineTo(cx, cy + 4.5f * density)
+                    chevronPath.lineTo(cx + 8f * density, cy - 4.5f * density)
+                    c.drawPath(chevronPath, chevronPaint)
                 }
                 CandidateUi.KIND_COLLAPSE -> {
                     textPaint.color = if (state.glassMode) 0xFF1D5FBF.toInt() else 0xFF8FB4F0.toInt()
@@ -1133,6 +1182,31 @@ private fun drawTool(c: Canvas, icon: Int, cx: Float, cy: Float, state: ComposeI
 // 键盘 Compose 画布 + 多点触控
 // ======================================================================
 
+private class KeyboardPaints {
+    val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+    }
+    val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+    }
+    val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        textAlign = Paint.Align.CENTER
+    }
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val pressedOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val previewBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val iconPath = Path()
+}
+
 @Composable
 private fun KeyboardCanvas(state: ComposeInputState, callbacks: ComposeCallbacks, modifier: Modifier) {
     val density = LocalDensity.current.density
@@ -1145,6 +1219,7 @@ private fun KeyboardCanvas(state: ComposeInputState, callbacks: ComposeCallbacks
     val cbRef = remember { arrayOfNulls<ComposeCallbacks>(1) }
     SideEffect { cbRef[0] = callbacks }
 
+    val paints = remember { KeyboardPaints() }
     val handler = remember { Handler(Looper.getMainLooper()) }
     DisposableEffect(Unit) {
         onDispose {
@@ -1192,7 +1267,7 @@ private fun KeyboardCanvas(state: ComposeInputState, callbacks: ComposeCallbacks
     ) {
         val w = size.width.toFloat()
         val h = size.height.toFloat()
-        drawKeyboardSurface(drawContext.canvas.nativeCanvas, w, h, placed, state, density)
+        drawKeyboardSurface(drawContext.canvas.nativeCanvas, w, h, placed, state, density, paints)
     }
 }
 
@@ -1499,28 +1574,16 @@ private fun ComposeInputState.setPageInternal(p: Int) {
 // ======================================================================
 
 private fun drawKeyboardSurface(
-    c: Canvas, w: Float, h: Float, keys: List<PlacedKey>, state: ComposeInputState, density: Float
+    c: Canvas, w: Float, h: Float, keys: List<PlacedKey>, state: ComposeInputState, density: Float,
+    paints: KeyboardPaints
 ) {
     val glass = state.glassMode
     val shiftOn = state.effectiveShift
-    val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        textAlign = Paint.Align.CENTER
-    }
-    val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        textAlign = Paint.Align.CENTER
-    }
-    val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        textAlign = Paint.Align.CENTER
-    }
+    val keyPaint = paints.keyPaint
+    val stroke = paints.stroke
+    val textPaint = paints.textPaint
+    val subPaint = paints.subPaint
+    val labelPaint = paints.labelPaint
     val radius = (if (glass) 6f else 7.5f) * density
     val whiteGlassA = ((0.30f + 0.55f * state.glassOpacity) * 255f).toInt().coerceIn(60, 235)
     val whiteGlass = (whiteGlassA shl 24) or 0x00FFFFFF
@@ -1542,7 +1605,8 @@ private fun drawKeyboardSurface(
                 k.style == CKeyStyle.ACTION -> blueGlass
                 else -> whiteGlass
             }
-            c.drawRoundRect(pk.left + 0.6f * density, pk.top + 1.0f * density, pk.right - 0.6f * density, pk.bottom + 1.4f * density, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x16000000 })
+            paints.shadowPaint.color = 0x16000000
+            c.drawRoundRect(pk.left + 0.6f * density, pk.top + 1.0f * density, pk.right - 0.6f * density, pk.bottom + 1.4f * density, radius, radius, paints.shadowPaint)
             c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, keyPaint)
             if (pressed && !isShift) {
                 keyPaint.color = 0x24000000
@@ -1559,7 +1623,8 @@ private fun drawKeyboardSurface(
             }
             c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, keyPaint)
             if (pressed && !isShift && k.style != CKeyStyle.ACTION) {
-                c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF })
+                paints.pressedOverlayPaint.color = 0x22FFFFFF
+                c.drawRoundRect(pk.left, pk.top, pk.right, pk.bottom, radius, radius, paints.pressedOverlayPaint)
             }
         }
         val fg = when {
@@ -1570,8 +1635,8 @@ private fun drawKeyboardSurface(
         }
         val kh = pk.height
         when {
-            k.icon == CKeyIcon.SHIFT -> drawShiftIcon(c, pk, fg, stroke, density)
-            k.icon == CKeyIcon.BACKSPACE -> drawBackspaceIcon(c, pk, fg, stroke, density)
+            k.icon == CKeyIcon.SHIFT -> drawShiftIcon(c, pk, fg, stroke, density, paints.iconPath)
+            k.icon == CKeyIcon.BACKSPACE -> drawBackspaceIcon(c, pk, fg, stroke, density, paints.iconPath)
             k.value == KeyboardUi.KEY_LANG -> drawLangKey(c, pk, state.chineseMode, glass, labelPaint, stroke, density)
             k.style == CKeyStyle.ACTION -> drawCenteredLabel(c, pk, k.label, fg, kh * 0.355f, labelPaint)
             k.sub != null -> {
@@ -1606,8 +1671,8 @@ private fun drawKeyboardSurface(
             val cx = pk.cx.coerceIn(pw / 2f + 4f * density, w - pw / 2f - 4f * density)
             var top = pk.top - ph - 6f * density
             if (top < 2f * density) top = pk.top + 2f * density
-            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (glass) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt() }
-            c.drawRoundRect(cx - pw / 2f, top, cx + pw / 2f, top + ph, 9f * density, 9f * density, bg)
+            paints.previewBgPaint.color = if (glass) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
+            c.drawRoundRect(cx - pw / 2f, top, cx + pw / 2f, top + ph, 9f * density, 9f * density, paints.previewBgPaint)
             textPaint.color = if (glass) colorGlassText else 0xFFECECEC.toInt()
             textPaint.textSize = keyH * 0.52f
             val base = top + ph / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
@@ -1623,41 +1688,39 @@ private fun drawCenteredLabel(c: Canvas, pk: PlacedKey, text: String, color: Int
     c.drawText(text, pk.cx, baseline, paint)
 }
 
-private fun drawShiftIcon(c: Canvas, pk: PlacedKey, color: Int, paint: Paint, density: Float) {
+private fun drawShiftIcon(c: Canvas, pk: PlacedKey, color: Int, paint: Paint, density: Float, path: Path) {
     val s = pk.height
     val head = s * 0.145f
     val stem = s * 0.062f
     val top = pk.cy - s * 0.150f
     val shoulder = pk.cy + s * 0.020f
     val bottom = pk.cy + s * 0.145f
-    val path = Path().apply {
-        moveTo(pk.cx, top)
-        lineTo(pk.cx - head, shoulder)
-        lineTo(pk.cx - stem, shoulder)
-        lineTo(pk.cx - stem, bottom)
-        lineTo(pk.cx + stem, bottom)
-        lineTo(pk.cx + stem, shoulder)
-        lineTo(pk.cx + head, shoulder)
-        close()
-    }
+    path.reset()
+    path.moveTo(pk.cx, top)
+    path.lineTo(pk.cx - head, shoulder)
+    path.lineTo(pk.cx - stem, shoulder)
+    path.lineTo(pk.cx - stem, bottom)
+    path.lineTo(pk.cx + stem, bottom)
+    path.lineTo(pk.cx + stem, shoulder)
+    path.lineTo(pk.cx + head, shoulder)
+    path.close()
     paint.color = color
     paint.strokeWidth = 1.6f * density
     c.drawPath(path, paint)
 }
 
-private fun drawBackspaceIcon(c: Canvas, pk: PlacedKey, color: Int, paint: Paint, density: Float) {
+private fun drawBackspaceIcon(c: Canvas, pk: PlacedKey, color: Int, paint: Paint, density: Float, path: Path) {
     val s = pk.height
     val w = s * 0.185f
     val hh = s * 0.130f
     val tip = s * 0.062f
-    val path = Path().apply {
-        moveTo(pk.cx - w, pk.cy)
-        lineTo(pk.cx - w + tip, pk.cy - hh)
-        lineTo(pk.cx + w, pk.cy - hh)
-        lineTo(pk.cx + w, pk.cy + hh)
-        lineTo(pk.cx - w + tip, pk.cy + hh)
-        close()
-    }
+    path.reset()
+    path.moveTo(pk.cx - w, pk.cy)
+    path.lineTo(pk.cx - w + tip, pk.cy - hh)
+    path.lineTo(pk.cx + w, pk.cy - hh)
+    path.lineTo(pk.cx + w, pk.cy + hh)
+    path.lineTo(pk.cx - w + tip, pk.cy + hh)
+    path.close()
     paint.color = color
     paint.strokeWidth = 1.6f * density
     c.drawPath(path, paint)
