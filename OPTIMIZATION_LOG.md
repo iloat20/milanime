@@ -83,3 +83,11 @@
 - 最终大小：debug 64,141,305 B；release 53,559,435 B。
 - 停止条件：高优先级优化项完成且指标达标；设备测试/冒烟按 BLOCKED 记录。
 - 生成 MORNING_REPORT.md。
+
+## R11 2026-12-18 08:38 CST — 离线语音在离开输入框/隐藏键盘时取消并延后销毁识别器
+- 来源：只读审计问题 3、18（高/低）。
+- 问题：onFinishInput/onWindowHidden 未取消离线语音，键盘隐藏后 SpeechRecognizer 可能继续持有录音与监听器；识别回调栈内同步 stop/cancel/destroy 存在重入风险。
+- 改动：ImeService.kt onFinishInput/onWindowHidden 各增加 offlineVoice?.cancel()（+2）；OfflineVoiceInput.kt onError/onResults 改为 mainHandler.post { cancel() }（+8/-2）。
+- 验证：`./gradlew :app:assembleDebug` → BUILD SUCCESSFUL（1m20s）；verify-all 全 OK，selftest 96/96。
+- 指标：语音会话在 2 个额外退出路径被清理；主线程回调销毁重入风险消除。
+- 结论：保留。风险：低（权限/联网规则不变）。

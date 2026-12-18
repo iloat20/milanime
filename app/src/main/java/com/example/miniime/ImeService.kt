@@ -455,6 +455,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         lastSelStart = -1
         composingNow = false
         pendingEngineKeys.clear()
+        offlineVoice?.cancel()
         if (localPredictorInitialized) localPredictor.flush()
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
@@ -861,6 +862,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         keyboardView?.cancelPendingInput()
         // 键盘隐藏说明用户已离开当前输入态：丢弃尚未回放的冷启动按键，避免下次弹出时突然插入旧字符
         pendingEngineKeys.clear()
+        offlineVoice?.cancel()
         if (localPredictorInitialized) localPredictor.flush()
         closeClipboard()
         glassBlurWindow?.setVisible(false)
