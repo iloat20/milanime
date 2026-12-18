@@ -76,6 +76,13 @@ internal class CandidateBarDirtyView(context: Context) : View(context) {
     private var snapshot: CandidateBarSnapshot? = null
     private var oldInputs: CandidateDiffPlanner.Inputs? = null
     private var currentSlots: List<CandidateUi.Slot> = emptyList()
+    private data class CachedBarLayout(
+        val slots: List<CandidateUi.Slot>,
+        val visibleCount: Int,
+        val topMode: Boolean,
+        val divider: Boolean
+    )
+    private val layoutCache = CandidateLayoutCache<CachedBarLayout>()
     private var currentTopMode = false
     private var currentDivider = false
     private var currentIdle = true
@@ -157,15 +164,26 @@ internal class CandidateBarDirtyView(context: Context) : View(context) {
         layoutState.maxVisible = newSnapshot.maxVisible
         val wf = w.toFloat()
         val hf = h.toFloat()
-        val slots = if (newSnapshot.inlineActive) emptyList()
-            else CandidateUi.collapsedSlots(layoutState, wf, density, paint)
+        val idle = newSnapshot.preedit.isEmpty() && newSnapshot.candidates.isEmpty() && !newSnapshot.inlineActive
+        // 槽位几何跨帧缓存：preedit 文本/光标闪烁不参与 key，命中时不重新 measureText
+        val layout = layoutCache.getOrCompute(
+            newSnapshot.candidates, idle, newSnapshot.inlineActive,
+            wf, density, newSnapshot.candTextSize, newSnapshot.maxVisible
+        ) {
+            val computedSlots = if (newSnapshot.inlineActive) emptyList()
+                else CandidateUi.collapsedSlots(layoutState, wf, density, paint)
+            val visible = computedSlots.count { it.kind == CandidateUi.KIND_SELECT }
+            val top = CandidateUi.usesTopChevron(
+                newSnapshot.candidates, wf, density, newSnapshot.candTextSize, newSnapshot.maxVisible, paint
+            )
+            CachedBarLayout(computedSlots, visible, top, newSnapshot.candidates.size > visible && !top)
+        }
+        val slots = layout.slots
         currentSlots = slots
-        val visibleCount = slots.count { it.kind == CandidateUi.KIND_SELECT }
-        currentTopMode = CandidateUi.usesTopChevron(
-            newSnapshot.candidates, wf, density, newSnapshot.candTextSize, newSnapshot.maxVisible, paint
-        )
-        currentDivider = newSnapshot.candidates.size > visibleCount && !currentTopMode
-        currentIdle = newSnapshot.preedit.isEmpty() && newSnapshot.candidates.isEmpty() && !newSnapshot.inlineActive
+        val visibleCount = layout.visibleCount
+        currentTopMode = layout.topMode
+        currentDivider = layout.divider
+        currentIdle = idle
         val plannerSlots = slots.map { s ->
             val text = when (s.kind) {
                 CandidateUi.KIND_SELECT -> newSnapshot.candidates.getOrElse(s.index) { "" }
