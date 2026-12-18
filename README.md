@@ -1,6 +1,6 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 已上屏记忆的安卓拼音输入法（`v0.9.57` / `versionCode 99`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 已上屏记忆的安卓拼音输入法（`v0.9.58` / `versionCode 100`）。
 
 - **包名**：`com.example.miniime`
 - **技术路线**：Kotlin 输入法服务 + 自绘 Canvas 键盘 + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
