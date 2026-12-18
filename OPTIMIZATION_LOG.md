@@ -170,3 +170,16 @@
 - 验证：Debug/Release 构建、40 项 JUnit、Rust 4 项、selftest 93 项、lint（0 error）、verify-all、隐私体检 9/9 通过。
 - 指标：候选栏每帧 measureText 从多次降为缓存未命中时一次；按键绘制每帧新分配 Paint 从每个按键数个降为 0（复用 remembered 对象）。
 - 结论：保留。风险：低；候选缓存以内容/尺寸为键，候选、字号、宽度或 preedit 变化会重建；真机帧率仍待设备验证。
+
+
+## R21 2026-12-18 14:20 CST — 引擎线程迁移、选区回声、分层局部重绘与性能基线（v0.9.68）
+- 来源：用户「落地优先级建议」/goal 第一步、第三步与持续项。
+- 改动：
+  1. `ImeService` 新增专用单线程 `engineWorker`，全部 `NativeBridge` 引擎调用串行到该线程（满足 Rust `thread_local` 会话归属）；`pushLetter`/退格/滑行改为异步快照，按键序号 `engineInputGeneration` 只应用最新一代，主线程不等待词典查询/解码。init/prune/select/setContext 等控制路径也迁移到引擎线程；`onDestroy` 在引擎线程 `shutdown` 后再关闭执行器。
+  2. 新增 `SelectionEchoTracker`（纯 Kotlin + 5 项单测）并接入 `onUpdateSelection`/`commitText`：匹配预期光标或组字范围的迟到回报视为回声忽略；只有系统给出有效候选范围且光标落在范围外才取消组字。`KeyHitArea` 最近键命中沿用 v0.9.66。
+  3. 渲染分层：候选栏拆为内容层 Canvas + 光标层 Canvas（光标闪烁不再重绘候选文字）；键盘拆为静态键面层 + 按压/预览层（按下/抬起只重绘轻量覆盖层）；液态玻璃模糊继续走独立子窗口/Backdrop 链路。
+  4. 新增 `PerformanceMetrics`（P50/P99 环形缓冲，4 项单测）并在 `ImeService` 记录每键延迟、引擎解码耗时、`Window.OnFrameMetricsAvailableListener` 帧总耗时与 jank 率；Rust `host_bench` 增加 P99；新增 `scripts/perf-baseline.sh`（无 adb 时输出 BLOCKED）。
+  5. 版本 0.9.68 / 110；README 同步。
+- 验证：`:app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease` BUILD SUCCESSFUL（3m57s）；JUnit 49 项全通过（新增 SelectionEchoTracker 5 + PerformanceMetrics 4）；Rust 4 项通过；selftest 93 项通过；lint 0 error / 35 warning；`verify-all.sh` 全 OK；隐私体检 9/9；APK 57,278,772 B。
+- 指标：`host_bench`（开发机 x86_64，含 4 MB int8 神经整句重排）`nihao` 300 轮 / 1500 键：avg 0.150 ms，P50 0.168 ms，P95 0.194 ms，P99 0.241 ms，max 1.299 ms；主线程同步引擎调用降为 0（按键热路径异步提交），`scripts/perf-baseline.sh` 在本机无 adb 输出 BLOCKED。
+- 结论：保留。风险：中低；引擎线程迁移改变调用时序为串行队列，需真机验证快速连打与选词交互；真机 FrameTimeline/Perfetto 基线无 adb 仍 BLOCKED；KV 缓存复用与 0.14 ms log-Z 重排层未实现。
