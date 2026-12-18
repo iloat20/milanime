@@ -358,6 +358,7 @@ class SettingsActivity : ComponentActivity() {
             )
         ))
         root.addView(bodyText(getString(R.string.about_license)))
+        root.addView(hintText(CrashJournal.summary(this)))
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(0xFF050505.toInt())
