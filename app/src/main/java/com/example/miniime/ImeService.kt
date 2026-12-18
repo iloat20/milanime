@@ -1,10 +1,8 @@
 package com.example.miniime
 
-import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -76,7 +74,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     @Volatile private var swipeDecoder: SwipeDecoder? = null
     /** 英文滑行词表 / ONNX 校对器是否已在后台预热，避免首次英文空格或滑行卡主线程 */
     private var auxWarmed = false
-    private var offlineVoice: OfflineVoiceInput? = null
 
     /** 是否中文模式（false = 英文直输模式） */
     private var chineseMode = true
@@ -147,7 +144,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     override fun onCreate() {
         super.onCreate()
-        active = this
         loadHiddenWords()
         logv { "onCreate" }
         // 剪贴板历史：JSON 读取/解析放后台，主线程只接收结果；加载完成前不 capture，避免空列表覆盖旧历史
@@ -237,10 +233,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
     }
 
-    /** 个人词库版本：设置页改动后版本号递增，输入法只在版本变化时读取 JSON 并推给引擎 */
-    private var userPhraseVer = -1
-    /** 个人词库后台加载序号：丢弃过期的后台加载结果，避免旧版本覆盖新词条 */
-    private var userPhraseLoadSeq = 0
     /** 每个输入法进程只检查一次学习库容量，避免每次隐藏都打开 SQLite */
     private var learningPruneChecked = false
 
@@ -264,9 +256,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (ok) {
             learningOn = wantLearning
             neuralRerankOn = wantNeural
-            userPhraseVer = -1
             applyLearningMode()
-            applyUserPhrases()
             syncHiddenWordsIfChanged()
             refreshCandidateBar()
             updateAutoCaps()
@@ -309,6 +299,15 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                     localPredictor
                 } catch (t: Throwable) {
                     Log.w(TAG, "预热本地联想词对失败", t)
+                }
+                if (destroyed) return@execute
+                try {
+                    if (typedHistoryStore == null) {
+                        val store = TypedHistoryStore(applicationContext)
+                        if (!destroyed) typedHistoryStore = store
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "预热已上屏记忆失败", t)
                 }
             }
         } catch (t: Throwable) {
@@ -388,47 +387,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         return false
     }
 
-    /**
-     * 把设置页维护的个人词库推给引擎（内容未变时跳过 JNI）。
-     * JSON 解析与数组构造放到 initWorker，主线程只做一次 JNI 提交，避免词条多时弹键盘卡顿（P1 A5）。
-     */
-    private fun applyUserPhrases() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val ver = UserPhrases.version(this)
-        if (ver == userPhraseVer) return
-        userPhraseVer = ver
-        val seq = ++userPhraseLoadSeq
-        try {
-            initWorker.execute {
-                if (destroyed) return@execute
-                val list = try {
-                    UserPhrases.load(applicationContext)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "个人词库后台读取失败", t)
-                    mainHandler.post { if (seq == userPhraseLoadSeq) userPhraseVer = -1 }
-                    return@execute
-                }
-                val keys = list.map { it.key }.toTypedArray()
-                val texts = list.map { it.text }.toTypedArray()
-                mainHandler.post {
-                    if (destroyed || !engineReady || seq != userPhraseLoadSeq || userPhraseVer != ver) return@post
-                    val ok = try {
-                        NativeBridge.setUserPhrases(keys, texts)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "个人词库同步失败", t)
-                        false
-                    }
-                    if (!ok) userPhraseVer = -1
-                    logv { "个人词库同步 ${list.size} 条 -> $ok" }
-                    if (ok) refreshCandidateBar()
-                }
-            }
-        } catch (t: Throwable) {
-            userPhraseVer = -1
-            Log.w(TAG, "提交个人词库加载任务失败", t)
-        }
-    }
-
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         // 敏感输入框（密码等）：关闭引擎学习与联想，且不上报任何上下文
@@ -440,11 +398,11 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         pendingEngineKeys.clear()
         // 已初始化时只做轻量版本检查；首次加载已放到 initWorker 预热，避免 onStartInput 主线程读盘。
         if (localPredictorInitialized) localPredictor.reload()
+        typedHistoryStore?.reload()
         lastSelStart = -1
         composingNow = false
         swipeCandidates = null
         englishWord.setLength(0)
-        offlineVoice?.cancel()
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
@@ -464,8 +422,9 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         lastSelStart = -1
         composingNow = false
         pendingEngineKeys.clear()
-        offlineVoice?.cancel()
         if (localPredictorInitialized) localPredictor.flush()
+        typedHistoryStore?.flush()
+        currentPreedit = ""
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
@@ -483,7 +442,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             captureClipboard()
             applyLearningMode()
             applyNeuralRerankMode()
-            applyUserPhrases()
             refreshCandidateBar()
             val night = systemNightMode()
             if (night != darkTheme) setupGlass(night)
@@ -879,8 +837,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         keyboardView?.cancelPendingInput()
         // 键盘隐藏说明用户已离开当前输入态：丢弃尚未回放的冷启动按键，避免下次弹出时突然插入旧字符
         pendingEngineKeys.clear()
-        offlineVoice?.cancel()
         if (localPredictorInitialized) localPredictor.flush()
+        typedHistoryStore?.flush()
         closeClipboard()
         glassBlurWindow?.setVisible(false)
         // 进程内首次隐藏时检查一次学习库容量（20 万条 / 20MB 上限）；超限才清理并重建会话，
@@ -1252,10 +1210,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 一次 JNI 取出 select 结果与选后快照：把返回文本上屏并刷新候选栏（可能还有剩余字母在组字） */
     private fun selectCandidate(displayIndex: Int) {
+        val preeditForHistory = currentPreedit
         val index = engineIndex(displayIndex)
         if (index < 0) {
             val localWord = localWordAt(displayIndex)
             if (localWord != null) {
+                rememberTyped(preeditForHistory, localWord)
                 commitText(localWord)
                 // 引擎里没有这条本地联想，选后丢弃旧联想态；随后按新词展示本地可衔接的下一词
                 if (NativeBridge.isLoaded && engineReady) {
@@ -1281,7 +1241,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             return
         }
         val text = s[0]
-        if (text.isNotEmpty()) commitText(text)
+        if (text.isNotEmpty()) {
+            rememberTyped(preeditForHistory, text)
+            commitText(text)
+        }
         applySnapshot(s, 1)
     }
 
@@ -1308,10 +1271,12 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     private fun showLocalPredictions() {
         val bar = candidateBar ?: return
+        currentPreedit = ""
         val preds = if (predictionAllowed()) localPredictions(8) else emptyList()
         if (preds.isEmpty()) {
             displayMap = null
             localWordsByDisplay = null
+            currentPreedit = ""
             bar.setState("", emptyList())
             return
         }
@@ -1320,27 +1285,14 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         bar.setState("", preds, true)
     }
 
-    /** 候选栏长按：优先让引擎从个人词库删除该词；引擎不处理（联想词/静态词）时本地隐藏 */
+    /** 候选栏长按：个人词库已取消，改为本地隐藏该候选（「不再推荐」），不改自学习数据 */
     private fun handleCandidateLongPress(displayIndex: Int) {
         if (clipboardOpen || !NativeBridge.isLoaded || !engineReady) return
-        // 滑行候选是临时解码列表，与引擎/联想映射无关，长按不能拿旧下标去删个人词库
+        // 滑行候选是临时解码列表，与引擎联想映射无关，长按不能按旧下标隐藏
         if (swipeCandidates != null) return
         val word = candidateBar?.candidateAt(displayIndex) ?: return
         val index = engineIndex(displayIndex)
-        // 本地联想词（不在引擎列表，index=-1）也允许长按隐藏；既不在引擎也没有本地词时才忽略
         if (index < 0 && localWordAt(displayIndex) == null) return
-        if (index >= 0) {
-            try {
-                val s = NativeBridge.removeCandidateSnapshot(index)
-                if (s.isNotEmpty() && s[0] == "1") {
-                    Toast.makeText(this, "已从个人词库删除该词", Toast.LENGTH_SHORT).show()
-                    applySnapshot(s, 1)
-                    return
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "长按删除候选失败", t)
-            }
-        }
         if (word.length <= 1) {
             Toast.makeText(this, "单字不可删除", Toast.LENGTH_SHORT).show()
             return
@@ -1360,10 +1312,27 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             displayMap = null
             localWordsByDisplay = null
             composingNow = false
+            currentPreedit = ""
             bar.setState("", emptyList())
             return
         }
         applySnapshot(NativeBridge.snapshot())
+    }
+
+    private fun typedHistoryAllowed(): Boolean = !privateInput && Prefs.learningEnabled(this)
+
+    /** 记录本次上屏的字/词：仅非敏感输入框且开启学习时记录 */
+    private fun rememberTyped(preedit: String, text: String) {
+        if (preedit.isEmpty() || text.isEmpty() || !typedHistoryAllowed()) return
+        typedHistoryStore?.remember(preedit, text)
+    }
+
+    /** 同拼音再次输入时取上次上屏文本并提到候选最前；无记录/已隐藏/敏感输入时返回 null */
+    private fun promoteRemembered(preedit: String, words: List<String>, map: IntArray?): TypedHistory.Promoted? {
+        if (preedit.isEmpty() || !typedHistoryAllowed()) return null
+        val remembered = typedHistoryStore?.lookup(preedit) ?: return null
+        if (remembered in hiddenWords) return null
+        return TypedHistory.promote(remembered, words, map)
     }
 
     /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, 候选...]）并推给候选栏 */
@@ -1373,17 +1342,20 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             displayMap = null
             localWordsByDisplay = null
             composingNow = false
+            currentPreedit = ""
             bar.setState("", emptyList())
             return
         }
         val composing = s[offset] == "1"
         composingNow = composing
         val preedit = s[offset + 1]
+        currentPreedit = if (composing) preedit else ""
         val predicting = s[offset + 2] == "1" && predictionAllowed()
         val localPreds = if (!composing && predictionAllowed()) localPredictions(8) else emptyList()
         if (!composing && !predicting && localPreds.isEmpty()) {
             displayMap = null
             localWordsByDisplay = null
+            currentPreedit = ""
             bar.setState("", emptyList())
             return
         }
@@ -1410,13 +1382,22 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                 if (identity) {
                     for (i in ranked.words.indices) if (ranked.map[i] != i) { identity = false; break }
                 }
-                displayMap = if (identity) null else ranked.map
+                var outMap = if (identity) null else ranked.map
                 var hasSynthetic = false
                 for (id in ranked.map) if (id < 0) { hasSynthetic = true; break }
-                localWordsByDisplay = if (hasSynthetic) {
+                var outLocal = if (hasSynthetic) {
                     Array(ranked.words.size) { if (ranked.map[it] < 0) ranked.words[it] else null }
                 } else null
-                bar.setState(preedit, ranked.words, false)
+                var outWords = ranked.words
+                val promoted = promoteRemembered(preedit, outWords, outMap)
+                if (promoted != null) {
+                    outWords = promoted.words
+                    outMap = promoted.map
+                    outLocal = promoted.localWords
+                }
+                displayMap = outMap
+                localWordsByDisplay = outLocal
+                bar.setState(preedit, outWords, false)
                 return
             }
         }
@@ -1455,6 +1436,15 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             bar.setState("", merged, true)
             return
         }
+        if (composing) {
+            val promoted = promoteRemembered(preedit, list, baseMap)
+            if (promoted != null) {
+                displayMap = promoted.map
+                localWordsByDisplay = promoted.localWords
+                bar.setState(preedit, promoted.words, false)
+                return
+            }
+        }
         displayMap = baseMap
         localWordsByDisplay = null
         bar.setState(if (composing) preedit else "", list, (predicting || (!composing && localPreds.isNotEmpty())) && !composing)
@@ -1491,6 +1481,10 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     private val localPredictorLazy = lazy { LocalPredictor(this) }
     private val localPredictor by localPredictorLazy
     private val localPredictorInitialized: Boolean get() = localPredictorLazy.isInitialized()
+    @Volatile private var typedHistoryStore: TypedHistoryStore? = null
+
+    /** 当前组字的拼音（applySnapshot 同步），选候选上屏时用来记住「拼音→已打过的字」 */
+    private var currentPreedit = ""
 
     /** 最近上屏的汉语词（用于本地联想查找）；遇到标点/空格/英文或切换输入框时清空 */
     private var lastCommittedToken = "" 
@@ -1529,6 +1523,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         if (clipboardOpen) closeClipboard()
         swipeCandidates = null
         englishWord.setLength(0)
+        currentPreedit = ""
         if (chineseMode) {
             try {
                 NativeBridge.reset()
@@ -1582,66 +1577,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             contextHistory.setLength(contextHistory.length - w.length)
         }
         commitText(cased)
-    }
-
-    /** 离线语音入口：密码/敏感输入框禁用；仅使用系统本机离线识别器，不联网回退 */
-    private fun startVoiceInput() {
-        if (privateInput) {
-            Toast.makeText(this, "密码等敏感输入框已禁用语音输入", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            Toast.makeText(this, "离线语音需要 Android 12 及以上", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            try {
-                startActivity(Intent(this, VoicePermissionActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (t: Throwable) {
-                Log.w(TAG, "打开麦克风授权页失败", t)
-                Toast.makeText(this, "无法申请麦克风权限", Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
-        startVoiceRecognizerNow()
-    }
-
-    private fun startVoiceRecognizerNow() {
-        if (destroyed) return
-        if (privateInput) {
-            Toast.makeText(this, "密码等敏感输入框已禁用语音输入", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            Toast.makeText(this, "离线语音需要 Android 12 及以上", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val voice = offlineVoice ?: OfflineVoiceInput(
-            this,
-            onInfo = { msg -> if (!destroyed) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() },
-            onText = { text -> handleVoiceText(text) }
-        ).also { offlineVoice = it }
-        if (!voice.isSupported()) {
-            Toast.makeText(this, "本机尚未安装离线语音识别包", Toast.LENGTH_SHORT).show()
-            return
-        }
-        swipeCandidates = null
-        voice.start()
-    }
-
-    private fun handleVoiceText(text: String) {
-        if (destroyed || text.isBlank()) return
-        if (chineseMode && composingNow) {
-            try {
-                if (NativeBridge.isLoaded) NativeBridge.reset()
-            } catch (_: Throwable) {}
-            composingNow = false
-        }
-        englishWord.setLength(0)
-        swipeCandidates = null
-        commitText(text)
-        refreshCandidateBar()
     }
 
     /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
@@ -1711,8 +1646,8 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     /** 读取系统剪贴板并记入历史（输入法有焦点时可读，不需要权限） */
     private fun captureClipboard() {
-        // 键盘不可见时不采集系统剪贴板：避免在其它 App 复制密码/验证码时后台落盘明文
-        if (!clipLoaded || !isInputViewShown) return
+        // 后台也持续采集剪贴板（不依赖键盘可见性）；仅在历史加载完成前跳过，避免空列表覆盖旧数据
+        if (!clipLoaded) return
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
             val clip = cm.primaryClip ?: return
@@ -1860,9 +1795,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
     override fun onDestroy() {
         destroyed = true
         if (localPredictorInitialized) localPredictor.flush()
-        offlineVoice?.cancel()
-        offlineVoice = null
-        if (active === this) active = null
+        typedHistoryStore?.flush()
         unregisterClipboardListener()
         glassBlurWindow?.dispose()
         glassBlurWindow = null
@@ -1892,16 +1825,6 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     companion object {
         private const val TAG = "MiniIME"
-
-        /** 当前存活的输入法实例：透明权限页授权完成后回调离线语音启动 */
-        @Volatile
-        private var active: ImeService? = null
-
-        fun voicePermissionResult(granted: Boolean) {
-            val ime = active ?: return
-            if (granted) ime.startVoiceRecognizerNow()
-            else Toast.makeText(ime, "未授予麦克风权限，无法使用离线语音", Toast.LENGTH_SHORT).show()
-        }
 
         /** 不透明面板底色 */
         private val COLOR_PANEL_SOLID = 0xFF050505.toInt()

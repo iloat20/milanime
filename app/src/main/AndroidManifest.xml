@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 最小权限：仅可选麦克风（离线语音识别用），永不声明 INTERNET 等联网/存储权限 -->
+<!-- 零权限：不声明麦克风/网络/存储等任何业务权限 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -10,9 +10,6 @@
     <uses-permission
         android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         tools:node="remove" />
-    <!-- 唯一权限：仅在用户点麦克风时申请，供 Android 本机离线 SpeechRecognizer 使用；无任何网络权限 -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-
     <application
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
@@ -39,12 +36,6 @@
                 android:name="android.view.im"
                 android:resource="@xml/method" />
         </service>
-
-        <!-- 透明授权页：键盘无法直接弹运行时权限，借它申请麦克风后立刻回到离线语音 -->
-        <activity
-            android:name=".VoicePermissionActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- 极简关于页：不挂桌面图标，入口是系统输入法设置里的小齿轮（API 28+）或键盘上长按空格 -->
         <activity

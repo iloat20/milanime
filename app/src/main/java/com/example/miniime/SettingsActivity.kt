@@ -1,15 +1,12 @@
 package com.example.miniime
 
 import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.ComposeView
 import android.app.AlertDialog
-import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.text.InputFilter
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -26,7 +23,7 @@ import java.util.Locale
 
 /**
  * 极简设置页（本地 SharedPreferences，无权限、无联网）：
- * 键盘高度、候选显示个数、按键放大预览、个人词库（自定义词条/清空）、重置学习数据、清空剪贴板历史，
+ * 键盘高度、候选显示个数、按键放大预览、重置学习数据、清空剪贴板历史，
  * 以及隐私/行为/词典说明。
  * 入口：系统「输入法」设置里 MiniIME 详情页；键盘工具栏的 ⚙ 按钮；长按空格。
  */
@@ -34,34 +31,10 @@ class SettingsActivity : ComponentActivity() {
 
     private lateinit var heightRow: LinearLayout
     private lateinit var candRow: LinearLayout
-    private lateinit var phraseList: LinearLayout
-    private lateinit var phraseEmpty: TextView
-    private var pendingExportText: String? = null
-    private var pendingExportCount: Int = 0
     private var activeDialog: AlertDialog? = null
     private val ioWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "MiniIME-settings-io")
     }
-
-    /** 系统文件选择器结果回调（Activity Result API，替代已废弃的 startActivityForResult） */
-    private val exportLauncher =
-        registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-            val payload = pendingExportText
-            val count = pendingExportCount
-            pendingExportText = null
-            if (uri == null || payload == null) return@registerForActivityResult
-            try {
-                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(payload) }
-                Toast.makeText(this, "已导出 $count 条词条", Toast.LENGTH_SHORT).show()
-            } catch (t: Throwable) {
-                Toast.makeText(this, "导出失败：${t.message ?: "写入错误"}", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-    private val importLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) importPhrasesFrom(uri)
-        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -202,63 +175,6 @@ class SettingsActivity : ComponentActivity() {
             topMargin = dp(8)
         })
 
-        // ---- 个人词库 ----
-        root.addView(sectionTitle("个人词库"))
-        root.addView(hintText("添加自定义词语或短语：输入完整拼音编码即可在候选栏看到它（最多 ${UserPhrases.MAX_ITEMS} 条）。例如编码 woshiceshi → 我是测试短语。数据只保存在本机。"))
-
-        val keyInput = inputBox("拼音编码，如 zhangsan", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD).apply {
-            filters = arrayOf(InputFilter.LengthFilter(32))
-        }
-        val textInput = inputBox("要上屏的词语或短语", InputType.TYPE_CLASS_TEXT).apply {
-            filters = arrayOf(InputFilter.LengthFilter(64))
-        }
-        root.addView(keyInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(4)
-        })
-        root.addView(textInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8)
-        })
-        root.addView(actionButton("添加到个人词库") {
-            val rawKey = UserPhrases.normalizeKey(keyInput.text.toString())
-            val text = textInput.text.toString().trim()
-            when {
-                rawKey.isEmpty() -> Toast.makeText(this, "请输入拼音编码", Toast.LENGTH_SHORT).show()
-                text.isEmpty() -> Toast.makeText(this, "请输入词语或短语", Toast.LENGTH_SHORT).show()
-                !UserPhrases.isValidKey(rawKey) ->
-                    Toast.makeText(this, "拼音编码只能是 1-32 个小写字母", Toast.LENGTH_SHORT).show()
-                !UserPhrases.isValidText(text) ->
-                    Toast.makeText(this, "内容过长或包含非法字符", Toast.LENGTH_SHORT).show()
-                else -> {
-                    if (UserPhrases.add(this, rawKey, text)) {
-                        keyInput.setText("")
-                        textInput.setText("")
-                        Toast.makeText(this, "已添加：$rawKey → $text", Toast.LENGTH_SHORT).show()
-                        refreshPhrases()
-                    } else {
-                        Toast.makeText(this, "个人词库已满（最多 ${UserPhrases.MAX_ITEMS} 条），请先删除旧词条", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8)
-        })
-
-        // 本地文本导入/导出（系统文件选择器，不申请存储权限）
-        val ioRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        ioRow.addView(actionButton("导出词库") { startExportPhrases() },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
-        ioRow.addView(actionButton("导入词库") { startImportPhrases() },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        root.addView(ioRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(8)
-        })
-        root.addView(hintText("支持 MiniIME 文本（每行「拼音编码 词语」）与 Rime 词典 .dict.yaml（「词语 拼音 权重」）；UTF-8，导入/导出均通过系统文件选择器完成。"))
-
-        phraseEmpty = hintText("还没有自定义词条").apply { visibility = TextView.GONE }
-        root.addView(phraseEmpty)
-        phraseList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(phraseList)
-
         // ---- 联想与学习 ----
         root.addView(sectionTitle("联想与学习"))
         root.addView(hintText("输入法会自动学习你的用词习惯，上屏后给出下一词联想；学习数据只保存在本机，可随时重置。关闭自动学习后不再记录词频、新词与搭配（仅保留仍可用的已有学习数据）。"))
@@ -304,7 +220,7 @@ class SettingsActivity : ComponentActivity() {
             }
             showManagedDialog(AlertDialog.Builder(this)
                 .setTitle("重置学习数据")
-                .setMessage("将清空个人词频、联想学习记录与「不再推荐」词表（自定义词条保留），确定继续？")
+                .setMessage("将清空个人词频、联想学习记录与「不再推荐」词表，确定继续？")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重置") { _, _ ->
                     val ok = resetNativeLearning()
@@ -317,7 +233,7 @@ class SettingsActivity : ComponentActivity() {
                     }
                     Toast.makeText(
                         this,
-                        if (ok) "已清空学习数据（个人词库保留）" else "重置失败，请稍后再试",
+                        if (ok) "已清空学习数据" else "重置失败，请稍后再试",
                         Toast.LENGTH_SHORT
                     ).show()
                     refreshLearningSize(sizeText)
@@ -374,7 +290,6 @@ class SettingsActivity : ComponentActivity() {
         setContentView(scroll)
         scroll.requestApplyInsets()
         refreshChips()
-        refreshPhrases()
     }
 
     private fun refreshChips() {
@@ -389,135 +304,6 @@ class SettingsActivity : ComponentActivity() {
         fillChips(candRow, cands.map { "$it 个" }, cands.indexOf(curC)) { idx ->
             Prefs.setCandMax(this, cands[idx])
             refreshChips()
-        }
-    }
-
-    private fun refreshPhrases() {
-        val density = resources.displayMetrics.density
-        fun dp(v: Int) = (v * density + 0.5f).toInt()
-        val list = UserPhrases.load(this)
-        phraseList.removeAllViews()
-        phraseEmpty.visibility = if (list.isEmpty()) TextView.VISIBLE else TextView.GONE
-        for (p in list) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(10), dp(8), dp(10))
-                background = GradientDrawable().apply {
-                    cornerRadius = 8f * density
-                    setColor(0xFF2A2A2A.toInt())
-                }
-            }
-            val label = TextView(this).apply {
-                text = this@SettingsActivity.getString(R.string.settings_phrase_line, p.key, p.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTextColor(0xFFECECEC.toInt())
-                maxLines = 2
-            }
-            row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            val del = TextView(this).apply {
-                text = "删除"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(0xFFE07A7A.toInt())
-                setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-                setPadding(dp(12), dp(6), dp(12), dp(6))
-                setOnClickListener {
-                    UserPhrases.remove(this@SettingsActivity, p.key)
-                    refreshPhrases()
-                }
-            }
-            row.addView(del)
-            phraseList.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
-            })
-        }
-    }
-
-    private fun startExportPhrases() {
-        val list = UserPhrases.load(this)
-        if (list.isEmpty()) {
-            Toast.makeText(this, "个人词库为空，无可导出内容", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val sb = StringBuilder()
-        for (p in list) sb.append(p.key).append('\t').append(p.text).append('\n')
-        pendingExportText = sb.toString()
-        pendingExportCount = list.size
-        try {
-            exportLauncher.launch("miniime_phrases.txt")
-        } catch (t: Throwable) {
-            pendingExportText = null
-            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun startImportPhrases() {
-        try {
-            importLauncher.launch(arrayOf("text/*", "application/x-yaml", "application/yaml", "application/octet-stream"))
-        } catch (t: Throwable) {
-            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun importPhrasesFrom(uri: Uri) {
-        // 文件读取与解析放设置页 ioWorker，主线程只做词库合并/保存与 UI 刷新，避免导入大文件卡 UI
-        ioWorker.execute {
-            val text = try {
-                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
-                    val sb = StringBuilder()
-                    var total = 0
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        if (total + line.length > MAX_IMPORT_CHARS) break
-                        sb.append(line).append('\n')
-                        total += line.length + 1
-                    }
-                    sb.toString()
-                } ?: return@execute
-            } catch (t: Throwable) {
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this, "导入失败：${t.message ?: "读取错误"}", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                return@execute
-            }
-            val parsed = try {
-                PhraseImport.parse(text)
-            } catch (t: Throwable) {
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this, "导入失败：${t.message ?: "解析错误"}", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                return@execute
-            }
-            val blankLines = if (parsed.isEmpty()) text.lineSequence().count { it.isNotBlank() } else 0
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                try {
-                    val list = UserPhrases.load(this)
-                    var added = 0
-                    var skipped = blankLines
-                    for (item in parsed) {
-                        val idx = list.indexOfFirst { it.key == item.key }
-                        if (idx >= 0) {
-                            list[idx] = UserPhrase(item.key, item.text)
-                            added++
-                        } else if (list.size < UserPhrases.MAX_ITEMS) {
-                            list.add(UserPhrase(item.key, item.text))
-                            added++
-                        } else {
-                            skipped++
-                        }
-                    }
-                    if (added > 0) UserPhrases.save(this, list)
-                    refreshPhrases()
-                    Toast.makeText(this, "已导入 $added 条，跳过 $skipped 条", Toast.LENGTH_SHORT).show()
-                } catch (t: Throwable) {
-                    Toast.makeText(this, "导入失败：${t.message ?: "读取错误"}", Toast.LENGTH_SHORT).show()
-                }
-            }
         }
     }
 
@@ -652,8 +438,6 @@ class SettingsActivity : ComponentActivity() {
         setPadding(0, 0, 0, (18 * resources.displayMetrics.density).toInt())
     }
 
-    companion object {
-        private const val MAX_IMPORT_CHARS = 64 * 1024
-    }
+
 }
 
