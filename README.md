@@ -1,16 +1,16 @@
 # MiniIME
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 已上屏记忆的安卓拼音输入法（`v0.9.59` / `versionCode 101`）。
+本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 已上屏记忆的安卓拼音输入法（`v0.9.60` / `versionCode 102`）。
 
 - **包名**：`com.example.miniime`
-- **技术路线**：Kotlin 输入法服务 + 自绘 Canvas 键盘 + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
+- **技术路线**：Kotlin 输入法服务 + Jetpack Compose 键盘表面（键盘/候选栏/展开网格） + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
 - **零业务权限**：不声明麦克风/`RECORD_AUDIO`、INTERNET、网络状态、存储、震动等任何业务权限（仅保留输入法服务必需的 `BIND_INPUT_METHOD` 保护）；`allowBackup=false`、`usesCleartextTraffic=false`
 - **完全离线**：中文词库、bigram/trigram 整句模型、英文滑行词表、纯 Kotlin 端侧神经校对、下一词联想、自学习与已上屏记忆全部在本机运行；无账号、无遥测、无广告 SDK
-- **无障碍与跟手性**：键盘按键与候选栏均提供虚拟无障碍节点（TalkBack / Switch Access 可逐键朗读、点击、长按）；抬手容错半径内跳过整页命中扫描，减少热路径开销
+- **无障碍与跟手性**：按键抬手容错、多指独立跟踪、滑行/连删/长按均原生 Compose 手势实现；Compose 语义树已保留接入位，逐键 TalkBack 虚拟节点仍待补齐
 - **原生 Backdrop 液态玻璃**：编译目标升级到 Android 17 QPR2（SDK 37.2），候选栏展开网格使用 `View.setBackdropRenderEffect()` 实时模糊下方键帽并提升饱和度，叠加半透明磨砂底；旧系统自动回退实色底。键盘背后的其他 App 仍由跨窗口背景模糊（`setBackgroundBlurRadius`）处理
 - **仅 arm64-v8a**
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象
-- **依赖白名单**：Compose BOM / activity-compose + Vitro（仅设置页玻璃预览）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni`、`msime-engine`、`rusqlite`（无 ONNX Runtime、无网络库）
+- **依赖白名单**：Compose BOM（UI/Foundation/Runtime）+ activity-compose + Vitro（设置页玻璃预览）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni`、`msime-engine`、`rusqlite`（无 ONNX Runtime、无网络库）
 
 ## 已实现能力
 
@@ -23,7 +23,7 @@
 | 中英混输 / 英文 | 中文组字时并入英文词；`拼/英` 切换直接英文上屏；英文空格前经纯 Kotlin 端侧小模型校对（权重由 ONNX 模型离线导出并做 parity 校验）（编辑距离 ≤2 候选 + 有界 DP + 复用缓冲，模型缺失静默降级） |
 | 滑行输入 | 中文把轨迹整串喂引擎一次刷新；英文由 `SwipeDecoder` 用本地 SCOWL 前 12000 高频词打分（按真实 QWERTY 三行邻键，Top-8 插入、零分配 LCS）；滑行词表与校对器在引擎就绪后后台预热 |
 | 剪贴板历史 | 本地最多 30 条，后台也持续采集（不依赖键盘可见），去重、自动持久化、面板点选上屏 / 长按删除 / 清空 |
-| 外观 | 深色扁平键盘 + 浅色/深色液态玻璃（Canvas 整层烘焙缓存 + 窗口模糊子窗口 `TYPE_APPLICATION_MEDIA`，不支持模糊自动回退清晰半透明）；可选圆角、背景不透明度、模糊强度、键盘高度 1.10/1.24/1.38、候选字号 12~18sp、按键预览 |
+| 外观 | 深色扁平键盘 + 浅色/深色液态玻璃（Compose 状态驱动绘制 + 窗口模糊子窗口 `TYPE_APPLICATION_MEDIA`，不支持模糊自动回退清晰半透明）；可选圆角、背景不透明度、模糊强度、键盘高度 1.10/1.24/1.38、候选字号 12~18sp、按键预览 |
 | 行为 | 无震动、无音效、不做简繁转换、无统计；候选与上屏固定简体 |
 
 ## 目录结构
@@ -39,8 +39,8 @@ MiniIME/
 │       │   └── models/          # english_proofreader.onnx（10→16→1 MLP）
 │       ├── java/com/example/miniime/
 │       │   ├── ImeService.kt          # 生命周期、按键状态机、JNI 调用、后台预热
-│       │   ├── KeyboardView.kt        # 自绘键盘、触摸/滑行、底图缓存
-│       │   ├── CandidateBar.kt        # 候选栏、工具栏、动效与绘制缓存
+│       │   ├── ComposeInputView.kt    # Compose 键盘表面/候选栏/触摸滑行/展开层
+│       │   ├── （原 KeyboardView/CandidateBar 自绘实现已移除）
 │       │   ├── CandidateRanker.kt     # 候选重排（纯 Kotlin）
 │       │   ├── PreferenceRules.kt     # 偏好归一化（纯 Kotlin，可 JVM 自测）
 │       │   ├── Prefs.kt               # SharedPreferences 偏好
