@@ -242,3 +242,10 @@
   - `CandidateBarDirtyView` 布局缓存调用增加异常回退直算，离开窗口清理缓存。
 - 验证：JUnit 68/68、JVM selftest 93/93、隐私 9/9、zipalign 通过；Release 62,456,687 B，sha256 `63ef86b1...`。真机验证仍 BLOCKED（无 adb）。
 - 结论：保留；用户重新安装后先在未启用增强包状态下确认键盘可启动，再按需重新启用。
+
+## R28 2026-12-18 — 针对“键盘仍弹不出来”的回退变量与诊断加固（v0.9.76）
+- 回退 `CandidateBarDirtyView` 到 v0.9.70 的直算实现，移除 v0.9.72 跨帧布局缓存对首帧窗口的接触（缓存类与单测保留，不在视图启动路径使用）。
+- 保留 v0.9.75 的启动隔离：`ImeService.onCreate` 不创建 `LlmEnhancer`、旧增强包开关升级迁移关闭、`:llm` 延迟到键盘显示后懒绑定；设置页使用传统 `startActivityForResult`。
+- 新增 `MiniImeApp` + `CrashJournal`：Java 未捕获异常写入应用私有 `last_crash.txt`，并在设置页底部展示最近 6 行，零权限、不联网。
+- 验证：JUnit 68/68、JVM selftest 93/93、隐私 9/9；APK 62,456,703 B，sha256 `5849a218...`。真机仍 BLOCKED（无 adb）。
+- 结论：保留；若仍不弹键盘，先确认系统输入法中 MiniIME 已启用且设为当前输入法，再查看设置页“上次异常记录”。
