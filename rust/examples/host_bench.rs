@@ -1,5 +1,6 @@
-//! 轻量 host 基准：测量 push_key_snapshot 单键延迟分布（median / p95），不引入额外依赖。
+//! 轻量 host 基准：测量 push_key_snapshot 单键延迟分布（P50 / P95 / P99），不引入额外依赖。
 //! 用法：cargo run --release --example host_bench -- <dict_dir> <拼音串> <轮数>
+//! 注意：这是开发机基线；真机 FrameTimeline/Perfetto 基线见 scripts/perf-baseline.sh。
 
 use std::time::Instant;
 
@@ -47,15 +48,17 @@ fn main() {
     let mut sorted = key_us.clone();
     let p50 = percentile(&mut sorted, 0.50);
     let p95 = percentile(&mut sorted, 0.95);
+    let p99 = percentile(&mut sorted, 0.99);
     let max = *sorted.last().unwrap_or(&0);
     let avg = key_us.iter().sum::<u128>() as f64 / key_us.len().max(1) as f64;
 
     println!(
-        "text={text} rounds={rounds} keys={} avg={:.1}us p50={}us p95={}us max={}us total={}ms",
+        "text={text} rounds={rounds} keys={} avg={:.1}us p50={}us p95={}us p99={}us max={}us total={}ms",
         key_us.len(),
         avg,
         p50,
         p95,
+        p99,
         max,
         elapsed_ms
     );

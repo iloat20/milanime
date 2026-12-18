@@ -16,9 +16,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.FrameMetrics
 import android.view.KeyEvent
 import android.view.Gravity
 import android.view.View
+import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -28,8 +30,11 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 /**
@@ -58,6 +63,16 @@ class ImeService : InputMethodService() {
     private val initWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "MiniIME-init") }
     /** 单线程后台执行器：按键之外的拼音纠错模型预计算（不碰 native、不记录输入内容） */
     private val correctionWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "MiniIME-correct") }
+    /**
+     * msime-engine 的 Session 是线程亲和的（thread_local + !Send），因此所有 NativeBridge 引擎调用
+     * 统一串行到这个独立线程执行：主线程不再直接跑词典查询/解码。主线程只负责触摸分发与帧提交。
+     */
+    private val engineWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "MiniIME-engine") }
+    /** 预计先解码的按键序号：异步快照只应用最新一代，避免慢任务覆盖新输入 */
+    private var engineInputGeneration = 0L
+    /** 端侧性能基线（内存环形缓冲，不落盘、不记录输入内容） */
+    private val performanceMetrics = PerformanceMetrics()
+    private var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { r -> mainHandler.post(r) }
 
@@ -89,6 +104,9 @@ class ImeService : InputMethodService() {
      * 让空格/退格/标点/动作键/Shift 判断不再额外发 isComposing JNI 往返（Rust 侧还会多一次 display_snapshot）。
      */
     private var composingNow = false
+
+    /** 选区回声跟踪：区分输入法自己提交后的迟到回报与用户真实移动光标 */
+    private val selectionEchoTracker = SelectionEchoTracker()
 
     /** 当前输入框是否敏感（密码等）：关闭学习、联想与上下文提交 */
     private var privateInput = false
@@ -247,6 +265,96 @@ class ImeService : InputMethodService() {
         }
     }
 
+    /** 在专用引擎线程同步执行并等待结果（仅用于 init/select 等低频控制路径，按键热路径走异步） */
+    private fun <T> engineCall(block: () -> T): T {
+        val task = FutureTask(Callable { block() })
+        engineWorker.execute(task)
+        try {
+            return task.get()
+        } catch (e: ExecutionException) {
+            throw (e.cause ?: e)
+        }
+    }
+
+    /** 投递到专用引擎线程执行，不阻塞调用线程；同一线程保证 native thread_local 会话归属 */
+    private fun enginePost(block: () -> Unit) {
+        try {
+            engineWorker.execute {
+                try {
+                    block()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "引擎线程任务失败", t)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "提交引擎线程任务失败", t)
+        }
+    }
+
+    /** 作废尚未回主线程的旧按键快照（选择/重置/切换输入框后避免旧结果覆盖新状态） */
+    private fun invalidateEngineSnapshots() {
+        engineInputGeneration++
+    }
+
+    /**
+     * 按键热路径异步解码：词典查询与候选打分在 MiniIME-engine 线程执行，主线程立即返回。
+     * 结果回主线程时只接受最新一代，保证快速连打不会出现旧快照回写。
+     */
+    private fun pushSnapshotAsync(key: String, sequence: Boolean = false) {
+        val gen = ++engineInputGeneration
+        val enqueuedNs = System.nanoTime()
+        try {
+            engineWorker.execute {
+                val decodeStartNs = System.nanoTime()
+                val snap = try {
+                    if (sequence) NativeBridge.pushSequenceSnapshot(key) else NativeBridge.pushKeySnapshot(key)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "异步解码失败", t)
+                    null
+                }
+                performanceMetrics.recordDecode((System.nanoTime() - decodeStartNs) / 1_000_000.0)
+                if (snap == null) return@execute
+                mainHandler.post {
+                    if (destroyed || gen != engineInputGeneration) return@post
+                    performanceMetrics.recordKeyLatency((System.nanoTime() - enqueuedNs) / 1_000_000.0)
+                    applySnapshot(snap)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "提交异步解码失败", t)
+            refreshCandidateBar()
+        }
+    }
+
+    /** 采集系统 FrameMetrics（帧总耗时/主线程工作耗时），只保留聚合 P50/P99，不保存单帧内容 */
+    private fun attachFrameMetrics() {
+        if (frameMetricsListener != null) return
+        try {
+            val w = window?.window ?: return
+            val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+                try {
+                    val totalMs = metrics.getMetric(FrameMetrics.TOTAL_DURATION) / 1_000_000.0
+                    performanceMetrics.recordFrame(totalMs)
+                    if (VERBOSE) logv { performanceMetrics.formatSummary() }
+                } catch (_: Throwable) {
+                }
+            }
+            w.addOnFrameMetricsAvailableListener(listener, mainHandler)
+            frameMetricsListener = listener
+        } catch (t: Throwable) {
+            Log.w(TAG, "注册帧指标监听失败", t)
+        }
+    }
+
+    private fun detachFrameMetrics() {
+        val listener = frameMetricsListener ?: return
+        frameMetricsListener = null
+        try {
+            window?.window?.removeOnFrameMetricsAvailableListener(listener)
+        } catch (_: Throwable) {
+        }
+    }
+
     /** 每个输入法进程只检查一次学习库容量，避免每次隐藏都打开 SQLite */
     private var learningPruneChecked = false
 
@@ -257,13 +365,20 @@ class ImeService : InputMethodService() {
         // 先建 learning=true 会话又立刻重建一次
         val wantLearning = learningAllowed()
         val wantNeural = Prefs.neuralRerankEnabled(this)
-        try {
-            NativeBridge.setLearningEnabled(wantLearning)
-            NativeBridge.setNeuralRerankEnabled(wantNeural)
+        val ok = try {
+            engineCall {
+                try {
+                    NativeBridge.setLearningEnabled(wantLearning)
+                    NativeBridge.setNeuralRerankEnabled(wantNeural)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "预设引擎开关失败", t)
+                }
+                NativeBridge.init(dictDir)
+            }
         } catch (t: Throwable) {
-            Log.w(TAG, "预设引擎开关失败", t)
+            Log.w(TAG, "引擎初始化失败", t)
+            false
         }
-        val ok = NativeBridge.init(dictDir)
         engineReady = ok
         engineStarting = false
         logv { "native init($dictDir) -> $ok 用时 ${SystemClock.elapsedRealtime() - startTime} ms" }
@@ -354,14 +469,14 @@ class ImeService : InputMethodService() {
         val want = learningAllowed()
         if (learningOn != want) {
             val ok = try {
-                NativeBridge.setLearningEnabled(want)
+                engineCall { NativeBridge.setLearningEnabled(want) }
             } catch (t: Throwable) {
                 Log.w(TAG, "切换学习开关失败", t)
                 false
             }
             if (ok) learningOn = want else Log.w(TAG, "切换学习开关未生效 want=$want")
         }
-        NativeBridge.setPredictionAllowed(predictionAllowed())
+        engineCall { NativeBridge.setPredictionAllowed(predictionAllowed()) }
     }
 
     /** 同步设置页的神经整句重排开关；变化时重建会话（保留个人短语），模型缺失时引擎自动回退 */
@@ -370,7 +485,7 @@ class ImeService : InputMethodService() {
         val want = Prefs.neuralRerankEnabled(this)
         if (neuralRerankOn == want) return
         val ok = try {
-            NativeBridge.setNeuralRerankEnabled(want)
+            engineCall { NativeBridge.setNeuralRerankEnabled(want) }
         } catch (t: Throwable) {
             Log.w(TAG, "切换神经整句重排失败", t)
             false
@@ -445,13 +560,17 @@ class ImeService : InputMethodService() {
         if (localPredictorInitialized) localPredictor.reload()
         typedHistoryStore?.reload()
         lastSelStart = -1
+        selectionEchoTracker.reset()
         composingNow = false
         swipeCandidates = null
         englishWord.setLength(0)
         clearRecentTouches()
         if (NativeBridge.isLoaded) {
-            NativeBridge.reset()
-            if (engineReady) NativeBridge.setRescoringContext("")
+            invalidateEngineSnapshots()
+            engineCall {
+                NativeBridge.reset()
+                if (engineReady) NativeBridge.setRescoringContext("")
+            }
             applyLearningMode()
         }
         // 根据输入框的 imeOptions 决定右下角动作键的文字与动作
@@ -466,14 +585,18 @@ class ImeService : InputMethodService() {
         contextHistory.setLength(0)
         lastCommittedToken = ""
         lastSelStart = -1
+        selectionEchoTracker.reset()
         composingNow = false
         pendingEngineKeys.clear()
         if (localPredictorInitialized) localPredictor.flush()
         typedHistoryStore?.flush()
         currentPreedit = ""
         if (NativeBridge.isLoaded) {
-            NativeBridge.reset()
-            if (engineReady) NativeBridge.setRescoringContext("")
+            invalidateEngineSnapshots()
+            engineCall {
+                NativeBridge.reset()
+                if (engineReady) NativeBridge.setRescoringContext("")
+            }
         }
         clearInlineSuggestions()
         refreshCandidateBar()
@@ -561,12 +684,33 @@ class ImeService : InputMethodService() {
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        val echo = selectionEchoTracker.isEcho(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         if (actionNeedsText) scheduleActionState()
-        if (chineseMode) return
-        if (newSelStart != newSelEnd || newSelStart == lastSelStart) return
-        lastSelStart = newSelStart
+        val prevSelStart = lastSelStart
+        if (newSelStart == newSelEnd) lastSelStart = newSelStart
+        // 命中预期回声：这是输入法自己编辑的迟到回报，直接忽略，绝不能让它取消刚开始的新组字
+        if (echo) return
+        if (chineseMode) {
+            // 只有系统给出有效组字范围、且光标明确落到范围之外，才认为是用户真正移动光标并取消组字
+            if (composingNow && selectionEchoTracker.isCursorOutsideRange(newSelStart, candidatesStart, candidatesEnd)) {
+                cancelComposingForCursorMove()
+            }
+            return
+        }
+        if (newSelStart != newSelEnd || newSelStart == prevSelStart) return
         mainHandler.removeCallbacks(autoCapsRunnable)
         mainHandler.postDelayed(autoCapsRunnable, 16L)
+    }
+
+    /** 用户真实把光标移出组字范围：丢弃未完成拼音，避免旧组字悬挂在新光标位置 */
+    private fun cancelComposingForCursorMove() {
+        if (!chineseMode || !composingNow) return
+        invalidateEngineSnapshots()
+        composingNow = false
+        currentPreedit = ""
+        enginePost { NativeBridge.reset() }
+        refreshCandidateBar()
+        logv { "光标移出组字范围，已取消组字" }
     }
 
     private fun updateAutoCaps() {
@@ -878,6 +1022,7 @@ class ImeService : InputMethodService() {
     override fun onWindowShown() {
         super.onWindowShown()
         composeInput?.setWindowVisible(true)
+        attachFrameMetrics()
         // Android 17 QPR2：请求与 MiniIME 动效匹配的显隐时长（仅影响系统 IME 窗口过渡，不改应用侧 Insets 动画语义）
         (window?.window?.decorView ?: composeInput)?.let { ImeInsetsAnimationCompat.applyDurationOverrides(it) }
         // 窗口刚显示时子窗口的 token 才可用；稍等一帧让布局稳定
@@ -886,6 +1031,7 @@ class ImeService : InputMethodService() {
     }
 
     override fun onWindowHidden() {
+        detachFrameMetrics()
         mainHandler.removeCallbacks(syncGlassRunnable)
         composeInput?.setWindowVisible(false)
         composeInput?.cancelPendingInput()
@@ -902,17 +1048,21 @@ class ImeService : InputMethodService() {
             learningPruneChecked = true
             mainHandler.post {
                 if (destroyed || !engineReady || privateInput || !Prefs.learningEnabled(this)) return@post
-                try {
-                    val removed = NativeBridge.pruneLearning()
-                    if (removed < 0) {
-                        engineReady = false
-                        engineStarting = false
-                        Log.w(TAG, "学习库清理后重建会话失败")
-                    } else if (removed > 0) {
-                        logv { "学习库超限，已清理 $removed 条旧记录并重建会话" }
+                enginePost {
+                    try {
+                        val removed = NativeBridge.pruneLearning()
+                        mainHandler.post {
+                            if (removed < 0) {
+                                engineReady = false
+                                engineStarting = false
+                                Log.w(TAG, "学习库清理后重建会话失败")
+                            } else if (removed > 0) {
+                                logv { "学习库超限，已清理 $removed 条旧记录并重建会话" }
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "学习库容量维护失败", t)
                     }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "学习库容量维护失败", t)
                 }
             }
         }
@@ -1040,7 +1190,7 @@ class ImeService : InputMethodService() {
         if (key == KeyboardUi.KEY_BACKSPACE) {
             if (chineseMode && composingNow) {
                 popRecentTouch()
-                applySnapshot(NativeBridge.pushKeySnapshot(key))
+                pushSnapshotAsync(key)
             } else {
                 if (!chineseMode && englishWord.isNotEmpty()) englishWord.setLength(englishWord.length - 1)
                 deleteBackward()
@@ -1096,9 +1246,11 @@ class ImeService : InputMethodService() {
     }
 
     /** 把一个字母推给引擎，并刷新候选栏与日志 */
-    /** 把一个字母推给引擎并刷新候选栏：一次 JNI 调用拿到完整快照 */
+    /** 把一个字母推给引擎：词典查询/解码在 MiniIME-engine 线程异步完成，主线程不等待 */
     private fun pushLetter(c: Char) {
-        applySnapshot(NativeBridge.pushKeySnapshot(LETTER_KEYS[c - 'a']))
+        // 乐观标记组字态，保证紧接着的空格/退格/标点按键能按组字语义进入引擎队列（顺序由单线程队列保证）
+        if (chineseMode) composingNow = true
+        pushSnapshotAsync(LETTER_KEYS[c - 'a'])
     }
 
     /**
@@ -1107,9 +1259,10 @@ class ImeService : InputMethodService() {
      */
     private fun commitAuxiliaryText(text: String) {
         if (chineseMode && composingNow) {
+            invalidateEngineSnapshots()
             try {
                 val first = engineIndex(0).coerceAtLeast(0)
-                val s = NativeBridge.selectSnapshot(first)
+                val s = engineCall { NativeBridge.selectSnapshot(first) }
                 var stillComposing = false
                 if (s.isNotEmpty()) {
                     if (s[0].isNotEmpty()) commitText(s[0])
@@ -1118,13 +1271,13 @@ class ImeService : InputMethodService() {
                 }
                 if (stillComposing) {
                     // 选首选后仍有剩余字母：丢弃余下拼音，避免组字悬挂到标点之后
-                    NativeBridge.reset()
+                    engineCall { NativeBridge.reset() }
                     composingNow = false
                     refreshCandidateBar()
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "收拢组字失败", t)
-                NativeBridge.reset()
+                engineCall { NativeBridge.reset() }
                 composingNow = false
                 refreshCandidateBar()
             }
@@ -1178,9 +1331,12 @@ class ImeService : InputMethodService() {
         englishWord.setLength(0)
         lastCommittedToken = ""
         if (NativeBridge.isLoaded) {
-            NativeBridge.reset()
-            // 英文模式/敏感输入框/手动关闭时关掉下一词预测（预测只对上屏汉字有意义），普通中文再开
-            NativeBridge.setPredictionAllowed(predictionAllowed())
+            invalidateEngineSnapshots()
+            engineCall {
+                NativeBridge.reset()
+                // 英文模式/敏感输入框/手动关闭时关掉下一词预测（预测只对上屏汉字有意义），普通中文再开
+                NativeBridge.setPredictionAllowed(predictionAllowed())
+            }
         }
         composeInput?.setChineseMode(chineseMode)
         lastSelStart = -1
@@ -1278,8 +1434,11 @@ class ImeService : InputMethodService() {
                 commitText(localWord)
                 // 引擎里没有这条本地联想，选后丢弃旧联想态；随后按新词展示本地可衔接的下一词
                 if (NativeBridge.isLoaded && engineReady) {
-                    NativeBridge.reset()
-                    NativeBridge.setRescoringContext(contextHistory.toString())
+                    invalidateEngineSnapshots()
+                    engineCall {
+                        NativeBridge.reset()
+                        NativeBridge.setRescoringContext(contextHistory.toString())
+                    }
                 }
                 composingNow = false
                 showLocalPredictions()
@@ -1288,8 +1447,9 @@ class ImeService : InputMethodService() {
             refreshCandidateBar()
             return
         }
+        invalidateEngineSnapshots()
         val s = try {
-            NativeBridge.selectSnapshot(index)
+            engineCall { NativeBridge.selectSnapshot(index) }
         } catch (t: Throwable) {
             Log.w(TAG, "selectSnapshot 失败", t)
             refreshCandidateBar()
@@ -1361,7 +1521,7 @@ class ImeService : InputMethodService() {
         hiddenWords.add(word)
         persistHiddenWords()
         Toast.makeText(this, "不再推荐：$word", Toast.LENGTH_SHORT).show()
-        val snap = try { NativeBridge.snapshot() } catch (_: Throwable) { null }
+        val snap = try { engineCall { NativeBridge.snapshot() } } catch (_: Throwable) { null }
         if (snap != null) applySnapshot(snap) else refreshCandidateBar()
     }
 
@@ -1376,7 +1536,17 @@ class ImeService : InputMethodService() {
             bar.setState("", emptyList())
             return
         }
-        applySnapshot(NativeBridge.snapshot())
+        val gen = engineInputGeneration
+        enginePost {
+            val snap = try { NativeBridge.snapshot() } catch (t: Throwable) {
+                Log.w(TAG, "读取引擎快照失败", t); null
+            }
+            if (snap == null) return@enginePost
+            mainHandler.post {
+                if (destroyed || gen != engineInputGeneration) return@post
+                applySnapshot(snap)
+            }
+        }
     }
 
     private fun typedHistoryAllowed(): Boolean = !privateInput && Prefs.learningEnabled(this)
@@ -1699,7 +1869,8 @@ class ImeService : InputMethodService() {
             if (!modelHint.isNullOrEmpty()) probes.add(modelHint)
             for (v in variants) if (v != modelHint) probes.add(v)
             if (probes.isNotEmpty() && NativeBridge.isLoaded && engineReady) {
-                val arr = NativeBridge.probeCorrections(probes.take(PinyinCorrection.MAX_VARIANTS).joinToString(" "))
+                val probeKey = probes.take(PinyinCorrection.MAX_VARIANTS).joinToString(" ")
+                val arr = engineCall { NativeBridge.probeCorrections(probeKey) }
                 if (arr.size > 1) {
                     val out = ArrayList<String>(4)
                     for (i in 1 until arr.size) {
@@ -1793,13 +1964,15 @@ class ImeService : InputMethodService() {
         clearRecentTouches()
         if (chineseMode) {
             try {
-                NativeBridge.reset()
+                invalidateEngineSnapshots()
+                engineCall { NativeBridge.reset() }
                 composingNow = false
-                // 滑行轨迹整串一次性过 JNI，Rust 内部只喂字母、末尾取一次展示快照
+                // 滑行轨迹整串一次性交给引擎线程，Rust 内部只喂字母、末尾取一次展示快照
                 val letters = StringBuilder(trace.length)
                 for (ch in trace) if (ch in 'a'..'z') letters.append(ch)
                 if (letters.isNotEmpty()) {
-                    applySnapshot(NativeBridge.pushSequenceSnapshot(letters.toString()))
+                    composingNow = true
+                    pushSnapshotAsync(letters.toString(), sequence = true)
                 } else {
                     refreshCandidateBar()
                 }
@@ -1849,6 +2022,10 @@ class ImeService : InputMethodService() {
     /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
     private fun commitText(text: String) {
         val ic = currentInputConnection ?: return
+        // 录制本次提交的预期光标：编辑器里的光标只受 commitText 影响（拼音显示在候选栏，不写入编辑器）
+        if (lastSelStart >= 0) {
+            selectionEchoTracker.expectCursorAfterCommit(lastSelStart, preeditLength = 0, committedLength = text.length)
+        }
         ic.commitText(text, 1)
         if (actionNeedsText) scheduleActionState()
         if (text.isNotEmpty() && !privateInput) {
@@ -1869,7 +2046,8 @@ class ImeService : InputMethodService() {
                 contextHistory.delete(0, cut)
             }
             if (NativeBridge.isLoaded && engineReady) {
-                NativeBridge.setRescoringContext(contextHistory.toString())
+                val ctx = contextHistory.toString()
+                enginePost { NativeBridge.setRescoringContext(ctx) }
             }
         }
         logv { "上屏 chars=${text.length}" }
@@ -1904,7 +2082,8 @@ class ImeService : InputMethodService() {
                 LocalPredictor.normToken(contextHistory.substring(begin, end))
             } else ""
             if (NativeBridge.isLoaded && engineReady) {
-                NativeBridge.setRescoringContext(contextHistory.toString())
+                val ctx = contextHistory.toString()
+                enginePost { NativeBridge.setRescoringContext(ctx) }
             }
         }
     }
@@ -2003,7 +2182,8 @@ class ImeService : InputMethodService() {
         closeClipboard()
         if (currentInputConnection == null) return
         if (NativeBridge.isLoaded && composingNow) {
-            NativeBridge.reset()
+            invalidateEngineSnapshots()
+            engineCall { NativeBridge.reset() }
             composingNow = false
             refreshCandidateBar()
         }
@@ -2058,6 +2238,7 @@ class ImeService : InputMethodService() {
         glassBlurWindow = null
         insetsAnimationCleanup?.invoke()
         insetsAnimationCleanup = null
+        detachFrameMetrics()
         decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
         decorLayoutListener = null
         decorBoundView = null
@@ -2077,11 +2258,16 @@ class ImeService : InputMethodService() {
             initWorker.awaitTermination(300, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
         }
-        super.onDestroy()
         if (NativeBridge.isLoaded) {
-            // 丢弃会话（写下学习）并停掉引擎后台写线程
-            NativeBridge.shutdown()
+            // 丢弃会话（写下学习）并停掉引擎后台写线程；必须在专用引擎线程上执行
+            try {
+                engineCall { NativeBridge.shutdown() }
+            } catch (t: Throwable) {
+                Log.w(TAG, "关闭引擎失败", t)
+            }
         }
+        engineWorker.shutdownNow()
+        super.onDestroy()
         logv { "onDestroy" }
     }
 
