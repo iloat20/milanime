@@ -403,6 +403,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         composingNow = false
         swipeCandidates = null
         englishWord.setLength(0)
+        clearRecentTouches()
         if (NativeBridge.isLoaded) {
             NativeBridge.reset()
             if (engineReady) NativeBridge.setRescoringContext("")
@@ -565,6 +566,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
         val keyboard = KeyboardView(this).also {
             it.onKeyListener = this
+            it.onKeyTouchListener = { key, dx, dy -> onLetterTouch(key, dx, dy) }
             it.onLongPressListener = { openSettings() }
             it.setChineseMode(chineseMode)
             it.setActionLabel(resolveActionLabel(actionId))
@@ -981,6 +983,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         // 退格：中文且组字中 = 交给引擎删拼音；否则删光标前一个字符
         if (key == KeyboardView.KEY_BACKSPACE) {
             if (chineseMode && composingNow) {
+                popRecentTouch()
                 applySnapshot(NativeBridge.pushKeySnapshot(key))
             } else {
                 if (!chineseMode && englishWord.isNotEmpty()) englishWord.setLength(englishWord.length - 1)
@@ -1271,6 +1274,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
 
     private fun showLocalPredictions() {
         val bar = candidateBar ?: return
+        clearRecentTouches()
         currentPreedit = ""
         val preds = if (predictionAllowed()) localPredictions(8) else emptyList()
         if (preds.isEmpty()) {
@@ -1348,6 +1352,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         }
         val composing = s[offset] == "1"
         composingNow = composing
+        if (!composing) clearRecentTouches()
         val preedit = s[offset + 1]
         currentPreedit = if (composing) preedit else ""
         val predicting = s[offset + 2] == "1" && predictionAllowed()
@@ -1389,6 +1394,13 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
                     Array(ranked.words.size) { if (ranked.map[it] < 0) ranked.words[it] else null }
                 } else null
                 var outWords = ranked.words
+                // 上下文感知拼音纠错：非合法拼音的错拼串，把引擎试算择优后的纠错词放到最前
+                val corrected = prependCorrections(correctionWordsFor(preedit), outWords, outMap, outLocal)
+                if (corrected != null) {
+                    outWords = corrected.words
+                    outMap = corrected.map
+                    outLocal = corrected.localWords
+                }
                 val promoted = promoteRemembered(preedit, outWords, outMap)
                 if (promoted != null) {
                     outWords = promoted.words
@@ -1437,11 +1449,26 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
             return
         }
         if (composing) {
-            val promoted = promoteRemembered(preedit, list, baseMap)
+            var words: List<String> = list
+            var map: IntArray? = baseMap
+            var local: Array<String?>? = null
+            val corrected = prependCorrections(correctionWordsFor(preedit), words, map, local)
+            if (corrected != null) {
+                words = corrected.words
+                map = corrected.map
+                local = corrected.localWords
+            }
+            val promoted = promoteRemembered(preedit, words, map)
             if (promoted != null) {
                 displayMap = promoted.map
                 localWordsByDisplay = promoted.localWords
                 bar.setState(preedit, promoted.words, false)
+                return
+            }
+            if (corrected != null) {
+                displayMap = map
+                localWordsByDisplay = local
+                bar.setState(preedit, words, false)
                 return
             }
         }
@@ -1462,6 +1489,144 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
      * 否则过滤后的候选栏下标会与引擎下标错位，点选会选中被隐藏的词或错词。
      */
     private var displayMap: IntArray? = null
+
+    /** 最近字母键的触点偏移（归一化到键宽/键高），与组字字母对齐，用于触点预解码纠错 */
+    private val recentTouchDx = ArrayDeque<Float>()
+    private val recentTouchDy = ArrayDeque<Float>()
+    /** 上次纠错探测对应的 preedit 与结果，避免重绘/重复刷新时反复 JNI 探测 */
+    private var correctionPreedit: String = ""
+    private var correctionWords: List<String> = emptyList()
+
+    private fun onLetterTouch(key: String, dx: Float, dy: Float) {
+        if (key.length != 1) return
+        val c = key[0].lowercaseChar()
+        if (c !in 'a'..'z') return
+        if (!chineseMode) {
+            clearRecentTouches()
+            return
+        }
+        recentTouchDx.addLast(dx)
+        recentTouchDy.addLast(dy)
+        while (recentTouchDx.size > 32) {
+            recentTouchDx.removeFirst()
+            recentTouchDy.removeFirst()
+        }
+    }
+
+    private fun clearRecentTouches() {
+        recentTouchDx.clear()
+        recentTouchDy.clear()
+        correctionPreedit = ""
+        correctionWords = emptyList()
+    }
+
+    private fun popRecentTouch() {
+        if (recentTouchDx.isNotEmpty()) {
+            recentTouchDx.removeLast()
+            recentTouchDy.removeLast()
+        }
+        correctionPreedit = ""
+        correctionWords = emptyList()
+    }
+
+    /** 本地合成/纠错候选到显示列表的合并结果：map=-1 的项直接按 localWords 上屏 */
+    private class MergedDisplay(
+        val words: List<String>,
+        val map: IntArray?,
+        val localWords: Array<String?>?
+    )
+
+    /**
+     * 把上下文纠错候选放到候选列表最前（本地合成，map=-1）；已存在的词不重复添加。
+     * 返回 null 表示没有新增，可继续走原分支避免不必要的数组分配。
+     */
+    private fun prependCorrections(
+        corr: List<String>,
+        words: List<String>,
+        map: IntArray?,
+        local: Array<String?>?
+    ): MergedDisplay? {
+        if (corr.isEmpty()) return null
+        val seen = HashSet<String>(words.size + corr.size)
+        seen.addAll(words)
+        val adds = ArrayList<String>(corr.size)
+        for (w in corr) {
+            if (w.isNotEmpty() && seen.add(w)) adds.add(w)
+        }
+        if (adds.isEmpty()) return null
+        val total = adds.size + words.size
+        val outWords = ArrayList<String>(total)
+        val outLocal = ArrayList<String?>(total)
+        val outMap = IntArray(total)
+        for (i in adds.indices) {
+            val w = adds[i]
+            outWords.add(w)
+            outMap[i] = -1
+            outLocal.add(w)
+        }
+        for (i in words.indices) {
+            val w = words[i]
+            outWords.add(w)
+            val id = map?.getOrNull(i) ?: i
+            outMap[adds.size + i] = id
+            outLocal.add(if (id < 0) (local?.getOrNull(i) ?: w) else null)
+        }
+        return MergedDisplay(outWords, outMap, outLocal.toTypedArray())
+    }
+
+    /**
+     * 上下文感知拼音纠错：仅当当前 preedit 不是合法全拼/简拼时，生成含噪纠错候选串交给引擎原会话试算，
+     * 结合词频、本机上下文与触点预解码结果选出更优纠错词（map=-1 合成候选）。结果按 preedit 缓存。
+     */
+    private fun correctionWordsFor(preedit: String): List<String> {
+        if (privateInput || preedit.isEmpty()) return emptyList()
+        if (preedit == correctionPreedit) return correctionWords
+        correctionPreedit = preedit
+        var result: List<String> = emptyList()
+        try {
+            val rawLen = preedit.count { it in 'a'..'z' || it in 'A'..'Z' }
+            val dx = FloatArray(rawLen) { Float.NaN }
+            val dy = FloatArray(rawLen) { Float.NaN }
+            val have = minOf(rawLen, recentTouchDx.size)
+            if (have > 0) {
+                val rawStart = rawLen - have
+                val touchStart = recentTouchDx.size - have
+                for (k in 0 until have) {
+                    dx[rawStart + k] = recentTouchDx.elementAt(touchStart + k)
+                    dy[rawStart + k] = recentTouchDy.elementAt(touchStart + k)
+                }
+            }
+            val variants = PinyinCorrection.variants(preedit, dx, dy)
+            if (variants.isNotEmpty() && NativeBridge.isLoaded && engineReady) {
+                val arr = NativeBridge.probeCorrections(variants.joinToString(" "))
+                if (arr.size > 1) {
+                    val out = ArrayList<String>(4)
+                    for (i in 1 until arr.size) {
+                        val w = arr[i]
+                        if (w.isNotEmpty() && w !in hiddenWords && w !in out) out.add(w)
+                        if (out.size >= 4) break
+                    }
+                    // 上下文感知：上一词的本机联想预测命中纠错候选时，把它提到纠错候选最前
+                    if (out.size > 1 && predictionAllowed() && lastCommittedToken.isNotEmpty()) {
+                        val predicted = localPredictor.predict(lastCommittedToken, 8)
+                        if (predicted.isNotEmpty()) {
+                            var hit = -1
+                            for (i in out.indices) if (out[i] in predicted) { hit = i; break }
+                            if (hit > 0) {
+                                val w = out.removeAt(hit)
+                                out.add(0, w)
+                            }
+                        }
+                    }
+                    result = out
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "拼音纠错探测失败", t)
+        }
+        correctionWords = result
+        return result
+    }
     /** 热路径复用：display 下标 → 引擎候选下标，避免逐键构造 IntArray */
     private var rankEngineIds = IntArray(0)
 
@@ -1524,6 +1689,7 @@ class ImeService : InputMethodService(), KeyboardView.OnKeyListener, CandidateBa
         swipeCandidates = null
         englishWord.setLength(0)
         currentPreedit = ""
+        clearRecentTouches()
         if (chineseMode) {
             try {
                 NativeBridge.reset()

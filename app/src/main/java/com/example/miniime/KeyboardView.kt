@@ -50,6 +50,14 @@ class KeyboardView(context: Context) : View(context) {
 
     var onKeyListener: OnKeyListener? = null
 
+    /**
+     * 触点预解码回调（可选）：在字母键 onKey 之前上报落点相对键心的归一化偏移 dx/dy。
+     * 仅用于拼音纠错时的邻键偏好，不改变实际输入字母；非字母键不回调。
+     */
+    var onKeyTouchListener: ((key: String, dx: Float, dy: Float) -> Unit)? = null
+    private var pendingTouchDx = Float.NaN
+    private var pendingTouchDy = Float.NaN
+
     /** 长按空格的回调（打开关于页）；为 null 时长按不产生任何效果 */
     var onLongPressListener: (() -> Unit)? = null
 
@@ -1373,8 +1381,10 @@ class KeyboardView(context: Context) : View(context) {
         val spaceMoved = ptrSpaceMoved[slot]
         val swipeTrace = if (consumed && ptrSwipeEligible[slot]) ptrSwipeText[slot]?.toString() else null
         val downKey = ptrDownKeys[slot]
-        val dx = x - ptrDownX[slot]
-        val dy = y - ptrDownY[slot]
+        val downX = ptrDownX[slot]
+        val downY = ptrDownY[slot]
+        val dx = x - downX
+        val dy = y - downY
         val nearDown = dx * dx + dy * dy <= tapSlop * tapSlop
         var toDispatch: Key? = null
         if (!consumed) {
@@ -1413,7 +1423,22 @@ class KeyboardView(context: Context) : View(context) {
             dispatchSwipe(swipeTrace)
             return
         }
-        if (toDispatch != null) dispatchKey(toDispatch)
+        if (toDispatch != null) {
+            pendingTouchDx = Float.NaN
+            pendingTouchDy = Float.NaN
+            val kw = toDispatch.rect.width()
+            val kh = toDispatch.rect.height()
+            if (downKey != null && downKey === toDispatch && kw > 0f && kh > 0f &&
+                toDispatch.value.length == 1 && toDispatch.value[0] in 'a'..'z'
+            ) {
+                // 使用按下点相对键心的偏移（归一化到键宽/键高），供触点预解码器判断偏向哪个邻键
+                pendingTouchDx = (downX - toDispatch.rect.centerX()) / kw
+                pendingTouchDy = (downY - toDispatch.rect.centerY()) / kh
+            }
+            dispatchKey(toDispatch)
+            pendingTouchDx = Float.NaN
+            pendingTouchDy = Float.NaN
+        }
     }
 
     /** 滑行抬手：仅在字母区且轨迹足够长、至少划过 3 个不同字母时触发 */
@@ -1453,6 +1478,9 @@ class KeyboardView(context: Context) : View(context) {
                         autoCaps = false
                     }
                     invalidate()
+                }
+                if (value.length == 1 && value[0] in 'a'..'z' && !pendingTouchDx.isNaN()) {
+                    onKeyTouchListener?.invoke(value, pendingTouchDx, pendingTouchDy)
                 }
                 onKeyListener?.onKey(value)
             }
