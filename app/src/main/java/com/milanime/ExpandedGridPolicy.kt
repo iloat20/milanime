@@ -20,6 +20,16 @@ object ExpandedGridPolicy {
     const val GRID_ROW_PITCH_DP = 40f
     /** 网格内容底部留白（dp）：自适应高度 = 末行底 + 该留白 */
     const val GRID_BOTTOM_PAD_DP = 2f
+    /** 展开网格第 2 行起长候选的最大显示字符数（含省略号）：避免整句候选各占一整行，挤满展开面板 */
+    const val GRID_MAX_CHARS = 8
+
+    /** 长候选在展开网格内用省略号截断显示；实际候选文本不变，点上屏仍是完整句子。 */
+    fun ellipsizeForGrid(text: String, maxChars: Int = GRID_MAX_CHARS): String {
+        if (maxChars <= 1) return if (text.isEmpty()) text else "…"
+        val codePoints = text.codePointCount(0, text.length)
+        if (codePoints <= maxChars) return text
+        return text.substring(0, text.offsetByCodePoints(0, maxChars - 1)) + "…"
+    }
 
     data class Geom(
         val cols: Int,

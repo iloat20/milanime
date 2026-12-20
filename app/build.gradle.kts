@@ -19,8 +19,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 152
-        versionName = "0.9.111"
+        versionCode = 153
+        versionName = "0.9.112"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         // v0.9.102：原生库全部以预编译 .so 随 jniLibs 打包（libmilanime_llm.so 源码树已删除，
