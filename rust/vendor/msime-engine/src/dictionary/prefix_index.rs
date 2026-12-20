@@ -11,8 +11,10 @@
 //! - 行记录 22B：`key_off u32, key_len u16, value_off u32, value_len u16, jp_off u32, jp_len u16, weight i32`。
 //! - 索引项 10B：`off u32, len u16, row u32`。
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use memmap2::Mmap;
 use memmap2::MmapOptions;
@@ -35,6 +37,8 @@ pub struct PrefixIndex {
     jp_off: usize,
     jp_count: usize,
     rows_off: usize,
+    row_count: usize,
+    single_char_values: OnceLock<HashSet<String>>,
 }
 
 impl PrefixIndex {
@@ -86,6 +90,8 @@ impl PrefixIndex {
         let index = Self {
             map, key_base, jp_base, val_base,
             exact_off, exact_count, jp_off, jp_count, rows_off,
+            row_count,
+            single_char_values: OnceLock::new(),
         };
         // v0.9.92 P3-2：不再在加载时逐项扫完 exact_arr/jp_arr（581k×2 项 ≈ 11.6MB，冷启动触发大量
         // page fault 且 fault-around 把整份 73MB 索引拉进常驻）。段表/数组长度已在上面校验；
@@ -190,18 +196,78 @@ impl PrefixIndex {
         out
     }
 
-    /// 全拼前缀范围：key ∈ [prefix, upper)，按 weight 降序，截断到 `limit`。
-    pub fn key_prefix(&self, prefix: &str, limit: usize) -> Vec<DictRow> {
+    /// 全拼前缀范围原始行（exact_arr 的 key 升序，同 key 内 weight 降序、value 升序）。
+    pub(crate) fn prefix_rows(&self, prefix: &str) -> Vec<DictRow> {
         let upper = prefix_upper_bound(prefix);
         let lo = self.lower_bound(self.exact_off, self.exact_count, self.key_base, prefix.as_bytes());
         let hi = self.lower_bound(self.exact_off, self.exact_count, self.key_base, upper.as_bytes());
-        let mut out: Vec<DictRow> = Vec::with_capacity((hi - lo).min(limit.max(1) * 2));
+        let mut out = Vec::with_capacity(hi - lo);
         for i in lo..hi {
             out.push(self.row_dict(self.entry_row(self.exact_off, i)));
         }
+        out
+    }
+
+    /// 全拼前缀范围：key ∈ [prefix, upper)，按 weight 降序，截断到 `limit`。
+    pub fn key_prefix(&self, prefix: &str, limit: usize) -> Vec<DictRow> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let mut out = self.prefix_rows(prefix);
         out.sort_by_key(|row| std::cmp::Reverse(row.weight));
         out.truncate(limit);
         out
+    }
+
+    /// 首字母/单音节前缀展开：相当于 SQL `tbl_1_<首字母>` 上按 key 范围、weight 降序。
+    /// 索引里无分隔符的键就是单字表（构建脚本按音节数分表，单字表键不含 `'`）。
+    pub fn initial_prefix(&self, prefix: &str, limit: usize) -> Vec<DictRow> {
+        if prefix.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let mut out = self.prefix_rows(prefix);
+        out.retain(|row| !row.key.contains('\''));
+        out.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        out.truncate(limit);
+        out
+    }
+
+    /// 词库中包含的单字集合（懒构建，仅 `han_char_exists` 路径使用）。
+    fn single_char_values(&self) -> &HashSet<String> {
+        self.single_char_values.get_or_init(|| {
+            let mut values = HashSet::new();
+            for i in 0..self.row_count {
+                let q = self.rows_off + i * ROW_SIZE;
+                let key_off = self.read_u32(q) as usize;
+                let key_len = self.read_u16(q + 4) as usize;
+                if self.bytes_at(self.key_base, key_off, key_len).contains(&b'\'') {
+                    continue;
+                }
+                let val_off = self.read_u32(q + 6) as usize;
+                let val_len = self.read_u16(q + 10) as usize;
+                if let Ok(text) = std::str::from_utf8(self.bytes_at(self.val_base, val_off, val_len)) {
+                    if text.chars().count() == 1 {
+                        values.insert(text.to_owned());
+                    }
+                }
+            }
+            values
+        })
+    }
+
+    pub fn contains_single_char(&self, han: &str) -> bool {
+        if han.is_empty() {
+            return false;
+        }
+        self.single_char_values().contains(han)
+    }
+
+    /// 精确查某条 (key, value) 的权重；索引内同键按权重降序，取首条匹配。
+    pub fn find_weight(&self, key: &str, value: &str) -> Option<i64> {
+        self.exact(key)
+            .into_iter()
+            .find(|row| row.value == value)
+            .map(|row| row.weight)
     }
 }
 

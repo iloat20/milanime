@@ -52,3 +52,5 @@
 4. 可测量验收：分段 p50/p95/p99、RSS、回归用例、关闭增强时基线正常。
 
 许可/合规：若未来重新评估引入，需在 `rust/Cargo.toml` 以 `path`/vendor 固定 `inputx-pinyin = { version = "=1.4.0", default-features = false }` 并将 `inputx-fsa`、`inputx-pinyin-data-core` vendor 进 `rust/vendor/` 以保证 `--offline` 可复现；其数据来源（Unihan v3 / jieba MIT / pypinyin MIT / Leipzig CC-BY 4.0 / SUBTLEX-CH CC-BY 4.0）需在 NOTICE 署名。
+
+> v0.9.109 复核：当前瓶颈已不在词典查询（引擎核心仅占总 p50 的 36–42%，剩余主要在重排/候选管线），且 v0.9.109 已将内置词库收敛到 IDXM 单文件运行时（完整 SQLite 壳仅 2.3 MB），不改变上述不引入 inputx-pinyin 的结论。

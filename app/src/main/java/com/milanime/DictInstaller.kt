@@ -26,7 +26,7 @@ object DictInstaller {
     private const val TAG = "milanime"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.0.48"
+    const val DATA_VERSION = "2.0.49"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
@@ -44,6 +44,7 @@ object DictInstaller {
 
     /**
      * 运行时必须的文件（引擎要求 msime-pinyin.db 与 msime-english.db 必须在场）。
+     * msime-pinyin.db 只是最小 schema 壳（约 2.3 MB），内置词条全部由 msime-pinyin.idx（IDXM）提供。
      * msime-bigram.bin / msime-trigram.bin 是整句词格打分的本地语言模型（各约 12 MB），
      * 二者同时在场时整句排序与 msime 引擎一致，完全离线运行。
      */
@@ -154,11 +155,23 @@ object DictInstaller {
             Log.e(TAG, "写入词典标记失败", e)
             return false
         }
+        cleanupOldGenerations(context)
         Log.i(
             TAG,
             "词典安装完成: ${totalBytes / 1024} KB，总用时 ${SystemClock.elapsedRealtime() - totalStart} ms"
         )
         return true
+    }
+
+    /** 数据版本升级后清掉旧代次副本，避免历史完整词库长期占用几十 MB 存储；学习日志仍在 user 目录，由引擎回放。 */
+    private fun cleanupOldGenerations(context: Context) {
+        val generations = File(context.filesDir, "msime/user/dictionaries")
+        val children = generations.listFiles() ?: return
+        for (child in children) {
+            if (child.isDirectory && child.name != "dict-v${DATA_VERSION.replace('.', '_')}") {
+                child.deleteRecursively()
+            }
+        }
     }
 
     private fun copyAssetToTmp(assets: AssetManager, name: String, tmp: File): Long {
