@@ -516,6 +516,30 @@ impl Reranker {
 
     /// 对当前展示快照执行前缀 KV 增量更新 + 候选池 log Z 重排。
     pub fn rerank(&mut self, preedit: &str, prediction: bool, context: &str, candidates: &mut Vec<String>) -> bool {
+        self.rerank_impl(preedit, prediction, context, candidates, None)
+    }
+
+    /// 与 [`Self::rerank`] 相同，但候选重排时同步搬运来源标签（`sources[i]` 与 `candidates[i]` 一一对应）。
+    /// 来源是纠错硬分层的依据，绝不能只重排文字而让标签留在旧位置。
+    pub fn rerank_with_sources(
+        &mut self,
+        preedit: &str,
+        prediction: bool,
+        context: &str,
+        candidates: &mut Vec<String>,
+        sources: &mut [u8],
+    ) -> bool {
+        self.rerank_impl(preedit, prediction, context, candidates, Some(sources))
+    }
+
+    fn rerank_impl(
+        &mut self,
+        preedit: &str,
+        prediction: bool,
+        context: &str,
+        candidates: &mut Vec<String>,
+        mut sources: Option<&mut [u8]>,
+    ) -> bool {
         if candidates.is_empty() {
             return false;
         }
@@ -609,11 +633,24 @@ impl Reranker {
             });
             // 原位搬运候选字符串，避免旧实现 clone 全部前 n 条再写回；只触碰可重排槽位。
             let mut held: [String; SCORED_CANDIDATES - 1] = std::array::from_fn(|_| String::new());
+            let mut held_sources = [0u8; SCORED_CANDIDATES - 1];
+            let have_sources = sources.as_ref().is_some_and(|s| s.len() >= candidates.len());
             for slot in 0..m {
                 held[slot] = std::mem::take(&mut candidates[eligible[slot]]);
+                if have_sources {
+                    if let Some(s) = sources.as_deref_mut() {
+                        held_sources[slot] = s[eligible[slot]];
+                    }
+                }
             }
             for new_slot in 0..m {
-                candidates[eligible[new_slot]] = std::mem::take(&mut held[order[new_slot]]);
+                let old_slot = order[new_slot];
+                candidates[eligible[new_slot]] = std::mem::take(&mut held[old_slot]);
+                if have_sources {
+                    if let Some(s) = sources.as_deref_mut() {
+                        s[eligible[new_slot]] = held_sources[old_slot];
+                    }
+                }
             }
             self.stats.reranked_snapshots += 1;
             changed = true;

@@ -81,6 +81,8 @@ pub fn ensure_user_journal(path: &std::path::Path) -> bool {
 pub use nine_key::KeyGrid;
 pub use paths::RuntimePaths;
 pub use pinyin::glide::{GlideKeyboard, GlidePoint};
+/// 宿主诊断/纠错分层用：整串输入是否能完整切分为合法全拼音节。
+pub use pinyin::segment::is_complete_pinyin_input;
 pub use punctuation::{BracketMarks, PunctuationMarks, QuoteMarks};
 pub use session::{Clock, Session, SessionOptions, SessionSnapshot};
 pub use types::{

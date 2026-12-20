@@ -165,3 +165,82 @@ fn jianpin_trailing_particle_is_completed_and_garbage_word_salad_filtered() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
+
+fn source_layer(src: u8) -> u8 {
+    match src {
+        0 | 1 | 8 => 0,
+        2 | 7 => 1,
+        3 => 2,
+        _ => 3,
+    }
+}
+
+fn push_word(pre: &str) -> milanime::engine::UiSnapshot {
+    milanime::engine::reset();
+    let mut snap = milanime::engine::UiSnapshot::default();
+    for ch in pre.chars().filter(|c| *c != '\'') {
+        snap = milanime::engine::push_key_snapshot(&ch.to_string());
+    }
+    snap
+}
+
+#[test]
+fn correction_visibility_and_hard_layers_v0119() {
+    let (work, dict) = setup_dict("layers_v0119");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // 重复尾字母多打：精确字面句仍在层 0 首位，纠错词只进纠错桶（来源 3），绝不冒充精确/前缀。
+    let snap = push_word("zhongguoo");
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("中国哦"));
+    assert_eq!(snap.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_EXACT));
+    let pos = snap.candidates.iter().position(|w| w == "中国").expect("中国 应出现在候选中");
+    assert_eq!(snap.sources[pos], milanime::engine::CAND_SOURCE_CORRECTION, "中国 应是纠错桶");
+
+    // 同样地：世界 / 晚上好 不因字面串恰好能切成 shi'jie'e / wan'shang'hao'o 而被当成前缀落到底层。
+    let snap = push_word("shijiee");
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("世界额"));
+    let pos = snap.candidates.iter().position(|w| w == "世界").expect("世界 应在纠错候选中");
+    assert_eq!(snap.sources[pos], milanime::engine::CAND_SOURCE_CORRECTION);
+
+    // 长句重复尾字母：层 0 最多占 36 席，仍要扫描并保留「晚上好」纠错词。
+    let snap = push_word("wanshanghaoo");
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("晚上好哦"));
+    let pos = snap.candidates.iter().position(|w| w == "晚上好").expect("晚上好 应进入 40 候选池");
+    assert_eq!(snap.sources[pos], milanime::engine::CAND_SOURCE_CORRECTION);
+
+    // 漏打字母 xiexe：谢谢 归纠错桶，不能因为供应商报了前缀 xie'x 就混进简拼层。
+    let snap = push_word("xiexe");
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("谢谢"));
+    assert_eq!(snap.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_CORRECTION));
+
+    // 邻键错打 nihkao：纠错桶内词库整词「你好」优先于生成猜句「您靠」。
+    let snap = push_word("nihkao");
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("你好"));
+    assert_eq!(snap.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_CORRECTION));
+
+    // 所有上述输入最终候选都必须满足来源层单调不降（精确→模糊→纠错→辅助）。
+    for pre in ["zhongguoo", "shijiee", "wanshanghaoo", "xiexe", "nihkao"] {
+        let snap = push_word(pre);
+        let mut prev = 0u8;
+        for &src in &snap.sources {
+            let l = source_layer(src);
+            assert!(l >= prev, "{pre} 候选来源层逆序: {src} (layer {l}) after layer {prev}; sources={:?}", snap.sources);
+            prev = l;
+        }
+    }
+
+    // 干净输入的精确首选保持不变。
+    for (pre, expected) in [
+        ("nihao", "你好"),
+        ("zhongguo", "中国"),
+        ("shijie", "世界"),
+        ("wanshanghao", "晚上好"),
+        ("xiexie", "谢谢"),
+    ] {
+        let snap = push_word(pre);
+        assert_eq!(snap.candidates.first().map(String::as_str), Some(expected), "{pre} 干净输入首选被纠错改变");
+        assert_eq!(snap.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_EXACT), "{pre} 首选应为精确层");
+    }
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}
