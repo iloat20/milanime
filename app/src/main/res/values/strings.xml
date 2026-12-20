@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">米兰键盘</string>
     <string name="app_name_en">milanime</string>
-    <string name="subtype_zh">米兰键盘</string>
+    <string name="subtype_zh">中文（中国）</string>
 
     <!-- 关于页 -->
     <string name="settings_title">米兰键盘</string>

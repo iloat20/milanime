@@ -19,8 +19,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 150
-        versionName = "0.9.109"
+        versionCode = 151
+        versionName = "0.9.110"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         // v0.9.102：原生库全部以预编译 .so 随 jniLibs 打包（libmilanime_llm.so 源码树已删除，
@@ -48,6 +48,13 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    packaging {
+        // v0.9.110：原生库改回压缩打包（安装时由系统解压），APK 体积减少约 9 MB
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
 }
