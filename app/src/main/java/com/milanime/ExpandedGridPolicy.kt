@@ -49,7 +49,9 @@ object ExpandedGridPolicy {
         /** 网格统一兜底左基准（px） */
         val left: Float = 0f,
         /** 候选可绘制右边界（px）= dividerX，固定箭头安全区左缘 */
-        val rightLimit: Float = left + cellW * COLS
+        val rightLimit: Float = left + cellW * COLS,
+        /** 展开网格同一行相邻候选之间的最小间隔（px），与折叠行 19dp 候选间距一致 */
+        val gapPx: Float = 0f
     )
     data class Cell(val left: Float, val top: Float, val right: Float, val bottom: Float) {
         val width: Float get() = right - left
@@ -107,7 +109,8 @@ object ExpandedGridPolicy {
         val restViewportH = (heightPx - firstBottom).coerceAtLeast(1f)
         val viewportH = (heightPx - gridTopPx).coerceAtLeast(1f)
         return Geom(cols, usableW / COLS, pitch, gridTopPx, firstBottom, restTop,
-            viewportH, restViewportH, firstRow, left, rightLimit)
+            viewportH, restViewportH, firstRow, left, rightLimit,
+            PreferenceRules.CAND_ROW_GAP_DP * density)
     }
 
     /**
@@ -150,9 +153,10 @@ object ExpandedGridPolicy {
             val w = widthsPx[i].coerceAtLeast(1f)
             // 在当前行从 searchCol 起找第一个不压前一候选、且整词放得进右界的列锚点
             var placedCol = -1
+            val gap = g.gapPx
             for (c in searchCol until K) {
                 val ax = anchors[c]
-                if (ax >= rowFreeX - 0.01f && ax + w <= rightLimit + 0.01f) {
+                if (ax >= rowFreeX + gap - 0.01f && ax + w <= rightLimit + 0.01f) {
                     placedCol = c
                     break
                 }

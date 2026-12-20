@@ -78,7 +78,7 @@ class ExpandedGridPolicyTest {
         assertEquals(fr[0].left, longCell.centerX - widths[5] / 2f, 0.01f)
         assertTrue(longCell.width >= widths[5] - 0.01f)
         val next = gl.cells[6]
-        assertEquals("长词后候选跳到首行第3列文字左缘", fr[2].left, next.left, 0.01f)
+        assertEquals("长词后候选保留 19dp 间隔并跳到首行第4列文字左缘", fr[3].left, next.left, 0.01f)
         assertTrue(next.left >= longCell.right - 0.01f)
         val three = gl.cells[7]
         assertTrue("3字词完整显示", three.width >= widths[7] - 0.01f)
@@ -90,7 +90,10 @@ class ExpandedGridPolicyTest {
             assertTrue("不压箭头", c.right <= anchor.chevronCx - 8f * d + 0.01f)
             assertTrue("槽宽完整覆盖文字宽", c.width >= widths[i] - 0.01f)
             if (i > 5) assertTrue("后续行候选文字左缘都落在首行列锚点", fr.any { kotlin.math.abs(it.left - (c.centerX - widths[i] / 2f)) < 0.02f })
-            if (i > 0 && c.top == gl.cells[i - 1].top) assertTrue("同行不重叠", c.left >= gl.cells[i - 1].right - 0.01f)
+            if (i > 0 && c.top == gl.cells[i - 1].top) {
+                assertTrue("同行不重叠", c.left >= gl.cells[i - 1].right - 0.01f)
+                if (i > 5) assertTrue("同行候选保持 19dp 间隔", c.left >= gl.cells[i - 1].right + g.gapPx - 0.02f)
+            }
         }
         // 长词命中矩形 = cell 矩形，覆盖完整文字宽
         assertTrue(longCell.width >= widths[5])
