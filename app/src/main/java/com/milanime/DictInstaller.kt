@@ -26,7 +26,7 @@ object DictInstaller {
     private const val TAG = "milanime"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.0.50"
+    const val DATA_VERSION = "2.0.51"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
@@ -43,8 +43,18 @@ object DictInstaller {
     private const val MARKER_NAME = ".ready"
 
     /**
+     * 拼音索引（msime-pinyin.idx）的格式与体积指纹：IDXM v1（37,645,674 B，只读 mmap）。
+     * isInstalled 会核对长度与魔数，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
+     * 旧代次索引副本或实验格式索引）时跳过重装——旧 Rust 读端与新索引不匹配会导致单键候选为空。
+     * 换索引资产时必须同步更新 [DATA_VERSION] 与本常量。
+     */
+    private const val PINYIN_INDEX_FILE = "msime-pinyin.idx"
+    private const val PINYIN_INDEX_BYTES = 37_645_674L
+    private const val PINYIN_INDEX_MAGIC = "IDXM"
+
+    /**
      * 运行时必须的文件（引擎要求 msime-pinyin.db 与 msime-english.db 必须在场）。
-     * msime-pinyin.db 只是最小 schema 壳（约 2.3 MB），内置词条全部由 msime-pinyin.idx（IDXM）提供。
+     * msime-pinyin.db 只是最小 schema 壳（约 2.3 MB），内置词条全部由 msime-pinyin.idx（IDXM v1 只读 mmap 前缀索引）提供。
      * msime-bigram.bin / msime-trigram.bin 是整句词格打分的本地语言模型（各约 12 MB），
      * 二者同时在场时整句排序与 msime 引擎一致，完全离线运行。
      */
@@ -75,9 +85,31 @@ object DictInstaller {
             return false
         }
         if (markerVersion != DATA_VERSION) return false
-        return RUNTIME_FILES.all { name ->
+        val filesOk = RUNTIME_FILES.all { name ->
             val f = File(dir, name)
             f.isFile && f.length() > 0L
+        }
+        if (!filesOk) return false
+        return isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE))
+    }
+
+    /** 拼音索引指纹校验：长度必须等于随包资产长度，且前 4 字节为 IDXM 魔数（只读 4 字节，开销可忽略）。 */
+    private fun isPinyinIndexValid(index: File): Boolean {
+        if (index.length() != PINYIN_INDEX_BYTES) return false
+        return try {
+            val head = ByteArray(PINYIN_INDEX_MAGIC.length)
+            index.inputStream().use { input ->
+                var read = 0
+                while (read < head.size) {
+                    val n = input.read(head, read, head.size - read)
+                    if (n <= 0) return false
+                    read += n
+                }
+            }
+            String(head, Charsets.US_ASCII) == PINYIN_INDEX_MAGIC
+        } catch (e: Exception) {
+            Log.w(TAG, "校验拼音索引失败，将重新安装", e)
+            false
         }
     }
 
@@ -138,6 +170,12 @@ object DictInstaller {
             }
         } catch (e: Exception) {
             Log.e(TAG, "解压词典失败", e)
+            return false
+        }
+
+        // 落地后再核对拼音索引指纹；不符则不写 .ready，下次启动强制重装，避免旧读端读到不匹配索引
+        if (!isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE))) {
+            Log.e(TAG, "词典安装后拼音索引校验失败: $dir/$PINYIN_INDEX_FILE")
             return false
         }
 
