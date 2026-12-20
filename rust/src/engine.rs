@@ -1340,7 +1340,12 @@ fn is_full_dictionary_hit(preedit: &str, item: &msime_engine::WordItem) -> bool 
     }
     let raw = preedit.bytes().filter(|b| b.is_ascii_lowercase());
     let canon = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase());
-    raw.clone().eq(canon.clone()) && raw.clone().next().is_some()
+    if raw.clone().eq(canon.clone()) && raw.clone().next().is_some() {
+        return true;
+    }
+    // 简拼整词（如 g'l'd'q -> 格力电器）：候选读音与输入逐段缩写且每个音节都是规范音节的非空前缀。
+    let typed_py = item.pinyin.bytes().filter(|b| b.is_ascii_lowercase());
+    raw.eq(typed_py) && is_segment_abbreviation(&item.pinyin, &item.canonical_pinyin)
 }
 
 /// 把完整词库命中稳定前置到同层候选前，保持其余候选相对顺序不变。
