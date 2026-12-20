@@ -1,8 +1,24 @@
+import java.util.Properties
+
 // app 模块构建脚本
 plugins {
     // AGP 9.x 内置 Kotlin 编译支持，无需再应用 kotlin-android 插件
     id("com.android.application")
 }
+
+// release 签名：优先读环境变量，其次读仓库外/本地 keystore.properties（已 gitignore）。
+// 当前发布密钥沿用可覆盖安装的既有证书；keystore 备份见项目目录 signing/，不得提交进仓库。
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun releaseSigningValue(envName: String, propName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() } ?: keystoreProps.getProperty(propName)?.takeIf { it.isNotBlank() }
+val releaseStoreFile = releaseSigningValue("MILANIME_RELEASE_STORE_FILE", "storeFile")
+val releaseStorePassword = releaseSigningValue("MILANIME_RELEASE_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias = releaseSigningValue("MILANIME_RELEASE_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = releaseSigningValue("MILANIME_RELEASE_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword).all { !it.isNullOrBlank() }
 
 android {
     namespace = "com.milanime"
@@ -19,8 +35,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 163
-        versionName = "0.9.122"
+        versionCode = 164
+        versionName = "0.9.123"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         // v0.9.102：原生库全部以预编译 .so 随 jniLibs 打包（libmilanime_llm.so 源码树已删除，
@@ -30,9 +46,23 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV3Signing = true
+                enableV4Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // 0.9.24 起开启 R8 代码压缩与资源缩减，沿用 debug 签名以便覆盖安装已有版本
+            // 0.9.24 起开启 R8 代码压缩与资源缩减；v0.9.123 起使用独立 release 签名配置
+            // （缺密钥时回退 debug 以便本地/CI 无密构建；发布机必须注入 keystore.properties 或环境变量）
             // 诊断对照：-PnoMinify=true 时产出未混淆的 release 变体，用来一次性排除 R8 裁剪因素
             val noMinify = (project.findProperty("noMinify") as String?)?.toBoolean() == true
             isMinifyEnabled = !noMinify
@@ -41,7 +71,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
 

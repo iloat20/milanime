@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` / `libmilanime_llm.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认 8 候选、带端侧整句模型 / 神经校对 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.122` / `versionCode 163`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认 8 候选、带端侧整句模型 / 神经校对 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.123` / `versionCode 164`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（NativeInputView = CandidateBar + KeyboardView；不依赖 Compose）+ Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
@@ -88,10 +88,15 @@ export ANDROID_HOME=/path/to/android-sdk
 export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370
 export PATH="$JAVA_HOME/bin:$HOME/.cargo/bin:$ANDROID_HOME/build-tools/36.0.0:$PATH"
 
+# v0.9.123 起 release 使用独立签名配置：发布机准备 keystore.properties（不入库）或 MILANIME_RELEASE_* 环境变量；
+# 密钥沿用既有证书以保证覆盖安装，备份在项目目录 signing/milanime-release.keystore。
+bash scripts/check-release-signing.sh
+
+
 # 1. 交叉编译 Rust 引擎（仅在 Rust 改动时需要）
 ./scripts/build-rust.sh
 
-# 2. 构建 release APK（已配置 R8 + 资源缩减，沿用 debug 签名便于覆盖安装）
+# 2. 构建 release APK（已配置 R8 + 资源缩减；v0.9.123 起走独立 release 签名配置，证书与既有版本一致可覆盖安装）
 # 交付只构建 release APK，不再构建或交付 debug APK
 ./gradlew :app:assembleRelease --console=plain
 
@@ -106,6 +111,11 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 adb shell ime enable com.milanime/.ImeService
 adb shell ime set com.milanime/.ImeService
 ```
+
+## 许可证
+
+- 本仓库整体按 GNU GPL v3.0（`LICENSE`）分发。
+- 随包词典与模型的逐项来源、署名和许可保存在 `app/src/main/assets/dict/licenses/` 与 `THIRD_PARTY_NOTICES/`；其中 rime-ice 等 GPL-3.0 数据与 CC-BY-SA 4.0 语料对再分发有同许可/署名要求，闭源发布前必须先替换这些数据。详见 `docs/ENGINEERING_REVIEW_RESPONSE_v0.9.123.md`。
 
 ## 离线数据与体积
 
@@ -129,6 +139,7 @@ adb shell ime set com.milanime/.ImeService
 - v0.9.105 vendor 组字热路径与测量污染治理：固定位置空表 500ms TTL 快速返回（同进程写入即时失效）；纠错抑制与词典查询的日志文件戳核对统一改为 250ms 节流、空抑制表零分配直接返回；主词典路径解析一次后缓存，消除每键 `symlink_metadata`；profile 开关改 `OnceLock` 且关闭时不调用 `Instant::now()`。固定 CPU 0 三轮中位：长句总 p50/p99 281/460→191/352µs、engine_char p50 206→77µs、vendor session≈74µs、mixed 153→12µs、snapshot 19/44µs、rerank 94µs；`a` p50 160→89µs、`s` 144→91µs。真机 Perfetto 仍因无设备 BLOCKED；跨进程外部 SQLite 写入对节流缓存最多延迟 250/500ms。
 - v0.9.106 非引擎 60% 与长句尾部拆解：同主机交替 A/B 确认非引擎主要是 `rerank`（长句 86→35µs）而非分层（分层仅 0.14–0.3µs）。神经重排只评分第 2..8 位中与第 2 候选等长的可重排候选（长句评分次数 38080→24220），跨候选复用一份 prefix KV 不再每候选复制 8KB，prefix token 用栈缓冲，未改序不重算第二次签名；x86_64 点积加 SSE2（整数结果逐位一致测试覆盖），arm64 保留 NEON。定位并修复长句 pos19/23/28 的词典尖峰来自 `mark_autocorrect_candidates` 的 O(候选×切分×长度) 重复折叠：切分/候选读音各折叠一次并复用缓冲（engine p99 229→105µs）；模糊合并改稳定计数排序 + 原地环置换（+8µs/键），长简拼先字节门禁零分配。同主机三轮交替 A/B：长句总 p50/p99 191/347→130/196µs，p99−p50 156→66µs，非引擎占比约 55%→41%；`a` 89/124→66/98µs，`s` 91/121→68/88µs，`nihao` 163/205→112/134µs。snapshot（收集/分层/截断）长句仍约 19µs，40 候选跨 JNI 未在主机基准内，真机 Perfetto 仍 BLOCKED。
 - v0.9.107 设置页英文显示名统一改为 `milanime`：页头副标题、关于页「英文名：milanime」与 `app_name_en` 资源同步更新；中文名「米兰键盘」、包名 `com.milanime`、原生库名与技术标识不变。
+- v0.9.123 工程审查响应：① release 变体改用独立 release signingConfig（优先环境变量/本地 `keystore.properties`，密钥沿用既有证书以保证覆盖安装，密钥文件已移出 Git）；② 纳入 `.github/workflows/ci.yml`，每次 push/PR 跑单测、release APK、隐私体检与 80 MB 体积门禁（不构建 debug APK）；③ 补齐根目录 GPL-3.0 `LICENSE` 与第三方数据许可索引；④ 两个预编译 `.so` 入库，修复 GitHub 源码树缺原生库无法组装 APK 的问题，并补 `scripts/check-release-signing.sh`；⑤ 敏感输入判定抽成纯 Kotlin `SensitiveInputPolicy` 并加 2 项隐私单测；⑥ `ImeService.composeInput` 更名为 `inputView`。
 - v0.9.122 性能深挖与真机口径补齐：① 键盘 onDraw 按 Canvas clip bounds 过滤无关键/按压叠层，静态键面层按脏区源/目标矩形局部拷贝；② 联想回填任务在切输入框/离开输入框/窗口隐藏时立即取消；③ 帧指标新增 P90 并按设备真实刷新率判定掉帧（60Hz 16.67ms、120Hz 8.33ms）；④ Insets 动画清理闭包幂等；⑤ `scripts/perf-baseline.sh` 采集设备元数据、FrameTimeline/Perfetto 与 gfxinfo，解析 P50/P90/P95/P99/掉帧率到 summary.json，并支持同机型基线回归比较（无 adb 仍明确 BLOCKED）；版本 0.9.122/versionCode 163。
 - v0.9.121 候选栏图标视觉上移 2dp：展开/收起箭头、工具栏（设置/剪贴板/收起键盘）及联想态收起按钮仍在候选行内，绘制中心由 28dp 调到 26dp，与候选文字保持同一行；热区矩形与展开网格布局不变；版本 0.9.121/versionCode 162。
 - v0.9.120 键盘高度再调低：默认高度倍率 1.10→1.00（约降低 9%，411dp 屏幕总高约少 20dp），新增「紧凑 0.92」档与 0.92~1.40 可调区间；旧默认/旧档位自动迁移到 1.00；版本 0.9.120/versionCode 161。
@@ -139,7 +150,7 @@ adb shell ime set com.milanime/.ImeService
 - v0.9.110 系统「管理输入法」列表的米兰键盘子类型副标题由重复的「米兰键盘」改为「中文（中国）」，与系统其他输入法条目一致；应用名「米兰键盘」与英文标识 `milanime` 不变。继续压缩 release APK：`jniLibs.useLegacyPackaging=true` 压缩打包原生库（安装时解压，约减 9 MB）；英文输入已于 v0.9.97 移除，`msime-english.db` 降为 24 KB schema 壳（保留 schema、source_notices 与 `user_version=3`，由 `tools/build_english_shell_db.py` 生成，约减 2.1 MB）；bigram/trigram 各按 `|score|` 保留前 50%（1,000,000 → 500,000 条，MSNG v1 格式不变，由 `tools/prune_ngram_tables.py` 生成，约减 11 MB，62 条复核集候选与裁剪前一致）。`DATA_VERSION=2.0.50` / `DICT_CONTENT_ID=dict-v2_0_50`。release APK 59.92 MB → 37.51 MB（净再减 22.41 MB，较 v0.9.108 的 77.76 MB 累计减 40.25 MB）；详见 `eval/eval_report_v0.9.110.md`。
 - v0.9.109 IDXM 成为唯一运行时拼音词典：`msime-pinyin.db` 从 40.5 MB 完整 SQLite 词库替换为 2.3 MB 最小 schema 壳（仅表结构、metadata、quick_parases，不复制也不打包 581,480 条词条），完整词库压缩留存 `tools/lexicon/msime-pinyin.full.db.gz`（17.8 MB，供离线重建 IDXM / 壳库，不进 APK）；`msime-pinyin.idx`（IDXM v1，36 MB）承担全部内置拼音查询。补齐 `query_initial`、`query_next_words`（含后台联想预取）、`han_char_exists`、`find_weight` 的 IDXM 分支，避免空壳表导致首字母展开/续词/单字校验失效；壳库生成脚本 `tools/build_runtime_shell_db.py`。`DATA_VERSION=2.0.49` / `DICT_CONTENT_ID=dict-v2_0_49`，安装新数据版本时清理旧代次副本；修复初版 70.5 MB 大 blob 历史后 GitHub 大文件告警消除，release APK 体积 77.76 MB → 59.92 MB（净减 17.84 MB），设备解压主词库 40.5 MB → 2.3 MB；详见 `eval/eval_report_v0.9.109.md`。
 - v0.9.108 全英文应用标识统一为 `milanime`：`applicationId` / `namespace` 改为 `com.milanime`，Kotlin 包路径、`MilanimeApp`、Rust crate `milanime`、JNI 导出 `Java_com_milanime_NativeBridge_*` / `Java_com_milanime_LlmNative_*`、原生库 `libmilanime.so` / `libmilanime_llm.so`（预编译 LLM 库等长修补 JNI 符号、SONAME、GNU hash 与内部线程标识）、SharedPreferences 前缀 `milanime_*`、proguard 规则、文档脚本与交付 APK 文件名统一为 `milanime`；中文名保持「米兰键盘」。因包名变更，旧版本无法覆盖安装。
-- 当前 release APK 约 **60 MB**（debug 约 62 MB；含 4.49 MB `sentence-model.safetensors`；arm64-v8a 单 ABI；R8 压缩后，含 5.1 MB 可选 `libmilanime_llm.so`；v0.9.97 已移除英文长尾索引并精简英文源码，精确大小见交付报告）。
+- 当前 release APK 约 **36 MB**（含 4.49 MB `sentence-model.safetensors`；arm64-v8a 单 ABI；R8 压缩后，含 5.1 MB 可选 `libmilanime_llm.so`；v0.9.97 已移除英文长尾索引并精简英文源码，精确大小见交付报告）。
 
 ## 设计约束
 

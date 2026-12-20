@@ -32,7 +32,7 @@ class LifecycleCleanupSourceTest {
         assertTrue("隐藏停止 syncGlass", hidden.contains("mainHandler.removeCallbacks(syncGlassRunnable)"))
         assertTrue("隐藏停止 autoCaps 延迟", hidden.contains("mainHandler.removeCallbacks(autoCapsRunnable)"))
         assertTrue("隐藏停止 actionState 延迟", hidden.contains("mainHandler.removeCallbacks(actionStateRunnable)"))
-        assertTrue("隐藏取消键盘按压任务", hidden.contains("composeInput?.cancelPendingInput()"))
+        assertTrue("隐藏取消键盘按压任务", hidden.contains("inputView?.cancelPendingInput()"))
         assertTrue("隐藏停止异步联想/重排", hidden.contains("clearLlmPresentation()"))
         val destroy = ime.substringAfter("override fun onDestroy()").substringBefore("super.onDestroy()")
         assertTrue("销毁解绑剪贴板监听", destroy.contains("unregisterClipboardListener()"))
