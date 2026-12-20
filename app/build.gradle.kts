@@ -19,8 +19,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 151
-        versionName = "0.9.110"
+        versionCode = 152
+        versionName = "0.9.111"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         // v0.9.102：原生库全部以预编译 .so 随 jniLibs 打包（libmilanime_llm.so 源码树已删除，
@@ -48,6 +48,11 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    androidResources {
+        // 只保留中文与英文，防止第三方库带入多余语言的翻译资源
+        localeFilters.addAll(listOf("zh", "en"))
     }
 
     packaging {
