@@ -11,8 +11,8 @@ object PreferenceRules {
     const val CAND_ROW_GAP_DP = 19f // 用户最终拍板固定 19dp 单一常量，所有候选类型共用，不重算/微调
     const val CAND_FONT_MIN = 12f
     const val CAND_FONT_MAX = 20f
-    const val HEIGHT_DEFAULT = 1.10f
-    const val HEIGHT_MIN = 1.10f
+    const val HEIGHT_DEFAULT = 1.00f
+    const val HEIGHT_MIN = 0.92f
     const val HEIGHT_MAX = 1.4f
 
     /** 候选固定显示个数：4~8 原样保留（设置页档位 4/6/8），损坏/越界值回退默认 8。 */
@@ -47,8 +47,17 @@ object PreferenceRules {
     /** 候选字号（sp）：12~20，步进 0.5，缺省 19.5（真机反馈字号偏小，比旧默认 17.5 大约 11%），损坏/越界回退默认值。 */
     fun normalizeCandFontSp(raw: Float): Float = CAND_FONT_DEFAULT
 
-    /** 旧版紧凑高度（<1.1）与旧默认大键盘 1.18 统一迁移到当前默认 1.10；其余限制在 1.10~1.4。 */
-    fun normalizeHeightScale(raw: Float): Float =
-        if (!raw.isFinite() || raw < 1.1f || kotlin.math.abs(raw - 1.18f) < 0.005f) HEIGHT_DEFAULT
-        else raw.coerceIn(HEIGHT_MIN, HEIGHT_MAX)
+    /**
+     * 键盘高度倍率归一：v0.9.120 起默认档再调低（1.10→1.00），可调 0.92~1.40。
+     * 旧默认/旧档位（0.90/1.08/1.10/1.18）与损坏值统一迁移到新默认 1.00；新档位 0.92 保留。
+     */
+    fun normalizeHeightScale(raw: Float): Float {
+        if (!raw.isFinite()) return HEIGHT_DEFAULT
+        if (raw < HEIGHT_MIN) return HEIGHT_DEFAULT
+        if (kotlin.math.abs(raw) < 0.005f) return HEIGHT_DEFAULT
+        if (kotlin.math.abs(raw - 1.08f) < 0.005f ||
+            kotlin.math.abs(raw - 1.10f) < 0.005f ||
+            kotlin.math.abs(raw - 1.18f) < 0.005f) return HEIGHT_DEFAULT
+        return raw.coerceIn(HEIGHT_MIN, HEIGHT_MAX)
+    }
 }
