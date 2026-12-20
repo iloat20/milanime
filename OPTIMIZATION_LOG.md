@@ -272,3 +272,12 @@
   以 `ImeInputView` 接口重新接入 `ImeService`；默认走原生渲染，Compose 降级为设置页可手动开启的实验项，
   首帧高度为 0 或构造抛异常时自动回落原生渲染。
 - 外观不变（同一套绘制代码：深色键帽、液态玻璃、展开网格、工具栏、按键预览、滑行、长按连删）。
+
+
+## R32 · v0.9.122 性能深挖（绘制裁剪 / 预取取消 / 刷新率帧预算 / 真机基线脚本）
+- `KeyboardView.onDraw`：读取 `Canvas.getClipBounds`，经 `DrawCullingPolicy` 跳过脏区外按键与按压叠层；静态键面 Bitmap 在局部脏区按源/目标矩形局部拷贝，不再每次以整图采样提交；键面 Bitmap 失效签名仍只依赖布局/主题/高度/状态，与候选栏刷新和光标闪烁解耦。
+- `ImeService`：新增 `cancelPredictionRefill()`，在 `onStartInput` / `onFinishInput` / `onWindowHidden` 立即移除 32ms/96ms 联想回填任务，重新调度前也先清理旧任务，避免离开输入框或隐藏后仍为旧会话唤醒。
+- `PerformanceMetrics`：帧摘要增加 P90；`frameBudgetMs(refreshRateHz)` 将 60Hz/120Hz 映射为 16.67ms/8.33ms，`attachFrameMetrics` 读取真实刷新率并用于 jank 判定。
+- `ImeInsetsAnimationCompat`：两条安装路径返回的清理闭包均改为幂等，重复 `onDestroy`/视图重建清理不会二次操作观察者。
+- `scripts/perf-baseline.sh` + `scripts/parse-gfxinfo.py`：补齐设备元数据、gfxinfo 指标 JSON 化（P50/P90/P95/P99、janky frames/percent、jank 类型）与同机型基线回归比较；无 adb 设备时仍退出 2 并输出 BLOCKED。
+- 说明：未加入固定 20–30ms 的引擎提交合并窗口——当前每键引擎耗时约 0.2–1ms 且单线程 FIFO，额外延迟会直接加到首屏候选；滑行输入已有 `pushSequenceSnapshot` 批量入口，保留热路径确定性优先。

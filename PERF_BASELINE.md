@@ -44,3 +44,11 @@ cd .. && ./scripts/perf-regression.sh
 - Rust：`cargo test --offline` 7/7；`scripts/verify-all.sh` exit 0；`scripts/run-selftest.sh` 93/93；`scripts/check-privacy.sh` 9 项全 OK（无 INTERNET/业务权限、无网络代码）。
 - APK：`app-release.apk` 57,344,758 B，sha256 `575aec439acbefc2334feb89f183a3925c54a44037140fe747336467fdde18a8`；aapt2 核对 `com.example.milanime` versionCode 112 / versionName 0.9.70 / minSdk 26 / compileSdk 37；内含 `assets/dict/msime-rerank.bin` 36,944 B、`lib/arm64-v8a/libmilanime.so` 7,513,272 B。
 - `scripts/perf-regression.sh`：PASS（主机确定性 FrameTimeline + hold-out 语义门禁；真机 FrameTimeline+Perfetto 仍 BLOCKED）。
+
+
+## v0.9.122 真机口径增强（脚本已就绪，真机仍待连接）
+
+- `scripts/perf-baseline.sh` 现会记录机型/厂商/SDK/分辨率/刷新率峰值，清零 gfxinfo 后采集 FrameTimeline + Perfetto 轨迹与 `dumpsys gfxinfo`，并由 `scripts/parse-gfxinfo.py` 解析总帧数、Janky frames、掉帧率、P50/P90/P95/P99 与各 Jank 类型计数，写入 `summary.json`。
+- 首次在固定机型采集时设 `MILANIME_SAVE_DEVICE_BASELINE=1` 可保存 `perf/device-frame-baseline.json`；后续同机型复跑自动按 P50/P90/P95/P99 与 janky_percent 升高超过 10%（或绝对 +0.5）判回归并返回非零退出码。不同机型会明确 `SKIP_COMPARE`，不混用口径。
+- 端侧 `PerformanceMetrics` 增加帧 P90，并由 `ImeService` 按设备真实刷新率传入单帧预算（60Hz=16.67ms、120Hz=8.33ms），避免 120Hz 屏仍按 60Hz 阈值低估掉帧。
+- 当前云主机/Windows 主机仍无已授权 adb 设备，真机 FrameTimeline 数据仍为 **BLOCKED**；脚本无设备时以退出码 2 明确输出，不生成伪造基线。
