@@ -279,6 +279,7 @@ class SettingsActivity : Activity() {
         root.addView(sectionTitle("键盘高度"))
         heightRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(heightRow)
+        root.addView(hintText("默认标准档较上一版再降低约 9%（1.10→1.00），可调 0.92~1.40；返回键盘后生效。"))
 
         // ---- 候选个数 ----
         root.addView(sectionTitle("候选固定显示个数"))
@@ -597,7 +598,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun refreshChips() {
-        val heights = listOf("标准" to 1.10f, "大" to 1.24f, "超大" to 1.38f)
+        val heights = listOf("紧凑" to 0.92f, "标准" to 1.00f, "大" to 1.14f, "超大" to 1.28f)
         val curH = Prefs.heightScale(this)
         fillChips(heightRow, heights.map { it.first }, heights.indexOfFirst { kotlin.math.abs(it.second - curH) < 0.01f }) { idx ->
             Prefs.setHeightScale(this, heights[idx].second)

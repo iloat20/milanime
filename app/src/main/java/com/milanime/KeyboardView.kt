@@ -226,7 +226,7 @@ class KeyboardView(context: Context) : View(context) {
     private val appCtx = context.applicationContext
 
     /** 键盘高度倍率（设置里可调）与按键放大预览开关 */
-    private var heightScale = 1.10f
+    private var heightScale = PreferenceRules.HEIGHT_DEFAULT
     private var previewEnabled = true
 
     /** 屏幕左右留白：7.8dp（参考图 27px @density3.5） */

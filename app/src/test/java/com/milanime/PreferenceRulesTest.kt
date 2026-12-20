@@ -46,8 +46,17 @@ class PreferenceRulesTest {
         assertEquals(19f, PreferenceRules.normalizeCandFontSp(19f), 0.0001f)
         assertEquals(19f, PreferenceRules.normalizeCandFontSp(22f), 0.0001f)
         assertEquals(19f, PreferenceRules.normalizeCandFontSp(Float.NaN), 0.0001f)
-        assertEquals(1.10f, PreferenceRules.normalizeHeightScale(1.18f), 0.0001f)
+        // v0.9.120：默认高度再调低 1.10→1.00，允许 0.92 紧凑档；旧默认/旧档位迁移到 1.00。
+        assertEquals(1.00f, PreferenceRules.HEIGHT_DEFAULT, 0.0001f)
+        assertEquals(0.92f, PreferenceRules.HEIGHT_MIN, 0.0001f)
+        assertEquals(1.00f, PreferenceRules.normalizeHeightScale(1.18f), 0.0001f)
+        assertEquals(1.00f, PreferenceRules.normalizeHeightScale(1.10f), 0.0001f)
+        assertEquals(1.00f, PreferenceRules.normalizeHeightScale(1.08f), 0.0001f)
+        assertEquals(1.00f, PreferenceRules.normalizeHeightScale(0.90f), 0.0001f)
+        assertEquals(0.92f, PreferenceRules.normalizeHeightScale(0.92f), 0.0001f)
+        assertEquals(1.00f, PreferenceRules.normalizeHeightScale(1.00f), 0.0001f)
         assertEquals(1.30f, PreferenceRules.normalizeHeightScale(1.30f), 0.0001f)
         assertEquals(1.40f, PreferenceRules.normalizeHeightScale(2.0f), 0.0001f)
+        assertEquals(1.00f, PreferenceRules.normalizeHeightScale(Float.NaN), 0.0001f)
     }
 }

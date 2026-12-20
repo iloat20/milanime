@@ -71,12 +71,12 @@ object Prefs {
         val v = prefs(ctx)
             .getFloat(KEY_HEIGHT, PreferenceRules.HEIGHT_DEFAULT)
         
-        // 旧版「紧凑 0.9 / 标准 1.0 / 高 1.08」与旧默认 1.18 统一迁移到当前默认 1.10
+        // 旧版档位 0.9 / 1.08 / 旧默认 1.10 / 1.18 统一迁移到 v0.9.120 新默认 1.00
         return PreferenceRules.normalizeHeightScale(v)
     }
 
     fun setHeightScale(ctx: Context, v: Float) {
-        prefs(ctx).edit().putFloat(KEY_HEIGHT, v.coerceIn(0.9f, 1.4f)).apply()
+        prefs(ctx).edit().putFloat(KEY_HEIGHT, v.coerceIn(PreferenceRules.HEIGHT_MIN, PreferenceRules.HEIGHT_MAX)).apply()
     }
 
     /**
