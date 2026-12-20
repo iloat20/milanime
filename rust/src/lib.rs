@@ -1,4 +1,4 @@
-//! MiniIME 的 Rust 侧：JNI 导出层。
+//! milaniem 的 Rust 侧：JNI 导出层。
 //!
 //! 所有 JNI 函数都只做“类型转换 + 转发”，真正的逻辑在 engine.rs（msime-engine 适配层）。
 //! 边界约定：只传 UTF-8 字符串和字符串数组（Java String / String[]），不传复杂对象。
@@ -13,7 +13,6 @@ pub mod rerank;
 
 use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
 use jni::objects::{JClass, JObjectArray, JString};
-use jni::refs::Reference;
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong, jobjectArray};
 use jni::{Env, EnvUnowned};
 
@@ -36,7 +35,7 @@ fn to_string_array(env: &mut Env, items: &[String]) -> JniResult<jobjectArray> {
 
 /// init(dict_dir: String) -> Boolean
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_init<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_init<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     dict_dir: JString<'local>,
@@ -53,7 +52,7 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_init<'local>(
 
 /// prepare(dict_dir: String) -> Boolean：后台准备运行目录/代次（不创建会话）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_prepare<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_prepare<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     dict_dir: JString<'local>,
@@ -69,7 +68,7 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_prepare<'local>(
 
 /// reset()
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_reset<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_reset<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
@@ -83,7 +82,7 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_reset<'local>(
 
 /// setPredictionAllowed(allowed: Boolean)：临时开关联想（英文模式关闭）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_setPredictionAllowed<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_setPredictionAllowed<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     allowed: jboolean,
@@ -98,7 +97,7 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_setPredictionAllowe
 
 /// setLearningEnabled(enabled: Boolean) -> Boolean：临时开关学习（敏感输入框关闭，普通输入框恢复）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_setLearningEnabled<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_setLearningEnabled<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     enabled: jboolean,
@@ -111,9 +110,24 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_setLearningEnabled<
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// setFuzzyEnabled(enabled: Boolean) -> Boolean：开关全拼模糊音（重建会话，保留个人短语）
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milaniem_NativeBridge_setFuzzyEnabled<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    enabled: jboolean,
+) -> jboolean {
+    unowned_env
+        .with_env(|_env| -> JniResult<jboolean> {
+            let ok = engine::set_fuzzy_enabled(enabled != JNI_FALSE);
+            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// pruneLearning() -> Long：学习库超过 20 万条或 20MB 时清理旧记录并重建会话；返回删除行数，-1 表示重建失败
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_pruneLearning<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_pruneLearning<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> jlong {
@@ -124,7 +138,7 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_pruneLearning<'loca
 
 /// setNeuralRerankEnabled(enabled: Boolean) -> Boolean：开关本地神经整句重排（重建会话）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_setNeuralRerankEnabled<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_setNeuralRerankEnabled<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     enabled: jboolean,
@@ -139,7 +153,7 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_setNeuralRerankEnab
 
 /// shutdown()：补充接口，释放引擎资源（写完学习日志、停掉后台写线程）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_shutdown<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_shutdown<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
@@ -151,69 +165,94 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_shutdown<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// 把 UiSnapshot 打包成 String[]：[composing("1"/"0"), preedit, prediction("1"/"0"), 候选...]
-fn snapshot_to_array(env: &mut Env, snap: engine::UiSnapshot) -> JniResult<jobjectArray> {
-    let mut items = Vec::with_capacity(3 + snap.candidates.len());
-    items.push(if snap.composing { "1".to_owned() } else { "0".to_owned() });
-    items.push(snap.preedit);
-    items.push(if snap.prediction { "1".to_owned() } else { "0".to_owned() });
-    items.extend(snap.candidates);
-    to_string_array(env, &items)
+/// v0.9.101 候选传输协议：把来源标签合并为一个与候选等长的数字串（'0'..'6'），
+/// 候选数组直接传干净词面；Kotlin 不再对每个候选 `substring(2)` 解析，Rust 也不再维护每候选编码串。
+/// 打包格式：[composing("1"/"0"), preedit, prediction("1"/"0"), sources("012..."), 候选...]
+fn source_digits(snap: &engine::UiSnapshot) -> String {
+    let mut sources = String::with_capacity(snap.candidates.len());
+    for i in 0..snap.candidates.len() {
+        let src = snap.sources.get(i).copied().unwrap_or(0).min(9);
+        sources.push(char::from(b'0' + src));
+    }
+    sources
+}
+
+fn snapshot_to_array(env: &mut Env, snap: &engine::UiSnapshot) -> JniResult<jobjectArray> {
+    // 直接把字段写入 JNI 数组，不再先建 items Vec 再二次搬运 String
+    let total = 4 + snap.candidates.len();
+    let sources = source_digits(snap);
+    let arr = env.with_local_frame_returning_local::<_, JObjectArray<JString>, jni::errors::Error>(total + 4, |env| {
+        let initial = JString::from_str(env, "")?;
+        let arr = JObjectArray::<JString>::new(env, total, &initial)?;
+        let composing = if snap.composing { "1" } else { "0" };
+        let prediction = if snap.prediction { "1" } else { "0" };
+        let e0 = JString::from_str(env, composing)?;
+        let e1 = JString::from_str(env, &snap.preedit)?;
+        let e2 = JString::from_str(env, prediction)?;
+        let e3 = JString::from_str(env, &sources)?;
+        arr.set_element(env, 0, &e0)?;
+        arr.set_element(env, 1, &e1)?;
+        arr.set_element(env, 2, &e2)?;
+        arr.set_element(env, 3, &e3)?;
+        for (i, word) in snap.candidates.iter().enumerate() {
+            let element = JString::from_str(env, word)?;
+            arr.set_element(env, 4 + i, &element)?;
+        }
+        Ok::<_, jni::errors::Error>(arr)
+    })?;
+    Ok(arr.as_raw() as jobjectArray)
+}
+
+fn select_result_to_array(env: &mut Env, text: &str, snap: &engine::UiSnapshot) -> JniResult<jobjectArray> {
+    let total = 5 + snap.candidates.len();
+    let sources = source_digits(snap);
+    let arr = env.with_local_frame_returning_local::<_, JObjectArray<JString>, jni::errors::Error>(total + 4, |env| {
+        let initial = JString::from_str(env, "")?;
+        let arr = JObjectArray::<JString>::new(env, total, &initial)?;
+        let composing = if snap.composing { "1" } else { "0" };
+        let prediction = if snap.prediction { "1" } else { "0" };
+        let e0 = JString::from_str(env, text)?;
+        let e1 = JString::from_str(env, composing)?;
+        let e2 = JString::from_str(env, &snap.preedit)?;
+        let e3 = JString::from_str(env, prediction)?;
+        let e4 = JString::from_str(env, &sources)?;
+        arr.set_element(env, 0, &e0)?;
+        arr.set_element(env, 1, &e1)?;
+        arr.set_element(env, 2, &e2)?;
+        arr.set_element(env, 3, &e3)?;
+        arr.set_element(env, 4, &e4)?;
+        for (i, word) in snap.candidates.iter().enumerate() {
+            let element = JString::from_str(env, word)?;
+            arr.set_element(env, 5 + i, &element)?;
+        }
+        Ok::<_, jni::errors::Error>(arr)
+    })?;
+    Ok(arr.as_raw() as jobjectArray)
 }
 
 /// selectSnapshot(index: Int) -> Array<String>：选中候选并一次取回 [上屏文本, composing, preedit, prediction, 候选...]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_selectSnapshot<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_selectSnapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     index: jint,
 ) -> jobjectArray {
     unowned_env
         .with_env(|env| -> JniResult<jobjectArray> {
-            let (text, snap) = if index < 0 {
-                (String::new(), engine::snapshot())
+            if index < 0 {
+                engine::snapshot_with(|snap| select_result_to_array(env, "", snap))
             } else {
-                engine::select_snapshot(index as usize)
-            };
-            let mut items = Vec::with_capacity(4 + snap.candidates.len());
-            items.push(text);
-            items.push(if snap.composing { "1".to_owned() } else { "0".to_owned() });
-            items.push(snap.preedit);
-            items.push(if snap.prediction { "1".to_owned() } else { "0".to_owned() });
-            items.extend(snap.candidates);
-            to_string_array(env, &items)
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-/// removeCandidateSnapshot(index: Int) -> Array<String>：删除个人词库候选并取回 [handled, composing, preedit, prediction, 候选...]
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_removeCandidateSnapshot<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    index: jint,
-) -> jobjectArray {
-    unowned_env
-        .with_env(|env| -> JniResult<jobjectArray> {
-            let (handled, snap) = if index < 0 {
-                (false, engine::snapshot())
-            } else {
-                engine::remove_candidate_snapshot(index as usize)
-            };
-            let mut items = Vec::with_capacity(4 + snap.candidates.len());
-            items.push(if handled { "1".to_owned() } else { "0".to_owned() });
-            items.push(if snap.composing { "1".to_owned() } else { "0".to_owned() });
-            items.push(snap.preedit);
-            items.push(if snap.prediction { "1".to_owned() } else { "0".to_owned() });
-            items.extend(snap.candidates);
-            to_string_array(env, &items)
+                engine::select_snapshot_with(index as usize, |text, snap| {
+                    select_result_to_array(env, text, snap)
+                })
+            }
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// pushKeySnapshot(key: String) -> Array<String>：推入按键并一次取回完整展示快照
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_pushKeySnapshot<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_pushKeySnapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     key: JString<'local>,
@@ -221,15 +260,14 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_pushKeySnapshot<'lo
     unowned_env
         .with_env(|env| -> JniResult<jobjectArray> {
             let k = key.try_to_string(env)?;
-            let snap = engine::push_key_snapshot(&k);
-            snapshot_to_array(env, snap)
+            engine::push_key_snapshot_with(&k, |snap| snapshot_to_array(env, snap))
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// pushSequenceSnapshot(keys: String) -> Array<String>：滑行批量推入字母并取一次快照
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_pushSequenceSnapshot<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_pushSequenceSnapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     keys: JString<'local>,
@@ -237,22 +275,20 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_pushSequenceSnapsho
     unowned_env
         .with_env(|env| -> JniResult<jobjectArray> {
             let k = keys.try_to_string(env)?;
-            let snap = engine::push_sequence_snapshot(&k);
-            snapshot_to_array(env, snap)
+            engine::push_sequence_snapshot_with(&k, |snap| snapshot_to_array(env, snap))
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// snapshot() -> Array<String>：只读当前展示快照
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_snapshot<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_snapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> jobjectArray {
     unowned_env
         .with_env(|env| -> JniResult<jobjectArray> {
-            let snap = engine::snapshot();
-            snapshot_to_array(env, snap)
+            engine::snapshot_with(|snap| snapshot_to_array(env, snap))
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -261,7 +297,7 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_snapshot<'local>(
 /// probeCorrections(variants: String) -> Array<String>：上下文感知纠错探测。
 /// variants 为空格分隔的小写纠错候选串；返回 [胜出纠错串, 候选词...]，无可用纠错时返回空数组。
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_probeCorrections<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_probeCorrections<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     variants: JString<'local>,
@@ -275,35 +311,9 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_probeCorrections<'l
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// setUserPhrases(keys: Array<String>, texts: Array<String>) -> Boolean：写入个人词库（编码 → 词语/短语）
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_setUserPhrases<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    keys: JObjectArray<'local, JString<'local>>,
-    texts: JObjectArray<'local, JString<'local>>,
-) -> jboolean {
-    unowned_env
-        .with_env(|env| -> JniResult<jboolean> {
-            let mut k = Vec::new();
-            let mut t = Vec::new();
-            let count = keys.len(env)?;
-            let tcount = texts.len(env)?;
-            for i in 0..count.min(tcount) {
-                let ks: JString = keys.get_element(env, i)?;
-                let ts: JString = texts.get_element(env, i)?;
-                k.push(ks.try_to_string(env)?);
-                t.push(ts.try_to_string(env)?);
-            }
-            let ok = engine::set_user_phrases(&k, &t);
-            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
 /// resetLearning() -> Boolean：清空学习数据并重建会话
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_resetLearning<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_resetLearning<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> jboolean {
@@ -321,7 +331,7 @@ pub extern "system" fn Java_com_example_miniime_NativeBridge_resetLearning<'loca
 
 /// setRescoringContext(context: String)：把最近上屏的文字作为整句联想/神经重排的上下文
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_miniime_NativeBridge_setRescoringContext<'local>(
+pub extern "system" fn Java_com_milaniem_NativeBridge_setRescoringContext<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     context: JString<'local>,

@@ -328,6 +328,7 @@ impl ImeSession {
             }
         }
         let changed = if key != SchemeKey::Requery {
+            let _scope = crate::hot::Scope::new(crate::hot::SCHEME);
             self.scheme.handle_key(key)
         } else if self.current_scheme_type() == SchemeType::Cantonese {
             // 粤拼词典只读，候选不受在线词或会话设置影响；重查询保留当前快照即可。
@@ -971,10 +972,16 @@ impl ImeSession {
         self.refresh_candidates();
     }
 
+    #[allow(dead_code)]
     pub fn expand_initial_candidates(&mut self) -> bool {
+        self.expand_initial_candidates_limited(usize::MAX)
+    }
+
+    /// v0.9.99：宿主按显示上限限制首字母展开查询行数（默认入口仍为全量语义）。
+    pub fn expand_initial_candidates_limited(&mut self, row_limit: usize) -> bool {
         let grew = self
             .registry
-            .expand_initial_candidates(&self.state.request, &mut self.state.candidates);
+            .expand_initial_candidates_limited(&self.state.request, &mut self.state.candidates, row_limit);
         if grew {
             self.refresh_wubi_codes();
         }
@@ -1004,12 +1011,20 @@ impl ImeSession {
 
     /// ime_session.cpp:299-369.
     fn refresh_candidates(&mut self) {
+        let _scope = crate::hot::Scope::new(crate::hot::REFRESH);
+        let prof = crate::hot::profile_refresh();
+        let p0 = prof.then(std::time::Instant::now);
         let mut request = std::mem::take(&mut self.state.request);
         self.scheme.build_request_into(&mut request);
+        let p1 = prof.then(std::time::Instant::now);
         self.apply_request_options(&mut request);
+        let p1a = prof.then(std::time::Instant::now);
         self.apply_autocorrect_suppression(&mut request);
+        let p1b = prof.then(std::time::Instant::now);
         apply_shuangpin_helpcode_segmentation(&mut request, self.profile);
+        let p1c = prof.then(std::time::Instant::now);
         reuse_request_preedit(&request, &mut self.state.preedit);
+        let p2 = prof.then(std::time::Instant::now);
         if !request.valid {
             // An emptied composition is an invalid request, and Backspace never goes through `reset`: the next code must be answered by the wubi table again.
             self.pinyin_tail = false;
@@ -1068,8 +1083,21 @@ impl ImeSession {
                     wubi_table_answered: false,
                 }
             }
+            None if request.scheme == SchemeType::Quanpin => {
+                // v0.9.101：全拼逐键刷新复用上一键候选 Vec 容量，精确/模糊缓存命中直接追加到缓冲。
+                let mut candidates = std::mem::take(&mut self.state.candidates);
+                let _ = self.registry.query_quanpin_into(&request, &mut candidates);
+                Decoded {
+                    candidates,
+                    wubi_table_answered: false,
+                }
+            }
             None => self.decode(&request),
         };
+        if let (true, Some(t0), Some(t1), Some(t1a), Some(t1b), Some(t1c), Some(t2)) = (prof, p0, p1, p1a, p1b, p1c, p2) {
+            let p3 = std::time::Instant::now();
+            eprintln!("refresh_profile build={}us setopts={}us suppress={}us shuangpin={}us preedit={}us query+decoded={}us", (t1-t0).as_micros(), (t1a-t1).as_micros(), (t1b-t1a).as_micros(), (t1c-t1b).as_micros(), (t2-t1c).as_micros(), (p3-t2).as_micros());
+        }
         // 未命中五笔码时允许延长；四码碰撞但能续输拼音时，由上一键的拼音候选保留延长状态。
         // 不能只看当前四码的拼音列表：`hang`、`cang` 这类输入会被切成一个完整音节，
         // 更长的 `han'guo`、`can'guan` 候选要到下一次切分后才会出现。
@@ -1162,7 +1190,10 @@ impl ImeSession {
         if request.scheme != SchemeType::Quanpin || self.autocorrect_types == 0 {
             return;
         }
-        self.typo_profile.refresh_if_changed();
+        self.typo_profile.refresh_if_changed_throttled();
+        if !self.typo_profile.has_suppressions() {
+            return;
+        }
         let cases = if request.enable_quanpin_helpcode {
             &request.raw_input_with_cases
         } else {

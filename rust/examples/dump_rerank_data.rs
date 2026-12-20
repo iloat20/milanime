@@ -43,10 +43,10 @@ fn collect_keys(dict_dir: &str, max_keys: usize) -> Vec<String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let dict_dir = args.get(1).map(String::as_str).unwrap_or("/tmp/miniime-bench/files/dict");
+    let dict_dir = args.get(1).map(String::as_str).unwrap_or("/tmp/milaniem-bench/files/dict");
     let out = args.get(2).map(String::as_str).unwrap_or("/tmp/rerank_data.tsv");
     let max_keys: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(600);
-    if !miniime::engine::init(dict_dir) {
+    if !milaniem::engine::init(dict_dir) {
         eprintln!("engine init failed");
         std::process::exit(1);
     }
@@ -54,17 +54,17 @@ fn main() {
     let mut w = BufWriter::new(File::create(out).expect("create out"));
     let mut written = 0usize;
     for key in &keys {
-        miniime::engine::reset();
+        milaniem::engine::reset();
         let mut last = Vec::new();
         for ch in key.chars() {
-            last = miniime::engine::push_key(&ch.to_string());
+            last = milaniem::engine::push_key(&ch.to_string());
         }
         if last.len() >= 2 {
             writeln!(w, "{}\t{}", key, last.iter().take(6).map(|s| s.as_str()).collect::<Vec<_>>().join("\t")).ok();
             written += 1;
         }
-        miniime::engine::reset();
+        milaniem::engine::reset();
     }
     eprintln!("keys_scanned={} keys_written={}", keys.len(), written);
-    miniime::engine::shutdown();
+    milaniem::engine::shutdown();
 }

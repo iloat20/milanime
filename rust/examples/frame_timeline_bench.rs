@@ -51,11 +51,11 @@ impl Timeline {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let dict_dir = args.get(1).map(String::as_str).unwrap_or("/tmp/miniime-bench/files/dict");
+    let dict_dir = args.get(1).map(String::as_str).unwrap_or("/tmp/milaniem-bench/files/dict");
     let rounds: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(120);
     let words_arg = args.get(3).cloned().unwrap_or_else(|| "nihao,zhongguo,women,pingguo,shijie".to_string());
     let words: Vec<&str> = words_arg.split(',').filter(|s| !s.is_empty()).collect();
-    if !miniime::engine::init(dict_dir) {
+    if !milaniem::engine::init(dict_dir) {
         eprintln!("init failed: {dict_dir}");
         std::process::exit(1);
     }
@@ -63,9 +63,9 @@ fn main() {
     for _ in 0..20 {
         for w in &words {
             for ch in w.chars() {
-                let _ = miniime::engine::push_key_snapshot(&ch.to_string());
+                let _ = milaniem::engine::push_key_snapshot(&ch.to_string());
             }
-            miniime::engine::reset();
+            milaniem::engine::reset();
         }
     }
     let mut key_us: Vec<f64> = Vec::new();
@@ -82,21 +82,21 @@ fn main() {
             for ch in w.chars() {
                 let s = ch.to_string();
                 let t0 = Instant::now();
-                let snap = miniime::engine::push_key_snapshot(&s);
+                let snap = milaniem::engine::push_key_snapshot(&s);
                 let us = t0.elapsed().as_secs_f64() * 1e6;
                 key_us.push(us);
                 arrival_us += 100_000.0;
                 let done = arrival_us + us;
                 t120.record(arrival_us, done);
                 t60.record(arrival_us, done);
-                let (p_us, s_us, reused, computed, reranked) = miniime::engine::rerank_metrics();
+                let (p_us, s_us, reused, computed, reranked) = milaniem::engine::rerank_metrics();
                 rerank_us.push((p_us + s_us) as f64);
                 max_reused = max_reused.max(reused);
                 max_computed = max_computed.max(computed);
                 max_reranked = max_reranked.max(reranked);
                 std::hint::black_box(snap.candidates.len());
             }
-            miniime::engine::reset();
+            milaniem::engine::reset();
         }
     }
     let mut ks = key_us.clone();
@@ -108,7 +108,7 @@ fn main() {
     let rp50 = percentile(&mut rs, 0.50);
     let rp99 = percentile(&mut rs, 0.99);
     println!(
-        "{{\"schema\":\"miniime-host-frame-baseline-v1\",\"host\":\"x86_64-linux\",\"words\":\"{}\",\"rounds\":{},\"keys\":{},\"engine_key_us\":{{\"samples\":{},\"p50\":{:.1},\"p95\":{:.1},\"p99\":{:.1},\"max\":{:.1}}},\"rerank_score_us\":{{\"p50\":{:.1},\"p99\":{:.1}}},\"kv\":{{\"prefix_reused\":{},\"prefix_computed\":{},\"reranked_snapshots\":{}}},\"frame_timeline\":{{\"120hz\":{},\"60hz\":{}}}}}",
+        "{{\"schema\":\"milaniem-host-frame-baseline-v1\",\"host\":\"x86_64-linux\",\"words\":\"{}\",\"rounds\":{},\"keys\":{},\"engine_key_us\":{{\"samples\":{},\"p50\":{:.1},\"p95\":{:.1},\"p99\":{:.1},\"max\":{:.1}}},\"rerank_score_us\":{{\"p50\":{:.1},\"p99\":{:.1}}},\"kv\":{{\"prefix_reused\":{},\"prefix_computed\":{},\"reranked_snapshots\":{}}},\"frame_timeline\":{{\"120hz\":{},\"60hz\":{}}}}}",
         words_arg,
         rounds,
         key_us.len(),
@@ -125,5 +125,5 @@ fn main() {
         t120.report(),
         t60.report()
     );
-    miniime::engine::shutdown();
+    milaniem::engine::shutdown();
 }

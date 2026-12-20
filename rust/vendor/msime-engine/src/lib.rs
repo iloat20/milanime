@@ -23,6 +23,7 @@ mod error;
 pub mod format;
 mod handwriting;
 mod helpcode;
+pub mod hot;
 #[doc(hidden)]
 pub mod host;
 mod ime;
@@ -68,6 +69,15 @@ pub use logging::{set_log_sink, LogSink};
 // 按需下载的 `.gram` 语法模型由宿主侧资源包管理，删除包时需要释放
 // `GramDb::shared` 缓存的内存映射，经这个窄出口暴露给 host-api。
 pub use lattice::octagram;
+pub use lattice::neural::{preload_sentence_model, sentence_model_load_micros, sentence_model_loaded, shared_sentence_model};
+pub use chinese_ime_lm::Reranker as SentenceReranker;
+
+/// v0.9.97：初始化时确保用户学习日志库（msime_user.db）已按当前 schema 创建。
+/// 缺失时热点按键会反复探测/打开失败的回退路径（host 实测约 5ms p50 → 0.28ms p50）；
+/// 只建空库与 schema，不写入任何用户输入内容。
+pub fn ensure_user_journal(path: &std::path::Path) -> bool {
+    user_dictionary::journal::ensure_user_database(path).is_ok()
+}
 pub use nine_key::KeyGrid;
 pub use paths::RuntimePaths;
 pub use pinyin::glide::{GlideKeyboard, GlidePoint};

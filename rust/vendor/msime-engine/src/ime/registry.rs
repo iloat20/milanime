@@ -227,6 +227,23 @@ impl ProviderRegistry {
         candidates
     }
 
+    /// v0.9.101：全拼候选写入复用缓冲（逐键复用上一键 Vec 容量；方案/标记与 [Self::query] 一致）。
+    pub fn query_quanpin_into(&mut self, request: &QueryRequest, out: &mut Vec<WordItem>) -> bool {
+        out.clear();
+        if !request.valid || request.scheme != SchemeType::Quanpin {
+            return false;
+        }
+        let keymap = self.keymap.as_deref();
+        let Some(quanpin) = &mut self.quanpin else {
+            return false;
+        };
+        quanpin.query_into(request, keymap, out);
+        for item in out.iter_mut() {
+            item.scheme = request.scheme;
+        }
+        true
+    }
+
     /// 五笔、日文、韩文、粤拼、注音、越南文、藏文和笔画从不回答查找（wubi_candidate_provider.h:19-22；日文那个读的是已删除的 `japanese_lexicon`）。
     pub fn find_candidate(&self, scheme: SchemeType, key: &str, value: &str) -> Option<WordItem> {
         match scheme {
@@ -343,11 +360,21 @@ impl ProviderRegistry {
         request: &QueryRequest,
         candidates: &mut Vec<WordItem>,
     ) -> bool {
+        self.expand_initial_candidates_limited(request, candidates, usize::MAX)
+    }
+
+    /// v0.9.99：Quanpin 可按宿主显示上限限制首字母展开行数；其余方案保持原入口。
+    pub fn expand_initial_candidates_limited(
+        &mut self,
+        request: &QueryRequest,
+        candidates: &mut Vec<WordItem>,
+        row_limit: usize,
+    ) -> bool {
         match request.scheme {
             SchemeType::Quanpin => self
                 .quanpin
                 .as_mut()
-                .is_some_and(|quanpin| quanpin.expand_initial_candidates(request, candidates)),
+                .is_some_and(|quanpin| quanpin.expand_initial_candidates_limited(request, candidates, row_limit)),
             SchemeType::Shuangpin => self
                 .shuangpin
                 .as_mut()

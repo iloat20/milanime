@@ -11,8 +11,8 @@ bad(){ printf '[FAIL] %s\n' "$1"; fail=1; }
 
 # 1) 零网络/遥测/广告静态门禁
 if grep -RInE 'https?://|okhttp|retrofit|firebase|analytics|telemetry|umeng|admob|crashlytics|android\.permission\.INTERNET' \
-    app/src/main/java app/src/main/res/values/strings.xml | grep -vE 'github\.com|feishu\.cn' >/tmp/miniime_net_gate.txt; then
-  bad "发现网络/遥测/广告线索：$(head -3 /tmp/miniime_net_gate.txt | tr '\n' ' ')"
+    app/src/main/java app/src/main/res/values/strings.xml | grep -vE 'github\.com|feishu\.cn' >/tmp/milaniem_net_gate.txt; then
+  bad "发现网络/遥测/广告线索：$(head -3 /tmp/milaniem_net_gate.txt | tr '\n' ' ')"
 else
   ok "零网络/遥测/广告源码门禁"
 fi
@@ -32,43 +32,43 @@ fi
 missing=""
 while read -r fn; do
   [ -z "$fn" ] && continue
-  grep -q "Java_com_example_miniime_NativeBridge_${fn}<" rust/src/lib.rs || missing="$missing $fn"
-done < <(grep -oE 'external fun [a-zA-Z0-9_]+' app/src/main/java/com/example/miniime/NativeBridge.kt | awk '{print $3}')
+  grep -q "Java_com_milaniem_NativeBridge_${fn}<" rust/src/lib.rs || missing="$missing $fn"
+done < <(grep -oE 'external fun [a-zA-Z0-9_]+' app/src/main/java/com/milaniem/NativeBridge.kt | awk '{print $3}')
 if [ -n "$missing" ]; then bad "JNI 未导出声明:$missing"; else ok "JNI Kotlin 声明与 Rust 导出对齐"; fi
 
 # 2.5) Android 17 QPR2 原生 Backdrop 液态玻璃接入
 if grep -q "minorApiLevel = 2" app/build.gradle.kts && \
-   grep -q "setBackdropRenderEffect" app/src/main/java/com/example/miniime/NativeBackdrop.kt && \
-   grep -q "NativeBackdrop.applyLiquidGlass" app/src/main/java/com/example/miniime/ComposeInputView.kt; then
+   grep -q "setBackdropRenderEffect" app/src/main/java/com/milaniem/NativeBackdrop.kt && \
+   grep -q "NativeBackdrop.applyLiquidGlass" app/src/main/java/com/milaniem/CandidateBar.kt; then
   ok "Android 17 QPR2 (SDK 37.2) 原生 Backdrop API 已接入"
 else
   bad "缺少 Android 17 QPR2 Backdrop 接入"
 fi
-if grep -q "ViewTreeObserver.WindowInsetsAnimationListener" app/src/main/java/com/example/miniime/ImeInsetsAnimation.kt && \
-   grep -q "setImeShowAnimationDurationOverrideMillis" app/src/main/java/com/example/miniime/ImeInsetsAnimation.kt && \
-   grep -q "ImeInsetsAnimationCompat.install" app/src/main/java/com/example/miniime/ImeService.kt; then
+if grep -q "ViewTreeObserver.WindowInsetsAnimationListener" app/src/main/java/com/milaniem/ImeInsetsAnimation.kt && \
+   grep -q "setImeShowAnimationDurationOverrideMillis" app/src/main/java/com/milaniem/ImeInsetsAnimation.kt && \
+   grep -q "ImeInsetsAnimationCompat.install" app/src/main/java/com/milaniem/ImeService.kt; then
   ok "Android 17 QPR2 (SDK 37.2) Insets 动画观察器与显隐时长覆盖已接入"
 else
   bad "缺少 Android 17 QPR2 Insets 动画接入"
 fi
 if grep -q "supportsInlineSuggestions" app/src/main/res/xml/method.xml && \
-   grep -q "onCreateInlineSuggestionsRequest" app/src/main/java/com/example/miniime/ImeService.kt && \
-   grep -q "onInlineSuggestionsResponse" app/src/main/java/com/example/miniime/ImeService.kt && \
-   grep -q "InlineSuggestionCompat" app/src/main/java/com/example/miniime/InlineSuggestionCompat.kt; then
+   grep -q "onCreateInlineSuggestionsRequest" app/src/main/java/com/milaniem/ImeService.kt && \
+   grep -q "onInlineSuggestionsResponse" app/src/main/java/com/milaniem/ImeService.kt && \
+   grep -q "InlineSuggestionCompat" app/src/main/java/com/milaniem/InlineSuggestionCompat.kt; then
   ok "Android 11+ 内联自动填充建议已接入（最多 5 枚）"
 else
   bad "缺少内联自动填充建议接入"
 fi
-if grep -q "hintLocales" app/src/main/java/com/example/miniime/ImeService.kt && \
-   grep -q "HintLocalePolicy" app/src/main/java/com/example/miniime/ImeService.kt && \
-   grep -q "HintLocalePolicy" app/src/main/java/com/example/miniime/HintLocalePolicy.kt; then
+if grep -q "hintLocales" app/src/main/java/com/milaniem/ImeService.kt && \
+   grep -q "HintLocalePolicy" app/src/main/java/com/milaniem/ImeService.kt && \
+   grep -q "HintLocalePolicy" app/src/main/java/com/milaniem/HintLocalePolicy.kt; then
   ok "EditorInfo.hintLocales 语言预切换已接入"
 else
   bad "缺少 hintLocales 语言预切换接入"
 fi
 
 if [ -s app/src/main/assets/models/pinyin_seq2seq.tflite ] && \
-   grep -q "PinyinSeq2SeqCorrector" app/src/main/java/com/example/miniime/ImeService.kt && \
+   grep -q "PinyinSeq2SeqCorrector" app/src/main/java/com/milaniem/ImeService.kt && \
    grep -q "tensorflow-lite" app/build.gradle.kts; then
   ok "离线注意力 Seq2Seq 拼音纠错模型已内置并接入（$(stat -c%s app/src/main/assets/models/pinyin_seq2seq.tflite) B）"
 else
@@ -76,7 +76,7 @@ else
 fi
 
 # 3) 词典数据版本 ↔ Rust DICT_CONTENT_ID 一致
-kv=$(grep -oE 'DATA_VERSION = "[^"]+"' app/src/main/java/com/example/miniime/DictInstaller.kt | cut -d'"' -f2)
+kv=$(grep -oE 'DATA_VERSION = "[^"]+"' app/src/main/java/com/milaniem/DictInstaller.kt | cut -d'"' -f2)
 rv=$(grep -oE 'DICT_CONTENT_ID: &str = "dict-v[^"]+"' rust/src/engine.rs | cut -d'"' -f2)
 expect="dict-v${kv//./_}"
 if [ "$rv" = "$expect" ]; then ok "词典数据版本一致 ($kv ↔ $rv)"; else bad "数据版本漂移: Kotlin=$kv Rust=$rv 期望=$expect"; fi

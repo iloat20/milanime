@@ -1,4 +1,4 @@
-# MiniIME 端侧性能测试记录（2026-12-17）
+# 米兰键盘（milaniem）端侧性能测试记录（2026-12-17）
 
 环境：Linux x86_64 云主机，Rust release 构建（`opt-level="z"`, LTO），Python ONNX Runtime CPU；用于验证算法与资源量级，真机 arm64 仍需抽样复测。
 
@@ -65,7 +65,7 @@
 
 
 ## v0.9.37 去 ONNX Runtime 与后台准备补充
-- APK：68,003,808 → 49,544,568 字节（-18,459,240，约 -27.1%）；解压后原生库仅 `libminiime.so`（7,457,576 字节）与 `libandroidx.graphics.path.so`（10,096 字节），`libonnxruntime*.so` 已消失。
+- APK：68,003,808 → 49,544,568 字节（-18,459,240，约 -27.1%）；解压后原生库仅 `libminiime.so`（历史版本库名；7,457,576 字节）与 `libandroidx.graphics.path.so`（10,096 字节），`libonnxruntime*.so` 已消失。
 - 校对推理：10→16→1 MLP 改为纯 Kotlin Float/Double 计算，无 JNI/原生 session 初始化开销；5 组参考输入与 ONNX Runtime 输出误差 < 1e-5。
 - 主线程冷路径：词典安装/校验与 `NativeBridge.prepare`（代次复制、日志回放、索引）全部移至后台线程；主线程只做 Session 创建。滑行输入一次 JNI `pushSequenceSnapshot` + 一次快照渲染。
 - 候选召回：取消音节数硬过滤，仅按用户隐藏词过滤并保留 display→engine 映射；`nihao` 恢复「你好像/你好好/你好多」等长候选。

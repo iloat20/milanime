@@ -5,7 +5,7 @@
 - 使用文件：`cn_dicts/base.dict.yaml`（基础词库）
 - 上游许可：GNU General Public License v3.0（全文见同目录 `GPL-3.0.txt`）
 
-MiniIME 的 `msime-pinyin.db` 在原有 `msime-dictionary dict-v2.0.41` 裁剪库（530,973 条）基础上，
+米兰键盘（milaniem） 的 `msime-pinyin.db` 在原有 `msime-dictionary dict-v2.0.41` 裁剪库（530,973 条）基础上，
 由 `scripts/merge-rime-ice.py` 合并了雾凇拼音基础词库中当前库缺失的条目：
 
 - 2 音节：全部缺失条目（422 条以内，实际受合法拼音过滤）

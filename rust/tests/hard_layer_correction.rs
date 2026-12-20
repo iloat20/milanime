@@ -1,0 +1,90 @@
+//! v0.9.103 准确纠错硬分层回归：
+//! 精确匹配永远占据首屏，模糊/补全/纠错/辅助来源只能按桶依次排在其后；
+//! 累计频率与神经重排均不得让低优先级桶跨桶压过精确候选。
+use std::path::{Path, PathBuf};
+
+fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
+    let work = std::env::temp_dir().join(format!("milaniem-layer-{}-{}", tag, std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    let dict = work.join("dict");
+    std::fs::create_dir_all(&dict).unwrap();
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_file() { continue; }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".db") || name.ends_with(".idx") || name.ends_with(".bin") || name.ends_with(".safetensors") {
+            std::fs::copy(entry.path(), dict.join(&name)).unwrap();
+        }
+    }
+    (work, dict)
+}
+
+fn layers(snap: &milaniem::engine::UiSnapshot) -> Vec<u8> {
+    snap.sources.iter().map(|&s| match s {
+        milaniem::engine::CAND_SOURCE_EXACT | milaniem::engine::CAND_SOURCE_JIANPIN => 0,
+        milaniem::engine::CAND_SOURCE_FUZZY | milaniem::engine::CAND_SOURCE_COMPLETION => 1,
+        milaniem::engine::CAND_SOURCE_CORRECTION => 2,
+        _ => 3,
+    }).collect()
+}
+
+fn type_snapshot(text: &str) -> milaniem::engine::UiSnapshot {
+    milaniem::engine::reset();
+    let mut snap = milaniem::engine::UiSnapshot::default();
+    for ch in text.chars() {
+        if ch != '\'' { snap = milaniem::engine::push_key_snapshot(&ch.to_string()); }
+    }
+    snap
+}
+
+fn assert_non_decreasing(snap: &milaniem::engine::UiSnapshot, tag: &str) {
+    let ls = layers(snap);
+    assert_eq!(ls.len(), snap.candidates.len(), "{tag}: sources 必须与候选一一对应");
+    for i in 1..ls.len() {
+        assert!(ls[i] >= ls[i - 1], "{tag}: 硬分层被打乱 index {i}: {:?} -> {:?}\n{:?}\n{:?}", ls[i - 1], ls[i], snap.sources, snap.candidates);
+    }
+    assert!(snap.candidates.len() <= 40, "{tag}: 候选不得超过 40");
+}
+
+#[test]
+fn exact_candidates_stay_first_across_clean_and_noisy_inputs() {
+    let (work, dict) = setup_dict("order");
+    assert!(milaniem::engine::init(dict.to_str().unwrap()), "engine init failed");
+    // 干净输入：精确桶必须包含真实精确候选并占据首位，低优先级桶不得跨桶。
+    for (input, expected) in [
+        ("nihao", "你好"),
+        ("zhongguo", "中国"),
+        ("xiexie", "谢谢"),
+        ("women", "我们"),
+        ("gongyuan", "公园"),
+    ] {
+        let snap = type_snapshot(input);
+        assert_non_decreasing(&snap, input);
+        assert_eq!(snap.candidates.first().map(String::as_str), Some(expected), "{input} 精确首选不得被覆盖: {:?}", snap.candidates.first());
+        assert_eq!(snap.sources.first().copied(), Some(milaniem::engine::CAND_SOURCE_EXACT), "{input} 首选来源应为精确");
+    }
+    // 带多余字母的笔误：原始输入可精确读成“中国哦”，纠错/补全“中国”不得压过精确整句。
+    let dup = type_snapshot("zhongguoo");
+    assert_non_decreasing(&dup, "zhongguoo");
+    assert_eq!(dup.candidates.first().map(String::as_str), Some("中国哦"), "zhongguoo 精确整句必须保持首位: {:?}", dup.candidates);
+    if let Some(pos) = dup.candidates.iter().position(|w| w == "中国") {
+        assert!(layers(&dup)[pos] >= 1, "中国 是补全/纠错读法，不得进入精确桶");
+    }
+    // 模糊音串：精确桶在前，模糊桶在后。
+    let fuzzy = type_snapshot("zongguo");
+    assert_non_decreasing(&fuzzy, "zongguo");
+    assert!(fuzzy.sources.iter().any(|&s| s == milaniem::engine::CAND_SOURCE_FUZZY), "zongguo 应保留模糊音召回");
+    // 非法错拼：原 vendor 纠错整句（如“您靠”）不得排在精确/简拼/补全之前。
+    let typo = type_snapshot("nihkao");
+    assert_non_decreasing(&typo, "nihkao");
+    assert!(!typo.candidates.is_empty());
+    // 简拼：真简拼属于精确/简拼主桶。
+    let jp = type_snapshot("hll");
+    assert_non_decreasing(&jp, "hll");
+    assert_eq!(jp.candidates.first().map(String::as_str), Some("回来了"));
+    assert_eq!(jp.sources.first().copied(), Some(milaniem::engine::CAND_SOURCE_JIANPIN));
+
+    milaniem::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}

@@ -10,3 +10,13 @@ app/src/main/jniLibs/
 *.apk
 *.zip
 app/.cxx/
+# 引擎运行时目录（host_smoke/单测误把 assets/dict 当安装目录时会在旁边生成），绝不能打进 APK
+app/src/main/assets/msime/
+
+# 本地评测临时数据、词库备份与缓存
+mtmp/
+tools/lexicon/backup/
+scripts/__pycache__/
+__pycache__/
+*.pyc
+rust-test-*.log

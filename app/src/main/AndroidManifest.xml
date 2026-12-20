@@ -13,6 +13,7 @@
     <application
         android:name=".MiniImeApp"
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"
@@ -22,12 +23,11 @@
         <!-- 输入法服务：必须声明 BIND_INPUT_METHOD 权限并导出，系统才会绑定 -->
         <service
             android:name=".ImeService"
-            android:process=":ime"
             android:exported="true"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_INPUT_METHOD"
             android:theme="@style/ImeTheme"
-            android:settingsActivity="com.example.miniime.SettingsActivity">
+            android:settingsActivity="com.milaniem.SettingsActivity">
 
             <intent-filter>
                 <action android:name="android.view.InputMethod" />
@@ -45,13 +45,20 @@
             android:exported="false"
             android:process=":llm" />
 
-        <!-- 极简关于页：不挂桌面图标，入口是系统输入法设置里的小齿轮（API 28+）或键盘上长按空格 -->
+        <!-- 设置页 / 唯一应用入口。必须挂桌面图标：ColorOS 等 ROM 的「键盘与输入法」页不一定显示
+             输入法自身的设置齿轮，缺少 LAUNCHER 入口会让用户完全无法进入设置、也无法确认是否已启用。 -->
         <activity
             android:name=".SettingsActivity"
             android:exported="true"
-            android:excludeFromRecents="true"
+            android:excludeFromRecents="false"
             android:label="@string/settings_title"
-            android:theme="@style/SettingsTheme" />
+            android:theme="@style/SettingsTheme">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
     </application>
 

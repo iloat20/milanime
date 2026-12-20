@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="settings_bg">#FF050505</color>
+    <!-- 桌面图标底板：与键盘面板同色，保证在浅色/深色桌面上都有足够对比 -->
+    <color name="ic_launcher_background">#FF111318</color>
 </resources>

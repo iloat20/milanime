@@ -1,0 +1,60 @@
+# 米兰键盘（milaniem）审计补全词条（人工核对的真实常见词/成语，非逐字拼接伪词）
+# 列：词 <TAB> 全拼(音节空格分隔，无声调，ü 写 v) <TAB> 权重 <TAB> 类别
+# 选取规则：在 wordfreq 中文高频基准与 chinese-xinhua 成语基准中确属缺失；
+#   已排除繁体/异体/同义词变体（库内已有标准形）、音译人名碎片、数量短语碎片；
+#   新词权重低于库内顶级常用词（双字十万级），不抢占「你好」等既有首选。
+# 幂等：scripts/audit-dict-coverage.py --fix 重复运行结果一致，不调低既有权重。
+
+# ===== 双字常见词 =====
+作出	zuo chu	10000	日常常用
+叫做	jiao zuo	10000	日常常用
+披萨	pi sa	10000	饮食常见
+非裔	fei yi	10000	社会常用
+
+# ===== 三字常见词 =====
+高血压	gao xue ya	10000	医学常见
+白血病	bai xue bing	10000	医学常见
+心血管	xin xue guan	10000	医学常见
+自贸区	zi mao qu	10000	政策经济
+混血儿	hun xue er	10000	日常常用
+工作坊	gong zuo fang	10000	日常常用
+
+# ===== 四字成语（标准简体，库内未收录且非既有变体）=====
+深思熟虑	shen si shu lv	6000	成语
+一针见血	yi zhen jian xie	6000	成语
+热血沸腾	re xue fei teng	6000	成语
+有血有肉	you xue you rou	6000	成语
+血流成河	xue liu cheng he	6000	成语
+心血来潮	xin xue lai chao	6000	成语
+呕心沥血	ou xin li xue	6000	成语
+浴血奋战	yu xue fen zhan	6000	成语
+头破血流	tou po xue liu	6000	成语
+耳熟能详	er shu neng xiang	6000	成语
+冷血动物	leng xue dong wu	6000	成语
+驾轻就熟	jia qing jiu shu	6000	成语
+熟能生巧	shu neng sheng qiao	6000	成语
+兵不血刃	bing bu xue ren	6000	成语
+腥风血雨	xing feng xue yu	6000	成语
+血气方刚	xue qi fang gang	6000	成语
+轻车熟路	qing che shu lu	6000	成语
+血海深仇	xue hai shen chou	6000	成语
+血肉横飞	xue rou heng fei	6000	成语
+鹿死谁手	lu si shei shou	6000	成语
+听其自然	ting qi zi ran	6000	成语
+舍我其谁	she wo qi shui	6000	成语
+血战到底	xue zhan dao di	6000	成语
+滚瓜烂熟	gun gua lan shu	6000	成语
+半生不熟	ban sheng bu shu	6000	成语
+神不守舍	shen bu shou she	6000	成语
+血盆大口	xue pen da kou	6000	成语
+狗血淋头	gou xue lin tou	6000	成语
+毫无疑义	hao wu yi yi	6000	成语
+洋洋自得	yang yang zi de	6000	成语
+日薄西山	ri bo xi shan	6000	成语
+鲜血淋漓	xian xue lin li	6000	成语
+茹毛饮血	ru mao yin xue	6000	成语
+血肉相连	xue rou xiang lian	6000	成语
+孤儿寡妇	gu er gua fu	6000	成语
+血口喷人	xue kou pen ren	6000	成语
+血债累累	xue zhai lei lei	6000	成语
+身心交瘁	shen xin jiao cui	6000	成语

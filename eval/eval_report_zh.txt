@@ -1,0 +1,34 @@
+# MiniIME 固定中文离线评测报告（合成/词典样例，无真实用户数据）
+# 口径：原始引擎 display_snapshot，不含 Kotlin CandidateFilter/CandidateRanker/PinyinCorrection（mix 英文补全/纠错由 Kotlin 层处理）
+dataset=/home/user/Doubao/chats/38460722808620290/MiniIME/eval/zh_eval.tsv cases=62
+category	total	top1	top5	top8	top1%	top5%	top8%
+daily	12	11	11	11	91.7	91.7	91.7
+jianpin	12	8	9	9	66.7	75.0	75.0
+long	8	3	3	3	37.5	37.5	37.5
+mix	6	0	0	0	0.0	0.0	0.0
+name	6	6	6	6	100.0	100.0	100.0
+polyphone	7	7	7	7	100.0	100.0	100.0
+protect	4	1	4	4	25.0	100.0	100.0
+typo	7	3	5	5	42.9	71.4	71.4
+OVERALL	62	39	45	45	62.9	72.6	72.6
+误改/未达预期（normal 稳定项 Top1 不符即计）: 23
+latency_ms/case: min=0.205 p50=2.562 p95=24.880 p99=35.870 max=38.140
+
+## Top8 未命中样例
+daily	qingbangwokaiyixiachuang	expected=["请帮我开一下窗"]	top8=["请帮我开议下床", "请帮我", "请帮", "青帮", "请", "情", "清", "轻"]
+long	jintiantianqizhenhaowomenyiqiqukuaiba	expected=["今天天气真好我们一起去快吧"]	top8=["今天天气真好我们一起去快把", "今天天气", "今天天气好", "今天", "金田", "锦田", "惊天", "景甜"]
+long	qingniyihuierdaoanzhuoshangzhaodao	expected=["请你一回儿到安卓上找到"]	top8=["请你一会而到安卓上找到", "请你一定", "请你", "请", "情", "清", "轻", "青"]
+long	womenxuyaoyigerenqingxidejiejuefangan	expected=["我们需要一个更清晰的解决方案"]	top8=["我们需要一个人清晰的解决反感", "我们需要一个人清晰的解决方案", "我们学校", "我们学", "我们", "我", "握", "沃"]
+long	bangzhuwanchengyijiankunnanrenwu	expected=["帮助完成一件困难任务"]	top8=["帮助完成意见困难任务", "帮助完成", "帮助", "帮主", "绑住", "蚌珠", "帮", "棒"]
+long	zhongwenshurufadedifangzhishi	expected=["中文输入法的地方知识"]	top8=["中文输入法的地方只是", "中文输入法", "中文输入", "中文书", "中文", "重文", "中", "种"]
+jianpin	wn	expected=["我们"]	top8=["无奈", "为你", "我能", "温暖", "五年", "无脑", "问你", "未能"]
+jianpin	sh	expected=["上海", "生活"]	top8=["是", "上", "说", "时间", "甚至", "使用", "数据", "设计"]
+jianpin	wmyqqgy	expected=["我们一起去公园"]	top8=["我们一起", "我们要求", "我们一起去关于", "我们一起青光眼", "我们要求去关于", "我没有全球关于", "我们一起去个月", "我们要全球关于"]
+typo	nihkao	expected=["你好"]	top8=["您靠", "您", "拰", "囜", "恁", "脌", "㤛", "䋻"]
+typo	niko	expected=["你好"]	top8=["你哦", "你", "泥", "拟", "腻", "逆", "尼", "妮"]
+mix	wo'yao'meeting	expected=["我要meeting"]	top8=["我要么额挺", "我要", "窝腰", "我", "握", "沃", "卧", "窝"]
+mix	wo'yao'wifi	expected=["我要wifi"]	top8=["我要", "窝腰", "我", "握", "沃", "卧", "窝", "涡"]
+mix	wo'yao'abc	expected=["我要abc"]	top8=["我要啊", "我要", "窝腰", "我", "握", "沃", "卧", "窝"]
+mix	wo'yao'python	expected=["我要python"]	top8=["我要跑", "我要", "窝腰", "我", "握", "沃", "卧", "窝"]
+mix	wo'yao'ai	expected=["我要AI"]	top8=["我要哎", "我要", "窝腰", "我", "握", "沃", "卧", "窝"]
+mix	wo'yao'ipo	expected=["我要IPO"]	top8=["我要", "窝腰", "我", "握", "沃", "卧", "窝", "涡"]

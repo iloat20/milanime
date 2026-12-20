@@ -1,6 +1,7 @@
 //! `CandidateQueries` (core-session.md §7.2, §10; schemes-lang.md §4.5): local mode dispatch and the mixed English / emoji / kaomoji insertion into pinyin lists.
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use crate::assets;
 use crate::dictionary::english::EnglishDictionary;
@@ -53,6 +54,8 @@ pub(crate) fn lowercase_prefix(raw: &str) -> Cow<'_, str> {
 
 pub struct CandidateQueries {
     paths: RuntimePaths,
+    /// 主词典工作副本路径：构造时解析一次，避免每次快捷短语查询都做文件系统探测。
+    main_dictionary: PathBuf,
     profile: &'static ShuangpinProfile,
     english: Option<EnglishDictionary>,
     /// The host's command table, usable rows only.
@@ -75,6 +78,7 @@ impl CandidateQueries {
     pub fn new(paths: &RuntimePaths, profile: &'static ShuangpinProfile) -> Self {
         Self {
             paths: paths.clone(),
+            main_dictionary: paths.dictionary(assets::MAIN_DICTIONARY),
             profile,
             english: None,
             command_table: Vec::new(),
@@ -130,6 +134,7 @@ impl CandidateQueries {
         code: &str,
         candidates: &mut Vec<WordItem>,
         slot: Option<usize>,
+        slot_fallback: impl FnOnce() -> Option<usize>,
         first_page_rows: usize,
     ) {
         if code.is_empty() || !code.bytes().all(|byte| byte.is_ascii_lowercase()) {
@@ -137,7 +142,7 @@ impl CandidateQueries {
         }
         let merged = query_exact_quick_phrases(
             code,
-            &self.paths.dictionary(assets::MAIN_DICTIONARY),
+            &self.main_dictionary,
             &self.quick_phrase_table,
         );
         let phrases: Vec<WordItem> = merged
@@ -149,8 +154,10 @@ impl CandidateQueries {
                     .any(|existing| existing.word == candidate.word)
             })
             .collect();
-        let slot =
-            slot.or_else(|| default_quick_phrase_slot(candidates, phrases.len(), first_page_rows));
+        // v0.9.96 P0：没有快捷短语命中时绝不访问用户日志 SQLite（此前每键 open_journal 约 1.8ms）。
+        let slot = slot
+            .or_else(|| if phrases.is_empty() { None } else { slot_fallback() })
+            .or_else(|| default_quick_phrase_slot(candidates, phrases.len(), first_page_rows));
         let Some(slot) = slot else {
             candidates.extend(phrases);
             return;
@@ -397,9 +404,11 @@ impl CandidateQueries {
             return candidates;
         }
 
+        let dbg = crate::hot::profile_mixed();
+        let qa = dbg.then(std::time::Instant::now);
         let english_rows =
             if english.mixed_candidates && prefix.bytes().all(|byte| byte.is_ascii_lowercase()) {
-                if prefix.len() >= english.minimum_prefix {
+                if prefix.len() >= english.minimum_prefix.max(4) {
                     self.english_dictionary()
                         .query_prefix(prefix, MIXED_ENGLISH_LIMIT)
                 } else if prefix.len() >= 2 {
@@ -413,6 +422,7 @@ impl CandidateQueries {
             } else {
                 Vec::new()
             };
+        let qb = dbg.then(std::time::Instant::now);
         let shuangpin = self.profile;
         let long_enough = prefix.len() >= MIXED_EXPRESSIVE_MINIMUM_INPUT;
         let (emoji_rows, kaomoji_rows) =
@@ -432,11 +442,18 @@ impl CandidateQueries {
             } else {
                 (Vec::new(), Vec::new())
             };
+        let qc = dbg.then(std::time::Instant::now);
         let symbol_rows = if expressive.symbol_candidates && symbols_allowed && long_enough {
             query_mixed_symbols(prefix, scheme, shuangpin)
         } else {
             Vec::new()
         };
+        let qd = dbg.then(std::time::Instant::now);
+        if let (true, Some(qa), Some(qb), Some(qc), Some(qd)) = (dbg, qa, qb, qc, qd) {
+            if (qd - qa).as_micros() > 500 {
+                eprintln!("mixed_sub prefix={} en={}us emoji={}us sym={}us en_n={} em_n={} ka_n={} sym_n={}", prefix, (qb-qa).as_micros(), (qc-qb).as_micros(), (qd-qc).as_micros(), english_rows.len(), emoji_rows.len(), kaomoji_rows.len(), symbol_rows.len());
+            }
+        }
         // 只有查到了英文才算音节完整性：双拼的判定每段要分配一次。
         let english_lead = (english_may_lead
             && prefix.len() >= english.minimum_prefix

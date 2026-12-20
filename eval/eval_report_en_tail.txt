@@ -1,0 +1,5 @@
+# v0.9.96 英文长尾 mmap 索引评估（开发机 JVM，非真机）
+file_bytes=1031568 mapped_bytes=1031568 entries=73495 heap_delta_bytes=263664
+latency_us/case(含新会话+缓存): p50=0.3 p95=1.5 p99=1263.9 max=2241.5
+single_us/query: github=1439.6 code=27.5 teh=341.9 android=1958.0 dock=34.1 pro=581.4 andro=1079.5 kube=602.8
+pure_tail_index_us: p50=1.7 p95=5.8 max=1252.2

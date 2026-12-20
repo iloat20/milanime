@@ -1,0 +1,14 @@
+# MiniIME 固定英文离线评测报告（合成样例 + msime-english.db Top12k 快照，无真实用户数据）
+cases=33 lexicon=12000
+category	total	top1	top5	top8	top1%	top5%	top8%
+case	1	1	1	1	100.0	100.0	100.0
+normal	4	4	4	4	100.0	100.0	100.0
+prefix	8	8	8	8	100.0	100.0	100.0
+protect	8	8	8	8	100.0	100.0	100.0
+typo	12	11	12	12	91.7	100.0	100.0
+OVERALL	33	32	33	33	97.0	100.0	100.0
+纠错(typo) Top1 命中: 11/12；保护 token 不误改: 8/8
+latency_us/case: p50=244.0 p95=3607.2 p99=3772.5 max=3959.0
+
+## Top1 未命中样例
+typo	wich	expected=[which]	got=[with, which, wish, rich, witch, wichita, will, such]

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面图标前景：一块深色键盘底板上三行键帽，最后一颗用强调色标出输入法本身的「中/英」键 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 键盘底板 -->
+    <path
+        android:fillColor="#F2F4F8"
+        android:pathData="M28,38 h52 a6,6 0 0 1 6,6 v20 a6,6 0 0 1 -6,6 h-52 a6,6 0 0 1 -6,-6 v-20 a6,6 0 0 1 6,-6 z" />
+
+    <!-- 第一行键帽 -->
+    <path
+        android:fillColor="#111318"
+        android:pathData="M30,44 h7 a1.6,1.6 0 0 1 1.6,1.6 v4.8 a1.6,1.6 0 0 1 -1.6,1.6 h-7 a1.6,1.6 0 0 1 -1.6,-1.6 v-4.8 a1.6,1.6 0 0 1 1.6,-1.6 z" />
+    <path
+        android:fillColor="#111318"
+        android:pathData="M42,44 h7 a1.6,1.6 0 0 1 1.6,1.6 v4.8 a1.6,1.6 0 0 1 -1.6,1.6 h-7 a1.6,1.6 0 0 1 -1.6,-1.6 v-4.8 a1.6,1.6 0 0 1 1.6,-1.6 z" />
+    <path
+        android:fillColor="#111318"
+        android:pathData="M54,44 h7 a1.6,1.6 0 0 1 1.6,1.6 v4.8 a1.6,1.6 0 0 1 -1.6,1.6 h-7 a1.6,1.6 0 0 1 -1.6,-1.6 v-4.8 a1.6,1.6 0 0 1 1.6,-1.6 z" />
+    <path
+        android:fillColor="#111318"
+        android:pathData="M66,44 h7 a1.6,1.6 0 0 1 1.6,1.6 v4.8 a1.6,1.6 0 0 1 -1.6,1.6 h-7 a1.6,1.6 0 0 1 -1.6,-1.6 v-4.8 a1.6,1.6 0 0 1 1.6,-1.6 z" />
+
+    <!-- 第二行键帽（左侧强调键：中/英切换） -->
+    <path
+        android:fillColor="#3D7BF2"
+        android:pathData="M30,54.5 h11 a1.6,1.6 0 0 1 1.6,1.6 v4.8 a1.6,1.6 0 0 1 -1.6,1.6 h-11 a1.6,1.6 0 0 1 -1.6,-1.6 v-4.8 a1.6,1.6 0 0 1 1.6,-1.6 z" />
+    <path
+        android:fillColor="#111318"
+        android:pathData="M46,54.5 h7 a1.6,1.6 0 0 1 1.6,1.6 v4.8 a1.6,1.6 0 0 1 -1.6,1.6 h-7 a1.6,1.6 0 0 1 -1.6,-1.6 v-4.8 a1.6,1.6 0 0 1 1.6,-1.6 z" />
+    <path
+        android:fillColor="#111318"
+        android:pathData="M58,54.5 h7 a1.6,1.6 0 0 1 1.6,1.6 v4.8 a1.6,1.6 0 0 1 -1.6,1.6 h-7 a1.6,1.6 0 0 1 -1.6,-1.6 v-4.8 a1.6,1.6 0 0 1 1.6,-1.6 z" />
+    <path
+        android:fillColor="#111318"
+        android:pathData="M70,54.5 h7 a1.6,1.6 0 0 1 1.6,1.6 v4.8 a1.6,1.6 0 0 1 -1.6,1.6 h-7 a1.6,1.6 0 0 1 -1.6,-1.6 v-4.8 a1.6,1.6 0 0 1 1.6,-1.6 z" />
+
+    <!-- 第三行：空格键 -->
+    <path
+        android:fillColor="#111318"
+        android:pathData="M36,65 h34 a1.6,1.6 0 0 1 1.6,1.6 v3.4 a1.6,1.6 0 0 1 -1.6,1.6 h-34 a1.6,1.6 0 0 1 -1.6,-1.6 v-3.4 a1.6,1.6 0 0 1 1.6,-1.6 z" />
+</vector>

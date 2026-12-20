@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把 iDvel/rime-ice 最新基础词库合并进 MiniIME 的 msime-pinyin.db。
+"""把 iDvel/rime-ice 最新基础词库合并进米兰键盘（milaniem）的 msime-pinyin.db。
 
 来源：https://github.com/iDvel/rime-ice
 固定提交：a324536f15d62f0f46315c4ee93f58d01d294342（2026-12-14）

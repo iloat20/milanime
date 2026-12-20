@@ -4,6 +4,8 @@ pub const CONTRACT_VERSION: i32 = 1;
 
 /// 主词库（拼音各表与 `quick_parases`）。每个代次里有一份工作副本，准备代次时把 `WUBI_DICTIONARY` 的五笔码表并进这份副本。
 pub const MAIN_DICTIONARY: &str = "msime-pinyin.db";
+/// 主词库的离线只读紧凑前缀索引（IDXM v1），随代次复制到工作副本旁；缺失或版本不符时查询回退 SQLite。
+pub const PINYIN_INDEX: &str = "msime-pinyin.idx";
 /// 单独发布的只读五笔码表（`wubi86`、`wubi98`），从拼音构建产物中拆出。
 pub const WUBI_DICTIONARY: &str = "msime-wubi.db";
 /// The English dictionary; a working copy lives in each generation.

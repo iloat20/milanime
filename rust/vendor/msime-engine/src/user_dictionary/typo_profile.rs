@@ -473,6 +473,8 @@ pub struct PersonalTypoProfile {
     wal: PathBuf,
     /// Serialises loads and writes; holds the stamp of the files the state was last loaded from, `None` before the first successful load.
     loaded: Mutex<Option<(FileStamp, FileStamp)>>,
+    /// 热路径节流：最近一次核对文件戳的时间；同进程写入直接更新 state，不依赖这次轮询。
+    last_stamp_check: Mutex<std::time::Instant>,
     generation: AtomicU64,
 }
 
@@ -493,6 +495,7 @@ impl PersonalTypoProfile {
                 path: user_db.to_path_buf(),
                 wal: PathBuf::from(wal),
                 loaded: Mutex::new(None),
+                last_stamp_check: Mutex::new(std::time::Instant::now()),
                 generation: AtomicU64::new(0),
             });
             profiles.retain(|_, weak| weak.strong_count() > 0);
@@ -526,6 +529,34 @@ impl PersonalTypoProfile {
         if !unchanged {
             self.replace(state);
         }
+    }
+
+    /// v0.9.105：按键热路径版本，最多每 250ms 核对一次文件戳，避免每键两次 stat；
+    /// 公开的 refresh_if_changed 仍保持即时核对语义（测试/显式刷新）。同进程写入更新共享 state，不受节流影响。
+    pub fn refresh_if_changed_throttled(&self) {
+        const RECHECK: std::time::Duration = std::time::Duration::from_millis(250);
+        let now = std::time::Instant::now();
+        {
+            let mut last = self
+                .last_stamp_check
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if now.duration_since(*last) < RECHECK {
+                return;
+            }
+            *last = now;
+        }
+        self.refresh_if_changed();
+    }
+
+    /// 当前是否持有任何纠错抑制项；空表时调用方不必构造抑制键字符串。
+    pub fn has_suppressions(&self) -> bool {
+        !self
+            .state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .suppressed
+            .is_empty()
     }
 
     /// Reload when the journal's or its `-wal`'s (mtime, size) moved; the generation advances on every reload.

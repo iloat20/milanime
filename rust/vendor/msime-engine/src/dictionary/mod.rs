@@ -5,6 +5,7 @@ pub mod english;
 mod fixtures;
 pub mod hanzi;
 pub mod pinyin;
+pub mod prefix_index;
 
 use rusqlite::types::ValueRef;
 use rusqlite::Row;

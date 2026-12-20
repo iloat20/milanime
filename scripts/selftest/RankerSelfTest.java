@@ -1,7 +1,6 @@
-import com.example.miniime.CandidateFilter;
-import com.example.miniime.CandidateRanker;
-import com.example.miniime.EnglishProofreaderModel;
-import com.example.miniime.PreferenceRules;
+import com.milaniem.CandidateFilter;
+import com.milaniem.CandidateRanker;
+import com.milaniem.PreferenceRules;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -78,20 +77,11 @@ public class RankerSelfTest {
         check(CandidateRanker.INSTANCE.segmentCount("") == 0, "segment empty");
         check(CandidateRanker.INSTANCE.segmentCount("xyz") == -1, "segment invalid");
         check(CandidateRanker.INSTANCE.segmentCount("woyaoqqq") == -1, "segment invalid tail");
-        CandidateRanker.Plan mixedPlan = CandidateRanker.INSTANCE.plan("wo'yao'meeting");
-        check(mixedPlan.getTail() != null && "meeting".equals(mixedPlan.getTail().getTail())
-                && mixedPlan.getTail().getPrefixSyllables() == 2, "englishTail segmented");
-        CandidateRanker.Plan rawMixed = CandidateRanker.INSTANCE.plan("woyaomeeting");
-        check(rawMixed.getTail() != null && "meeting".equals(rawMixed.getTail().getTail())
-                && rawMixed.getTail().getPrefixSyllables() == 2, "englishTail unseparated meeting");
-        CandidateRanker.Plan rawShort = CandidateRanker.INSTANCE.plan("woyaohi");
-        check(rawShort.getTail() != null && "hi".equals(rawShort.getTail().getTail()), "englishTail unseparated hi");
-        CandidateRanker.Plan rawAbc = CandidateRanker.INSTANCE.plan("nihaoabc");
-        check(rawAbc.getTail() != null && "abc".equals(rawAbc.getTail().getTail()), "englishTail unseparated abc");
-
-        // 中英混输补全：wo'yao'meeting -> 我要meeting / 窝腰meeting
-        checkRanked("wo'yao'meeting", list("我要", "窝腰"), ids(0, 1), Collections.emptyList(),
-                new String[]{"我要meeting", "窝腰meeting", "我要", "窝腰"}, new int[]{-1, -1, 0, 1});
+        // v0.9.97：英文尾词识别/混输合成已整体移除（不再产生 我要meeting 等合成候选）。
+        CandidateRanker.Ranked noMixedTail = CandidateRanker.INSTANCE.rerank(
+                "wo'yao'meeting", list("我要", "窝腰"), ids(0, 1), Collections.emptyList());
+        check(noMixedTail == null || noMixedTail.getWords().equals(list("我要", "窝腰")),
+                "no synthetic english tail candidates");
 
         // 纯英文精确匹配置顶
         checkRanked("meeting", list("meet", "meeting"), ids(0, 1), Collections.emptyList(),
@@ -135,13 +125,6 @@ public class RankerSelfTest {
                 "duplicate candidates dedup");
         check(Arrays.equals(dedup.getMap(), ids(0, 2)), "duplicate ids keep first");
 
-        // 伪英文尾拆分回归：合法拼音/分段末段不足 3 字母时不得合成「变小nxiao」「拿啊ssx」
-        check(CandidateRanker.INSTANCE.englishTail("bian'xiao") == null, "bian'xiao has no english tail");
-        check(CandidateRanker.INSTANCE.englishTail("na'a's's'x") == null, "na'a's's'x has no english tail");
-        check(CandidateRanker.INSTANCE.englishTail("bianxiao") == null, "bianxiao is full pinyin");
-        check(CandidateRanker.INSTANCE.englishTail("wo'yao'meeting") != null
-                && "meeting".equals(CandidateRanker.INSTANCE.englishTail("wo'yao'meeting").getTail()),
-                "wo'yao'meeting keeps english tail");
         check(CandidateRanker.INSTANCE.rerank("bian'xiao", list("变小", "边笑", "变小了"), ids(0, 1, 2),
                 Collections.emptyList()) == null, "bian'xiao no synthetic mixed candidate");
         CandidateFilter.Result mixedJunk = CandidateFilter.INSTANCE.filter(
@@ -149,7 +132,7 @@ public class RankerSelfTest {
         check(mixedJunk.getWords().equals(list("变小", "边笑")), "mixed pinyin suffix candidates filtered");
         CandidateFilter.Result legitMixed = CandidateFilter.INSTANCE.filter(
                 list("我要", "我要meeting", "我要m"), Collections.emptySet(), "wo'yao'meeting");
-        check(legitMixed.getWords().equals(list("我要", "我要meeting")), "legit mixed english tail kept");
+        check(legitMixed.getWords().equals(list("我要")), "mixed english tail removed");
 
         // 候选过滤：只隐藏用户主动移除的词，不按音节数硬删合理长词
         java.util.List<String> rawCandidates = list("你好", "你好像", "你好好", "你好多", "拟好");
@@ -189,23 +172,6 @@ public class RankerSelfTest {
         check(pinyinDropped.getWords().equals(list("你好", "拟好")),
                 "nihao drops raw pinyin and english suggestions");
 
-        // 纯 Kotlin MLP 与原始 ONNX 模型参考输出 parity（容差 1e-5）
-        float[][] vectors = {
-                {0.5f, 1.0f, 1.0f, 0.0f, 0.0f, 0.9f, 0.8f, 0.8f, 0.6f, 1.0f},
-                {0.3f, 0.0f, 0.0f, 0.2f, 0.2f, 0.7f, 0.4f, 0.3f, 0.4f, 0.8f},
-                {0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f},
-                {1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, 1f},
-                {0.25f, 0.0f, 1.0f, 0.25f, 0.5f, 0.75f, 0.5f, 0.25f, 0.125f, 0.6f},
-        };
-        float[] expected = {
-                0.99718964f, 0.98964286f, 0.0015411079f, 0.99997240f, 0.99952579f,
-        };
-        for (int i = 0; i < vectors.length; i++) {
-            float got = EnglishProofreaderModel.INSTANCE.score(vectors[i]);
-            check(Math.abs(got - expected[i]) < 1e-5f,
-                    "proofreader parity #" + i + " got=" + got + " expected=" + expected[i]);
-        }
-
-        System.out.println("MiniIME logic selftest: " + passed + " checks passed.");
+        System.out.println("milaniem logic selftest: " + passed + " checks passed.");
     }
 }

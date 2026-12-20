@@ -13,14 +13,14 @@ fn is_train(k: &str) -> bool {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let dict_dir = args.get(1).map(String::as_str).unwrap_or("/tmp/miniime-bench/files/dict");
+    let dict_dir = args.get(1).map(String::as_str).unwrap_or("/tmp/milaniem-bench/files/dict");
     let data = args.get(2).map(String::as_str).unwrap_or("/tmp/rerank_data.tsv");
     let model = args.get(3).map(String::as_str).unwrap_or("msime-rerank.bin");
-    if !miniime::engine::init(dict_dir) {
+    if !milaniem::engine::init(dict_dir) {
         eprintln!("engine init failed");
         std::process::exit(1);
     }
-    let mut rr = miniime::rerank::Reranker::load(std::path::Path::new(model)).expect("load reranker");
+    let mut rr = milaniem::rerank::Reranker::load(std::path::Path::new(model)).expect("load reranker");
     let text = fs::read_to_string(data).expect("read data");
     let mut train = (0usize, 0usize, 0usize, 0usize); // pair_ok, pair_total, top1_ok, keys
     let mut hold = (0usize, 0usize, 0usize, 0usize);
@@ -63,5 +63,5 @@ fn main() {
     };
     report("train", train);
     report("holdout", hold);
-    miniime::engine::shutdown();
+    milaniem::engine::shutdown();
 }

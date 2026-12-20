@@ -148,8 +148,21 @@ fn query_mixed(
     } else {
         Cow::Owned(code.to_ascii_lowercase())
     };
+    // 热路径缓存：混排表情/颜文字目录只读，查询结果按 (库路径, 目录, 输入) 缓存，
+    // 避免每个按键重复打开 others 库；结果与 accept 恒真、单输入码一一对应。
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static MIXED_CACHE: OnceLock<Mutex<HashMap<(std::path::PathBuf, CandidateSource, String), Vec<ExpressiveRow>>>> = OnceLock::new();
+    let key = (others_db.to_path_buf(), catalog.source, format!("{:?}:{}", scheme, lower));
+    if let Some(rows) = MIXED_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().ok().and_then(|m| m.get(&key).cloned()) {
+        return rows;
+    }
     let prefixes = QueryPrefixes::new(lower.as_ref(), scheme, profile);
-    query_readings(catalog, prefixes.iter(), others_db, &|_| true)
+    let rows = query_readings(catalog, prefixes.iter(), others_db, &|_| true);
+    if let Ok(mut map) = MIXED_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+        if map.len() < 1024 { map.insert(key, rows.clone()); }
+    }
+    rows
 }
 
 /// 九宫格混排：依次按 `readings`（小写全拼，可能性高的在前）查 emoji，见 `query_readings`。
