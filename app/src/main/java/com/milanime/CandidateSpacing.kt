@@ -88,8 +88,17 @@ object CandidateSpacing {
     const val CANDIDATE_ROW_CENTER_DP = TOP_PAD_DP + PREEDIT_ROW_DP + CANDIDATE_ROW_DP / 2f +
         CANDIDATE_ROW_CENTER_SHIFT_DP
 
-    /** 候选行垂直中心（px）：候选文字与所有候选栏图标（展开/收起箭头、联想收起按钮）共同对齐的 y */
+    /** 候选行垂直中心（px）：候选文字绘制中心（28dp） */
     fun candidateRowCenterYPx(density: Float): Float = CANDIDATE_ROW_CENTER_DP * density
+
+    /**
+     * v0.9.121：候选栏图标（展开/收起箭头、工具栏三图标、联想态收起按钮）仍在候选行内，
+     * 视觉绘制中心较候选文字光学校正上移 2dp（28dp→26dp）；槽位/热区矩形保持原 28dp 中心不变，
+     * 避免改变点击命中与展开网格布局。
+     */
+    const val CANDIDATE_ICON_OFFSET_Y_DP = -2f
+    const val CANDIDATE_ICON_CENTER_DP = CANDIDATE_ROW_CENTER_DP + CANDIDATE_ICON_OFFSET_Y_DP
+    fun candidateIconCenterYPx(density: Float): Float = CANDIDATE_ICON_CENTER_DP * density
 
     /** 折叠态候选栏总高度（px）：topPad + 预编辑行 + 候选行 + bottomPad */
     fun foldedBarHeightPx(density: Float): Float =

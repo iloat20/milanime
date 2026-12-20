@@ -956,7 +956,25 @@ class CandidateSpacingTest {
             assertEquals(2, CandidateSpacing.toolbarToolNearest(CandidateSpacing.toolbarHideCenterX(w, d), CandidateSpacing.predictionHideCenterY(d), w, d))
             // 旧 30dp 位置已不是命中中心（容差内仍可点击，但中心确认点必须已上移）
             assertEquals(28f * d, CandidateSpacing.toolbarCenterYAt(d), 0.001f)
+            // v0.9.121：图标视觉绘制中心仍在候选行内，较候选文字中心上移 2dp（28→26dp），热区保持原中心。
+            val iconCenter = CandidateSpacing.candidateIconCenterYPx(d)
+            assertEquals("图标视觉中心=26dp", 26f * d, iconCenter, 0.001f)
+            assertEquals("图标比候选文字视觉上移 2dp", 2f * d, textCenter - iconCenter, 0.001f)
+            assertTrue("图标仍完整处于候选行内", iconCenter - 15.7f * d >= 14f * d - 5f * d)
         }
+    }
+
+    @Test fun v09121AllCandidateBarIconsUseShiftedDrawCenter() {
+        val src = listOf(
+            java.io.File("src/main/java/com/milanime/CandidateBar.kt"),
+            java.io.File("app/src/main/java/com/milanime/CandidateBar.kt")
+        ).first { it.exists() }.readText()
+        val fixed = src.substringAfter("private fun drawFixedSlot").substringBefore("private fun drawCandidate")
+        assertTrue("展开/收起箭头使用图标上移中心", fixed.contains("drawChevron(canvas, slot.rect.centerX(), CandidateSpacing.candidateIconCenterYPx(density), up = false)"))
+        assertTrue("展开态收起箭头使用图标上移中心", fixed.contains("drawChevron(canvas, slot.rect.centerX(), CandidateSpacing.candidateIconCenterYPx(density), up = true)"))
+        assertTrue("工具栏与联想收起按钮使用图标上移中心", fixed.contains("KIND_TOOL_BASE -> drawToolIcon(canvas, slot.index, slot.rect.centerX(), CandidateSpacing.candidateIconCenterYPx(density), pressed)"))
+        val toolbar = src.substringAfter("private fun drawToolbar(").substringBefore("private fun drawToolIcon(")
+        assertTrue("空闲工具栏使用图标上移中心", toolbar.contains("val cy = CandidateSpacing.candidateIconCenterYPx(density)"))
     }
 
     @Test fun v0994FirstRowShiftPreservesHorizontalAnchorsAndCompactPitch() {
