@@ -109,3 +109,22 @@ fn probe_rejects_marginal_correction_that_would_override_thanks() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn four_char_dictionary_word_beats_homophone_sentence() {
+    let (work, dict) = setup_dict("four_idiom");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    milanime::engine::reset();
+    let mut snap = milanime::engine::UiSnapshot::default();
+    for ch in "niannianyouyu".chars() {
+        snap = milanime::engine::push_key_snapshot(&ch.to_string());
+    }
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("年年有余"), "完整词库四字词应压过同音拼接句");
+    // 停顿后的异步句模型也不得把词典整词首选换成同音句。
+    let _ = milanime::engine::snapshot();
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    let after = milanime::engine::snapshot();
+    assert_eq!(after.candidates.first().map(String::as_str), Some("年年有余"), "空闲句模型回填后仍应保留词典整词首选");
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}

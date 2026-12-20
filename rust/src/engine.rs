@@ -804,6 +804,8 @@ pub struct UiSnapshot {
     pub candidates: Vec<String>,
     /// 与 candidates 一一对应的来源标签（CAND_SOURCE_*）。
     pub sources: Vec<u8>,
+    /// 首选是否为完整匹配输入拼音的词库整词（四字成语等）：句模型不改写该强命中。
+    pub exact_dict_leader: bool,
 }
 
 /// 单字母输入（d/s/n/a…）引擎默认只查首字母表前 24 行；扩展宿主接口会把它展开为
@@ -1327,6 +1329,49 @@ fn apply_permutation<T: Default>(arr: &mut [T], dest: &[usize]) {
     }
 }
 
+/// 完整匹配输入拼音的词库整词（非整句合成/纠错/模糊）：四字成语等词典条目应优先于逐词拼出的同音句。
+fn is_full_dictionary_hit(preedit: &str, item: &msime_engine::WordItem) -> bool {
+    if item.sentence_association
+        || item.fuzzy
+        || !item.corrected_from.is_empty()
+        || item.word.chars().count() < 2
+    {
+        return false;
+    }
+    let raw = preedit.bytes().filter(|b| b.is_ascii_lowercase());
+    let canon = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase());
+    raw.clone().eq(canon.clone()) && raw.clone().next().is_some()
+}
+
+/// 把完整词库命中稳定前置到同层候选前，保持其余候选相对顺序不变。
+fn promote_full_dictionary_hits(snap: &mut UiSnapshot, flags: &[bool; CANDIDATE_POOL_LIMIT]) -> bool {
+    let n = snap.candidates.len().min(CANDIDATE_POOL_LIMIT);
+    let hits = flags[..n].iter().filter(|&&f| f).count();
+    if hits == 0 {
+        return false;
+    }
+    if hits == n {
+        return true;
+    }
+    let mut order = [0usize; CANDIDATE_POOL_LIMIT];
+    let mut w = 0usize;
+    for (i, &flag) in flags[..n].iter().enumerate() {
+        if flag { order[w] = i; w += 1; }
+    }
+    for (i, &flag) in flags[..n].iter().enumerate() {
+        if !flag { order[w] = i; w += 1; }
+    }
+    if !(0..n).all(|i| order[i] == i) {
+        let mut dest = [0usize; CANDIDATE_POOL_LIMIT];
+        for (new_pos, &old_idx) in order[..n].iter().enumerate() {
+            dest[old_idx] = new_pos;
+        }
+        apply_permutation(&mut snap.candidates[..n], &dest[..n]);
+        apply_permutation(&mut snap.sources[..n], &dest[..n]);
+    }
+    true
+}
+
 /// 把当前引擎展示快照填充到 engine.snapshot_buf（候选 Vec/preedit/去重表跨键复用，保持原顺序/去重/40 上限）。
 /// v0.9.99：普通全拼/联想路径直接借用 vendor 候选切片，不再调用 display_snapshot() 复制整份 SessionSnapshot
 /// （候选 Vec、WordItem、sources/annotations/answers 多个 Vec、preedit/segmentation 等字符串）。
@@ -1406,6 +1451,7 @@ fn snapshot_of_into(engine: &mut Engine) {
     }
     out.sources.clear();
     seen_buckets.clear();
+    let mut dict_hit_flags = [false; CANDIDATE_POOL_LIMIT];
     // 每个分桶最多保留一条短整句（避免纠错整句先出现而把精确整句过滤掉）。
     let mut kept_sentence = [false; 4];
     let mut out_count = 0usize;
@@ -1436,6 +1482,9 @@ fn snapshot_of_into(engine: &mut Engine) {
         }
         write_string_at(&mut out.candidates, out_count, word);
         out.sources.push(src_code);
+        if bucket == 0 && is_full_dictionary_hit(preedit, item) {
+            dict_hit_flags[out_count] = true;
+        }
         seen_buckets.occupy(slot, out_count);
         out_count += 1;
         if bucket == 0 {
@@ -1444,6 +1493,7 @@ fn snapshot_of_into(engine: &mut Engine) {
     }
     out.candidates.truncate(out_count);
     out.sources.truncate(out_count);
+    out.exact_dict_leader = promote_full_dictionary_hits(out, &dict_hit_flags);
     enforce_snapshot_layers(out);
     out.candidates.truncate(MAX_CANDIDATES);
     out.sources.truncate(MAX_CANDIDATES);
@@ -1584,6 +1634,12 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
     // 长句只在用户停顿后由空闲轮询送入后台模型；按键线程仅消费缓存结果，不增加按键延迟。
     if syllables > 24 {
         *last_sentence_key = None;
+        *sentence_pending = false;
+        return;
+    }
+    if snap.exact_dict_leader {
+        // 完整匹配的词库整词（含四字成语）优先于模型猜测，避免被同音拼接句替换。
+        *last_sentence_key = Some(sig);
         *sentence_pending = false;
         return;
     }
