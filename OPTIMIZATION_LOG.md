@@ -281,3 +281,12 @@
 - `ImeInsetsAnimationCompat`：两条安装路径返回的清理闭包均改为幂等，重复 `onDestroy`/视图重建清理不会二次操作观察者。
 - `scripts/perf-baseline.sh` + `scripts/parse-gfxinfo.py`：补齐设备元数据、gfxinfo 指标 JSON 化（P50/P90/P95/P99、janky frames/percent、jank 类型）与同机型基线回归比较；无 adb 设备时仍退出 2 并输出 BLOCKED。
 - 说明：未加入固定 20–30ms 的引擎提交合并窗口——当前每键引擎耗时约 0.2–1ms 且单线程 FIFO，额外延迟会直接加到首屏候选；滑行输入已有 `pushSequenceSnapshot` 批量入口，保留热路径确定性优先。
+
+
+## R33 · v0.9.123 工程审查响应（release 签名 / CI / 许可证 / 原生库入库）
+- release 签名：`app/build.gradle.kts` 新增 `release` signingConfig，优先读取 `MILANIME_RELEASE_*` 环境变量或本地 `keystore.properties`（两者均不入库）；当前发布密钥沿用既有证书（SHA-256 `e99ca024...`），所以已安装 v0.9.122 及之前版本可直接覆盖升级；缺少密钥时仅作本地/CI 构建回退 debug。备份位于项目目录 `signing/milanime-release.keystore`。
+- CI：新增 `.github/workflows/ci.yml`，push/PR 执行 `testDebugUnitTest assembleRelease`（只组装 release APK）、9 项隐私体检、80 MB 体积门限并上传 release APK artifact；不运行 `assembleDebug`。
+- 许可证：根目录新增 GPL-3.0 `LICENSE`，`THIRD_PARTY_NOTICES/README.md` 索引词典/模型/原生库许可；其中 rime-ice 等 GPL-3.0 与 CC-BY-SA 数据要求衍生分发保持同许可，若未来闭源上架必须先替换对应词库。
+- 原生库可组装：`.gitignore` 取消忽略 `app/src/main/jniLibs/`，两个 `.so` 随仓跟踪；`libmilanime.so` 可从 `rust/` 用 `scripts/build-rust.sh` 重建，`libmilanime_llm.so` 因 v0.9.102 源码删除仍不可源码重建，已在 `THIRD_PARTY_NOTICES/llama.cpp-PREBUILT.md` 明示。
+- 隐私：新增 `SensitiveInputPolicy` 纯 Kotlin 判定 + `SensitiveInputPolicyTest`（密码 variation 与 `IME_FLAG_NO_PERSONALIZED_LEARNING` 均关闭学习/联想/上下文）。
+- 审核项核对：发送键时序已有 `ActionSendTimingTest`（记录 sink 与延迟队列）；KeyboardView 旧死代码此前已清理；“37 MB 词典冷启动解压”不准确——仅数据版本升级时由 `DictInstaller` 后台拷贝一次到 `filesDir/dict`，引擎对落盘索引 mmap，assets 压缩只影响 APK 体积与首次安装耗时，故本轮不贸然改为 `noCompress`（会把 APK 从约 36 MB 推到约 75 MB）。

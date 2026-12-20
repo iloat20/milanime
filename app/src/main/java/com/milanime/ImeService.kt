@@ -100,7 +100,7 @@ class ImeService : InputMethodService() {
     private var engineReady = false
 
     /** 候选栏与键盘引用；onCreateInputView 之前为 null */
-    private var composeInput: ImeInputView? = null
+    private var inputView: ImeInputView? = null
 
     // v0.9.97：英文专项优化（会话/候选/纠错/上下文/持久化）已按用户要求暂时移除，
     // 英文模式仅保留最基础字母直上屏；回滚留档见 archive/english_v0.9.96/。
@@ -617,19 +617,7 @@ class ImeService : InputMethodService() {
     /** 判断输入框是否属于不应学习/联想的敏感类型（密码、IME_FLAG_NO_PERSONALIZED_LEARNING） */
     private fun isSensitiveInput(attribute: EditorInfo?): Boolean {
         if (attribute == null) return false
-        if ((attribute.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true
-        val type = attribute.inputType
-        val cls = type and EditorInfo.TYPE_MASK_CLASS
-        val variation = type and EditorInfo.TYPE_MASK_VARIATION
-        if (cls == EditorInfo.TYPE_CLASS_TEXT) {
-            return variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        }
-        if (cls == EditorInfo.TYPE_CLASS_NUMBER) {
-            return variation == EditorInfo.TYPE_NUMBER_VARIATION_PASSWORD
-        }
-        return false
+        return SensitiveInputPolicy.isSensitive(attribute.inputType, attribute.imeOptions)
     }
 
     /**
@@ -649,7 +637,7 @@ class ImeService : InputMethodService() {
         chineseMode = want
         lastAppliedSnapshotDigestValid = false
         composingNow = false
-        composeInput?.setChineseMode(chineseMode)
+        inputView?.setChineseMode(chineseMode)
         logv { "hintLocales 预切换: ${if (chineseMode) "中文(全拼)" else "英文"}" }
     }
 
@@ -737,13 +725,13 @@ class ImeService : InputMethodService() {
     override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val suggestions = InlineSuggestionCompat.suggestionsOf(response)
-        val host = composeInput ?: return true
+        val host = inputView ?: return true
         val gen = ++inlineGeneration
         host.beginInlineSuggestions()
         if (suggestions.isEmpty()) return true
         for (suggestion in suggestions) {
             InlineSuggestionCompat.inflate(this, suggestion, mainExecutor) { view ->
-                if (destroyed || gen != inlineGeneration || host !== composeInput) return@inflate
+                if (destroyed || gen != inlineGeneration || host !== inputView) return@inflate
                 host.addInlineSuggestionView(view)
             }
         }
@@ -753,7 +741,7 @@ class ImeService : InputMethodService() {
     /** 清空内联建议并作废尚未完成的膨胀回调 */
     private fun clearInlineSuggestions() {
         inlineGeneration++
-        composeInput?.clearInlineSuggestions()
+        inputView?.clearInlineSuggestions()
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -777,9 +765,9 @@ class ImeService : InputMethodService() {
             val night = systemNightMode()
             if (night != darkTheme) setupGlass(night)
             applyAppearance()
-            composeInput?.applyPrefs()
-            composeInput?.setMaxVisible(Prefs.candMax(this))
-            composeInput?.setCandTextSize(Prefs.candFontSp(this))
+            inputView?.applyPrefs()
+            inputView?.setMaxVisible(Prefs.candMax(this))
+            inputView?.setCandTextSize(Prefs.candFontSp(this))
             applyInputType(info?.inputType)
             updateAutoCaps()
             updateActionEnabled()
@@ -789,7 +777,7 @@ class ImeService : InputMethodService() {
 
     /** 输入框类型联动：纯数字/电话输入框自动切到九宫格数字键盘，其余回 26 键 */
     private fun applyInputType(type: Int?) {
-        val kb = composeInput ?: return
+        val kb = inputView ?: return
         val cls = type?.and(EditorInfo.TYPE_MASK_CLASS)
         if (cls == EditorInfo.TYPE_CLASS_NUMBER || cls == EditorInfo.TYPE_CLASS_PHONE) {
             kb.setPage(KeyboardUi.PAGE_NUM)
@@ -848,7 +836,7 @@ class ImeService : InputMethodService() {
     }
 
     private fun updateAutoCaps() {
-        val kb = composeInput ?: return
+        val kb = inputView ?: return
         if (chineseMode || privateInput) {
             kb.setAutoCaps(false)
             return
@@ -882,7 +870,7 @@ class ImeService : InputMethodService() {
     }
 
     private fun updateActionEnabled() {
-        val kb = composeInput ?: return
+        val kb = inputView ?: return
         // 兜底：currentPreedit 可能被异步快照竞态清空，而候选栏仍展示拼音/英文原文；
         // 此时发送键必须保持可用，否则用户点发送会被置灰拦截（v0.9.85 真机复现）。
         val shownPreedit = effectivePreedit()
@@ -893,7 +881,7 @@ class ImeService : InputMethodService() {
 
     /** 当前要上屏的预编辑原文：优先 currentPreedit，空则兜底取候选栏实际展示的预编辑 */
     private fun effectivePreedit(): String =
-        ActionKeyCommitPolicy.resolvePreedit(currentPreedit, composeInput?.displayedPreedit())
+        ActionKeyCommitPolicy.resolvePreedit(currentPreedit, inputView?.displayedPreedit())
 
     /** 使尚未触发的延迟发送动作失效（切换输入框/离开输入框） */
     private fun cancelPendingAction() {
@@ -942,7 +930,7 @@ class ImeService : InputMethodService() {
     private fun verifyInputViewShown(view: View, attempt: Int = 0, gen: Long = healthCheckGeneration) {
         view.postDelayed({
             if (destroyed || gen != healthCheckGeneration) return@postDelayed
-            val current: View? = composeInput
+            val current: View? = inputView
             if (current !== view) return@postDelayed
             // 还没挂到窗口（系统延迟显示）时最多重试 2 次，不记录异常、不切换
             if (!view.isAttachedToWindow) {
@@ -963,7 +951,7 @@ class ImeService : InputMethodService() {
             CrashJournal.markStage(applicationContext, "inputview.firstFrame ${w}x$h shown=${view.isShown} tooTall=$tooTall fallback=$shouldFallback")
             if (!shouldFallback) return@postDelayed
             // 记录/切换前再次确认仍处于当前输入态、仍是当前视图、窗口可见
-            if (destroyed || gen != healthCheckGeneration || composeInput !== view || !view.isShown || view.windowVisibility != View.VISIBLE) return@postDelayed
+            if (destroyed || gen != healthCheckGeneration || inputView !== view || !view.isShown || view.windowVisibility != View.VISIBLE) return@postDelayed
             if (!InputViewHealthPolicy.canRecordFailure(w, h, view.isShown, winVisible)) return@postDelayed
             CrashJournal.record(
                 applicationContext,
@@ -977,7 +965,7 @@ class ImeService : InputMethodService() {
             diagToastFailure("键盘高度异常 ${h}px，已切换安全键盘")
             try {
                 val safe = buildSafeInputView()
-                composeInput = safe
+                inputView = safe
                 containerRef = safe
                 setInputView(safe)
                 applyAppearance()
@@ -1070,7 +1058,7 @@ class ImeService : InputMethodService() {
         val input: ImeInputView = NativeInputView(this)
         wireInputView(input)
         input.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurDp(this), density))
-        composeInput = input
+        inputView = input
         containerRef = input
         hairRef = null
         scheduleActionState()
@@ -1182,9 +1170,9 @@ class ImeService : InputMethodService() {
         val glass = glassEnabled
         containerRef?.background = panelDrawable()
         hairRef?.setBackgroundColor(hairColor())
-        composeInput?.setGlassMode(glass)
-        composeInput?.setGlassOpacity(Prefs.bgOpacity(this))
-        composeInput?.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurDp(this), resources.displayMetrics.density))
+        inputView?.setGlassMode(glass)
+        inputView?.setGlassOpacity(Prefs.bgOpacity(this))
+        inputView?.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurDp(this), resources.displayMetrics.density))
         if (!glass) {
             val rounded = Prefs.corners(this)
             val opaque = Prefs.bgOpacity(this) >= 100
@@ -1194,7 +1182,7 @@ class ImeService : InputMethodService() {
                 rounded || !opaque -> Color.TRANSPARENT
                 else -> COLOR_PANEL_SOLID
             }
-            composeInput?.setPanelBg(childBg)
+            inputView?.setPanelBg(childBg)
         }
         syncGlassBlur()
         clipboardPanel?.setDarkMode(darkTheme)
@@ -1220,7 +1208,7 @@ class ImeService : InputMethodService() {
         if (night == darkTheme) return
         setupGlass(night)
         applyAppearance()
-        composeInput?.invalidate()
+        inputView?.invalidate()
     }
 
     private fun setupGlass(night: Boolean = systemNightMode()) {
@@ -1312,11 +1300,11 @@ class ImeService : InputMethodService() {
         super.onWindowShown()
         // 每次呼出键盘都重读透明度/模糊并刷新面板（跨进程设置改动即时生效，无需重开键盘）
         applyAppearance()
-        composeInput?.setWindowVisible(true)
+        inputView?.setWindowVisible(true)
         attachFrameMetrics()
         // Android 17 QPR2：请求与米兰键盘动效匹配的显隐时长（仅影响系统 IME 窗口过渡，不改应用侧 Insets 动画语义）
         try {
-            (window?.window?.decorView ?: composeInput)?.let { ImeInsetsAnimationCompat.applyDurationOverrides(it) }
+            (window?.window?.decorView ?: inputView)?.let { ImeInsetsAnimationCompat.applyDurationOverrides(it) }
         } catch (t: Throwable) {
             // 该路径在低版本会命中 Build.VERSION.SDK_INT_FULL 之类的链接错误：只记现场，不影响弹键盘
             CrashJournal.record(applicationContext, t, "onWindowShown.insetsAnimation")
@@ -1335,8 +1323,8 @@ class ImeService : InputMethodService() {
         mainHandler.removeCallbacks(syncGlassRunnable)
         mainHandler.removeCallbacks(autoCapsRunnable)
         mainHandler.removeCallbacks(actionStateRunnable)
-        composeInput?.setWindowVisible(false)
-        composeInput?.cancelPendingInput()
+        inputView?.setWindowVisible(false)
+        inputView?.cancelPendingInput()
         // 键盘隐藏说明用户已离开当前输入态：丢弃尚未回放的冷启动按键，避免下次弹出时突然插入旧字符
         pendingEngineKeys.clear()
         // 键盘隐藏只停异步重排任务，保留已加载模型暖缓存（UI_HIDDEN 不是内存压力）
@@ -1494,9 +1482,9 @@ class ImeService : InputMethodService() {
         // 退格：中文且组字中 = 交给引擎删拼音；否则删光标前一个字符
         if (key == KeyboardUi.KEY_BACKSPACE) {
             if (PredictionMergePolicy.shouldDismissPredictionOnBackspace(
-                    chineseMode, composeInput?.isPredictionShowing() == true, composingNow)) {
+                    chineseMode, inputView?.isPredictionShowing() == true, composingNow)) {
                 // 联想态首次退格：仅退出联想、不删输入框已有文字；第二次退格才走正常删字
-                composeInput?.dismissPrediction()
+                inputView?.dismissPrediction()
                 lastCommittedToken = ""
                 return
             }
@@ -1657,7 +1645,7 @@ class ImeService : InputMethodService() {
                 } catch (t: Throwable) { Log.w(TAG, "切换语言 reset 失败", t) }
             }
         }
-        composeInput?.setChineseMode(chineseMode)
+        inputView?.setChineseMode(chineseMode)
         lastSelStart = -1
         updateAutoCaps()
         refreshCandidateBar()
@@ -1735,7 +1723,7 @@ class ImeService : InputMethodService() {
                 composingNow = false
                 currentPreedit = ""
                 clearLlmPresentation()
-                composeInput?.setState("", emptyList())
+                inputView?.setState("", emptyList())
                 updateActionEnabled()
             }
 
@@ -1766,8 +1754,8 @@ class ImeService : InputMethodService() {
         if (multiline || raw == EditorInfo.IME_NULL) {
             actionId = EditorInfo.IME_NULL
             actionNeedsText = false
-            composeInput?.setActionLabel(getString(R.string.action_enter))
-            composeInput?.setActionEnabled(true)
+            inputView?.setActionLabel(getString(R.string.action_enter))
+            inputView?.setActionEnabled(true)
             return
         }
         actionId = when (raw) {
@@ -1781,7 +1769,7 @@ class ImeService : InputMethodService() {
             else -> EditorInfo.IME_ACTION_DONE
         }
         actionNeedsText = actionId == EditorInfo.IME_ACTION_SEND && !multiline
-        composeInput?.setActionLabel(resolveActionLabel(actionId))
+        inputView?.setActionLabel(resolveActionLabel(actionId))
         scheduleActionState()
     }
 
@@ -1931,7 +1919,7 @@ class ImeService : InputMethodService() {
         llmPresentedWords = words
         llmPresentedMap = map
         llmPresentedLocal = local
-        composeInput?.setState(preedit, words, false)
+        inputView?.setState(preedit, words, false)
         // 快照到达后立刻按最新预编辑重算发送键可用态（修 v0.9.85 首键 16ms 计时先到导致发送键一直灰）
         updateActionEnabled()
         scheduleSentenceRefill(preedit)
@@ -2015,12 +2003,12 @@ class ImeService : InputMethodService() {
         displayMap = newMap
         localWordsByDisplay = newLocal
         llmSeq++ // 防止同一结果重复应用；下一次按键快照会重新递增序号
-        composeInput?.setState(llmPresentedPreedit, newWords, false)
+        inputView?.setState(llmPresentedPreedit, newWords, false)
         logv { "小 LLM 候选重排已应用" }
     }
 
     private fun showLocalPredictions() {
-        val bar = composeInput ?: return
+        val bar = inputView ?: return
         clearRecentTouches()
         clearLlmPresentation()
         currentPreedit = ""
@@ -2041,7 +2029,7 @@ class ImeService : InputMethodService() {
 
     /** 用引擎当前快照刷新候选栏；未组字或未就绪时清空（自动隐藏） */
     private fun refreshCandidateBar() {
-        val bar = composeInput ?: return
+        val bar = inputView ?: return
         if (!chineseMode) {
             bar.setState("", emptyList(), false)
             updateActionEnabled()
@@ -2119,7 +2107,7 @@ class ImeService : InputMethodService() {
 
     /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, 候选...]）并推给候选栏 */
     private fun applySnapshot(s: Array<String>, offset: Int = 0) {
-        val bar = composeInput ?: return
+        val bar = inputView ?: return
         // 英文模式不复用中文引擎快照，避免异步旧快照覆盖英文候选栏/预编辑
         if (!chineseMode) return
         // 发送键等待窗口：作废的旧快照禁止回写（避免 currentPreedit/composingNow 被冲掉）
@@ -2661,7 +2649,7 @@ class ImeService : InputMethodService() {
     /** 剪贴板面板首次打开时才创建（非核心模块懒加载，减轻键盘首帧的视图构建） */
     private fun ensureClipboardPanel(): ClipboardPanel? {
         clipboardPanel?.let { return it }
-        val input = composeInput ?: return null
+        val input = inputView ?: return null
         val panel = ClipboardPanel(this).apply {
             visibility = View.GONE
             onPick = { text -> pickClipboard(text) }
@@ -2696,8 +2684,8 @@ class ImeService : InputMethodService() {
 
     private fun openClipboard() {
         HidePolicy.onUserInteraction()
-        val input = composeInput ?: run {
-            Log.e(TAG, "openClipboard 失败：composeInput 为空")
+        val input = inputView ?: run {
+            Log.e(TAG, "openClipboard 失败：inputView 为空")
             return
         }
         val panel = try {
@@ -2711,7 +2699,7 @@ class ImeService : InputMethodService() {
         try { panel.setDarkMode(darkTheme) } catch (t: Throwable) { Log.w(TAG, "剪贴板配色失败", t) }
         refreshClipboardPanel()
         try {
-            // 每次打开都确保 panel 挂在当前 composeInput 的 overlay 上，再 VISIBLE/bringToFront/打开覆盖层
+            // 每次打开都确保 panel 挂在当前 inputView 的 overlay 上，再 VISIBLE/bringToFront/打开覆盖层
             input.attachOverlay(panel)
             panel.visibility = View.VISIBLE
             panel.bringToFront()
@@ -2740,7 +2728,7 @@ class ImeService : InputMethodService() {
         if (!clipboardOpen) return
         clipboardOpen = false
         panel.visibility = View.GONE
-        composeInput?.setKeyboardHiddenForClipboard(false)
+        inputView?.setKeyboardHiddenForClipboard(false)
         mainHandler.post { syncGlassBlur() }
     }
 
@@ -2858,7 +2846,7 @@ class ImeService : InputMethodService() {
         clipboardOpen = false
         containerRef = null
         hairRef = null
-        composeInput = null
+        inputView = null
         clearLlmPresentation()
         llmBindRunnable?.let { mainHandler.removeCallbacks(it) }
         llmBindRunnable = null

@@ -1,0 +1,51 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  release-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37.2" "build-tools;36.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: JVM unit tests and release APK (no debug APK)
+        run: ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
+
+      - name: Privacy contract
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
+          bash scripts/check-privacy.sh app/build/outputs/apk/release/app-release.apk
+
+      - name: Release APK size gate
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          SIZE=$(stat -c%s "$APK")
+          LIMIT=$(( $(cat .apk-size-limit-mb) * 1024 * 1024 ))
+          echo "Release APK: $SIZE bytes (limit $LIMIT)"
+          [ "$SIZE" -le "$LIMIT" ]
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: milanime-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error

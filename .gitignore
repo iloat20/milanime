@@ -6,7 +6,6 @@ local.properties
 *.iml
 .kotlin/
 rust/target/
-app/src/main/jniLibs/
 *.apk
 *.zip
 app/.cxx/
@@ -20,3 +19,8 @@ scripts/__pycache__/
 __pycache__/
 *.pyc
 rust-test-*.log
+
+# 发布签名与本地密钥绝不入库
+keystore.properties
+*.keystore
+*.jks
