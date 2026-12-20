@@ -23,6 +23,7 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
         val decodeP99Ms: Double,
         val frameSamples: Int,
         val frameP50Ms: Double,
+        val frameP90Ms: Double,
         val frameP99Ms: Double,
         val jankRate: Double
     )
@@ -61,6 +62,7 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
             decodeP99Ms = percentile(dec, 99.0),
             frameSamples = frames.size,
             frameP50Ms = percentile(frames, 50.0),
+            frameP90Ms = percentile(frames, 90.0),
             frameP99Ms = percentile(frames, 99.0),
             jankRate = if (totalFrames == 0L) 0.0 else jankFrames.toDouble() / totalFrames.toDouble()
         )
@@ -71,7 +73,7 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
         val s = snapshot()
         return "key(ms) n=${s.keySamples} P50=${"%.2f".format(s.keyP50Ms)} P99=${"%.2f".format(s.keyP99Ms)}; " +
             "decode(ms) n=${s.decodeSamples} P50=${"%.2f".format(s.decodeP50Ms)} P99=${"%.2f".format(s.decodeP99Ms)}; " +
-            "frame(ms) n=${s.frameSamples} P50=${"%.2f".format(s.frameP50Ms)} P99=${"%.2f".format(s.frameP99Ms)} jank=${"%.2f".format(s.jankRate * 100.0)}%"
+            "frame(ms) n=${s.frameSamples} P50=${"%.2f".format(s.frameP50Ms)} P90=${"%.2f".format(s.frameP90Ms)} P99=${"%.2f".format(s.frameP99Ms)} jank=${"%.2f".format(s.jankRate * 100.0)}%"
     }
 
     private fun push(q: ArrayDeque<Double>, value: Double) {
@@ -84,5 +86,13 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
         val sorted = values.sorted()
         val rank = ceil(p / 100.0 * sorted.size).toInt().coerceIn(1, sorted.size)
         return sorted[rank - 1]
+    }
+
+    companion object {
+        /** 按屏幕刷新率换算单帧预算：60Hz=16.67ms、120Hz=8.33ms；非法值回退 60Hz。 */
+        fun frameBudgetMs(refreshRateHz: Float): Double {
+            val hz = if (refreshRateHz.isFinite() && refreshRateHz > 0f) refreshRateHz else 60f
+            return 1000.0 / hz.coerceIn(50f, 144f)
+        }
     }
 }

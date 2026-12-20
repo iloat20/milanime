@@ -72,8 +72,12 @@ internal object ImeInsetsAnimationCompat {
             }
         }
         observer.addWindowInsetsAnimationListener(listener)
+        var cleaned = false
         return {
-            if (observer.isAlive) observer.removeWindowInsetsAnimationListener(listener)
+            if (!cleaned) {
+                cleaned = true
+                if (observer.isAlive) observer.removeWindowInsetsAnimationListener(listener)
+            }
         }
     }
 
@@ -106,7 +110,13 @@ internal object ImeInsetsAnimationCompat {
             }
         }
         view.setWindowInsetsAnimationCallback(callback)
-        return { view.setWindowInsetsAnimationCallback(null) }
+        var cleaned = false
+        return {
+            if (!cleaned) {
+                cleaned = true
+                view.setWindowInsetsAnimationCallback(null)
+            }
+        }
     }
 
     /** Android 17 QPR2：向系统请求与键盘动效匹配的 IME 显隐时长（失败时保持系统默认）。 */

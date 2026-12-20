@@ -419,10 +419,17 @@ class ImeService : InputMethodService() {
         if (frameMetricsListener != null) return
         try {
             val w = window?.window ?: return
+            // v0.9.122：按真实刷新率判定掉帧（120Hz 单帧预算 8.33ms，不再一律按 16.67ms）。
+            val refreshHz = try {
+                val dm = w.context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
+                @Suppress("DEPRECATION")
+                dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate ?: 60f
+            } catch (_: Throwable) { 60f }
+            val frameBudgetMs = PerformanceMetrics.frameBudgetMs(refreshHz)
             val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
                 try {
                     val totalMs = metrics.getMetric(FrameMetrics.TOTAL_DURATION) / 1_000_000.0
-                    performanceMetrics.recordFrame(totalMs)
+                    performanceMetrics.recordFrame(totalMs, frameBudgetMs)
                     // 驱动液态玻璃降级/恢复策略（纯逻辑，异常在桥接层内部吞掉）
                     GlassPerfBridge.recordFrame(totalMs)
                     if (VERBOSE) logv { performanceMetrics.formatSummary() }
@@ -660,6 +667,7 @@ class ImeService : InputMethodService() {
         lastCommittedToken = ""
         localWordsByDisplay = null
         pendingEngineKeys.clear()
+        cancelPredictionRefill()
         cancelPendingAction()
         // 已初始化时只做轻量版本检查；首次加载已放到 initWorker 预热，避免 onStartInput 主线程读盘。
         if (localPredictorInitialized) localPredictor.reload()
@@ -689,7 +697,8 @@ class ImeService : InputMethodService() {
 
     override fun onFinishInput() {
         super.onFinishInput()
-        // 离开输入框：丢弃未完成组字、上下文与候选栏
+        // 离开输入框：丢弃未完成组字、上下文与候选栏，并取消旧会话的联想回填
+        cancelPredictionRefill()
         cancelPendingAction()
         contextHistory.setLength(0)
         lastCommittedToken = ""
@@ -1331,6 +1340,7 @@ class ImeService : InputMethodService() {
         // 键盘隐藏说明用户已离开当前输入态：丢弃尚未回放的冷启动按键，避免下次弹出时突然插入旧字符
         pendingEngineKeys.clear()
         // 键盘隐藏只停异步重排任务，保留已加载模型暖缓存（UI_HIDDEN 不是内存压力）
+        cancelPredictionRefill()
         clearLlmPresentation()
         if (localPredictorInitialized) localPredictor.flush()
         if (typedHistoryInitialized) typedHistoryStore.flush()
@@ -2071,12 +2081,19 @@ class ImeService : InputMethodService() {
     private var predictionRefill1: Runnable? = null
     private var predictionRefill2: Runnable? = null
 
+    /** v0.9.122：切输入框/离开输入框/窗口隐藏时立即取消尚未执行的联想回填，避免为旧会话后台唤醒。 */
+    private fun cancelPredictionRefill() {
+        predictionRefill1?.let { mainHandler.removeCallbacks(it) }
+        predictionRefill2?.let { mainHandler.removeCallbacks(it) }
+        predictionRefill1 = null
+        predictionRefill2 = null
+    }
+
     /** v0.9.98：异步联想就绪后回填候选栏（32ms/96ms 两次；同快照摘要命中时自动跳过，不闪不跳位）。 */
     private fun schedulePredictionRefill() {
         if (!NativeBridge.isLoaded || !engineReady) return
         val token = inputSessionToken
-        predictionRefill1?.let { mainHandler.removeCallbacks(it) }
-        predictionRefill2?.let { mainHandler.removeCallbacks(it) }
+        cancelPredictionRefill()
         val r1 = Runnable {
             if (!destroyed && token == inputSessionToken && !composingNow && chineseMode) refreshCandidateBar()
         }

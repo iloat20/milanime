@@ -335,6 +335,10 @@ class KeyboardView(context: Context) : View(context) {
     // 局部重绘缓冲：按下/抬起/滑键只 invalidate 涉及按键的小矩形（含放大气泡覆盖区），
     // 热路径不整键面刷新；RectF 为成员复用，触摸事件里不产生新对象。
     private val dirtyRect = RectF()
+    // v0.9.122：onDraw 与 Canvas.getClipBounds 求交，局部脏区时跳过无关键与静态层整图拷贝。
+    private val clipBounds = Rect()
+    private val layerSrcRect = Rect()
+    private val layerDstRect = Rect()
 
     /** 把按键矩形（及其字母键放大气泡可能覆盖的上方区域）并入脏矩形 r */
     private fun unionKeyArea(r: RectF, key: Key?) {
@@ -775,14 +779,17 @@ class KeyboardView(context: Context) : View(context) {
     // ---------- 绘制 ----------
 
     override fun onDraw(canvas: Canvas) {
+        val clip = clipBounds
+        canvas.getClipBounds(clip)
+        if (!DrawCullingPolicy.isValidClip(clip.left, clip.top, clip.right, clip.bottom)) return
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         if (glassMode) {
             // 静态玻璃层已烘焙全部键（含 Shift/动作/中英键随状态变化的底色与文字），
             // 按键帧只做 1 次底图拷贝 + 按下键的半透明反馈，不再逐帧重画动态键。
-            ensureGlassLayer()?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+            ensureGlassLayer()?.let { drawLayerClipped(canvas, it, clip) }
             val radius = keyGlassRadiusDp * density
             val pk = pressedKey
-            if (pk != null && pk.rect.width() > 0f) {
+            if (pk != null && pk.rect.width() > 0f && intersectsClip(pk.rect, clip)) {
                 if (!(pk.value == KEY_SHIFT && effectiveShift)) {
                     keyPaint.color = 0x24000000
                     canvas.drawRoundRect(pk.rect, radius, radius, keyPaint)
@@ -790,7 +797,7 @@ class KeyboardView(context: Context) : View(context) {
             }
             rows.forEach { row ->
                 row.forEach { key ->
-                    if (key.rect.width() <= 0f) return@forEach
+                    if (key.rect.width() <= 0f || !intersectsClip(key.rect, clip)) return@forEach
                     if (key !== pk && isKeyPressed(key) && !(key.value == KEY_SHIFT && effectiveShift)) {
                         keyPaint.color = 0x24000000
                         canvas.drawRoundRect(key.rect, radius, radius, keyPaint)
@@ -800,18 +807,41 @@ class KeyboardView(context: Context) : View(context) {
         } else {
             val base = ensureBaseLayer()
             if (base != null) {
-                canvas.drawBitmap(base, 0f, 0f, null)
+                drawLayerClipped(canvas, base, clip)
                 // 只补画当前按下的键，静态键帽/文字直接复用底图；多指同时按住时每个键都给反馈
                 val pk = pressedKey
-                if (pk != null && pk.rect.width() > 0f) drawKey(canvas, pk)
+                if (pk != null && pk.rect.width() > 0f && intersectsClip(pk.rect, clip)) drawKey(canvas, pk)
                 rows.forEach { row -> row.forEach { key ->
-                    if (key !== pk && key.rect.width() > 0f && isKeyPressed(key)) drawKey(canvas, key)
+                    if (key !== pk && key.rect.width() > 0f && intersectsClip(key.rect, clip) && isKeyPressed(key)) drawKey(canvas, key)
                 } }
             } else {
-                rows.forEach { row -> row.forEach { key -> drawKey(canvas, key) } }
+                rows.forEach { row -> row.forEach { key ->
+                    if (key.rect.width() > 0f && intersectsClip(key.rect, clip)) drawKey(canvas, key)
+                } }
             }
         }
         drawPressedPreview(canvas)
+    }
+
+    private fun intersectsClip(rect: RectF, clip: Rect): Boolean = DrawCullingPolicy.intersects(
+        rect.left, rect.top, rect.right, rect.bottom,
+        clip.left, clip.top, clip.right, clip.bottom
+    )
+
+    /** 静态键面层只拷贝当前脏区对应的源/目标矩形，避免局部重绘时触发整张 Bitmap 采样。 */
+    private fun drawLayerClipped(canvas: Canvas, layer: Bitmap, clip: Rect) {
+        val l = clip.left.coerceIn(0, width)
+        val t = clip.top.coerceIn(0, height)
+        val r = clip.right.coerceIn(0, width)
+        val b = clip.bottom.coerceIn(0, height)
+        if (r <= l || b <= t) return
+        if (l == 0 && t == 0 && r == width && b == height) {
+            canvas.drawBitmap(layer, 0f, 0f, null)
+            return
+        }
+        layerSrcRect.set(l, t, r, b)
+        layerDstRect.set(l, t, r, b)
+        canvas.drawBitmap(layer, layerSrcRect, layerDstRect, null)
     }
 
     /** 实色键盘静态底图：尺寸/页面/Shift/Caps/动作键/配色变化才重烘焙，普通按键不重画整键盘 */
