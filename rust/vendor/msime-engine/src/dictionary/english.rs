@@ -51,6 +51,7 @@ fn column_text_ref<'a>(row: &'a rusqlite::Row<'_>, index: usize) -> rusqlite::Re
     })
 }
 
+
 pub struct EnglishDictionary {
     connection: Option<Connection>,
     correction_cache: RefCell<correction::CorrectionCache>,
@@ -104,40 +105,15 @@ impl EnglishDictionary {
     }
 
     /// 短英文混输只取完整拼写中权重最高的显示形式，避免扫描和排序整个前缀范围。
-    pub(crate) fn query_exact(&self, word: &str) -> Option<WordItem> {
-        if !is_lower_ascii_word(word) {
-            return None;
-        }
-        self.connection
-            .as_ref()?
-            .prepare_cached("SELECT display,weight FROM english_words WHERE word=?1 AND display IS NOT NULL ORDER BY weight DESC,display LIMIT 1")
-            .ok()?
-            .query_row([word], |row| {
-                Ok(WordItem::new(word, column_text(row, 0)?, column_i64(row, 1)?, CandidateSource::EnglishDictionary, ""))
-            })
-            .ok()
+    pub(crate) fn query_exact(&self, _word: &str) -> Option<WordItem> {
+        // v0.9.97：英文候选查询已按用户要求移除（英文模式仅基础直上屏）；不再触达 SQLite。
+        None
     }
 
     /// 向已有候选缓冲写入结果；热查询复用候选行和其中的字符串容量。
-    pub fn query_prefix_into(&self, prefix: &str, limit: usize, candidates: &mut Vec<WordItem>) {
-        let Some(connection) = &self.connection else {
-            candidates.clear();
-            return;
-        };
-        if !is_lower_ascii_word(prefix) || limit == 0 {
-            candidates.clear();
-            return;
-        }
-        let upper_bound = prefix_upper_bound(prefix);
-        let Ok(mut statement) = connection.prepare_cached(&prefix_sql(sql_limit(limit))) else {
-            candidates.clear();
-            return;
-        };
-        let Ok(mut rows) = statement.query([prefix, upper_bound.as_str()]) else {
-            candidates.clear();
-            return;
-        };
-        read_prefix_rows(&mut rows, limit, candidates);
+    pub fn query_prefix_into(&self, _prefix: &str, _limit: usize, candidates: &mut Vec<WordItem>) {
+        // v0.9.97：英文前缀扫描/补全已移除；纯拼音核心不再查询英文库。
+        candidates.clear();
     }
 
     /// 按索引前缀与完整分组键码共同筛选，直接追加匹配行；失败只丢弃本页。
@@ -305,10 +281,6 @@ pub(crate) fn append_keypad_ranked(
 }
 
 /// 普通前缀与完整组码查询共用行解码、空页延迟预留及失败时整页丢弃的约定。
-fn read_prefix_rows(rows: &mut rusqlite::Rows<'_>, limit: usize, candidates: &mut Vec<WordItem>) {
-    read_prefix_rows_at(rows, limit, candidates, 0, limit);
-}
-
 fn append_prefix_rows(
     rows: &mut rusqlite::Rows<'_>,
     limit: usize,

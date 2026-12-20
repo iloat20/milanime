@@ -1,6 +1,6 @@
 //! Frequency learning (user-dictionary.md §5-§7, overlays.md §9.1): the selection counter, the target slot per mode, the weight arithmetic with its rebalance, and the journal/dictionary writes. The ranking set is every visible dictionary row stable-sorted by weight.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -146,11 +146,34 @@ pub fn quick_phrase_slot(journal_path: &Path, code: &str) -> Option<usize> {
     if code.is_empty() {
         return None;
     }
-    let journal = open_journal(journal_path).ok()?;
-    read_quick_phrase_slot(&journal, code)
-        .ok()
-        .flatten()
-        .and_then(|slot| usize::try_from(slot).ok())
+    // v0.9.96 P0：日志文件指纹作 key 的有界只读缓存，避免同码重复按键反复 open_journal/查询。
+    type Key = (PathBuf, String, u64, u128);
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<Key, Option<usize>>>> = std::sync::OnceLock::new();
+    let meta = std::fs::metadata(journal_path).ok();
+    let key = (
+        journal_path.to_path_buf(),
+        code.to_string(),
+        meta.as_ref().map(|m| m.len()).unwrap_or(0),
+        meta.as_ref().and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos()).unwrap_or(0),
+    );
+    if let Some(hit) = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock().ok().and_then(|m| m.get(&key).copied())
+    {
+        return hit;
+    }
+    let value = open_journal(journal_path).ok().and_then(|journal| {
+        read_quick_phrase_slot(&journal, code)
+            .ok()
+            .flatten()
+            .and_then(|slot| usize::try_from(slot).ok())
+    });
+    if let Ok(mut map) = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new())).lock() {
+        if map.len() >= 512 { map.clear(); }
+        map.insert(key, value);
+    }
+    value
 }
 
 fn count_slot_selection(

@@ -1,0 +1,5 @@
+# v0.9.99 JVM JNI 数组解码基准（旧 decode 对象 vs 内联解析；!= 真机 JNI 拷贝时间）
+decode input=nihao	cands=80	path=old_decode	n=500	avg_us=3.84	p50_us=2	p95_us=4	p99_us=15	max_us=619	alloc_bytes_per_op=8402
+decode input=nihao	cands=80	path=inline_decode	n=500	avg_us=8.81	p50_us=9	p95_us=13	p99_us=25	max_us=57	alloc_bytes_per_op=6480
+decode input=zhonggou	cands=80	path=old_decode	n=500	avg_us=6.77	p50_us=6	p95_us=10	p99_us=27	max_us=39	alloc_bytes_per_op=7189
+decode input=zhonggou	cands=80	path=inline_decode	n=500	avg_us=8.27	p50_us=8	p95_us=10	p99_us=28	max_us=67	alloc_bytes_per_op=6456

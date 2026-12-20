@@ -111,14 +111,14 @@ pub fn split_initial_token_paths(segments: &[String], limit: usize) -> Vec<Vec<S
 }
 
 /// `max(limit * 16, 128)`, saturating (QQ:366-373).
+/// 简拼扫描硬上限：无论调用方请求多少，单次简拼 SQL 扫描最多 2048 行。
+pub const JIANPIN_SCAN_HARD_CAP: usize = 2048;
+
 pub fn build_mixed_jianpin_scan_limit(limit: usize) -> usize {
-    // The C++ saturates at INT_MAX, which also keeps the value bindable as an SQL LIMIT.
+    // 保留 C++ 的饱和语义，同时按产品规范硬钳到 2048 行，避免大 limit 扫全表拖慢每键热路径。
     const SATURATED: usize = i32::MAX as usize;
-    if limit > SATURATED / 16 {
-        SATURATED
-    } else {
-        (limit * 16).max(128)
-    }
+    let raw = if limit > SATURATED / 16 { SATURATED } else { (limit * 16).max(128) };
+    raw.min(JIANPIN_SCAN_HARD_CAP)
 }
 
 /// All segments intact (QQ:375-385).
@@ -306,5 +306,17 @@ mod tests {
             build_mixed_jianpin_scan_limit(usize::MAX),
             i32::MAX as usize
         );
+    }
+}
+
+#[cfg(test)]
+mod scan_cap_tests {
+    use super::*;
+    #[test]
+    fn jianpin_scan_is_hard_capped_at_2048() {
+        assert_eq!(2048, build_mixed_jianpin_scan_limit(1000));
+        assert_eq!(2048, build_mixed_jianpin_scan_limit(usize::MAX / 2));
+        assert_eq!(128, build_mixed_jianpin_scan_limit(1));
+        assert_eq!(JIANPIN_SCAN_HARD_CAP, 2048);
     }
 }

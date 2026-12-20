@@ -1,0 +1,4 @@
+# v0.9.98 JVM baseline（无 SnapshotDigest 跳过）：重复 apply 每次执行完整 CandidateFilter+CandidateRanker+配额管线
+row input=nihao	cands=80	n=300	avg_us=75.6	p50_us=69	p95_us=93	p99_us=136	max_us=504	alloc_bytes_per_op=6456
+row input=zhonggou	cands=80	n=300	avg_us=18.7	p50_us=16	p95_us=22	p99_us=41	max_us=508	alloc_bytes_per_op=6576
+row input=zhegeshoujibanbendetiyanfeichangliuchang	cands=80	n=300	avg_us=64.9	p50_us=62	p95_us=80	p99_us=93	max_us=110	alloc_bytes_per_op=6816

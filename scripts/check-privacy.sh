@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 隐私与行为体检脚本：确认 MiniIME 「零业务权限、无网络、无采集、无语音、无震动、无音效」。
+# 隐私与行为体检脚本：确认米兰键盘（milaniem）「零业务权限、无网络、无采集、无语音、无震动、无音效」。
 #
 # 用法：scripts/check-privacy.sh [APK 路径]
 #   - 不传 APK 时只检查源码（Manifest + 权限/API 扫描 + 依赖清单）
@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANIFEST="$ROOT/app/src/main/AndroidManifest.xml"
 GRADLE="$ROOT/app/build.gradle.kts"
 CARGO="$ROOT/rust/Cargo.toml"
-SRC="$ROOT/app/src/main/java/com/example/miniime"
+SRC="$ROOT/app/src/main/java/com/milaniem"
 APK="${1:-}"
 
 # 不允许多余业务权限声明：零权限（Manifest 仅保留 BIND_INPUT_METHOD 保护）；永不包含 INTERNET
@@ -46,13 +46,8 @@ FORBIDDEN_GRADLE_KEYWORDS=(
   "bugly"
 )
 
-# 允许的 Gradle 依赖白名单（逐行精确匹配）：仅官方 Compose 运行时 + Vitro 液态玻璃库
+# 允许的 Gradle 依赖白名单（逐行精确匹配）：仅 TFLite（已移除 Compose/Vitro）
 ALLOWED_GRADLE_DEPS=(
-  'implementation(platform("androidx.compose:compose-bom:2026.09.00"))'
-  'implementation("androidx.compose.ui:ui")'
-  'implementation("androidx.compose.foundation:foundation")'
-  'implementation("androidx.activity:activity-compose:1.13.0")'
-  'implementation("io.github.itshedimisawi:vitro:0.1.0")'
   'implementation("org.tensorflow:tensorflow-lite:2.16.1")'
 )
 
@@ -153,7 +148,7 @@ if [[ -f "$GRADLE" ]]; then
     fi
   done < <(grep -E '^\s*(implementation|api|compileOnly|runtimeOnly|kapt)' "$GRADLE" | sed -E 's/^\s+//; s/\s+$//' | sort -u)
   if [[ $unlisted -eq 0 ]]; then
-    ok "Gradle 主依赖白名单核对通过：Compose + Vitro + TFLite（无网络/统计/广告库/ONNX Runtime；JUnit 仅测试期）"
+    ok "Gradle 主依赖白名单核对通过：仅 TFLite（已移除 Compose/Vitro；无网络/统计/广告库/ONNX Runtime；JUnit 仅测试期）"
   fi
 else
   bad "找不到 app/build.gradle.kts"

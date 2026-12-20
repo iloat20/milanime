@@ -57,6 +57,7 @@ impl QuanpinEngine {
             0
         };
         if helpcode_length == 0 {
+            let _scope = crate::hot::Scope::new(crate::hot::DICT);
             return self.dictionary.query(
                 &request.raw_input,
                 &request.segmentation,
@@ -86,11 +87,84 @@ impl QuanpinEngine {
         }
     }
 
+    /// v0.9.101：与 [query] 语义一致，但候选写入调用方复用缓冲 `out`，
+    /// 让逐键刷新复用 ImeSession 上一键的候选 Vec 容量、避免每键重复分配整份候选 Vec。
+    pub fn query_into(
+        &mut self,
+        request: &QueryRequest,
+        keymap: Option<&HelpcodeKeymap>,
+        out: &mut Vec<WordItem>,
+    ) {
+        out.clear();
+        if !request.valid {
+            return;
+        }
+        self.dictionary
+            .set_sentence_alternatives(request.sentence_alternatives);
+        self.dictionary
+            .set_sentence_association(request.sentence_association.clone());
+        self.dictionary.set_first_page_rows(request.first_page_rows);
+        self.dictionary
+            .set_rescoring_context(&request.rescoring_context);
+
+        let types = request_autocorrect_mask(
+            request.enable_quanpin_autocorrect_transposition,
+            request.enable_quanpin_autocorrect_neighbor,
+        );
+        let helpcode_length = if request.enable_quanpin_helpcode {
+            detect_active_helpcode_length(&request.raw_input, &request.raw_input_with_cases)
+        } else {
+            0
+        };
+        if helpcode_length == 0 {
+            let _scope = crate::hot::Scope::new(crate::hot::DICT);
+            self.dictionary.query_into(
+                &request.raw_input,
+                &request.segmentation,
+                types,
+                request.fuzzy_pinyin,
+                out,
+            );
+            return;
+        }
+
+        let base = strip_active_helpcodes(&request.raw_input, &request.raw_input_with_cases);
+        let base_segmentation = cut_pinyin_by_mode(&base, CutMode::Correction)
+            .first()
+            .map(|segments| join_segments(segments))
+            .unwrap_or_default();
+        let codes = &request.raw_input[request.raw_input.len() - helpcode_length..];
+        let rows = self
+            .dictionary
+            .query(&base, &base_segmentation, types, request.fuzzy_pinyin);
+        let empty = HelpcodeKeymap::default();
+        let keymap = keymap.unwrap_or(&empty);
+        let rows = if helpcode_length == 2 {
+            filter_candidates_with_double_helpcodes(rows, codes, keymap)
+        } else if request.strict_quanpin_helpcode {
+            filter_candidates_with_single_helpcode(rows, codes, keymap)
+        } else {
+            reorder_candidates_with_single_helpcode(rows, codes, keymap)
+        };
+        out.extend(rows);
+    }
+
     /// Only for a quanpin request with no active helpcode whose first segment is one letter (QE:83-98).
+    #[allow(dead_code)]
     pub fn expand_initial_candidates(
         &mut self,
         request: &QueryRequest,
         candidates: &mut Vec<WordItem>,
+    ) -> bool {
+        self.expand_initial_candidates_limited(request, candidates, usize::MAX)
+    }
+
+    /// v0.9.99：可选限制首字母展开行数（宿主显示上限 80 时避免把数千行全部展开/克隆）。
+    pub fn expand_initial_candidates_limited(
+        &mut self,
+        request: &QueryRequest,
+        candidates: &mut Vec<WordItem>,
+        row_limit: usize,
     ) -> bool {
         if request.scheme != SchemeType::Quanpin
             || (request.enable_quanpin_helpcode
@@ -101,7 +175,7 @@ impl QuanpinEngine {
         }
         let segments = split_segments(&request.segmentation);
         match segments.first() {
-            Some(first) if first.len() == 1 => self.dictionary.expand_initial_candidates(
+            Some(first) if first.len() == 1 => self.dictionary.expand_initial_candidates_limited(
                 &request.raw_input,
                 &request.segmentation,
                 request_autocorrect_mask(
@@ -110,6 +184,7 @@ impl QuanpinEngine {
                 ),
                 first,
                 candidates,
+                row_limit,
             ),
             _ => false,
         }

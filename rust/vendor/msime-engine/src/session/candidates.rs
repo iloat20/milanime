@@ -97,20 +97,27 @@ impl InputSession {
 
     /// 前缀或引擎候选经过个人上下文重排，再混入英文、表情、颜文字并应用固定位置。
     pub(super) fn update_mixed_candidates(&mut self) {
+        let _scope = crate::hot::Scope::new(crate::hot::MIXED);
+        let dbg = crate::hot::profile_mixed();
+        let stage0 = dbg.then(std::time::Instant::now);
         self.multilingual_conversion = None;
         if self.update_literal_candidates() {
             return;
         }
+        let stage_lit = stage0.map(|t| t.elapsed().as_micros()).unwrap_or(0);
         self.refresh_prefix_candidates();
+        let stage_ref = stage0.map(|t| t.elapsed().as_micros()).unwrap_or(0);
         let mut decoded = self
             .ranking_candidates
             .take()
             .unwrap_or_else(|| std::mem::take(&mut self.mixed_candidates));
         let mut reranked = std::mem::take(&mut self.mixed_candidates);
+        let mut stage_clone = 0u128;
         if self.prefix_active {
             clone_candidate_rows(&self.prefix_candidates, &mut decoded);
         } else {
             clone_candidate_rows(self.engine.candidates(), &mut decoded);
+            stage_clone = stage0.map(|t| t.elapsed().as_micros()).unwrap_or(0);
             // 快捷短语的独立开关同时约束普通候选入口，联系人在最终混排后单独加入。五笔 14 键的组码不是用户打出的字母，不拿它去对快捷短语的码。光标后编辑不混入快捷短语：选中短语会结束整段组字。
             if self.quick_phrase_candidates
                 && !self.caret_edit.active
@@ -120,30 +127,36 @@ impl InputSession {
             {
                 let code = self.engine.request().raw_input.clone();
                 // 调频开着时整组按学下来的槽位放；没有记录（或调频关掉）时落在首页尾部，普通候选不满一页时接在它们后面。
-                let slot = (self.quick_phrase_frequency
+                // v0.9.96 P0：slot 改为仅在确实召回快捷短语时惰性查询（避免每键打开日志 SQLite）。
+                let slot_journal = (self.quick_phrase_frequency
                     && self.frequency.mode != FrequencyAdjustmentMode::Disabled)
-                    .then(|| {
-                        crate::user_dictionary::ranking::quick_phrase_slot(
-                            self.journal_path(),
-                            &code,
-                        )
-                    })
-                    .flatten();
+                    .then(|| self.journal_path().to_path_buf());
+                let slot_code = code.clone();
+                let _quick = crate::hot::Scope::new(crate::hot::QUICK);
                 self.queries.insert_quick_phrase_candidates(
                     &code,
                     &mut decoded,
-                    slot,
+                    None,
+                    || {
+                        slot_journal
+                            .as_deref()
+                            .and_then(|path| crate::user_dictionary::ranking::quick_phrase_slot(path, &slot_code))
+                    },
                     self.first_page_rows,
                 );
             }
         }
+        let stage_quick = stage0.map(|t| t.elapsed().as_micros()).unwrap_or(0);
+        if dbg { eprintln!("mixed_pre clone={}us quick_call={}us src_rows={}", stage_clone, stage_quick, self.engine.candidates().len()); }
         self.personal_reranked = false;
         // 日文整段转换只算一次：个人上下文重排生效时下面要混排两张表。
         let japanese = self.mixed_japanese_conversion();
         self.multilingual_conversion = self.query_multilingual();
+        let stage_jpn = stage0.map(|t| t.elapsed().as_micros()).unwrap_or(0);
         // 提交链起点没有上下文，候选偏好由词频设置负责。
         let reordered = match self.chain.previous.as_deref() {
             Some(previous) if self.personal_context_applies() => {
+                let _per = crate::hot::Scope::new(crate::hot::PERSONAL);
                 let journal = self.journal_path();
                 let context = self.pinyin_ranking_context();
                 let model = self.personal_context.model();
@@ -178,6 +191,7 @@ impl InputSession {
             }
             _ => None,
         };
+        let stage_rank = stage0.map(|t| t.elapsed().as_micros()).unwrap_or(0);
         match reordered {
             Some(order) => {
                 // 先复制原始行到可复用的显示缓冲，再按索引原地重排，避免重新分配每个字符串。
@@ -189,6 +203,9 @@ impl InputSession {
                 self.personal_reranked = true;
             }
             None => self.mixed_candidates = self.mixed_from(decoded, japanese.as_ref()),
+        }
+        if let Some(t) = stage0 {
+            if dbg { eprintln!("mixed_stage literal={}us refresh={}us quick={}us jpn_multi={}us rank={}us total={}us", stage_lit, stage_ref, stage_quick, stage_jpn, stage_rank, t.elapsed().as_micros()); }
         }
     }
 
@@ -317,11 +334,14 @@ impl InputSession {
         } else {
             false
         };
+        let has_online = items.iter().any(|item| item.source.takes_online_seat());
         let journal = self.journal_path();
-        let journal_exists = journal.try_exists().unwrap_or(false);
-        if !journal_exists && !items.iter().any(|item| item.source.takes_online_seat()) {
+        // v0.9.105：日志存在但从未固定过任何候选时，跳过 position_context 的整串重切分/分配与空表查询；
+        // 有在线候选座位时仍需走原逻辑把云/AI 行归位。
+        if !has_online && !crate::user_dictionary::positions::has_any_fixed_rows_cached(journal) {
             return;
         }
+        let journal_exists = journal.try_exists().unwrap_or(false);
         let include_missing = self.engine.request().raw_input.len() == 1;
         let keep_dynamic = self.has_active_helpcode();
         let engine = &self.engine;
@@ -720,6 +740,8 @@ impl InputSession {
             self.engine.request().raw_input.as_str()
         };
         let scheme = self.scheme();
+        let dbg = crate::hot::profile_mixed();
+        let t0 = dbg.then(std::time::Instant::now);
         let mut mixed = self.queries.mixed(
             decoded,
             association_input,
@@ -734,8 +756,14 @@ impl InputSession {
             self.engine.request().first_page_rows.get(),
             mixed_enabled,
         );
+        let t1 = dbg.then(std::time::Instant::now);
         self.insert_inline_date_time(&mut mixed);
+        let t2 = dbg.then(std::time::Instant::now);
         self.apply_candidate_positions(&mut mixed);
+        let t3 = dbg.then(std::time::Instant::now);
+        if let (true, Some(t0), Some(t1), Some(t2), Some(t3)) = (dbg, t0, t1, t2, t3) {
+            eprintln!("mixed_profile queries={}us inline={}us positions={}us len={}", (t1-t0).as_micros(), (t2-t1).as_micros(), (t3-t2).as_micros(), mixed.len());
+        }
         // 云候选异步到达；先在它的固定席位放一个云图标，回包时原位替换，避免本地候选整体后移。
         if self.cloud_candidates_enabled
             && self

@@ -51,7 +51,8 @@ pub fn resolve_series_query(
     let eligible = autocorrect_types != 0
         && !raw.contains('\'')
         && !has_only_complete_pinyin_segments(segments)
-        && !looks_like_syllable_with_jianpin_tail(raw);
+        && !looks_like_syllable_with_jianpin_tail(raw)
+        && !is_prefix_plus_complete_syllable(raw);
     if eligible {
         let cuts = autocorrect_cut_kbest(raw, autocorrect_types, AUTOCORRECT_CUT_KBEST);
         if !cuts.is_empty() {
@@ -180,6 +181,16 @@ pub fn has_corrected_cut(raw: &str, primary_segmentation: &str, corrected_cuts: 
         .any(|cut| !cut.is_empty() && !folded_reading_equal(cut, raw))
 }
 
+/// v0.9.106：原地把读音折叠成小写去撇号串，复用调用方缓冲，避免每候选×每切分反复分配/扫描。
+fn fold_reading_into(text: &str, out: &mut String) {
+    out.clear();
+    for byte in text.bytes() {
+        if byte != b'\'' {
+            out.push((byte as char).to_ascii_lowercase());
+        }
+    }
+}
+
 /// QD:1006-1054: rows read from a corrected cut get `corrected_from = fold(raw)`.
 pub fn mark_autocorrect_candidates(
     candidates: &mut [WordItem],
@@ -188,23 +199,31 @@ pub fn mark_autocorrect_candidates(
     corrected_cuts: &[String],
 ) {
     // A row comes from a corrected reading exactly when its letters equal some correction cut's letters while those differ from the typed letters. Comparing letters alone would also sweep up prefix rows the user spelled correctly (keneng -> ke, single-letter jianpin expansions); both rules together keep those unmarked.
-    if !has_corrected_cut(raw, primary_segmentation, corrected_cuts) {
+    // v0.9.106：切分先各折叠一次并过滤掉等于原文的切分；候选读音只折叠一次，
+    // 把 O(候选数×切分数×读音长度) 的重复字符流比较降为 O(候选数×读音长度 + 切分总长)。
+    let folded_raw = fold_reading(raw);
+    let mut folded_cuts: Vec<String> = Vec::with_capacity(corrected_cuts.len() + 1);
+    for cut in std::iter::once(primary_segmentation).chain(corrected_cuts.iter().map(String::as_str)) {
+        if cut.is_empty() {
+            continue;
+        }
+        let folded = fold_reading(cut);
+        if folded != folded_raw {
+            folded_cuts.push(folded);
+        }
+    }
+    if folded_cuts.is_empty() {
         return;
     }
-    let cuts =
-        || std::iter::once(primary_segmentation).chain(corrected_cuts.iter().map(String::as_str));
-    let mut raw_letters = None;
+    let mut buf = String::with_capacity(raw.len() + 8);
+    let mut raw_letters: Option<String> = None;
     for item in candidates
         .iter_mut()
         .filter(|item| item.corrected_from.is_empty())
     {
-        // A cut can fold back to exactly the typed letters; matching that set would label a row the user spelled correctly, so only the sets that differ count.
-        if cuts().any(|cut| {
-            !cut.is_empty()
-                && !folded_reading_equal(cut, raw)
-                && folded_reading_equal(cut, &item.pinyin)
-        }) {
-            let folded = raw_letters.get_or_insert_with(|| fold_reading(raw));
+        fold_reading_into(&item.pinyin, &mut buf);
+        if folded_cuts.iter().any(|cut| cut == &buf) {
+            let folded = raw_letters.get_or_insert_with(|| folded_raw.clone());
             item.corrected_from = folded.as_str().into();
         }
     }
@@ -314,10 +333,83 @@ pub(super) fn merge_alternative_rows(
 /// 备选系列按匹配字母数稳定合并；词频和整句概率不作跨来源比较。
 pub(super) fn merge_series_by_coverage(result: &mut Vec<WordItem>, supplemental: Vec<WordItem>) {
     result.extend(supplemental);
-    result.sort_by_key(|item| {
+    sort_by_coverage_and_dedup(result);
+}
+
+/// v0.9.101：复用只读模糊热缓存切片合并，避免每键先克隆整份 Vec<WordItem> 再合并。
+pub(super) fn merge_series_by_coverage_borrowed(
+    result: &mut Vec<WordItem>,
+    supplemental: &[WordItem],
+) {
+    result.extend_from_slice(supplemental);
+    // v0.9.106：与稳定 sort_by_key 等价，但用栈上计数排序 + 原地环置换；
+    // 覆盖度通常只有个位数档，96+96 条候选不再走 O(n²) 插入交换（此前模糊合并实测约 19µs）。
+    let n = result.len();
+    if n <= 512 {
+        let mut cover = [0u16; 512];
+        let mut max_cover = 0usize;
+        let mut fast = true;
+        for i in 0..n {
+            let c = result[i]
+                .pinyin
+                .bytes()
+                .filter(|&byte| byte != b'\'')
+                .count();
+            if c >= 512 {
+                fast = false;
+                break;
+            }
+            cover[i] = c as u16;
+            if c > max_cover { max_cover = c; }
+        }
+        if fast {
+            let mut counts = [0u16; 512];
+            for i in 0..n { counts[cover[i] as usize] += 1; }
+            let mut next_pos = [0u16; 512];
+            let mut pos = 0u16;
+            for c in (0..=max_cover).rev() {
+                next_pos[c] = pos;
+                pos += counts[c];
+            }
+            let mut order = [0u16; 512];
+            for i in 0..n {
+                let c = cover[i] as usize;
+                order[next_pos[c] as usize] = i as u16;
+                next_pos[c] += 1;
+            }
+            let mut dest = [0u16; 512];
+            for new_pos in 0..n { dest[order[new_pos] as usize] = new_pos as u16; }
+            let mut visited = [false; 512];
+            for start in 0..n {
+                if dest[start] as usize == start || visited[start] { continue; }
+                let mut cur = start;
+                let mut carry = std::mem::take(&mut result[cur]);
+                loop {
+                    visited[cur] = true;
+                    let next = dest[cur] as usize;
+                    std::mem::swap(&mut carry, &mut result[next]);
+                    cur = next;
+                    if cur == start { break; }
+                }
+            }
+        } else {
+            result.sort_by_key(|item| {
+                std::cmp::Reverse(item.pinyin.bytes().filter(|&byte| byte != b'\'').count())
+            });
+        }
+    } else {
+        result.sort_by_key(|item| {
+            std::cmp::Reverse(item.pinyin.bytes().filter(|&byte| byte != b'\'').count())
+        });
+    }
+    retain_unique_sorted_rows(result);
+}
+
+fn sort_by_coverage_and_dedup(rows: &mut Vec<WordItem>) {
+    rows.sort_by_key(|item| {
         std::cmp::Reverse(item.pinyin.bytes().filter(|&byte| byte != b'\'').count())
     });
-    retain_unique_sorted_rows(result);
+    retain_unique_sorted_rows(rows);
 }
 
 /// 对已排序的行按词面去重，保留首条及原有向量容量。
@@ -788,5 +880,39 @@ mod tests {
 
         assert_eq!(words(&result), ["啊"]);
         assert_eq!(result.capacity(), capacity);
+    }
+}
+
+/// 合法前缀（单字母简拼声母，非独立音节）+ 合法全拼后缀（至少 2 字母的完整音节）：
+/// 如 sji = s + ji、zsji? 不应先被删字纠错吞掉中间字母 j 变成 si。
+/// 命中时应优先按该分段查混合简拼/全拼，再考虑单音节模糊纠错。
+fn is_prefix_plus_complete_syllable(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 3 || !bytes.iter().all(|b| b.is_ascii_lowercase()) {
+        return false;
+    }
+    for prefix_len in 1..=2usize.min(bytes.len() - 2) {
+        let prefix = &raw[..prefix_len];
+        let suffix = &raw[prefix_len..];
+        // 前缀必须是合法声母/简拼前缀且自身不是完整音节（排除 a/e/o 等独立韵母）
+        if is_prefix(prefix) && !is_intact(prefix) && suffix.len() >= 2 && is_intact(suffix) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod prefix_syllable_tests {
+    use super::is_prefix_plus_complete_syllable;
+    #[test]
+    fn jianpin_prefix_plus_full_syllable_is_not_a_typo() {
+        assert!(is_prefix_plus_complete_syllable("sji"), "s + ji");
+        assert!(is_prefix_plus_complete_syllable("zji"), "z + ji");
+        assert!(is_prefix_plus_complete_syllable("dhui"), "d + hui");
+        assert!(is_prefix_plus_complete_syllable("shiji") == false, "shiji 可完整切分 shi'ji");
+        assert!(!is_prefix_plus_complete_syllable("sj"));
+        assert!(!is_prefix_plus_complete_syllable("shi"));
+        assert!(!is_prefix_plus_complete_syllable("siji"));
     }
 }

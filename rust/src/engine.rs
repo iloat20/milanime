@@ -1,4 +1,4 @@
-//! msime-engine 适配层：把引擎的 Session 生命周期包装成 MiniIME 需要的 5 个操作。
+//! msime-engine 适配层：把引擎的 Session 生命周期包装成 milaniem 需要的 5 个操作。
 //!
 //! 文件系统约定（全部由 Kotlin 传入的 dict_dir 推导，均为绝对路径）：
 //! - resources = dict_dir                         （Kotlin 侧为 filesDir/dict，阶段 5 负责解压到这里）
@@ -9,32 +9,47 @@
 //! 所以这里用 thread_local + RefCell 保存单例，不使用跨线程的 Mutex。
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
-use std::time::Duration;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::rerank::Reranker;
 use msime_engine::{
-    Command, DictionaryAccess, FrequencyAdjustmentMode, FrequencyAdjustmentOptions,
-    FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session, SessionOptions, fuzzy_rule,
-    prepare_runtime_paths, request_autocorrect_mask, reset_learned_data,
+    CandidateSource, Command, DictionaryAccess, FrequencyAdjustmentMode,
+    FrequencyAdjustmentOptions, FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session,
+    SessionOptions, fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask,
+    reset_learned_data,
 };
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_0_45";
+pub const DICT_CONTENT_ID: &str = "dict-v2_0_48";
 
-/// 单次 pushKey 最多返回的候选数（候选栏折叠时显示前几个，展开后最多显示 30 个）
-const MAX_CANDIDATES: usize = 30;
+/// 单次 pushKey 最多返回的候选数（v0.9.94：单字母初始查询默认只返回 24 行，
+/// 单字母/短拼音场景由 [expand_single_letter_candidates] 调用引擎宿主展开接口取回被暂存候选，
+/// 再在去重/整句过滤后保留最多 40 条；折叠栏按 8 个横滑/展开网格滚动查看）。
+/// v0.9.101：按用户要求统一收敛为每键最多 40 个候选（原 80），排序/去重/选词映射不变。
+const MAX_CANDIDATES: usize = 40;
+/// v0.9.103：硬分层前先收集 vendor 热路径上限（96）内的候选，稳定分桶后再截到 40；
+/// 避免纠错/模糊行在 vendor 输出中靠前时把精确候选挤出展示池。
+const CANDIDATE_POOL_LIMIT: usize = 96;
 
 /// 全拼模糊音规则（msime-engine 的 fuzzy_rule 位掩码，值由引擎定义、不可自造）：
-/// zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing、ian/iang、uan/uang。
-/// 参考 Rime/Trime 等开源输入法默认的「常见模糊音」组合；f/h、r/l 误伤较多，默认不开。
+/// 默认 11 组全开：zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang。
+/// 与 Prefs/设置页说明保持一致；环境变量 MILANIEM_NO_EXTENDED_FUZZY=1 仅供评测 A/B 去掉 f/h、r/l。
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::C_CH
     | fuzzy_rule::S_SH
     | fuzzy_rule::N_L
+    | fuzzy_rule::F_H
+    | fuzzy_rule::R_L
     | fuzzy_rule::AN_ANG
     | fuzzy_rule::EN_ENG
     | fuzzy_rule::IN_ING
@@ -44,38 +59,75 @@ const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
 /// 全拼音节表（无声调，用于把用户短语的「完整拼音编码」推导出声母简拼，例如 woshiceshi → wscs）。
 /// 贪心最长匹配：zhangsan → zhang+san → zs；xian 会按单音节 xian → x（不虚构额外切分）。
 const PINYIN_SYLLABLES: &[&str] = &[
-    "a", "ai", "an", "ang", "ao", "ba", "bai", "ban", "bang", "bao", "bei", "ben", "beng", "bi",
-    "bian", "biao", "bie", "bin", "bing", "bo", "bu", "ca", "cai", "can", "cang", "cao", "ce",
-    "cen", "ceng", "cha", "chai", "chan", "chang", "chao", "che", "chen", "cheng", "chi", "chong",
-    "chou", "chu", "chua", "chuai", "chuan", "chuang", "chui", "chun", "chuo", "ci", "cong", "cou",
-    "cu", "cuan", "cui", "cun", "cuo", "da", "dai", "dan", "dang", "dao", "de", "dei", "den",
-    "deng", "di", "dia", "dian", "diao", "die", "ding", "diu", "dong", "dou", "du", "duan", "dui",
-    "dun", "duo", "e", "ei", "en", "eng", "er", "fa", "fan", "fang", "fei", "fen", "feng", "fo",
-    "fou", "fu", "ga", "gai", "gan", "gang", "gao", "ge", "gei", "gen", "geng", "gong", "gou",
-    "gu", "gua", "guai", "guan", "guang", "gui", "gun", "guo", "ha", "hai", "han", "hang", "hao",
-    "he", "hei", "hen", "heng", "hong", "hou", "hu", "hua", "huai", "huan", "huang", "hui", "hun",
-    "huo", "ji", "jia", "jian", "jiang", "jiao", "jie", "jin", "jing", "jiong", "jiu", "ju", "juan",
-    "jue", "jun", "ka", "kai", "kan", "kang", "kao", "ke", "ken", "keng", "kong", "kou", "ku", "kua",
-    "kuai", "kuan", "kuang", "kui", "kun", "kuo", "la", "lai", "lan", "lang", "lao", "le", "lei",
-    "leng", "li", "lia", "lian", "liang", "liao", "lie", "lin", "ling", "liu", "lo", "long", "lou",
-    "lu", "luan", "lun", "luo", "lv", "lve", "ma", "mai", "man", "mang", "mao", "me", "mei", "men",
-    "meng", "mi", "mian", "miao", "mie", "min", "ming", "miu", "mo", "mou", "mu", "na", "nai", "nan",
-    "nang", "nao", "ne", "nei", "nen", "neng", "ni", "nian", "niang", "niao", "nie", "nin", "ning",
-    "niu", "nong", "nou", "nu", "nuan", "nun", "nuo", "nv", "nve", "o", "ou", "pa", "pai", "pan",
-    "pang", "pao", "pei", "pen", "peng", "pi", "pian", "piao", "pie", "pin", "ping", "po", "pou",
-    "pu", "qi", "qia", "qian", "qiang", "qiao", "qie", "qin", "qing", "qiong", "qiu", "qu", "quan",
-    "que", "qun", "ran", "rang", "rao", "re", "ren", "reng", "ri", "rong", "rou", "ru", "ruan",
-    "rui", "run", "ruo", "sa", "sai", "san", "sang", "sao", "se", "sen", "seng", "sha", "shai",
-    "shan", "shang", "shao", "she", "shei", "shen", "sheng", "shi", "shou", "shu", "shua", "shuai",
-    "shuan", "shuang", "shui", "shun", "shuo", "si", "song", "sou", "su", "suan", "sui", "sun", "suo",
-    "ta", "tai", "tan", "tang", "tao", "te", "teng", "ti", "tian", "tiao", "tie", "ting", "tong",
-    "tou", "tu", "tuan", "tui", "tun", "tuo", "wa", "wai", "wan", "wang", "wei", "wen", "weng", "wo",
-    "wu", "xi", "xia", "xian", "xiang", "xiao", "xie", "xin", "xing", "xiong", "xiu", "xu", "xuan",
-    "xue", "xun", "ya", "yan", "yang", "yao", "ye", "yi", "yin", "ying", "yo", "yong", "you", "yu",
-    "yuan", "yue", "yun", "za", "zai", "zan", "zang", "zao", "ze", "zei", "zen", "zeng", "zha",
-    "zhai", "zhan", "zhang", "zhao", "zhe", "zhei", "zhen", "zheng", "zhi", "zhong", "zhou", "zhu",
-    "zhua", "zhuai", "zhuan", "zhuang", "zhui", "zhun", "zhuo", "zi", "zong", "zou", "zu", "zuan",
-    "zui", "zun", "zuo",
+    "a", "ai", "an", "ang", "ao", "ba",
+    "bai", "ban", "bang", "bao", "bei", "ben",
+    "beng", "bi", "bian", "biang", "biao", "bie",
+    "bin", "bing", "bo", "bu", "ca", "cai",
+    "can", "cang", "cao", "ce", "cei", "cen",
+    "ceng", "cha", "chai", "chan", "chang", "chao",
+    "che", "chen", "cheng", "chi", "chong", "chou",
+    "chu", "chua", "chuai", "chuan", "chuang", "chui",
+    "chun", "chuo", "ci", "cong", "cou", "cu",
+    "cuan", "cui", "cun", "cuo", "da", "dai",
+    "dan", "dang", "dao", "de", "dei", "den",
+    "deng", "di", "dia", "dian", "diao", "die",
+    "ding", "diu", "dong", "dou", "du", "duan",
+    "dui", "dun", "duo", "e", "ei", "en",
+    "eng", "er", "fa", "fan", "fang", "fei",
+    "fen", "feng", "fo", "fou", "fu", "ga",
+    "gai", "gan", "gang", "gao", "ge", "gei",
+    "gen", "geng", "gong", "gou", "gu", "gua",
+    "guai", "guan", "guang", "gui", "gun", "guo",
+    "ha", "hai", "han", "hang", "hao", "he",
+    "hei", "hen", "heng", "hong", "hou", "hu",
+    "hua", "huai", "huan", "huang", "hui", "hun",
+    "huo", "ji", "jia", "jian", "jiang", "jiao",
+    "jie", "jin", "jing", "jiong", "jiu", "ju",
+    "juan", "jue", "jun", "ka", "kai", "kan",
+    "kang", "kao", "ke", "kei", "ken", "keng",
+    "kong", "kou", "ku", "kua", "kuai", "kuan",
+    "kuang", "kui", "kun", "kuo", "la", "lai",
+    "lan", "lang", "lao", "le", "lei", "leng",
+    "li", "lia", "lian", "liang", "liao", "lie",
+    "lin", "ling", "liu", "lo", "long", "lou",
+    "lu", "luan", "lun", "luo", "lv", "lve",
+    "ma", "mai", "man", "mang", "mao", "me",
+    "mei", "men", "meng", "mi", "mian", "miao",
+    "mie", "min", "ming", "miu", "mo", "mou",
+    "mu", "na", "nai", "nan", "nang", "nao",
+    "ne", "nei", "nen", "neng", "ni", "nian",
+    "niang", "niao", "nie", "nin", "ning", "niu",
+    "nong", "nou", "nu", "nuan", "nun", "nuo",
+    "nv", "nve", "o", "ou", "pa", "pai",
+    "pan", "pang", "pao", "pei", "pen", "peng",
+    "pi", "pian", "piao", "pie", "pin", "ping",
+    "po", "pou", "pu", "qi", "qia", "qian",
+    "qiang", "qiao", "qie", "qin", "qing", "qiong",
+    "qiu", "qu", "quan", "que", "qun", "ran",
+    "rang", "rao", "re", "ren", "reng", "ri",
+    "rong", "rou", "ru", "ruan", "rui", "run",
+    "ruo", "sa", "sai", "san", "sang", "sao",
+    "se", "sen", "seng", "sha", "shai", "shan",
+    "shang", "shao", "she", "shei", "shen", "sheng",
+    "shi", "shou", "shu", "shua", "shuai", "shuan",
+    "shuang", "shui", "shun", "shuo", "si", "song",
+    "sou", "su", "suan", "sui", "sun", "suo",
+    "ta", "tai", "tan", "tang", "tao", "te",
+    "tei", "teng", "ti", "tian", "tiao", "tie",
+    "ting", "tong", "tou", "tu", "tuan", "tui",
+    "tun", "tuo", "wa", "wai", "wan", "wang",
+    "wei", "wen", "weng", "wo", "wu", "xi",
+    "xia", "xian", "xiang", "xiao", "xie", "xin",
+    "xing", "xiong", "xiu", "xu", "xuan", "xue",
+    "xun", "ya", "yan", "yang", "yao", "ye",
+    "yi", "yin", "ying", "yo", "yong", "you",
+    "yu", "yuan", "yue", "yun", "za", "zai",
+    "zan", "zang", "zao", "ze", "zei", "zen",
+    "zeng", "zha", "zhai", "zhan", "zhang", "zhao",
+    "zhe", "zhei", "zhen", "zheng", "zhi", "zhong",
+    "zhou", "zhu", "zhua", "zhuai", "zhuan", "zhuang",
+    "zhui", "zhun", "zhuo", "zi", "zong", "zou",
+    "zu", "zuan", "zui", "zun", "zuo",
 ];
 
 /// 把完整拼音编码推导为声母简拼；无法完整切分或结果不足 2 个字母时返回 None（宁缺勿错）。
@@ -126,22 +178,164 @@ fn build_phrase_entries(pairs: &[(String, String)]) -> Vec<QuickPhraseEntry> {
 }
 
 /// 一个已初始化的引擎实例：持有词典租约 + 组字会话
+/// 候选来源标签（v0.9.96：Rust 快照 -> JNI -> Kotlin CandidateFilter/CandidateRanker 配额隔离共用）。
+/// 0 精确全拼 / 1 简拼 / 2 模糊 / 3 纠错 / 4 混输 / 5 联想 / 6 动态（生成整句/快捷短语/个人/兜底）
+/// / 7 补全（候选只读完前缀或扩展了输入，不是本次输入的完整精确读法）
+/// / 8 行内上下文建议（日期/时间/星期等系统候选，保持原位置、不参与纠错/模糊降权重排）
+/// / 9 前缀候选（只消费了输入的一部分，如 ni'hao 的「你还」；低于纠错/模糊，用于精确候选不足时兜底）。
+pub const CAND_SOURCE_EXACT: u8 = 0;
+pub const CAND_SOURCE_JIANPIN: u8 = 1;
+pub const CAND_SOURCE_FUZZY: u8 = 2;
+pub const CAND_SOURCE_CORRECTION: u8 = 3;
+pub const CAND_SOURCE_MIXED: u8 = 4;
+pub const CAND_SOURCE_PREDICTION: u8 = 5;
+pub const CAND_SOURCE_DYNAMIC: u8 = 6;
+pub const CAND_SOURCE_COMPLETION: u8 = 7;
+pub const CAND_SOURCE_INLINE: u8 = 8;
+pub const CAND_SOURCE_PREFIX: u8 = 9;
+
+/// v0.9.103 硬分层：精确/简拼 → 模糊/补全 → 纠错 → 混输/联想/动态。
+/// 最终展示顺序按桶稳定排列，桶内仍保留词频/上下文/累计频率的原有排序。
+#[inline]
+fn candidate_layer(source: u8) -> u8 {
+    match source {
+        CAND_SOURCE_EXACT | CAND_SOURCE_JIANPIN | CAND_SOURCE_INLINE => 0,
+        CAND_SOURCE_FUZZY | CAND_SOURCE_COMPLETION => 1,
+        CAND_SOURCE_CORRECTION => 2,
+        _ => 3,
+        // 前缀（9）及混输/联想/动态同属最低辅助桶；精确/模糊/纠错不足时才展示。
+    }
+}
+
+/// 重排缓存签名：只保存两次 64 位哈希 + 长度，避免每键 clone preedit 与整份候选列表。
+/// 哈希采用两套独立种子/乘数（FNV-1a + 多项式滚动），碰撞概率可忽略；长度也参与比较。
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RerankSignature {
+    pre_len: usize,
+    pre_a: u64,
+    pre_b: u64,
+    cand_len: usize,
+    cand_a: u64,
+    cand_b: u64,
+}
+
+#[inline]
+fn hash_bytes_pair(bytes: &[u8], mut a: u64, mut b: u64) -> (u64, u64) {
+    for &x in bytes {
+        a ^= x as u64;
+        a = a.wrapping_mul(0x100000001b3);
+        b = b.wrapping_mul(0x9e3779b97f4a7c15).wrapping_add(x as u64);
+    }
+    (a, b)
+}
+
+fn rerank_signature(preedit: &str, candidates: &[String]) -> RerankSignature {
+    let (pre_a, pre_b) = hash_bytes_pair(preedit.as_bytes(), 0xcbf29ce484222325, 0x243f6a8885a308d3);
+    let mut ca = 0xcbf29ce484222325u64;
+    let mut cb = 0x243f6a8885a308d3u64;
+    for word in candidates {
+        // 长度前缀避免 ["ab","c"] 与 ["a","bc"] 同哈希
+        (ca, cb) = hash_bytes_pair(&(word.len() as u64).to_le_bytes(), ca, cb);
+        (ca, cb) = hash_bytes_pair(word.as_bytes(), ca, cb);
+    }
+    RerankSignature {
+        pre_len: preedit.len(),
+        pre_a,
+        pre_b,
+        cand_len: candidates.len(),
+        cand_a: ca,
+        cand_b: cb,
+    }
+}
+
+/// v0.9.99：开放寻址去重表（容量 256，固定 1KB），每个候选槽存 候选下标+1。
+/// 跨键复用同一块内存，避免每键为每个候选分配一个 Vec（旧 HashMap<u64, Vec<usize>> 每键 ~80 次堆分配）。
+struct CandidateDedup {
+    slots: Vec<u32>,
+    mask: usize,
+}
+
+impl CandidateDedup {
+    fn new() -> Self {
+        let cap = 256usize;
+        Self { slots: vec![0u32; cap], mask: cap - 1 }
+    }
+    #[inline]
+    fn clear(&mut self) {
+        self.slots.fill(0);
+    }
+    /// 返回应插入的槽位，或已存在同词候选的槽位（duplicate）。
+    #[inline]
+    fn find(&self, hash: u64, word: &str, out: &[String]) -> (usize, bool) {
+        let mut slot = (hash as usize) & self.mask;
+        loop {
+            let v = self.slots[slot];
+            if v == 0 {
+                return (slot, false);
+            }
+            let idx = (v - 1) as usize;
+            if out.get(idx).is_some_and(|existing| existing.as_str() == word) {
+                return (slot, true);
+            }
+            slot = (slot + 1) & self.mask;
+        }
+    }
+    #[inline]
+    fn occupy(&mut self, slot: usize, idx: usize) {
+        self.slots[slot] = idx as u32 + 1;
+    }
+}
+
 struct Engine {
     /// init 时传入的词典目录，用于判断重复 init 是否同一份数据
     dict_dir: String,
     /// 运行时路径（学习日志/工作词库位置），“重置学习数据”时要重新传回引擎
     paths: RuntimePaths,
-    /// 会话期间持有共享租约（与“重置学习”等维护操作互斥）；必须比 session 后释放
-    _access: DictionaryAccess,
     session: Session,
+    /// 会话期间持有共享租约（与“重置学习”等维护操作互斥）。
+    /// 字段声明在 `session` 之后：Rust 结构体字段按声明顺序 drop，这样会话先结束
+    /// （写完学习日志、落 settled 记录），租约随后才释放，与引擎 `Session` Drop
+    /// “结束时仍持有词典租约”的约定一致；若把租约放在前面，它会先于会话被释放。
+    _access: DictionaryAccess,
     /// 最近一次写入的宿主短语表：重置学习会重建会话，这里保留一份以便自动恢复
     phrases: Vec<(String, String)>,
     /// 当前会话是否允许学习（敏感输入框会临时关闭，需重建会话）
     learning: bool,
     /// 离线因果 Transformer 重排层（权重缺失时 None，完全回退引擎原排序）
     reranker: Option<Reranker>,
+    /// v0.9.96 4.5 MiB 键盘句模型宿主侧重排器：真实加载 SentenceModel 并在每键对整键候选评分；
+    /// 与 vendor 词格 NeuralKeyboard 行不同，不裁剪整句多读法候选（全量路径保持原顺序）。
+    sentence_reranker: Option<msime_engine::SentenceReranker>,
+    /// v0.9.97: 句模型资源路径，供后台推理线程按需取得同一个进程内 Arc<SentenceModel>。
+    sentence_model_path: Option<String>,
+    /// 上一次句模型评分的哈希签名，候选池不变时跳过重复打分。
+    last_sentence_key: Option<RerankSignature>,
     /// 最近上屏上下文（最多 8 个字符），供重排层前缀 KV 使用
     context: String,
+    /// 上一次重排时的哈希签名：候选池与上次完全一致时跳过重排，命中时不 clone 任何候选/字符串；
+    /// 前缀 KV 与候选顺序都已就绪，避免对同一池重复打分。
+    last_rerank_key: Option<RerankSignature>,
+    /// v0.9.95：当前已展开的单字母预编辑串（如 "d"）。同一候选状态重复取快照时跳过
+    /// Session::expand_initial_candidates 的前缀刷新；任何按键/选词/重置都会清空此标记。
+    expanded_initial: Option<String>,
+    /// v0.9.98 丝滑度：当前 snapshot_buf 是否有效；仅状态变更时重算，重复快照刷新直接命中。
+    snapshot_valid: bool,
+    /// v0.9.98：句模型后台评分尚未返回，允许同状态的后续快照重试缓存并稳定回填（不重算词格）。
+    sentence_pending: bool,
+    /// v0.9.96 热路径复用：当前输出快照（候选 Vec/sources/preedit 容量跨键保留），JNI/基准直接借用填充。
+    snapshot_buf: UiSnapshot,
+    /// v0.9.96 热路径复用：快照词面去重哈希桶（hash -> 候选下标列表，精确比较词面避免哈希碰撞误删），
+    /// clear() 保留容量；替代每键新建 HashSet<&str>。
+    seen_buckets: CandidateDedup,
+    /// 累计次数库路径（供异步写线程按需懒启动）。
+    usage_db_path: PathBuf,
+    /// v0.9.101 累计频率学习：初始化时一次性载入的 (编码/上下文 -> 候选词 -> 选择次数) 内存缓存；
+    /// 选择/排序热路径只读写内存，不访问 SQLite，避免与后台写线程争锁或触碰文件系统。
+    usage_cache: HashMap<String, HashMap<String, u32>>,
+    /// 当前库里是否已存在任何累计次数行；false 时热路径直接跳过排序/上下文归一化零分配。
+    usage_any_learned: bool,
+    /// 异步批量持久化线程（首次选择才启动，避免 init/未选择会话增加线程与 RSS）。
+    usage_writer: Option<UsageWriter>,
 }
 
 thread_local! {
@@ -149,8 +343,191 @@ thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
     /// init 重建会话时使用的学习开关（默认开启；敏感输入框切换时临时改 false）
     static LEARNING_ENABLED: Cell<bool> = const { Cell::new(true) };
-    /// 是否启用本地神经整句重排（4M int8 模型，离线运行；设置页可关闭）
+    /// 是否启用本地神经整句重排（36.9 KB int8 重排权重，离线运行；设置页可关闭）
+    // v0.9.96：按用户明确要求恢复默认开启（Prefs/设置页开关保留，可手动关闭）。
     static NEURAL_ENABLED: Cell<bool> = const { Cell::new(true) };
+    static FUZZY_ENABLED: Cell<bool> = const { Cell::new(true) };
+    /// 最近一次按键同步路径的分段耗时（微秒）：送引擎组字 / 取展示快照 / 本地重排层。
+    /// 供主机基准拆分热点，不暴露输入内容。
+    static HOT_CHAR_US: Cell<u64> = const { Cell::new(0) };
+    static HOT_SNAP_US: Cell<u64> = const { Cell::new(0) };
+    static HOT_RERANK_US: Cell<u64> = const { Cell::new(0) };
+    /// 最近一次 init 是否真的加载了 sentence-model.safetensors（host 基准/测试可观测）。
+    static SENTENCE_MODEL_LOADED: Cell<bool> = const { Cell::new(false) };
+    /// 最近一次实际 SentenceModel::load 耗时（微秒，缓存命中时不更新）。
+    static SENTENCE_MODEL_LOAD_US: Cell<u64> = const { Cell::new(0) };
+}
+
+// v0.9.97：句模型推理移到后台线程后，观测计数改为进程级原子量（初始化/重置时清零）。
+static SENTENCE_INFER_CALLS: AtomicU64 = AtomicU64::new(0);
+static SENTENCE_INFER_CANDIDATES: AtomicU64 = AtomicU64::new(0);
+static SENTENCE_INFER_PROMOTIONS: AtomicU64 = AtomicU64::new(0);
+static SENTENCE_INFER_LAST_US: AtomicU64 = AtomicU64::new(0);
+static SENTENCE_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+static SENTENCE_CACHE_MISSES: AtomicU64 = AtomicU64::new(0);
+static SENTENCE_CACHE_QUEUED: AtomicU64 = AtomicU64::new(0);
+static SENTENCE_CACHE_DROPPED: AtomicU64 = AtomicU64::new(0);
+static SNAPSHOT_FULL_REFRESHES: AtomicU64 = AtomicU64::new(0);
+static SNAPSHOT_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+
+/// 句模型结果记忆化：key 为 (模型路径, context, preedit, 可比较候选词面) 的 64-bit 哈希。
+/// 只缓存分数（每候选每字 log-prob），候选重排仍由主线程按当前候选顺序应用，避免缓存陈旧排序。
+const SENTENCE_SCORE_CACHE_CAPACITY: usize = 256;
+struct SentenceScoreCache {
+    results: HashMap<u64, Vec<f32>>,
+    pending: HashSet<u64>,
+}
+static SENTENCE_SCORE_CACHE: OnceLock<Mutex<SentenceScoreCache>> = OnceLock::new();
+fn sentence_score_cache() -> &'static Mutex<SentenceScoreCache> {
+    SENTENCE_SCORE_CACHE.get_or_init(|| {
+        Mutex::new(SentenceScoreCache {
+            results: HashMap::new(),
+            pending: HashSet::new(),
+        })
+    })
+}
+
+struct SentenceScoreJob {
+    key: u64,
+    model_path: String,
+    context: String,
+    texts: Vec<String>,
+}
+static SENTENCE_SCORE_SENDER: OnceLock<SyncSender<SentenceScoreJob>> = OnceLock::new();
+
+fn sentence_score_key(model_path: &str, context: &str, preedit: &str, texts: &[&str]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    model_path.hash(&mut hasher);
+    0xFFu8.hash(&mut hasher);
+    context.hash(&mut hasher);
+    0xFFu8.hash(&mut hasher);
+    preedit.hash(&mut hasher);
+    for text in texts {
+        0xFFu8.hash(&mut hasher);
+        text.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn sentence_score_worker(receiver: std::sync::mpsc::Receiver<SentenceScoreJob>) {
+    // 单个后台线程持有每个模型路径一个 Reranker，保留其前缀 KV / 候选续算缓存。
+    let mut rerankers: HashMap<String, msime_engine::SentenceReranker> = HashMap::new();
+    while let Ok(job) = receiver.recv() {
+        let mut scores = Vec::new();
+        let started = std::time::Instant::now();
+        if let Some(model) = msime_engine::shared_sentence_model(Path::new(&job.model_path)) {
+            let reranker = rerankers
+                .entry(job.model_path.clone())
+                .or_insert_with(|| msime_engine::SentenceReranker::new(model));
+            let refs: Vec<&str> = job.texts.iter().map(String::as_str).collect();
+            scores = reranker.log_probabilities(&job.context, &refs);
+        }
+        let elapsed = started.elapsed().as_micros() as u64;
+        SENTENCE_INFER_CALLS.fetch_add(1, Ordering::Relaxed);
+        SENTENCE_INFER_CANDIDATES.fetch_add(job.texts.len() as u64, Ordering::Relaxed);
+        SENTENCE_INFER_LAST_US.store(elapsed, Ordering::Relaxed);
+        let mut cache = sentence_score_cache().lock().unwrap_or_else(|e| e.into_inner());
+        cache.pending.remove(&job.key);
+        if cache.results.len() >= SENTENCE_SCORE_CACHE_CAPACITY && !cache.results.contains_key(&job.key) {
+            cache.results.clear();
+        }
+        cache.results.insert(job.key, scores);
+    }
+}
+
+fn sentence_score_sender() -> &'static SyncSender<SentenceScoreJob> {
+    SENTENCE_SCORE_SENDER.get_or_init(|| {
+        let (sender, receiver) = sync_channel(8);
+        let _ = std::thread::Builder::new()
+            .name("milaniem-sentence-score".to_owned())
+            .spawn(move || sentence_score_worker(receiver));
+        sender
+    })
+}
+
+/// 测试/基准用：清空句模型分数缓存与观测计数（不影响模型权重缓存）。
+pub fn sentence_cache_reset() {
+    let mut cache = sentence_score_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.results.clear();
+    cache.pending.clear();
+    SENTENCE_INFER_CALLS.store(0, Ordering::Relaxed);
+    SENTENCE_INFER_CANDIDATES.store(0, Ordering::Relaxed);
+    SENTENCE_INFER_PROMOTIONS.store(0, Ordering::Relaxed);
+    SENTENCE_INFER_LAST_US.store(0, Ordering::Relaxed);
+    SENTENCE_CACHE_HITS.store(0, Ordering::Relaxed);
+    SENTENCE_CACHE_MISSES.store(0, Ordering::Relaxed);
+    SENTENCE_CACHE_QUEUED.store(0, Ordering::Relaxed);
+    SENTENCE_CACHE_DROPPED.store(0, Ordering::Relaxed);
+    SNAPSHOT_FULL_REFRESHES.store(0, Ordering::Relaxed);
+    SNAPSHOT_CACHE_HITS.store(0, Ordering::Relaxed);
+    ENGINE.with(|cell| {
+        if let Some(engine) = cell.borrow_mut().as_mut() {
+            engine.snapshot_valid = false;
+            engine.sentence_pending = false;
+            engine.last_sentence_key = None;
+        }
+    });
+}
+
+/// v0.9.98 丝滑度观测：(完整快照重算次数, 重复快照命中缓存次数)。
+pub fn snapshot_cache_metrics() -> (u64, u64) {
+    (
+        SNAPSHOT_FULL_REFRESHES.load(Ordering::Relaxed),
+        SNAPSHOT_CACHE_HITS.load(Ordering::Relaxed),
+    )
+}
+
+/// v0.9.97：句模型异步缓存观测：(命中, 未命中, 入队, 丢弃, 后台完成调用, 累计候选, 提升次数, 最近耗时微秒)。
+pub fn sentence_cache_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+    (
+        SENTENCE_CACHE_HITS.load(Ordering::Relaxed),
+        SENTENCE_CACHE_MISSES.load(Ordering::Relaxed),
+        SENTENCE_CACHE_QUEUED.load(Ordering::Relaxed),
+        SENTENCE_CACHE_DROPPED.load(Ordering::Relaxed),
+        SENTENCE_INFER_CALLS.load(Ordering::Relaxed),
+        SENTENCE_INFER_CANDIDATES.load(Ordering::Relaxed),
+        SENTENCE_INFER_PROMOTIONS.load(Ordering::Relaxed),
+        SENTENCE_INFER_LAST_US.load(Ordering::Relaxed),
+    )
+}
+
+/// v0.9.96：可观测的键盘句模型加载状态：(是否成功加载进会话, 最近实际加载耗时微秒)。
+pub fn sentence_model_status() -> (bool, u64) {
+    (
+        SENTENCE_MODEL_LOADED.with(|c| c.get()),
+        SENTENCE_MODEL_LOAD_US.with(|c| c.get()),
+    )
+}
+
+/// v0.9.96：键盘句模型真实推理观测：(调用次数, 累计评分候选数, 因模型评分提升候选次数, 最近耗时微秒)。
+pub fn sentence_model_inference_metrics() -> (u64, u64, u64, u64) {
+    (
+        SENTENCE_INFER_CALLS.load(Ordering::Relaxed),
+        SENTENCE_INFER_CANDIDATES.load(Ordering::Relaxed),
+        SENTENCE_INFER_PROMOTIONS.load(Ordering::Relaxed),
+        SENTENCE_INFER_LAST_US.load(Ordering::Relaxed),
+    )
+}
+
+/// 读取最近一次按键同步路径的分段耗时：(引擎组字, 展示快照, 本地重排层)，单位微秒。
+pub fn hot_metrics() -> (u64, u64, u64) {
+    (
+        HOT_CHAR_US.with(|c| c.get()),
+        HOT_SNAP_US.with(|c| c.get()),
+        HOT_RERANK_US.with(|c| c.get()),
+    )
+}
+
+/// 读取 vendor 引擎内部各阶段累计耗时（微秒）：
+/// [SESSION_CHAR, REFRESH, DICT, FUZZY, DECODE, SQL, SCHEME, MIXED, QUICK, ENGLISH, PERSONAL]，
+/// 定义见 `msime_engine::hot`。
+pub fn hot_vendor() -> [u64; 11] {
+    msime_engine::hot::stages()
+}
+
+/// 清零 vendor 内部阶段计数（基准轮次之间调用，避免跨键累加污染分位统计）。
+pub fn hot_vendor_reset() {
+    msime_engine::hot::reset();
 }
 
 /// prepare(dict_dir)：只在后台准备运行目录/代次副本（不创建 Session、不占用 thread_local 引擎）。
@@ -203,37 +580,74 @@ pub fn init(dict_dir: &str) -> bool {
     // 第三步：建会话。SessionOptions::new 的引擎库默认值就是：全拼、小鹤双拼、学习开；
     // 这里在默认值之上打开全拼模糊音、个人语境与用户自建词条并入候选，其余保持引擎默认
     let learning = LEARNING_ENABLED.with(|c| c.get());
+    // 诊断用隔离开关（环境变量，默认全关即与生产一致）：置 1 可分别关闭模糊音 / 扩展模糊音 /
+    // 快捷短语 / 中英混输 / 自动纠错 / 个人语境 / 内置键盘模型，用于主机基准 A/B 与失败归因，
+    // 不参与任何候选排序或学习语义。
+    let diag = |name: &str| std::env::var(name).map(|v| v == "1").unwrap_or(false);
     let mut options = SessionOptions::new(paths.clone());
     // 学习开关：普通输入框开（个人词频/联想 ngram），密码等敏感输入框临时关
     options.learning = learning;
-    options.fuzzy_pinyin = FuzzyPinyinOptions { rules: FUZZY_RULES };
+    let mut fuzzy_rules = if FUZZY_ENABLED.with(|c| c.get()) { FUZZY_RULES } else { 0 };
+    if diag("MILANIEM_NO_EXTENDED_FUZZY") {
+        fuzzy_rules &= !(fuzzy_rule::F_H | fuzzy_rule::R_L);
+    }
+    options.fuzzy_pinyin = FuzzyPinyinOptions { rules: fuzzy_rules };
     // 自动纠错（拼音打字容错）：开启「相邻键误触 + 字母颠倒」，并自动附带漏打/多打字母纠错
     // （引擎的 request_autocorrect_mask：开启任一主项即同时启用 MISSING_OR_EXTRA；
     // 三个及以上完整音节输入时还会给出整句纠错候选；用户按原样上屏时引擎会记住不再纠正该串）
     options.autocorrect_types = request_autocorrect_mask(true, true);
     // 个人语境：上屏后把上下文交给引擎，配合个人 ngram 提高下一词联想命中率
     options.personal_context = true;
-    // 个人词频调频：用户点选非首选候选后把它钉到该拼音的首位（Pin，触发次数 1），
-    // 下次输入同一编码直接出用户选过的词；可在设置「重置学习数据」里清空。
+    // v0.9.101 累计频率学习：关闭 vendor 的「最近一次选中钉首(Pin)」/阶梯调频，避免后选 B
+    // 仅因更近就压过累计选 3 次的 A；真正排序由宿主在候选生成/重排之后按持久化选择次数
+    // 稳定降序完成（次数相同保持原有静态/神经/句模型顺序），见 apply_usage_order。
     options.frequency = FrequencyAdjustmentOptions {
-        mode: FrequencyAdjustmentMode::Pin,
+        mode: FrequencyAdjustmentMode::Disabled,
         trigger_count: 1,
         linear_step: 1,
     };
-    // 中英混输：中文组字时把英文词并入候选（如 meeting / wifi / PDF），不要求先切英文模式。
+    // v0.9.97 精简回拼音核心：保留 mixed 总开关给中文符号/表情等现有能力，
+    // 但英文候选扫描/注入/补全/纠错路径已按用户要求移除，english.mixed_candidates 固定关闭。
     options.mixed_candidates = true;
-    options.english.mixed_candidates = true;
-    // 中文混输的英文词至少 3 个字母才召回：避免 ni/de/le/shi 等短拼音被 night/shipping 等英文词挤到第 2 位；
-    // 完整拼音输入时 Kotlin CandidateFilter 还会把纯英文候选稳定移到末尾（meeting/wifi 等非拼音仍保留混输）。
+    options.english.mixed_candidates = false;
     options.english.minimum_prefix = 3;
     options.english.first_page_count = 1;
     // 个人词库：用户在设置里添加的「编码 → 词语/短语」按完整编码并入候选。
     // 首页行数设为 4：短语默认落在第 4 个候选位置，4 槽 / 5 槽候选栏都能直接看到（引擎默认 6 会排到第 6 位被挡住）。
     options.quick_phrase_candidates = true;
     options.first_page_rows = 4;
-    // 整句神经重排：使用随包打包的 chinese-ime-lm 4M int8 本地模型（sentence-model.safetensors），
-    // 只在引擎组出多条整句读法时按上下文重排，模型缺失/损坏时引擎自动回退 n-gram 排序。
-    options.sentence_association.neural_keyboard = NEURAL_ENABLED.with(|c| c.get());
+    if diag("MILANIEM_NO_FUZZY") {
+        options.fuzzy_pinyin.rules = 0;
+    }
+    if diag("MILANIEM_NO_QUICK") {
+        options.quick_phrase_candidates = false;
+    }
+    if diag("MILANIEM_NO_MIXED") {
+        options.mixed_candidates = false;
+        options.english.mixed_candidates = false;
+    }
+    if diag("MILANIEM_NO_AUTOCORRECT") {
+        options.autocorrect_types = 0;
+    }
+    if diag("MILANIEM_NO_PERSONAL") {
+        options.personal_context = false;
+    }
+    // 整句多读法候选：默认开启，长句输入时返回格点 k-best 整句（如 意见/一件、只是/知识），由宿主排序裁剪；
+    // snapshot_of 对 <=3 音节的短输入只保留首条整句，避免短错拼候选被近形整句变体挤出前 8。
+    // 环境变量 MILANIEM_NO_SENTENCE_ALTS=1 可关闭用于 A/B。
+    options.sentence_alternatives = !diag("MILANIEM_NO_SENTENCE_ALTS");
+    // v0.9.96：按用户明确要求恢复并默认启用 4.5 MiB 键盘句模型（sentence-model.safetensors）。
+    // 真实接线：DictInstaller.RUNTIME_FILES 把它复制到 filesDir/dict，初始化在后台引擎线程通过
+    // preload_sentence_model 只读 mmap 解析到进程 LRU；随后由 Engine 持有 SentenceReranker，
+    // 在每键快照上对整键候选做真实模型评分并参与排序（保留全部整句 k-best，不再用 vendor
+    // neural_keyboard 行裁剪整句多读法候选——该路径只输出 2 条整句导致长句 Top5 46/62 退化）。
+    // 模型缺失/损坏时 None 自动降级，不影响字面候选。MILANIEM_NO_NEURAL_KEYBOARD=1 仅供 A/B。
+    let neural_keyboard = !diag("MILANIEM_NO_NEURAL_KEYBOARD");
+    options.sentence_association.neural_keyboard = false;
+    let model_path = paths.resource("sentence-model.safetensors");
+    if neural_keyboard {
+        let _ = msime_engine::preload_sentence_model(&model_path);
+    }
     // 自动造词边界（P1 D11）：只学习用户明确点选的词与搭配；回车原样上屏的临时英文/拼不成音节的
     // 字母串不自动写入英文词库，避免误触/输入中间态污染个人词库。
     options.learn_typed_spellings_on_enter = false;
@@ -241,22 +655,69 @@ pub fn init(dict_dir: &str) -> bool {
     // 上屏后引擎用个人 ngram 召回最多 8 行，快照的 prediction=true、preedit 为空；
     // 选预测行仍然走 Session::select(index)，上屏后还会继续给出下一轮联想。
     options.next_word_prediction = true;
-    let Ok(session) = Session::new(options) else {
+    let Ok(mut session) = Session::new(options) else {
         return false;
     };
+    // v0.9.98：在引擎初始化（非按键/选词热路径）预热个人 ngram 连接与 next_words 只读连接。
+    session.prewarm_personal_context();
+    // v0.9.99：冷启动准备——首个按键的词典/前缀/SQLite 语句冷启动约 11–13ms、8MB 分配；
+    // 在 init（宿主放后台线程）先跑一次首字母展开再 Cancel，保持会话为空态，把冷启动从首次输入移走。
+    // 不写学习数据、不改变任何排序语义；MILANIEM_NO_FIRST_KEY_PREWARM=1 可回滚。
+    if !diag("MILANIEM_NO_FIRST_KEY_PREWARM") {
+        let _ = session.character(b'n', false);
+        let _ = session.expand_initial_candidates_limited(80);
+        session.command(Command::Cancel);
+    }
+    // v0.9.98：选词后的联想查询走后台预取 + 快照轮询回填，避免选词瞬间 SQLite 阻塞 3–60ms；
+    // MILANIEM_NO_ASYNC_PREDICTION=1 可回滚同步联想（vendor 单测本身默认同步）。
+    session.set_async_prediction(!diag("MILANIEM_NO_ASYNC_PREDICTION"));
+    // v0.9.97 新装冷启动修复：确保学习日志库存在（空库+schema，不写输入内容）。
+    // 缺失 msime_user.db 时 vendor 每次按键会走失败探测回退，host 实测 p50 约 5ms；建库后回到约 0.3ms。
+    let user_db_path = paths.user("msime_user.db");
+    let _ = msime_engine::ensure_user_journal(&user_db_path);
+    // v0.9.101 累计频率学习：同一 msime_user.db 中维护 (编码/上下文, 候选词) 选择次数；
+    // 重置学习数据会换新空 journal 从而清空本表，下次 init 自动重建。
+    let (usage_cache, usage_any_learned) = load_usage_cache(&user_db_path);
+    // 会话创建时 set_sentence_association 已触发 shared_sentence_model 加载：
+    // 查询同一资源路径的进程内模型缓存，确认 4.5 MiB 模型真的被读取且解析成功，而不是只打开开关。
+    let model_loaded = neural_keyboard && msime_engine::sentence_model_loaded(&model_path);
+    SENTENCE_MODEL_LOADED.with(|c| c.set(model_loaded));
+    SENTENCE_MODEL_LOAD_US.with(|c| c.set(msime_engine::sentence_model_load_micros()));
 
+    sentence_cache_reset();
     ENGINE.with(|cell| {
         // 先丢弃旧会话（会写下学习并归还连接），再放入新会话
         let reranker = Reranker::load(&resources.join("msime-rerank.bin"));
+        let sentence_reranker = if neural_keyboard {
+            msime_engine::shared_sentence_model(&model_path).map(msime_engine::SentenceReranker::new)
+        } else {
+            None
+        };
+        let sentence_model_path = sentence_reranker
+            .as_ref()
+            .map(|_| model_path.to_string_lossy().into_owned());
         *cell.borrow_mut() = Some(Engine {
             dict_dir: dict_dir.to_owned(),
             paths,
-            _access: access,
             session,
+            _access: access,
             phrases: Vec::new(),
             learning,
             reranker,
+            sentence_reranker,
+            sentence_model_path,
+            last_sentence_key: None,
             context: String::new(),
+            last_rerank_key: None,
+            expanded_initial: None,
+            snapshot_valid: false,
+            sentence_pending: false,
+            snapshot_buf: UiSnapshot::default(),
+            seen_buckets: CandidateDedup::new(),
+            usage_db_path: user_db_path,
+            usage_cache,
+            usage_any_learned,
+            usage_writer: None,
         });
     });
     true
@@ -276,6 +737,14 @@ pub fn push_key(key: &str) -> Vec<String> {
             return Vec::new();
         };
         apply_key(engine, key);
+        let pre = engine.session.display_snapshot().preedit;
+        let bytes = pre.as_bytes();
+        if bytes.len() == 1 && bytes[0].is_ascii_lowercase() && engine.expanded_initial.as_deref() != Some(pre.as_str()) {
+            engine.expanded_initial = Some(pre);
+            engine.session.expand_initial_candidates();
+        } else if !(bytes.len() == 1 && bytes[0].is_ascii_lowercase()) {
+            engine.expanded_initial = None;
+        }
         engine
             .session
             .display_snapshot()
@@ -289,6 +758,10 @@ pub fn push_key(key: &str) -> Vec<String> {
 
 /// 把按键送进会话（push_key 与 push_key_snapshot 共用）
 fn apply_key(engine: &mut Engine, key: &str) {
+    // 任何按键（含退格）都会改变组字状态，清除单字母展开标记，下一次快照按需重新展开。
+    engine.expanded_initial = None;
+    engine.snapshot_valid = false;
+    engine.sentence_pending = false;
     match key {
         "backspace" => {
             engine.session.command(Command::Backspace);
@@ -307,94 +780,997 @@ fn apply_key(engine: &mut Engine, key: &str) {
 }
 
 /// 一次展示快照打包的结果：候选栏刷新所需的全部信息，只走一次 display_snapshot()
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct UiSnapshot {
     pub composing: bool,
     pub prediction: bool,
     pub preedit: String,
     pub candidates: Vec<String>,
+    /// 与 candidates 一一对应的来源标签（CAND_SOURCE_*）。
+    pub sources: Vec<u8>,
 }
 
-fn snapshot_of(engine: &Engine) -> UiSnapshot {
-    let snap = engine.session.display_snapshot();
-    let pre = snap.preedit.to_string();
-    let composing = !pre.is_empty();
-    // 去重并过滤空串（保留引擎原顺序，最多 MAX_CANDIDATES 条）；候选最多 30 条，O(n²) 比较开销可忽略
-    let mut candidates: Vec<String> = Vec::with_capacity(snap.candidates.len().min(MAX_CANDIDATES));
-    for item in snap.candidates.iter() {
-        if candidates.len() >= MAX_CANDIDATES {
-            break;
+/// 单字母输入（d/s/n/a…）引擎默认只查首字母表前 24 行；扩展宿主接口会把它展开为
+/// 该首字母字典的全部可用单字，随后 snapshot_of/去重/MAX_CANDIDATES=40 统一截取。
+/// 多字母输入不触发，避免每次按键重复 refresh_prefix_candidates 的开销。
+/// v0.9.98：基于已算好的 snapshot_buf.preedit 展开单字母，避免为了读一个 preedit 再调
+/// 一次昂贵的 session.display_snapshot()。返回是否新发起展开（调用方需重新 snapshot_of_into）。
+fn expand_single_letter_from_buf(engine: &mut Engine) -> bool {
+    let single = {
+        let pre = engine.snapshot_buf.preedit.as_str();
+        let bytes = pre.as_bytes();
+        if engine.snapshot_buf.composing && bytes.len() == 1 && bytes[0].is_ascii_lowercase() {
+            if engine.expanded_initial.as_deref() == Some(pre) {
+                false
+            } else {
+                engine.expanded_initial = Some(pre.to_owned());
+                true
+            }
+        } else {
+            engine.expanded_initial = None;
+            false
         }
-        let word = item.word.as_str();
-        if word.is_empty() || candidates.iter().any(|existing| existing == word) {
+    };
+    // v0.9.101：只展开足够覆盖展示上限 40 + 去重/过滤余量的行（80，原 160），继续减少大 Vec 克隆。
+    single && engine.session.expand_initial_candidates_limited(80)
+}
+
+fn classify_candidate(
+    preedit: &str,
+    item: &msime_engine::WordItem,
+    source: CandidateSource,
+    prediction: bool,
+) -> u8 {
+    if prediction {
+        return CAND_SOURCE_PREDICTION;
+    }
+    if item.fuzzy {
+        return CAND_SOURCE_FUZZY;
+    }
+    if !item.corrected_from.is_empty() {
+        return CAND_SOURCE_CORRECTION;
+    }
+    let word = item.word.as_str();
+    let has_han = word.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+    let has_ascii = word.chars().any(|c| c.is_ascii_alphabetic());
+    if has_han && has_ascii {
+        return CAND_SOURCE_MIXED;
+    }
+    if !has_han && has_ascii {
+        return CAND_SOURCE_MIXED;
+    }
+    let raw = preedit.bytes().filter(|b| b.is_ascii_lowercase());
+    // 整句候选按真实输入路径归类：全拼整句（canonical 与输入字母一致）为精确来源，
+    // 多字母纯声母简拼合成整句（输入无元音）为简拼来源；二者都是正常候选，不应当作动态变体。
+    // 其余整句（纠错/替代/兜底/联想）才是动态来源，由 Kotlin 配额层限制其不得压过正常首选。
+    if item.sentence_association && has_han {
+        if !item.canonical_pinyin.is_empty() {
+            let canon = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase());
+            if raw.clone().eq(canon) {
+                return CAND_SOURCE_EXACT;
+            }
+        }
+        // v0.9.99：不再每候选分配 Vec<u8> 收集 raw_letters；直接流式判断 4..=8 位纯声母简拼。
+        let mut n = 0usize;
+        let mut pure = true;
+        for b in preedit.bytes() {
+            if !b.is_ascii_lowercase() {
+                continue;
+            }
+            n += 1;
+            if matches!(b, b'a' | b'e' | b'i' | b'o' | b'u') {
+                pure = false;
+            }
+        }
+        let pure_initialism = (4..=8).contains(&n) && pure;
+        if pure_initialism && source == CandidateSource::Generated {
+            return CAND_SOURCE_JIANPIN;
+        }
+    }
+    // 行内日期/时间/星期等 Generated 非整句建议保持原位置（如 sj 的“时间/下午…”），
+    // 它们不是纠错/模糊候选，也不应被硬分层挤到 40 名之外。
+    if source == CandidateSource::Generated
+        && !item.sentence_association
+        && raw.clone().eq(item.pinyin.bytes().filter(|b| b.is_ascii_lowercase()))
+    {
+        return CAND_SOURCE_INLINE;
+    }
+    if item.sentence_association
+        || matches!(
+            source,
+            CandidateSource::Generated
+                | CandidateSource::NeuralKeyboard
+                | CandidateSource::Collocation
+                | CandidateSource::QuickPhrase
+                | CandidateSource::Fallback
+        )
+    {
+        return CAND_SOURCE_DYNAMIC;
+    }
+    // v0.9.103：不再把所有 canonical != 输入的行笼统归为“简拼”。
+    // vendor 对前缀补全（如 zhong'guo'o 的「中国」、ni'hao 的「你还」）和未标记纠错的近似读法
+    // 也会返回 Database 行；若它们被当作精确/简拼桶，Kotlin 的纠错提升或频次就会让非精确读法压过精确候选。
+    let pinyin = item.pinyin.bytes().filter(|b| b.is_ascii_lowercase());
+    let canon = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase());
+    if raw.clone().eq(canon.clone()) {
+        return CAND_SOURCE_EXACT;
+    }
+    let abbreviated = is_segment_abbreviation(item.pinyin.as_str(), item.canonical_pinyin.as_str());
+    if raw.clone().eq(pinyin.clone()) {
+        return if abbreviated {
+            CAND_SOURCE_JIANPIN
+        } else {
+            // 输入全部读完、候选是更长词（如 ni'hao → 你好像）：作为补全桶，排在精确之后。
+            CAND_SOURCE_COMPLETION
+        };
+    }
+    if letters_starts_with(raw.clone(), pinyin.clone())
+        || letters_starts_with(pinyin.clone(), raw.clone())
+        || letters_starts_with(canon.clone(), raw.clone())
+    {
+        // 拼音本身是规范音节的简写（xie'x、ni'h、w'm'y'q）仍按简拼主桶；
+        // 否则只是“只读了一部分输入”的前缀候选，放最低辅助桶，不能盖过精确/纠错。
+        return if abbreviated {
+            CAND_SOURCE_JIANPIN
+        } else {
+            CAND_SOURCE_PREFIX
+        };
+    }
+    // 既不是精确全拼、也不是简拼/补全，却需要换一个读法才能得到（如 nihkao 的「您」= nin），
+    // 归入纠错桶；即使 vendor 没设置 corrected_from，也不能混进精确桶。
+    CAND_SOURCE_CORRECTION
+}
+
+/// short 是 long 的非空字母前缀。
+fn letters_starts_with<L, S>(long: L, short: S) -> bool
+where
+    L: Iterator<Item = u8>,
+    S: Iterator<Item = u8>,
+{
+    let mut long = long;
+    let mut short = short;
+    let Some(first) = short.next() else {
+        return false;
+    };
+    if long.next() != Some(first) {
+        return false;
+    }
+    short.all(|b| long.next() == Some(b))
+}
+
+/// `h'l'l` 对 `hui'lai'le`、`xie'x` 对 `xie'xie`：每个音节都是完整音节的非空前缀。
+fn is_segment_abbreviation(pinyin: &str, canonical: &str) -> bool {
+    if pinyin.is_empty() || canonical.is_empty() {
+        return false;
+    }
+    let mut short = pinyin.split('\'');
+    let mut full = canonical.split('\'');
+    let mut any_shorter = false;
+    loop {
+        match (short.next(), full.next()) {
+            (None, None) => break,
+            (Some(s), Some(c)) if !s.is_empty() && !c.is_empty() && c.starts_with(s) => {
+                if s.len() < c.len() {
+                    any_shorter = true;
+                }
+            }
+            _ => return false,
+        }
+    }
+    any_shorter
+}
+
+/// v0.9.99：复用已有 String 的堆缓冲写入候选词，避免每键为 40 个候选重新分配。
+#[inline]
+fn write_string_at(out: &mut Vec<String>, idx: usize, value: &str) {
+    if let Some(slot) = out.get_mut(idx) {
+        slot.clear();
+        slot.push_str(value);
+    } else {
+        out.push(value.to_owned());
+    }
+}
+
+
+/// v0.9.101 累计频率学习：把预编辑串规范化为“编码/上下文”键。
+/// `ni'hao` 与 `nihao` 归一到同一上下文；空串（联想态/非拼音态）返回空，不参与累计排序。
+/// 常见纯小写编码零分配借用；仅含大写/撇号等才分配归一化串。
+fn normalize_usage_context(preedit: &str) -> Cow<'_, str> {
+    if preedit.bytes().all(|b| b.is_ascii_lowercase()) {
+        Cow::Borrowed(preedit)
+    } else {
+        Cow::Owned(
+            preedit
+                .bytes()
+                .filter(|b| b.is_ascii_lowercase())
+                .map(char::from)
+                .collect(),
+        )
+    }
+}
+
+/// 异步累计次数写消息：只传小字符串/整数，主线程选择路径不触碰 SQLite 磁盘事务。
+enum UsageWrite {
+    Upsert {
+        context: String,
+        word: String,
+        count: u32,
+        updated_at: i64,
+    },
+    Shutdown,
+}
+
+/// 后台批量写线程：每批合并事务提交（HPFS 单次 commit 约 5–15ms，同步写会拖慢选词），
+/// 空闲 250ms（用户停顿）或积压 128 条才落盘，避免连续输入期间与按键抢 I/O；
+/// 连接用 MEMORY 日志 + synchronous=OFF 消除 HPFS fsync 长尾（commit 仍 write 到文件，进程重启/正常退出可读）；
+/// Drop/shutdown 时发送 Shutdown 并 join，保证重启/重置测试读到最新计数。
+struct UsageWriter {
+    tx: Option<std::sync::mpsc::Sender<UsageWrite>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl UsageWriter {
+    fn spawn(path: PathBuf) -> Option<Self> {
+        let (tx, rx) = std::sync::mpsc::channel::<UsageWrite>();
+        let handle = std::thread::Builder::new()
+            .name("milaniem-usage-writer".to_owned())
+            .spawn(move || usage_writer_loop(path, rx))
+            .ok()?;
+        Some(Self {
+            tx: Some(tx),
+            handle: Some(handle),
+        })
+    }
+
+    fn send(&self, msg: UsageWrite) {
+        if let Some(tx) = self.tx.as_ref() {
+            let _ = tx.send(msg);
+        }
+    }
+}
+
+impl Drop for UsageWriter {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(UsageWrite::Shutdown);
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn flush_usage_batch(
+    conn: &mut Connection,
+    pending: &mut HashMap<(String, String), (u32, i64)>,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let Ok(tx) = conn.transaction() else {
+        return;
+    };
+    {
+        let Ok(mut stmt) = tx.prepare_cached(
+            "INSERT INTO candidate_usage_counts(context, word, use_count, updated_at)\n\
+             VALUES (?1, ?2, ?3, ?4)\n\
+             ON CONFLICT(context, word) DO UPDATE SET\n\
+                 use_count = MAX(candidate_usage_counts.use_count, excluded.use_count),\n\
+                 updated_at = excluded.updated_at",
+        ) else {
+            return;
+        };
+        for ((context, word), (count, updated_at)) in pending.iter() {
+            let _ = stmt.execute(rusqlite::params![context, word, *count as i64, *updated_at]);
+        }
+    }
+    if tx.commit().is_ok() {
+        pending.clear();
+    }
+}
+
+fn usage_writer_loop(
+    path: PathBuf,
+    rx: std::sync::mpsc::Receiver<UsageWrite>,
+) {
+    let Ok(mut conn) = Connection::open(path) else {
+        // 打不开库也要把通道耗尽到 Shutdown，避免 sender 阻塞/泄漏。
+        while let Ok(msg) = rx.recv() {
+            if matches!(msg, UsageWrite::Shutdown) {
+                break;
+            }
+        }
+        return;
+    };
+    let _ = conn.busy_timeout(Duration::from_millis(1500));
+    let _ = conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;");
+    let mut ready = ensure_usage_table(&conn);
+    let mut pending: HashMap<(String, String), (u32, i64)> = HashMap::new();
+    loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(UsageWrite::Upsert {
+                context,
+                word,
+                count,
+                updated_at,
+            }) => {
+                pending.insert((context, word), (count, updated_at));
+                let mut shutdown = false;
+                while let Ok(msg) = rx.try_recv() {
+                    match msg {
+                        UsageWrite::Upsert {
+                            context,
+                            word,
+                            count,
+                            updated_at,
+                        } => {
+                            pending.insert((context, word), (count, updated_at));
+                        }
+                        UsageWrite::Shutdown => {
+                            shutdown = true;
+                            break;
+                        }
+                    }
+                }
+                if pending.len() >= 128 || shutdown {
+                    if !ready {
+                        ready = ensure_usage_table(&conn);
+                    }
+                    if ready {
+                        flush_usage_batch(&mut conn, &mut pending);
+                    } else if shutdown {
+                        pending.clear();
+                    }
+                }
+                if shutdown {
+                    break;
+                }
+            }
+            Ok(UsageWrite::Shutdown) => {
+                if !ready {
+                    ready = ensure_usage_table(&conn);
+                }
+                if ready {
+                    flush_usage_batch(&mut conn, &mut pending);
+                }
+                break;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if !pending.is_empty() {
+                    if !ready {
+                        ready = ensure_usage_table(&conn);
+                    }
+                    if ready {
+                        flush_usage_batch(&mut conn, &mut pending);
+                    }
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                if !ready {
+                    ready = ensure_usage_table(&conn);
+                }
+                if ready {
+                    flush_usage_batch(&mut conn, &mut pending);
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// 异步写线程首次启动时建累计次数表（IF NOT EXISTS）。
+fn ensure_usage_table(conn: &Connection) -> bool {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS candidate_usage_counts (\n\
+             context TEXT NOT NULL,\n\
+             word TEXT NOT NULL,\n\
+             use_count INTEGER NOT NULL DEFAULT 0,\n\
+             updated_at INTEGER NOT NULL DEFAULT 0,\n\
+             PRIMARY KEY (context, word)\n\
+         );\n\
+         CREATE INDEX IF NOT EXISTS idx_candidate_usage_counts_context\n\
+             ON candidate_usage_counts(context);",
+    )
+    .is_ok()
+}
+
+/// 初始化时一次性把累计次数表载入内存（仅此刻开 SQLite；之后按键/选词/排序均零 SQLite 访问）。
+/// 表不存在（新库/重置后）返回空缓存；载入的 map 同时作为 `usage_any_learned` 判定。
+fn load_usage_cache(path: &Path) -> (HashMap<String, HashMap<String, u32>>, bool) {
+    let mut cache: HashMap<String, HashMap<String, u32>> = HashMap::new();
+    let Ok(conn) = Connection::open(path) else {
+        return (cache, false);
+    };
+    let _ = conn.busy_timeout(Duration::from_millis(300));
+    let Ok(mut stmt) = conn.prepare("SELECT context, word, use_count FROM candidate_usage_counts") else {
+        return (cache, false);
+    };
+    let Ok(mut rows) = stmt.query([]) else {
+        return (cache, false);
+    };
+    while let Ok(Some(row)) = rows.next() {
+        let context: String = row.get(0).unwrap_or_default();
+        let word: String = row.get(1).unwrap_or_default();
+        let count: i64 = row.get(2).unwrap_or(0);
+        if !context.is_empty() && !word.is_empty() && count > 0 {
+            cache
+                .entry(context)
+                .or_default()
+                .insert(word, count.min(u32::MAX as i64) as u32);
+        }
+    }
+    let any = !cache.is_empty();
+    (cache, any)
+}
+
+/// 记录一次候选选择：累计次数 +1（内存立即生效）并异步批量写库，不阻塞选词主线程。
+fn record_candidate_usage(engine: &mut Engine, context: &str, word: &str) {
+    if !engine.learning || context.is_empty() || word.is_empty() {
+        return;
+    }
+    let map = engine.usage_cache.entry(context.to_owned()).or_default();
+    let entry = map.entry(word.to_owned()).or_insert(0);
+    *entry = entry.saturating_add(1);
+    let count = *entry;
+    engine.usage_any_learned = true;
+    if engine.usage_writer.is_none() {
+        engine.usage_writer = UsageWriter::spawn(engine.usage_db_path.clone());
+    }
+    let updated_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if let Some(writer) = engine.usage_writer.as_ref() {
+        writer.send(UsageWrite::Upsert {
+            context: context.to_owned(),
+            word: word.to_owned(),
+            count,
+            updated_at,
+        });
+    }
+}
+
+/// v0.9.101 累计频率排序：在原有静态/神经/句模型重排完成后，按「选择次数降序」稳定排序；
+/// 次数相同保持原有相对顺序；最后仍只保留前 MAX_CANDIDATES(40) 个。
+fn apply_usage_order(engine: &mut Engine) {
+    if !engine.learning || !engine.usage_any_learned {
+        return;
+    }
+    let n = engine.snapshot_buf.candidates.len();
+    if n < 2 || engine.snapshot_buf.prediction {
+        return;
+    }
+    let context = normalize_usage_context(&engine.snapshot_buf.preedit);
+    let context_key = context.as_ref();
+    if context_key.is_empty() {
+        return;
+    }
+    let Some(counts) = engine.usage_cache.get(context_key) else {
+        return;
+    };
+    if counts.is_empty() {
+        return;
+    }
+    let mut order = [0usize; MAX_CANDIDATES];
+    let mut usage_counts = [0u32; MAX_CANDIDATES];
+    let mut any_used = false;
+    for i in 0..n {
+        order[i] = i;
+        // v0.9.103：每键先查一次表，避免比较器内反复字符串哈希查找。
+        let c = counts
+            .get(engine.snapshot_buf.candidates[i].as_str())
+            .copied()
+            .unwrap_or(0);
+        usage_counts[i] = c;
+        if c > 0 {
+            any_used = true;
+        }
+    }
+    if !any_used {
+        return;
+    }
+    let sources = &engine.snapshot_buf.sources;
+    order[..n].sort_by(|&a, &b| {
+        // 累计频率只允许在同一硬分桶内提前，绝不能把纠错/模糊候选推到精确候选之前。
+        let la = candidate_layer(sources.get(a).copied().unwrap_or(CAND_SOURCE_EXACT));
+        let lb = candidate_layer(sources.get(b).copied().unwrap_or(CAND_SOURCE_EXACT));
+        la.cmp(&lb)
+            .then_with(|| usage_counts[b].cmp(&usage_counts[a]))
+            .then_with(|| a.cmp(&b))
+    });
+    let mut dest = [0usize; MAX_CANDIDATES];
+    for (new_pos, &old_idx) in order[..n].iter().enumerate() {
+        dest[old_idx] = new_pos;
+    }
+    if (0..n).all(|i| dest[i] == i) {
+        return;
+    }
+    apply_permutation(&mut engine.snapshot_buf.candidates[..n], &dest[..n]);
+    apply_permutation(&mut engine.snapshot_buf.sources[..n], &dest[..n]);
+}
+
+/// 按 `dest[旧下标] = 新下标` 原地重排（不分配，`String` 通过 `mem::take/swap` 搬移保持原有堆缓冲）。
+fn apply_permutation<T: Default>(arr: &mut [T], dest: &[usize]) {
+    let n = dest.len();
+    let mut visited = [false; CANDIDATE_POOL_LIMIT];
+    for start in 0..n {
+        if dest[start] == start || visited[start] {
             continue;
         }
-        candidates.push(word.to_owned());
+        let mut pos = start;
+        let mut carry = std::mem::take(&mut arr[pos]);
+        loop {
+            visited[pos] = true;
+            let next = dest[pos];
+            std::mem::swap(&mut carry, &mut arr[next]);
+            pos = next;
+            if pos == start {
+                break;
+            }
+        }
     }
-    UiSnapshot {
-        composing,
-        prediction: snap.prediction,
-        preedit: if composing { pre } else { String::new() },
-        candidates,
+}
+
+/// 把当前引擎展示快照填充到 engine.snapshot_buf（候选 Vec/preedit/去重表跨键复用，保持原顺序/去重/40 上限）。
+/// v0.9.99：普通全拼/联想路径直接借用 vendor 候选切片，不再调用 display_snapshot() 复制整份 SessionSnapshot
+/// （候选 Vec、WordItem、sources/annotations/answers 多个 Vec、preedit/segmentation 等字符串）。
+fn snapshot_of_into(engine: &mut Engine) {
+    let Engine { session, snapshot_buf: out, seen_buckets, .. } = engine;
+    let Some((prediction, cands)) = session.display_candidates_borrowed() else {
+        // 九键网格等非 26 键路径：保留原有 display_snapshot 语义（宿主主路径不会走到）。
+        let snap = session.display_snapshot();
+        let preedit = snap.preedit.as_str();
+        let pre_composing = !preedit.is_empty();
+        let syllable_count = preedit.split('\'').filter(|seg| !seg.is_empty()).count();
+        let keep_all_sentences = syllable_count >= 4;
+        out.composing = pre_composing;
+        out.prediction = snap.prediction;
+        out.preedit.clear();
+        if pre_composing {
+            out.preedit.push_str(preedit);
+        }
+        out.sources.clear();
+        seen_buckets.clear();
+        // 每个分桶最多保留一条短整句（避免纠错整句先出现而把精确整句过滤掉）。
+        let mut kept_sentence = [false; 4];
+        let mut out_count = 0usize;
+        let mut layer0_count = 0usize;
+        for (idx, item) in snap.candidates.iter().enumerate() {
+            if out_count >= CANDIDATE_POOL_LIMIT || layer0_count >= MAX_CANDIDATES {
+                break;
+            }
+            let word = item.word.as_str();
+            if word.is_empty() {
+                continue;
+            }
+            let (ah, bh) = hash_bytes_pair(word.as_bytes(), 0xcbf29ce484222325, 0x243f6a8885a308d3);
+            let h = ah ^ bh.rotate_left(29) ^ (word.len() as u64).wrapping_mul(0x9e3779b97f4a7c15);
+            let (slot, duplicate) = seen_buckets.find(h, word, &out.candidates[..out_count]);
+            if duplicate {
+                continue;
+            }
+            let src = snap
+                .candidate_sources
+                .get(idx)
+                .copied()
+                .unwrap_or(item.source);
+            let src_code = classify_candidate(preedit, item, src, snap.prediction);
+            let bucket = candidate_layer(src_code) as usize;
+            if item.sentence_association && !keep_all_sentences {
+                if kept_sentence[bucket] {
+                    continue;
+                }
+                kept_sentence[bucket] = true;
+            }
+            write_string_at(&mut out.candidates, out_count, word);
+            out.sources.push(src_code);
+            seen_buckets.occupy(slot, out_count);
+            out_count += 1;
+            if bucket == 0 {
+                layer0_count += 1;
+            }
+        }
+        out.candidates.truncate(out_count);
+        out.sources.truncate(out_count);
+        enforce_snapshot_layers(out);
+        out.candidates.truncate(MAX_CANDIDATES);
+        out.sources.truncate(MAX_CANDIDATES);
+        return;
+    };
+    let preedit_cow = session.display_preedit_borrowed();
+    let preedit = preedit_cow.as_ref();
+    let pre_composing = !preedit.is_empty();
+    let syllable_count = preedit.split('\'').filter(|seg| !seg.is_empty()).count();
+    let keep_all_sentences = syllable_count >= 4;
+    out.composing = pre_composing;
+    out.prediction = prediction;
+    out.preedit.clear();
+    if pre_composing {
+        out.preedit.push_str(preedit);
     }
+    out.sources.clear();
+    seen_buckets.clear();
+    // 每个分桶最多保留一条短整句（避免纠错整句先出现而把精确整句过滤掉）。
+    let mut kept_sentence = [false; 4];
+    let mut out_count = 0usize;
+    let mut layer0_count = 0usize;
+    for item in cands.iter() {
+        if out_count >= CANDIDATE_POOL_LIMIT || layer0_count >= MAX_CANDIDATES {
+            break;
+        }
+        let word_cow = session.display_candidate_word(item, prediction);
+        let word = word_cow.as_ref();
+        if word.is_empty() {
+            continue;
+        }
+        let (ah, bh) = hash_bytes_pair(word.as_bytes(), 0xcbf29ce484222325, 0x243f6a8885a308d3);
+        let h = ah ^ bh.rotate_left(29) ^ (word.len() as u64).wrapping_mul(0x9e3779b97f4a7c15);
+        let (slot, duplicate) = seen_buckets.find(h, word, &out.candidates[..out_count]);
+        if duplicate {
+            continue;
+        }
+        let src = item.source;
+        let src_code = classify_candidate(preedit, item, src, prediction);
+        let bucket = candidate_layer(src_code) as usize;
+        if item.sentence_association && !keep_all_sentences {
+            if kept_sentence[bucket] {
+                continue;
+            }
+            kept_sentence[bucket] = true;
+        }
+        write_string_at(&mut out.candidates, out_count, word);
+        out.sources.push(src_code);
+        seen_buckets.occupy(slot, out_count);
+        out_count += 1;
+        if bucket == 0 {
+            layer0_count += 1;
+        }
+    }
+    out.candidates.truncate(out_count);
+    out.sources.truncate(out_count);
+    enforce_snapshot_layers(out);
+    out.candidates.truncate(MAX_CANDIDATES);
+    out.sources.truncate(MAX_CANDIDATES);
+}
+
+/// v0.9.103：按来源硬分桶稳定重排快照（精确/简拼 → 模糊/补全 → 纠错 → 辅助）。
+/// 只在桶间重排，桶内相对顺序（词频/上下文/神经重排结果）原样保留；不分配堆内存。
+fn enforce_snapshot_layers(snap: &mut UiSnapshot) {
+    let n = snap.candidates.len().min(snap.sources.len()).min(CANDIDATE_POOL_LIMIT);
+    if n < 2 {
+        return;
+    }
+    let mut order = [0usize; CANDIDATE_POOL_LIMIT];
+    let mut next = [0usize; 4];
+    for &src in &snap.sources[..n] {
+        next[candidate_layer(src) as usize] += 1;
+    }
+    let mut cursor = [0usize; 4];
+    cursor[0] = 0;
+    for b in 1..4 {
+        cursor[b] = cursor[b - 1] + next[b - 1];
+    }
+    for (i, &src) in snap.sources[..n].iter().enumerate() {
+        let b = candidate_layer(src) as usize;
+        order[cursor[b]] = i;
+        cursor[b] += 1;
+    }
+    if (0..n).all(|i| order[i] == i) {
+        return;
+    }
+    let mut dest = [0usize; CANDIDATE_POOL_LIMIT];
+    for (new_pos, &old_idx) in order[..n].iter().enumerate() {
+        dest[old_idx] = new_pos;
+    }
+    apply_permutation(&mut snap.candidates[..n], &dest[..n]);
+    apply_permutation(&mut snap.sources[..n], &dest[..n]);
 }
 
 /// 把重排层的候选池 log Z 精排应用到快照（权重缺失或未启用时原样返回）。
-fn rerank_snapshot(engine: &mut Engine, snap: &mut UiSnapshot) {
+/// v0.9.96：签名缓存改为哈希签名，命中/未命中都不再 clone preedit/候选 Vec。
+fn rerank_snapshot_buf(
+    reranker: &mut Option<Reranker>,
+    context: &mut String,
+    last_rerank_key: &mut Option<RerankSignature>,
+    snap: &mut UiSnapshot,
+) {
     if snap.candidates.len() < 2 {
         return;
     }
-    let pre = snap.preedit.clone();
-    let pred = snap.prediction;
-    let Engine { reranker, context, .. } = engine;
-    if let Some(rr) = reranker.as_mut() {
-        rr.rerank(&pre, pred, context, &mut snap.candidates);
+    let neural_enabled = NEURAL_ENABLED.with(|c| c.get());
+    if !neural_enabled {
+        *last_rerank_key = None;
+        return;
+    }
+    let sig = rerank_signature(&snap.preedit, &snap.candidates);
+    if last_rerank_key.as_ref() == Some(&sig) {
+        return;
+    }
+    let reranked = if let Some(rr) = reranker.as_mut() {
+        rr.rerank(&snap.preedit, snap.prediction, context, &mut snap.candidates)
+    } else {
+        false
+    };
+    // 神经重排只允许在桶内精排；跨来源桶的移动在此恢复硬分层。
+    enforce_snapshot_layers(snap);
+    // v0.9.106：仅实际改序时重算签名；未改序时快照与原签名一致，省掉每键第二次全候选哈希。
+    *last_rerank_key = Some(if reranked {
+        rerank_signature(&snap.preedit, &snap.candidates)
+    } else {
+        sig
+    });
+}
+
+/// v0.9.96：4.5 MiB 句模型在快照上的真实评分/排序。
+/// 每键对最多 6 条“整键候选”（字符数=音节数，排除中英混输）调用 SentenceModel 评分（<=3 音节键）；
+/// 保留全部候选（不裁剪整句多读法）。首选若是精确/简拼整词命中则尊重词典不覆盖；
+/// 其余情况若模型最高分候选明显优于当前首选则前移（仅前移一条，保持其余相对顺序）。
+fn sentence_async_disabled() -> bool {
+    static DISABLED: OnceLock<bool> = OnceLock::new();
+    *DISABLED.get_or_init(|| std::env::var_os("MILANIEM_NO_ASYNC_SENTENCE").is_some())
+}
+
+fn apply_sentence_scores(snap: &mut UiSnapshot, eligible: &[usize], m: usize, scores: &[f32]) {
+    if scores.len() != m {
+        return;
+    }
+    let mut best_pos = 0usize;
+    for j in 1..m {
+        if scores[j] > scores[best_pos] {
+            best_pos = j;
+        }
+    }
+    if best_pos > 0 && scores[best_pos] > scores[0] + 0.02 {
+        let best = snap.candidates[eligible[best_pos]].clone();
+        let best_src = snap.sources.get(eligible[best_pos]).copied();
+        for pos in (1..=best_pos).rev() {
+            snap.candidates[eligible[pos]] = snap.candidates[eligible[pos - 1]].clone();
+            let prev = snap.sources.get(eligible[pos - 1]).copied();
+            if let (Some(src_slot), Some(prev)) = (snap.sources.get_mut(eligible[pos]), prev) {
+                *src_slot = prev;
+            }
+        }
+        snap.candidates[eligible[0]] = best;
+        if let (Some(slot), Some(src)) = (snap.sources.get_mut(eligible[0]), best_src) {
+            *slot = src;
+        }
+        // 句模型同样只能加而不盖：若最高分来自更低优先级桶，恢复到分桶顺序（桶内提前仍保留）。
+        enforce_snapshot_layers(snap);
+        SENTENCE_INFER_PROMOTIONS.fetch_add(1, Ordering::Relaxed);
     }
 }
 
+fn sentence_keyboard_rerank_buf(engine: &mut Engine) {
+    let Engine {
+        snapshot_buf: snap,
+        sentence_reranker,
+        sentence_model_path,
+        last_sentence_key,
+        sentence_pending,
+        context,
+        ..
+    } = engine;
+    if sentence_reranker.is_none() || snap.prediction || snap.preedit.is_empty() || snap.candidates.len() < 2 {
+        *sentence_pending = false;
+        return;
+    }
+    let sig = rerank_signature(&snap.preedit, &snap.candidates);
+    if last_sentence_key.as_ref() == Some(&sig) {
+        *sentence_pending = false;
+        return;
+    }
+    let syllables = snap
+        .preedit
+        .split('\'')
+        .filter(|s| !s.is_empty())
+        .count()
+        .max(1);
+    // 长句（>3 音节）候选串长、模型评分会显著抬高按键延迟，跳过；短键（<=3 音节）参与真实推理。
+    if syllables > 3 {
+        *last_sentence_key = None;
+        *sentence_pending = false;
+        return;
+    }
+    let leader_src = snap.sources.first().copied().unwrap_or(0);
+    let trusted_leader = leader_src == CAND_SOURCE_EXACT || leader_src == CAND_SOURCE_JIANPIN;
+    if trusted_leader {
+        // 精确/简拼整词首选：模型真实参与排序但尊重词典强命中，不覆盖（避免把你好型精确命中换成低频同音）。
+        *last_sentence_key = Some(sig);
+        *sentence_pending = false;
+        return;
+    }
+    let mut eligible = [0usize; 6];
+    let mut m = 0usize;
+    for i in 0..snap.candidates.len().min(9) {
+        let src = snap.sources.get(i).copied().unwrap_or(0);
+        if snap.candidates[i].chars().count() == syllables
+            && src != CAND_SOURCE_MIXED
+            && src != CAND_SOURCE_PREDICTION
+        {
+            if m < eligible.len() {
+                eligible[m] = i;
+                m += 1;
+            }
+        }
+    }
+    if m < 2 || eligible[0] != 0 {
+        *last_sentence_key = Some(sig);
+        *sentence_pending = false;
+        return;
+    }
+    let Some(model_path) = sentence_model_path.as_deref() else {
+        *sentence_pending = false;
+        return;
+    };
+    let mut texts = [""; 6];
+    for (slot, &idx) in texts[..m].iter_mut().zip(eligible[..m].iter()) {
+        *slot = snap.candidates[idx].as_str();
+    }
+    if sentence_async_disabled() {
+        // A/B 与一键回滚路径：v0.9.97 同步推理语义（仅用于同机对照基准，默认不走此处）。
+        let Some(reranker) = sentence_reranker.as_mut() else {
+            return;
+        };
+        let t0 = std::time::Instant::now();
+        let scores = reranker.log_probabilities(context.as_str(), &texts[..m]);
+        let elapsed = t0.elapsed().as_micros() as u64;
+        SENTENCE_INFER_CALLS.fetch_add(1, Ordering::Relaxed);
+        SENTENCE_INFER_CANDIDATES.fetch_add(m as u64, Ordering::Relaxed);
+        SENTENCE_INFER_LAST_US.store(elapsed, Ordering::Relaxed);
+        apply_sentence_scores(snap, &eligible[..m], m, &scores);
+        *sentence_pending = false;
+        *last_sentence_key = Some(rerank_signature(&snap.preedit, &snap.candidates));
+        return;
+    }
+    let key = sentence_score_key(model_path, context.as_str(), snap.preedit.as_str(), &texts[..m]);
+    // v0.9.97：按键关键路径不再同步跑句模型。命中分数缓存立即应用；
+    // 未命中则投递后台线程（有界队列去重/丢弃，单线程持有 Reranker 前缀缓存），
+    // 下一次同一状态刷新快照时若结果已到即可稳定补充排序，按键零等待长推理。
+    let (cached, queue_now) = {
+        let mut cache = sentence_score_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(scores) = cache.results.get(&key) {
+            SENTENCE_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+            (Some(scores.clone()), false)
+        } else {
+            SENTENCE_CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
+            (None, cache.pending.insert(key))
+        }
+    };
+    if queue_now {
+        let job = SentenceScoreJob {
+            key,
+            model_path: model_path.to_owned(),
+            context: context.clone(),
+            texts: texts[..m].iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let queued = sentence_score_sender().try_send(job).is_ok();
+        if queued {
+            SENTENCE_CACHE_QUEUED.fetch_add(1, Ordering::Relaxed);
+        } else {
+            SENTENCE_CACHE_DROPPED.fetch_add(1, Ordering::Relaxed);
+            let mut cache = sentence_score_cache().lock().unwrap_or_else(|e| e.into_inner());
+            cache.pending.remove(&key);
+        }
+    }
+    let Some(scores) = cached else {
+        // 不在按键线程等待推理：后台完成后，同一状态的后续快照刷新会命中并稳定排序。
+        *last_sentence_key = None;
+        *sentence_pending = true;
+        return;
+    };
+    apply_sentence_scores(snap, &eligible[..m], m, &scores);
+    *sentence_pending = false;
+    *last_sentence_key = Some(rerank_signature(&snap.preedit, &snap.candidates));
+}
+
+/// 重新计算 engine.snapshot_buf（快照 + 单字展开 + 重排）；未变更的重复快照直接复用。
+fn refresh_snapshot(engine: &mut Engine) {
+    // 后台联想预取完成后在本次刷新无阻塞回填（未完成时保持空，后续刷新再取）。
+    engine.session.poll_prediction();
+    if engine.snapshot_valid && !engine.sentence_pending {
+        SNAPSHOT_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    SNAPSHOT_FULL_REFRESHES.fetch_add(1, Ordering::Relaxed);
+    snapshot_of_into(engine);
+    if expand_single_letter_from_buf(engine) {
+        snapshot_of_into(engine);
+    }
+    rerank_snapshot_buf(
+        &mut engine.reranker,
+        &mut engine.context,
+        &mut engine.last_rerank_key,
+        &mut engine.snapshot_buf,
+    );
+    sentence_keyboard_rerank_buf(engine);
+    // apply_usage_order 的比较器先按硬分层桶号排序，因此它返回后桶序已保证单调；
+    // 无需在末尾重复做一次全量分层（此前每次收尾都多跑一遍 40 候选分桶）。
+    apply_usage_order(engine);
+    engine.snapshot_valid = true;
+}
+
 /// pushKeySnapshot(key)：推入按键并一次性返回组成状态 + 预编辑串 + 是否联想 + 候选列表。
-/// 替代原来 pushKey + isComposing + preedit + candidates 的 4 次 JNI 往返与 4 次 display_snapshot。
-pub fn push_key_snapshot(key: &str) -> UiSnapshot {
+/// 生产路径（JNI）使用 with 版本直接借用 engine 内部复用的快照缓冲，避免每键分配/克隆。
+pub fn push_key_snapshot_with<R>(key: &str, f: impl FnOnce(&UiSnapshot) -> R) -> R {
     ENGINE.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(engine) = borrow.as_mut() else {
-            return UiSnapshot::default();
+            let empty = UiSnapshot::default();
+            return f(&empty);
         };
+        let t_char = std::time::Instant::now();
         apply_key(engine, key);
-        let mut snap = snapshot_of(engine);
-        rerank_snapshot(engine, &mut snap);
-        snap
+        HOT_CHAR_US.with(|c| c.set(t_char.elapsed().as_micros() as u64));
+        let t_snap = std::time::Instant::now();
+        engine.session.poll_prediction();
+        SNAPSHOT_FULL_REFRESHES.fetch_add(1, Ordering::Relaxed);
+        snapshot_of_into(engine);
+        // 单字母输入展开被首字母首屏 24 行限制暂存的同首字母候选（d/s/n/a 等），
+        // 让折叠横滑与展开网格都能看到最多 40 个单字（仍受 MAX_CANDIDATES 约束）。
+        if expand_single_letter_from_buf(engine) {
+            snapshot_of_into(engine);
+        }
+        HOT_SNAP_US.with(|c| c.set(t_snap.elapsed().as_micros() as u64));
+        let t_rerank = std::time::Instant::now();
+        rerank_snapshot_buf(
+            &mut engine.reranker,
+            &mut engine.context,
+            &mut engine.last_rerank_key,
+            &mut engine.snapshot_buf,
+        );
+        sentence_keyboard_rerank_buf(engine);
+        apply_usage_order(engine);
+        engine.snapshot_valid = true;
+        HOT_RERANK_US.with(|c| c.set(t_rerank.elapsed().as_micros() as u64));
+        f(&engine.snapshot_buf)
     })
 }
 
+/// 兼容测试/评测示例的拥有型封装（内部仍复用缓冲，仅返回时拷贝一份快照）。
+pub fn push_key_snapshot(key: &str) -> UiSnapshot {
+    push_key_snapshot_with(key, |snap| snap.clone())
+}
+
 /// 滑行输入批量推入小写字母并只取一次展示快照：避免每字母都做一次完整 display_snapshot。
-pub fn push_sequence_snapshot(keys: &str) -> UiSnapshot {
+pub fn push_sequence_snapshot_with<R>(keys: &str, f: impl FnOnce(&UiSnapshot) -> R) -> R {
     ENGINE.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(engine) = borrow.as_mut() else {
-            return UiSnapshot::default();
+            let empty = UiSnapshot::default();
+            return f(&empty);
         };
+        engine.expanded_initial = None;
+        engine.snapshot_valid = false;
+        engine.sentence_pending = false;
         for b in keys.bytes() {
             if b.is_ascii_lowercase() {
                 engine.session.character(b, false);
             }
         }
-        let mut snap = snapshot_of(engine);
-        rerank_snapshot(engine, &mut snap);
-        snap
+        refresh_snapshot(engine);
+        f(&engine.snapshot_buf)
     })
 }
 
+pub fn push_sequence_snapshot(keys: &str) -> UiSnapshot {
+    push_sequence_snapshot_with(keys, |snap| snap.clone())
+}
+
 /// snapshot()：只读当前展示快照（select / reset 之后刷新候选栏用）
-pub fn snapshot() -> UiSnapshot {
-    ENGINE.with(|cell| match cell.borrow_mut().as_mut() {
-        Some(engine) => {
-            let mut snap = snapshot_of(engine);
-            rerank_snapshot(engine, &mut snap);
-            snap
-        }
-        None => UiSnapshot::default(),
+pub fn snapshot_with<R>(f: impl FnOnce(&UiSnapshot) -> R) -> R {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            let empty = UiSnapshot::default();
+            return f(&empty);
+        };
+        refresh_snapshot(engine);
+        f(&engine.snapshot_buf)
     })
+}
+
+pub fn snapshot() -> UiSnapshot {
+    snapshot_with(|snap| snap.clone())
 }
 
 /// candidates()：阶段 6 补充接口，只读当前候选快照，不改变任何状态。
@@ -415,51 +1791,113 @@ pub fn candidates() -> Vec<String> {
     })
 }
 
-/// preedit()：阶段 6 补充接口，返回当前正在组字的拼音串（例如 "nihao"）；无组字时为空串。
-pub fn preedit() -> String {
-    ENGINE.with(|cell| match cell.borrow().as_ref() {
-        Some(engine) => engine.session.display_snapshot().preedit.to_string(),
-        None => String::new(),
-    })
-}
-
 /// select(index)：选中第 index 个候选，返回要上屏的文本；没有上屏内容时返回空串。
 pub fn select(index: usize) -> String {
+    ENGINE.with(|c| if let Some(e) = c.borrow_mut().as_mut() { e.expanded_initial = None; });
     ENGINE.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(engine) = borrow.as_mut() else {
             return String::new();
         };
-        engine.session.select(index).commit.unwrap_or_default()
+        engine.snapshot_valid = false;
+        engine.sentence_pending = false;
+        let usage_context = if engine.learning {
+            let pre = engine.session.display_preedit_borrowed();
+            normalize_usage_context(pre.as_ref()).into_owned()
+        } else {
+            String::new()
+        };
+        let text = engine.session.select(index).commit.unwrap_or_default();
+        if !usage_context.is_empty() && !text.is_empty() {
+            record_candidate_usage(engine, &usage_context, &text);
+        }
+        text
     })
 }
 
-/// select_snapshot(index)：选中候选并同时返回上屏文本 + 选后快照，避免 Kotlin 侧再发一次 snapshot JNI。
-pub fn select_snapshot(index: usize) -> (String, UiSnapshot) {
+/// 把界面展示快照下标映射回引擎原始候选下标。
+/// 展示快照在 `snapshot_of_into` 会去重，并可能被神经重排改序（例如输入 `sj`
+/// 时行内时间候选会插到前面、把「设计」挪到别的下标），而 `Session::select(index)` 只认
+/// 未去重/未重排的原始候选表。直接传展示下标会选错词，因此先按当前展示顺序取回目标词，
+/// 再在原始候选表中找到它的位置。
+fn resolve_display_index(engine: &mut Engine, display_index: usize) -> usize {
+    refresh_snapshot(engine);
+    // 联想态：Session::select 直接按预测行下标取词，不需要映射。
+    if engine.snapshot_buf.prediction {
+        return display_index;
+    }
+    // v0.9.99：直接借用展示词面查询原始下标，不再 clone 选中词 String。
+    let Engine { session, snapshot_buf, .. } = engine;
+    let Some(word) = snapshot_buf.candidates.get(display_index) else {
+        return display_index;
+    };
+    // v0.9.98：Session::raw_candidate_index 读已缓存的原始候选切片，
+    // 不再 display_snapshot() 整份 clone SessionSnapshot（选词 p50 1.4ms 的主要来源）。
+    session.raw_candidate_index(word).unwrap_or(display_index)
+}
+
+/// select_snapshot(index)：选中展示快照第 index 个候选并同时返回上屏文本 + 选后快照。
+/// with 版本让 JNI 直接借用复用缓冲；旧拥有型封装仅测试使用。
+pub fn select_snapshot_with<R>(index: usize, f: impl FnOnce(&str, &UiSnapshot) -> R) -> R {
+    ENGINE.with(|c| if let Some(e) = c.borrow_mut().as_mut() { e.expanded_initial = None; });
     ENGINE.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(engine) = borrow.as_mut() else {
-            return (String::new(), UiSnapshot::default());
+            let empty = UiSnapshot::default();
+            return f("", &empty);
         };
-        let text = engine.session.select(index).commit.unwrap_or_default();
-        let mut snap = snapshot_of(engine);
-        rerank_snapshot(engine, &mut snap);
-        (text, snap)
+        let raw_index = resolve_display_index(engine, index);
+        engine.snapshot_valid = false;
+        engine.sentence_pending = false;
+        // v0.9.101：在选词前抓取当前组字上下文与展示候选词面；真正上屏同一词时累计使用次数。
+        let usage = if engine.learning
+            && !engine.snapshot_buf.prediction
+            && !engine.snapshot_buf.preedit.is_empty()
+        {
+            let context = normalize_usage_context(&engine.snapshot_buf.preedit).into_owned();
+            engine
+                .snapshot_buf
+                .candidates
+                .get(index)
+                .map(|word| (context, word.clone()))
+        } else {
+            None
+        };
+        let text = engine.session.select(raw_index).commit.unwrap_or_default();
+        if let Some((context, word)) = usage {
+            if !context.is_empty() && text == word {
+                record_candidate_usage(engine, &context, &word);
+            }
+        }
+        // 选词后若仍残留单个字母（如 dd 选掉首字剩 d），refresh_snapshot 会重新展开到 40 单字。
+        refresh_snapshot(engine);
+        f(&text, &engine.snapshot_buf)
     })
+}
+
+pub fn select_snapshot(index: usize) -> (String, UiSnapshot) {
+    select_snapshot_with(index, |text, snap| (text.to_owned(), snap.clone()))
 }
 
 /// removeCandidateSnapshot(index)：从个人词库删除该候选并返回最新快照（单字/联想词引擎可能不处理）。
-pub fn remove_candidate_snapshot(index: usize) -> (bool, UiSnapshot) {
+pub fn remove_candidate_snapshot_with<R>(index: usize, f: impl FnOnce(bool, &UiSnapshot) -> R) -> R {
     ENGINE.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(engine) = borrow.as_mut() else {
-            return (false, UiSnapshot::default());
+            let empty = UiSnapshot::default();
+            return f(false, &empty);
         };
-        let handled = engine.session.remove(index).handled;
-        let mut snap = snapshot_of(engine);
-        rerank_snapshot(engine, &mut snap);
-        (handled, snap)
+        let raw_index = resolve_display_index(engine, index);
+        engine.snapshot_valid = false;
+        engine.sentence_pending = false;
+        let handled = engine.session.remove(raw_index).handled;
+        refresh_snapshot(engine);
+        f(handled, &engine.snapshot_buf)
     })
+}
+
+pub fn remove_candidate_snapshot(index: usize) -> (bool, UiSnapshot) {
+    remove_candidate_snapshot_with(index, |handled, snap| (handled, snap.clone()))
 }
 
 /// 上下文感知拼音纠错探测（供 Kotlin PinyinCorrection 调用）：
@@ -500,6 +1938,16 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
             .find(|c| is_han_word(&c.word) && c.word.chars().count() == expected_len)
             .map(|c| c.weight)
             .unwrap_or(i64::MIN);
+        // v0.9.95：末尾重复字母笔误（zhongguoo / jintiantianqizhenhaoo）的纠错串是删掉最后一个重复字母，
+        // 其正确整句通常比原串少 1 个字（中国哦→中国、…真好哦→…真好）；该变体允许按 expected_len-1 比较。
+        let collapsed_original: Option<&str> = {
+            let b = original.as_bytes();
+            if b.len() >= 4 && b[b.len() - 1] == b[b.len() - 2] {
+                Some(&original[..original.len() - 1])
+            } else {
+                None
+            }
+        };
         let mut best_variant = String::new();
         let mut best_words: Vec<String> = Vec::new();
         let mut best_score = i64::MIN;
@@ -515,10 +1963,15 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
                 engine.session.character(b, false);
             }
             let probe = engine.session.display_snapshot();
+            let target_len = if collapsed_original == Some(variant) {
+                expected_len.saturating_sub(1).max(1)
+            } else {
+                expected_len
+            };
             let Some(top) = probe
                 .candidates
                 .iter()
-                .find(|c| is_han_word(&c.word) && c.word.chars().count() == expected_len)
+                .find(|c| is_han_word(&c.word) && c.word.chars().count() == target_len)
             else {
                 continue;
             };
@@ -540,8 +1993,16 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
         for b in original.bytes() {
             engine.session.character(b, false);
         }
-        // 只有探测结果明显优于引擎当前首选（词频权重更高）才接管，避免把引擎已有的好纠错改坏
-        if best_words.is_empty() || best_score <= orig_score {
+        // 只有探测结果明显优于引擎当前首选（词频权重 ≥ 3 倍）才接管，避免把引擎已有的好纠错改坏
+        // （例如 xiexe 原首选「谢谢」367k，候选「写的」944k 仅 2.57 倍，不应抢占）。
+        // v0.9.95：末尾重复字母笔误（变体=原串删最后一个重复字母）与 CandidateRanker 的「精确音节长度优先」
+        // 口径一致：正确整句与带语气词尾的错串词频接近时（≥0.5 倍）也接受，避免 …真好哦 压住 …真好。
+        let collapsed_variant = collapsed_original == Some(best_variant.as_str());
+        let clearly_better = orig_score == i64::MIN
+            || (orig_score >= 0 && best_score >= orig_score.saturating_mul(3))
+            || (collapsed_variant && orig_score >= 0 && best_score.saturating_mul(2) >= orig_score)
+            || (orig_score < 0 && best_score > orig_score);
+        if best_words.is_empty() || !clearly_better {
             return Vec::new();
         }
         let mut out = Vec::with_capacity(best_words.len() + 1);
@@ -557,6 +2018,11 @@ pub fn reset() {
     ENGINE.with(|cell| {
         if let Some(engine) = cell.borrow_mut().as_mut() {
             engine.session.command(Command::Cancel);
+            engine.last_rerank_key = None;
+            engine.last_sentence_key = None;
+            engine.expanded_initial = None;
+            engine.snapshot_valid = false;
+            engine.sentence_pending = false;
         }
     });
 }
@@ -585,6 +2051,8 @@ pub fn set_prediction_allowed(allowed: bool) {
     ENGINE.with(|cell| {
         if let Some(engine) = cell.borrow_mut().as_mut() {
             engine.session.set_prediction_allowed(allowed);
+            engine.snapshot_valid = false;
+            engine.sentence_pending = false;
         }
     });
 }
@@ -623,7 +2091,7 @@ pub fn set_learning_enabled(enabled: bool) -> bool {
     ok
 }
 
-/// setNeuralRerankEnabled(enabled)：开关本地神经整句重排（需重建会话，保留个人短语表）。
+/// setNeuralRerankEnabled(enabled)：开关本地神经整句重排（默认开启；需重建会话，保留个人短语表）。
 /// 返回最终是否已处于目标状态；引擎尚未 init 时只记录偏好，下次 init 生效。
 pub fn set_neural_rerank_enabled(enabled: bool) -> bool {
     let current = ENGINE.with(|cell| cell.borrow().as_ref().map(|_| NEURAL_ENABLED.with(|c| c.get())));
@@ -654,6 +2122,33 @@ pub fn set_neural_rerank_enabled(enabled: bool) -> bool {
     ok
 }
 
+/// setFuzzyEnabled(enabled)：开关全拼模糊音（需重建会话，保留个人短语表，并沿用当前学习开关）。
+/// 返回最终是否已处于目标状态；引擎尚未 init 时只记录偏好，下次 init 生效。
+pub fn set_fuzzy_enabled(enabled: bool) -> bool {
+    let has_engine = ENGINE.with(|cell| cell.borrow().is_some());
+    FUZZY_ENABLED.with(|c| c.set(enabled));
+    if !has_engine {
+        return true;
+    }
+    let taken = ENGINE.with(|cell| cell.borrow_mut().take());
+    let Some(mut engine) = taken else {
+        return false;
+    };
+    let dict_dir = engine.dict_dir.clone();
+    let phrases = std::mem::take(&mut engine.phrases);
+    drop(engine);
+    let ok = init(&dict_dir);
+    if ok {
+        restore_phrases(&phrases);
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.phrases = phrases;
+            }
+        });
+    }
+    ok
+}
+
 /// setRescoringContext(context)：把最近上屏的文字交给引擎，作为整句联想（神经重排）的上下文。
 /// 引擎只保留最后 64 个字符；未 init 时忽略。
 pub fn set_rescoring_context(context: &str) {
@@ -662,6 +2157,8 @@ pub fn set_rescoring_context(context: &str) {
             engine.session.set_rescoring_context(context);
             let tail: Vec<char> = context.chars().rev().take(8).collect();
             engine.context = tail.into_iter().rev().collect();
+            engine.snapshot_valid = false;
+            engine.sentence_pending = false;
         }
     });
 }
@@ -678,6 +2175,31 @@ pub fn rerank_metrics() -> (u64, u64, u64, u64, u64) {
             rr.stats.reranked_snapshots,
         ),
         None => (0, 0, 0, 0, 0),
+    })
+}
+
+/// v0.9.96 P1 诊断：返回神经重排真实调用计数与最近分数分布（不改变行为）。
+/// (loaded, enabled, rerank_calls, scored_candidates, reranked_snapshots, margin_positive_events,
+///  last_min_score, last_max_score, last_best_margin, max_best_margin)
+pub fn rerank_diagnostics() -> (bool, bool, u64, u64, u64, u64, f32, f32, f32, f32) {
+    ENGINE.with(|cell| {
+        let borrow = cell.borrow();
+        let enabled = borrow.as_ref().is_some_and(|e| e.reranker.is_some()) && NEURAL_ENABLED.with(|c| c.get());
+        match borrow.as_ref().and_then(|e| e.reranker.as_ref()) {
+            Some(rr) => (
+                true,
+                enabled,
+                rr.stats.rerank_calls,
+                rr.stats.scored_candidates,
+                rr.stats.reranked_snapshots,
+                rr.stats.margin_positive_events,
+                rr.stats.last_min_score,
+                rr.stats.last_max_score,
+                rr.stats.last_best_margin,
+                rr.stats.max_best_margin,
+            ),
+            None => (false, enabled, 0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0),
+        }
     })
 }
 
@@ -754,6 +2276,7 @@ const LEARNING_MAX_BYTES: u64 = 20 * 1024 * 1024;
 /// 清理顺序：先删低价值、可再学习的记录，用户手动词条与置顶词条始终保留。
 /// `LEARNED_ONLY` 前缀表示只清理引擎自动学习的 upsert，不碰 `user_inserted=1` 与删除墓碑。
 const LEARNING_EVICTION: &[(&str, &str)] = &[
+    ("candidate_usage_counts", "ORDER BY use_count ASC, updated_at ASC"),
     ("candidate_selection_state", "ORDER BY selection_count ASC, rowid ASC"),
     ("pick_transitions", "ORDER BY updated_at ASC, count ASC"),
     ("personal_trigram", "ORDER BY count ASC"),
@@ -898,6 +2421,7 @@ pub fn prune_learning_store() -> i64 {
 /// 由 ImeService.onDestroy 调用；之后再次 init 可以重新开始。
 pub fn shutdown() {
     let had_engine = ENGINE.with(|cell| cell.borrow_mut().take().is_some());
+    SENTENCE_MODEL_LOADED.with(|c| c.set(false));
     LEARNING_ENABLED.with(|c| c.set(true));
     if had_engine {
         msime_engine::shutdown();
@@ -907,6 +2431,19 @@ pub fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fuzzy_rules_cover_all_expected_pairs_and_switch_threads_preference() {
+        let expected = fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH | fuzzy_rule::N_L
+            | fuzzy_rule::F_H | fuzzy_rule::R_L | fuzzy_rule::AN_ANG | fuzzy_rule::EN_ENG
+            | fuzzy_rule::IN_ING | fuzzy_rule::IAN_IANG | fuzzy_rule::UAN_UANG;
+        assert_eq!(FUZZY_RULES, expected, "默认必须精确包含 11 组模糊音（含 f/h、r/l），不得静默增减");
+        assert!(FUZZY_ENABLED.with(|c| c.get()));
+        assert!(set_fuzzy_enabled(false));
+        assert!(!FUZZY_ENABLED.with(|c| c.get()));
+        assert!(set_fuzzy_enabled(true));
+        assert!(FUZZY_ENABLED.with(|c| c.get()));
+    }
 
     #[test]
     fn pinyin_syllables_table_is_sorted_for_binary_search() {
@@ -932,7 +2469,7 @@ mod tests {
 
     #[test]
     fn prune_learning_db_enforces_cap_and_keeps_user_words() {
-        let path = std::env::temp_dir().join(format!("miniime-prune-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("milaniem-prune-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         {
             let conn = Connection::open(&path).unwrap();

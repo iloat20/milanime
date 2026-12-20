@@ -43,6 +43,7 @@ pub fn set_fixed_position(
         .execute(params![context, entry_key, value, position])?;
     // Any `?` above leaves the transaction to the connection guard's rollback.
     journal.execute_batch("COMMIT")?;
+    invalidate_fixed_cache(user_db);
     Ok(())
 }
 
@@ -58,6 +59,7 @@ pub fn clear_fixed_position(
             "DELETE FROM fixed_candidate_positions WHERE context_key=?1 AND entry_key=?2 AND value=?3",
         )?
         .execute(params![context, entry_key, value])?;
+    invalidate_fixed_cache(user_db);
     Ok(())
 }
 
@@ -72,6 +74,79 @@ pub fn is_fixed(user_db: &Path, context: &str, entry_key: &str, value: &str) -> 
         )
         .and_then(|mut statement| statement.exists(params![context, entry_key, value]))
         .unwrap_or(false)
+}
+
+/// 热路径固定位置缓存：每个候选列表都会查固定位置，不能每次 open SQLite。
+/// key=(journal 路径, context)，用文件 (mtime_ns, len) 校验外部写入；进程内写入同步 remove 失效。
+type FixedRows = Vec<(String, String, i32)>;
+fn fixed_cache() -> &'static std::sync::Mutex<HashMap<(std::path::PathBuf, String), (u128, u64, std::sync::Arc<FixedRows>)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<(std::path::PathBuf, String), (u128, u64, std::sync::Arc<FixedRows>)>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+/// v0.9.105：按日志文件戳缓存“这张库里是否曾经有过任何固定位置行”。
+/// 绝大多数输入法用户从未固定过候选，但用户库只要因学习/个人词库而存在，
+/// 原热路径仍会为每键构造完整 position_context 并查询一次空表；这里先做 O(1) 判空直接返回。
+type AnyFixedStamp = (u128, u64, bool, std::time::Instant);
+fn any_fixed_cache() -> &'static std::sync::Mutex<HashMap<std::path::PathBuf, AnyFixedStamp>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<std::path::PathBuf, AnyFixedStamp>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+/// 空表判定按最多 500ms 的节流重新核对文件戳；同一进程 set/clear 会立即删除缓存项。
+/// 外部进程写入最多延迟一个节拍可见，避免每键多次 stat 成为长句热路径固定开销。
+pub(crate) fn has_any_fixed_rows_cached(user_db: &Path) -> bool {
+    const RECHECK: std::time::Duration = std::time::Duration::from_millis(500);
+    if let Ok(g) = any_fixed_cache().lock() {
+        if let Some((_, _, has, checked)) = g.get(user_db) {
+            if checked.elapsed() < RECHECK { return *has; }
+        }
+    }
+    let Ok(md) = std::fs::metadata(user_db) else { return false };
+    let stamp = (
+        md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0),
+        md.len(),
+    );
+    let has = open_journal(user_db)
+        .ok()
+        .and_then(|journal| {
+            journal
+                .prepare_cached("SELECT 1 FROM fixed_candidate_positions LIMIT 1")
+                .and_then(|mut statement| statement.exists([]))
+                .ok()
+        })
+        .unwrap_or(false);
+    if let Ok(mut g) = any_fixed_cache().lock() {
+        if g.len() > 64 { g.clear(); }
+        g.insert(user_db.to_path_buf(), (stamp.0, stamp.1, has, std::time::Instant::now()));
+    }
+    has
+}
+fn file_stamp(p: &Path) -> (u128, u64) {
+    let Ok(md) = std::fs::metadata(p) else { return (0, 0) };
+    let ns = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+    (ns, md.len())
+}
+fn invalidate_fixed_cache(user_db: &Path) {
+    if let Ok(mut g) = fixed_cache().lock() {
+        g.retain(|(p, _), _| p != user_db);
+    }
+    if let Ok(mut g) = any_fixed_cache().lock() {
+        g.remove(user_db);
+    }
+}
+pub(crate) fn fixed_rows_cached(user_db: &Path, context: &str) -> Result<std::sync::Arc<FixedRows>> {
+    let stamp = file_stamp(user_db);
+    let key = (user_db.to_path_buf(), context.to_string());
+    if let Ok(g) = fixed_cache().lock() {
+        if let Some((ns, len, rows)) = g.get(&key) {
+            if (*ns, *len) == stamp { return Ok(rows.clone()); }
+        }
+    }
+    let rows = std::sync::Arc::new(fixed_rows(user_db, context)?);
+    if let Ok(mut g) = fixed_cache().lock() {
+        if g.len() > 256 { g.clear(); }
+        g.insert(key, (stamp.0, stamp.1, rows.clone()));
+    }
+    Ok(rows)
 }
 
 /// The context's fixed rows `(entry_key, value, position)` in slot order.
@@ -136,15 +211,16 @@ pub(crate) fn apply_fixed_positions_with_state(
         return;
     }
     // This runs for every candidate list, so a session that never fixed anything must not create the journal on its first keystroke. The reference created it here and found no rows, so the online rows are still re-homed below.
-    let fixed = if journal_exists {
+    let fixed_cached = if journal_exists {
         // An unreadable journal leaves the list as it is: the reference returns before touching it (J:1279-1287), and the list must still be shown.
-        let Ok(fixed) = fixed_rows(user_db, context) else {
+        let Ok(fixed) = fixed_rows_cached(user_db, context) else {
             return;
         };
         fixed
     } else {
-        Vec::new()
+        std::sync::Arc::new(Vec::new())
     };
+    let fixed: &[(String, String, i32)] = fixed_cached.as_slice();
 
     let mut dynamic_candidates = Vec::new();
     if !keep_dynamic_candidate_positions
@@ -177,8 +253,8 @@ pub(crate) fn apply_fixed_positions_with_state(
             None => None,
         };
         if let Some(mut item) = found {
-            item.fixed_position = position;
-            rows.push((item, position));
+            item.fixed_position = *position;
+            rows.push((item, *position));
         }
     }
     candidates.retain(|item| !fixed_row_contains(&rows, &item.word));

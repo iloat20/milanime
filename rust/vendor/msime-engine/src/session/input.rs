@@ -1769,7 +1769,13 @@ impl InputSession {
     }
 
     /// input_session_composition.cpp:379-385. While a caret prefix is decoded the prefix list is the one on screen, so it is the one widened; the reference's caret-prefix overlay widened only the hidden whole-input list and reported growth the host could not see.
+    #[allow(dead_code)]
     pub(super) fn expand_initial_candidates(&mut self) -> bool {
+        self.expand_initial_candidates_limited(usize::MAX)
+    }
+
+    /// v0.9.99：宿主按显示上限限制首字母展开行数（26 键 Quanpin）。
+    pub(super) fn expand_initial_candidates_limited(&mut self, row_limit: usize) -> bool {
         self.exit_date_time_menu();
         if self.conversion.is_some() {
             return false;
@@ -1791,7 +1797,7 @@ impl InputSession {
                 &mut self.prefix_candidates,
             )
         } else {
-            self.engine.expand_initial_candidates()
+            self.engine.expand_initial_candidates_limited(row_limit)
         };
         if !grew {
             return false;

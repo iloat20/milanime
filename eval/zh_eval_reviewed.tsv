@@ -1,0 +1,64 @@
+# category	preedit	expected(pipe separated)	note
+# 人工复核口径：仅修正明确错题，不改动原始 zh_eval.tsv；其余保留原标签
+daily	nihao	你好	
+daily	xiexie	谢谢	
+daily	zaoshanghao	早上好	
+daily	wanshanghao	晚上好	
+daily	chifanlema	吃饭了吗	
+daily	jintiantianqihenhao	今天天气很好	
+daily	mingtianjiantongxue	明天见同学	
+daily	qingbangwokaiyixiachuang	请帮我开一下窗	
+daily	zhegewentiyaozixikaolv	这个问题要仔细考虑	
+daily	woxihuandazhongwen	我喜欢打中文	
+daily	zhuangbeitihuanle	装备替换了	
+daily	shoujiyijingchongman	手机已经充满	
+long	jintiantianqizhenhaowomenyiqiqukuaiba	今天天气真好我们一起去快吧	原期望「一起去快吧」自然度低且 kuai 对应「快」；保留原期望待人工确认
+long	qingniyihuierdaoanzhuoshangzhaodao	请你一会儿到安卓上找到	原期望「一回儿」与 yi'hui'er/常用词不符；复核为「一会儿」
+long	zhejianshiqingyinggaigengjiazhongshi	这件事情应该更加重视	
+long	womenxuyaoyigegengqingxidejiejuefangan	我们需要一个更清晰的解决方案	原 yi'ge'ren 是「一个人」，与期望「更(geng)」不符；复核 preedit 改 yi'ge'geng'qing'xi，期望改为「我们需要一个更清晰的解决方案」
+long	bangzhuwanchengyijiankunnanrenwu	帮助完成一件困难任务	yi'jian 同音歧义（一件/意见），保留原期望待人工确认
+long	yangeanzhaoguidingjiaofuzengjiaziliao	严格按照规定交付增加资料	
+long	zhongwenshurufadedifangzhishi	中文输入法的地方知识	zhi'shi 同音歧义（知识/只是），保留原期望待人工确认
+long	tianqiyubaoshuomingtianhuixiayule	天气预报说明天会下雨了	
+jianpin	nh	你好	
+jianpin	sm	什么	
+jianpin	wm	我们	原 preedit wn 拼不出「我们」(wm)；复核改为 wm→我们
+jianpin	wsm	为什么	
+jianpin	zgr	中国人	
+jianpin	zgrm	中国人民	
+jianpin	bj	北京	
+jianpin	sh	上海|生活	歧义简拼，上海/生活为长尾；保留原期望，Top8 不命中不视为候选丢失
+jianpin	gz	广州|工作	
+jianpin	cd	成都|程度	
+jianpin	wmyqqgy	我们一起去公园	长简拼整句组合能力缺口；保留原期望
+jianpin	jttq	今天天气	
+typo	nihkao	你好	
+typo	nihoa	你好	
+typo	zhongguoo	中国	
+typo	shijiee	世界	
+typo	niko	你好	需两处编辑且 Nikon/人名合法；保留原期望
+typo	zhonngguo	中国	
+typo	xiexe	谢谢	
+polyphone	chong'qing	重庆	
+polyphone	yin'hang	银行	
+polyphone	xing'zou	行走	
+polyphone	zhang'da	长大|张达	
+polyphone	diao'cha	调查	
+polyphone	yue'se	月色|越色	
+polyphone	le'le	乐乐|了了	
+name	liu'de'hua	刘德华	
+name	bei'jing'da'xue	北京大学	
+name	zhang'wei	张伟	
+name	li'na	李娜	
+name	wang'xiao'ming	王晓明|王小明	
+name	shang'hai'tan	上海滩	
+mix	wo'yao'meeting	我要meeting	
+mix	wo'yao'wifi	我要wifi	
+mix	wo'yao'abc	我要abc	
+mix	wo'yao'python	我要python	
+mix	wo'yao'ai	我要AI	
+mix	wo'yao'ipo	我要IPO	
+protect	sj	设计|时间	
+protect	rq	日期|人气	歧义简拼，期望仅列 2 词偏窄；保留原期望
+protect	xq	星期|心情	歧义简拼，期望仅列 2 词偏窄；保留原期望
+protect	tq	天气|提起	歧义简拼，期望仅列 2 词偏窄；保留原期望

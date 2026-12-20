@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MiniIME"
+rootProject.name = "milaniem"
 include(":app")

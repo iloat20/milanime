@@ -52,7 +52,7 @@ use crate::user_dictionary::typo_profile::PersonalTypoProfile;
 use super::series::{
     append_unique_words, fold_reading, has_corrected_cut, lead_literal_abbreviation_phrases,
     mark_autocorrect_candidates, merge_alternative_rows, merge_alternative_segmentations,
-    merge_series_by_coverage, resolve_series_query, series_cache_key, SeriesResolution,
+    merge_series_by_coverage, merge_series_by_coverage_borrowed, resolve_series_query, series_cache_key, SeriesResolution,
     ALTERNATIVE_SEGMENTATION_CANDIDATE_LIMIT, AUTOCORRECT_CUT_KBEST, LONGER_PHRASE_EXTRA_SYLLABLES,
     LONGER_PHRASE_LIMIT, MAX_SYLLABLES_FOR_MULTIPLE_SEGMENTATIONS,
 };
@@ -67,6 +67,17 @@ mod path_page;
 use path_page::PathPage;
 
 pub const CACHE_CAPACITY: usize = 128;
+/// 对外只暴露前 80 条（宿主 MAX_CANDIDATES）；热路径内部只保留略多于 80 条，
+/// 避免每次按键克隆/排序数百条永不展示的候选（实测 dict 段 8ms 的主因）。
+pub const HOT_RESULT_LIMIT: usize = 96;
+/// 只读词典模糊路径结果的全局热缓存（键：规则位 + 切分串）。
+static HOT_FUZZY_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(u32, String), Vec<WordItem>>>> =
+    std::sync::OnceLock::new();
+/// v0.9.101：模糊热结果的只读共享缓存（按规则分组、按切分串借用查询，无 key String 分配）。
+/// 热路径直接借出 Arc<Vec<WordItem>> 并与精确结果合并，消除每键整份模糊候选 Vec 克隆。
+static HOT_FUZZY_ARC_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<u32, std::collections::HashMap<String, Arc<Vec<WordItem>>>>>,
+> = std::sync::OnceLock::new();
 pub const TYPO_SPAN_CACHE_CAPACITY: usize = 512;
 /// 词网格的跨度查询结果按跨度缓存的条数。九键每按一键要对几十条切分各解一次词网格，这些切分大量共用同样的跨度，下一键又会重复上一键的大部分跨度，所以容量按一次长输入里出现的不同跨度数来定。
 pub const LATTICE_SPAN_CACHE_CAPACITY: usize = 4096;
@@ -82,7 +93,7 @@ pub const SPARSE_FALLBACK_THRESHOLD: usize = 8;
 /// Twice the series cache's capacity: more keys than that cannot all still be cached.
 pub const PERSONAL_SCORED_KEY_LIMIT: usize = 256;
 /// The reference's `INT_MAX` row limit, kept as a finite value so every `LIMIT` bind stays in range.
-const UNLIMITED_ROWS: usize = i32::MAX as usize;
+pub(crate) const UNLIMITED_ROWS: usize = i32::MAX as usize;
 /// The budget of fuzzy paths one `fuzzy_candidates` call may query, shared by every prefix length (QD:1691).
 const FUZZY_PATH_BUDGET: usize = 128;
 const FUZZY_ROW_LIMIT: usize = 128;
@@ -214,12 +225,20 @@ pub struct QuanpinDictionary {
     segment_row_cache: FifoCache<String, Vec<DictRow>>,
     /// 每条切分的 `query_longer_phrases` 结果，键是切分本身。
     longer_row_cache: FifoCache<String, Vec<DictRow>>,
+    /// v0.9.96：多字母简拼整句合成结果缓存（DP 生成，有界 64；只含合成整句，不污染普通词典页）。
+    initialism_sentence_cache: FifoCache<String, Vec<WordItem>>,
+    /// v0.9.95：单字母展开后的完整首字母表行（只读主词典，不随会话 commit/reset 清空；
+    /// 只对 26 个首字母生效，内存上限为这些首字母的全部行，避免每次重开组字重复全表 SQL）。
+    expanded_initial_cache: HashMap<String, Vec<WordItem>>,
     /// `fuzzy_candidates` 里每个前缀那一次批量查询的结果，键是模糊规则、路径上限和前缀切分；三者定下来，查的路径和返回的行就定了。
     fuzzy_row_cache: FifoCache<u64, CachedFuzzyRows>,
     /// 上面四个行缓存填入时的 `PRAGMA data_version`。它们只存词典行，随其他缓存一起清空；此外每次真正计算一个查询前都对一次版本，别的连接写过词典就先清掉，所以命中的行永远和此刻直接查库一样，不会像 `cache` 那样等到下次 `reset_cache_if_database_changed` 才更新。
     row_cache_version: Option<i64>,
     /// `RowCacheBatch` 存活期间为当前这段读事务开始的时刻：版本在这段开始时对过，段内的查询不再逐条对；一段超过 `ROW_CACHE_BATCH_SPAN` 就提交、重开并重新对版本。
     row_cache_batch: Option<Instant>,
+    /// 外部词典版本检查节流（PRAGMA data_version 实测约 3–4ms/次；250ms 检查一次，进程内写入显式清缓存）。
+    last_db_ping: Option<Instant>,
+    last_row_version_ping: Option<Instant>,
     /// 词网格解码查二元分的备忘，跨查询保留；表不变它就一直有效，见 `BigramMemo`。
     bigram_memo: RefCell<BigramMemo>,
     /// 整句解码结果，键见 `sentence_decode_key`。解码只取决于音节、词典行、n 元表、个人模型和整句选项：词典行变了随行缓存清空，个人模型按条目记的版本核对，整句选项和纠错资料变了在各自的 setter 里清空。
@@ -271,9 +290,13 @@ impl QuanpinDictionary {
             lattice_span_cache: FifoCache::new(LATTICE_SPAN_CACHE_CAPACITY),
             segment_row_cache: FifoCache::new(ROW_CACHE_CAPACITY),
             longer_row_cache: FifoCache::new(ROW_CACHE_CAPACITY),
+            initialism_sentence_cache: FifoCache::new(64),
+            expanded_initial_cache: HashMap::new(),
             fuzzy_row_cache: FifoCache::new(ROW_CACHE_CAPACITY),
             row_cache_version: None,
             row_cache_batch: None,
+            last_db_ping: None,
+            last_row_version_ping: None,
             bigram_memo: RefCell::default(),
             sentence_decode_cache: FifoCache::new(SENTENCE_DECODE_CACHE_CAPACITY),
             rerankers: Vec::new(),
@@ -307,10 +330,14 @@ impl QuanpinDictionary {
                 Vec::new()
             };
             let typed = fuzzy_segmentation(segmentation, &normalized_segments);
-            let rows = self.fuzzy_candidates(typed.as_ref(), fuzzy);
+            let rows = {
+                let _scope = crate::hot::Scope::new(crate::hot::FUZZY);
+                self.fuzzy_candidates(typed.as_ref(), fuzzy)
+            };
             // 同词的字面前缀不能遮住覆盖更多输入的模糊整词。
             merge_series_by_coverage(&mut result, rows);
             yield_stand_in_sentence_to_fuzzy_rows(&mut result);
+            if result.len() > HOT_RESULT_LIMIT { result.truncate(HOT_RESULT_LIMIT); }
             // 按字母数重排会把多一个字母的删字纠错（shng → shang）排回字面简拼整词前面，哪怕模糊音一行也没查到；纠错在作用时把 `query_exact` 定下的先后和保座再做一遍（#9903）。
             if has_corrected_cut(
                 raw,
@@ -327,7 +354,238 @@ impl QuanpinDictionary {
             &self.pinyin_segmentation,
             &self.alternative_segmentations,
         );
+        // v0.9.96：多字母纯声母简拼（mtyqq / wmyqqgy / bjdx …）整句合成。
+        // 只在输入无法完整切分为合法音节、无 apostrophe、4..8 个小写字母且不含元音（纯声母串）时启用；
+        // 用真实词库 jianpin 索引做 DP/beam 组合（词频 + 多字词长度奖励），不硬编码任何短语；
+        // 合成结果带 sentence_association + Generated 来源，追加在正常词候选之后（snapshot 来源隔离配额约束）。
+        if let Some(synth) = self.initialism_sentence_rows(raw) {
+            // 保留前 2 条原有正常候选顺序，其后插入合成的整句候选（来源 Generated + sentence_association，
+            // 下游 Kotlin 来源隔离配额把长句变体限制在辅助区，不挤占正常首选）。
+            let existing: HashSet<String> = result.iter().map(|i| i.word.to_string()).collect();
+            let mut fresh = Vec::new();
+            let mut seen = existing;
+            for item in synth {
+                if seen.insert(item.word.to_string()) {
+                    fresh.push(item);
+                }
+            }
+            let at = result.len().min(2);
+            result.splice(at..at, fresh);
+        }
+        if result.len() > HOT_RESULT_LIMIT { result.truncate(HOT_RESULT_LIMIT); }
         result
+    }
+
+    /// v0.9.101：与 [query] 语义逐项一致，但把候选写入调用方复用缓冲 `out`，
+    /// 并在精确/模糊缓存命中时直接向缓冲追加（不再每键新建整份 Vec<WordItem>）。
+    pub fn query_into(
+        &mut self,
+        raw: &str,
+        segmentation: &str,
+        autocorrect_types: u32,
+        fuzzy: FuzzyPinyinOptions,
+        out: &mut Vec<WordItem>,
+    ) {
+        let pd = std::env::var_os("MILANIEM_PROFILE_DICT").is_some();
+        let t0 = pd.then(std::time::Instant::now);
+        out.clear();
+        self.query_exact_into(raw, segmentation, autocorrect_types, out);
+        let t1 = pd.then(std::time::Instant::now);
+        let mut tf = t1; let mut tm = t1; let mut ts = t1; let mut tc = t1;
+        if fuzzy.rules != 0 && !raw.is_empty() {
+            let normalized_segments = if segmentation.is_empty() {
+                self.resolve_segments(raw, segmentation)
+            } else {
+                Vec::new()
+            };
+            let typed = fuzzy_segmentation(segmentation, &normalized_segments);
+            let rows = {
+                let _scope = crate::hot::Scope::new(crate::hot::FUZZY);
+                self.fuzzy_candidates_arc(typed.as_ref(), fuzzy)
+            };
+            tf = pd.then(std::time::Instant::now);
+            merge_series_by_coverage_borrowed(out, rows.as_slice());
+            tm = pd.then(std::time::Instant::now);
+            yield_stand_in_sentence_to_fuzzy_rows(out);
+            if out.len() > HOT_RESULT_LIMIT { out.truncate(HOT_RESULT_LIMIT); }
+            ts = pd.then(std::time::Instant::now);
+            if has_corrected_cut(
+                raw,
+                &self.pinyin_segmentation,
+                &self.alternative_segmentations,
+            ) {
+                lead_literal_abbreviation_phrases(out, raw, self.abbreviation_kept_seat());
+            }
+            tc = pd.then(std::time::Instant::now);
+        }
+        mark_autocorrect_candidates(
+            out,
+            raw,
+            &self.pinyin_segmentation,
+            &self.alternative_segmentations,
+        );
+        let t2 = pd.then(std::time::Instant::now);
+        if let Some(synth) = self.initialism_sentence_rows(raw) {
+            let existing: HashSet<String> = out.iter().map(|i| i.word.to_string()).collect();
+            let mut fresh = Vec::new();
+            let mut seen = existing;
+            for item in synth {
+                if seen.insert(item.word.to_string()) {
+                    fresh.push(item);
+                }
+            }
+            let at = out.len().min(2);
+            out.splice(at..at, fresh);
+        }
+        let t3 = pd.then(std::time::Instant::now);
+        if out.len() > HOT_RESULT_LIMIT { out.truncate(HOT_RESULT_LIMIT); }
+        if let (true, Some(t0), Some(t1), Some(tf), Some(tm), Some(ts), Some(tc), Some(t2), Some(t3)) = (pd,t0,t1,tf,tm,ts,tc,t2,t3) {
+            eprintln!("dict_profile exact={}us fuzzy={}us merge={}us stand={}us corr={}us mark={}us init={}us len={}",
+                (t1-t0).as_micros(), (tf-t1).as_micros(), (tm-tf).as_micros(), (ts-tm).as_micros(), (tc-ts).as_micros(), (t2-tc).as_micros(), (t3-t2).as_micros(), out.len());
+        }
+    }
+
+    /// v0.9.96：多字母简拼整句合成（通用词库 DP，不硬编码词/不改标签）。
+    /// 返回 None 表示输入不满足纯简拼条件或没有可用路径。
+    fn initialism_sentence_rows(&mut self, raw: &str) -> Option<Vec<WordItem>> {
+        // v0.9.106：先从字节流做长度/小写/元音门禁，长句每键不再先分配并收集 34 字符 String。
+        let mut n = 0usize;
+        for b in raw.bytes() {
+            if b == b'\'' { continue; }
+            if !b.is_ascii_lowercase() { return None; }
+            n += 1;
+            if n > 8 { return None; }
+            if matches!(b, b'a' | b'e' | b'i' | b'o' | b'u') { return None; }
+        }
+        if n < 4 { return None; }
+        let letters: String = raw.chars().filter(|&c| c != '\'').collect();
+        if is_complete_pinyin_input(&letters) {
+            return None;
+        }
+        if let Some(cached) = self.initialism_sentence_cache.get(&letters) {
+            return Some(cached);
+        }
+        const BEAM: usize = 12;
+        const SPAN_LIMIT: usize = 24;
+        const FINAL_PER_PREFIX: usize = 16;
+        #[derive(Clone)]
+        struct Path {
+            words: Vec<String>,
+            keys: Vec<String>,
+            score: f64,
+        }
+        let n = letters.len();
+        let mut states: Vec<Vec<Path>> = vec![Vec::new(); n + 1];
+        states[0].push(Path { words: Vec::new(), keys: Vec::new(), score: 0.0 });
+        let mut span_rows: HashMap<String, Vec<(String, String, f64)>> = HashMap::new();
+        let mut get_rows = |code: &str, db: &PinyinDatabase| -> Vec<(String, String, f64)> {
+            if let Some(rows) = span_rows.get(code) {
+                return rows.clone();
+            }
+            let mut rows: Vec<(String, String, f64)> = Vec::new();
+            let codes = [code.to_owned()];
+            for row in db.query_jianpin_codes(&codes, SPAN_LIMIT) {
+                if row.value.chars().count() == code.len()
+                    && row.value.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+                    && !rows.iter().any(|(_, w, _)| w == &row.value)
+                {
+                    rows.push((row.key, row.value, (row.weight.max(1) as f64).ln()));
+                }
+            }
+            span_rows.insert(code.to_owned(), rows.clone());
+            rows
+        };
+        for pos in 0..n {
+            if states[pos].is_empty() {
+                continue;
+            }
+            let prefixes = states[pos].clone();
+            for span_len in 1..=4.min(n - pos) {
+                let code = &letters[pos..pos + span_len];
+                let rows = get_rows(code, &self.database);
+                if rows.is_empty() {
+                    continue;
+                }
+                let end = pos + span_len;
+                for p in &prefixes {
+                    for (key, word, log_w) in &rows {
+                        let score = p.score + log_w + 20.0 * (span_len as f64 - 1.0) - 1.0;
+                        let mut nw = p.words.clone();
+                        nw.push(word.clone());
+                        let mut nk = p.keys.clone();
+                        nk.push(key.clone());
+                        states[end].push(Path { words: nw, keys: nk, score });
+                    }
+                }
+                if end < n {
+                    let bucket = &mut states[end];
+                    bucket.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+                    let mut seen = HashSet::new();
+                    let mut kept = Vec::with_capacity(BEAM);
+                    for p in bucket.drain(..) {
+                        let sig = p.words.join("\u{1}");
+                        if seen.insert(sig) {
+                            kept.push(p);
+                            if kept.len() >= BEAM { break; }
+                        }
+                    }
+                    *bucket = kept;
+                }
+            }
+        }
+        if states[n].is_empty() {
+            return Some(Vec::new());
+        }
+        states[n].sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        let mut picked: Vec<Path> = Vec::new();
+        let mut seen_sentence = HashSet::new();
+        for p in states[n].iter().take(20) {
+            let s = p.words.join("");
+            if seen_sentence.insert(s) {
+                picked.push(p.clone());
+            }
+        }
+        let mut prefixes = Vec::<String>::new();
+        for p in states[n].iter() {
+            if p.words.is_empty() { continue; }
+            let pref = p.words[..p.words.len() - 1].join("\u{1}");
+            if !prefixes.contains(&pref) {
+                prefixes.push(pref);
+                if prefixes.len() >= 3 { break; }
+            }
+        }
+        for pref in prefixes {
+            let mut group: Vec<&Path> = states[n]
+                .iter()
+                .filter(|p| !p.words.is_empty() && p.words[..p.words.len() - 1].join("\u{1}") == pref)
+                .collect();
+            group.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+            for p in group.into_iter().take(FINAL_PER_PREFIX) {
+                let s = p.words.join("");
+                if seen_sentence.insert(s) {
+                    picked.push(p.clone());
+                }
+            }
+        }
+        picked.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        let mut out = Vec::with_capacity(picked.len().min(48));
+        for p in picked.into_iter().take(48) {
+            let word = p.words.join("");
+            if word.is_empty() { continue; }
+            // 简拼合成整句的 canonical 留空：它不是完整全拼键，避免下游把简拼误判成精确全拼句。
+            let mut item = WordItem::new(
+                &letters,
+                word,
+                (p.score * 1000.0) as i64,
+                CandidateSource::Generated,
+                "",
+            );
+            item.sentence_association = true;
+            item.sentence_words = p.words.clone();
+            out.push(item);
+        }
+        self.initialism_sentence_cache.insert(letters.clone(), out.clone());
+        Some(out)
     }
 
     /// 九键同步借用完整行筛选；只有核对失效后的系列热页允许提前排名。
@@ -426,6 +684,7 @@ impl QuanpinDictionary {
     }
 
     /// 首字母的 24 行候选展开为全部行（QD:506-558），同时更新行缓存与产生该列表的查询槽。
+    #[allow(dead_code)]
     pub fn expand_initial_candidates(
         &mut self,
         raw: &str,
@@ -434,20 +693,49 @@ impl QuanpinDictionary {
         code: &str,
         candidates: &mut Vec<WordItem>,
     ) -> bool {
+        self.expand_initial_candidates_limited(raw, segmentation, autocorrect_types, code, candidates, UNLIMITED_ROWS)
+    }
+
+    /// v0.9.99/v0.9.101：宿主仅显示 top MAX_CANDIDATES（40）时，可按 row_limit 限制首字母展开查询/缓存规模，
+    /// 保持权重降序前缀与展示顺序不变；vendor 默认入口仍传 UNLIMITED_ROWS 保持原语义。
+    pub fn expand_initial_candidates_limited(
+        &mut self,
+        raw: &str,
+        segmentation: &str,
+        autocorrect_types: u32,
+        code: &str,
+        candidates: &mut Vec<WordItem>,
+        row_limit: usize,
+    ) -> bool {
         if code.len() != 1 {
             return false;
         }
+        let row_limit = if row_limit == usize::MAX {
+            UNLIMITED_ROWS
+        } else {
+            row_limit.max(INITIAL_CANDIDATE_LIMIT)
+        };
         let is_limited_initial =
             |item: &WordItem| item.source == CandidateSource::Database && item.pinyin == code;
         let limited_count = candidates
             .iter()
             .filter(|item| is_limited_initial(item))
             .count();
-        // Exactly the cap: fewer rows means the initial has nothing more to give.
-        if limited_count != INITIAL_CANDIDATE_LIMIT {
+        // Host snapshots may already have dropped a few of the capped 24 rows (autocorrect/mixed
+        // filtering), so the visible count can be < INITIAL_CANDIDATE_LIMIT even though the
+        // dictionary query itself was capped. Do not gate on exactly 24: query the full initial
+        // rows and only report growth when there are actually more rows than shown.
+        if limited_count == 0 || limited_count > INITIAL_CANDIDATE_LIMIT {
             return false;
         }
-        let expanded = matched_items(self.database.query_initial(code, UNLIMITED_ROWS), code);
+        let expanded = if let Some(cached) = self.expanded_initial_cache.get(code) {
+            let take = cached.len().min(row_limit);
+            cached[..take].to_vec()
+        } else {
+            let rows = matched_items(self.database.query_initial(code, row_limit), code);
+            self.expanded_initial_cache.insert(code.to_string(), rows.clone());
+            rows
+        };
         if expanded.len() <= limited_count {
             return false;
         }
@@ -478,6 +766,43 @@ impl QuanpinDictionary {
         true
     }
 
+    /// v0.9.101：只读共享模糊缓存（Arc 克隆零分配、按 &str 查找无 key String 分配）。
+    /// 未命中时复用 [fuzzy_candidates] 计算一次并将结果移入 Arc 缓存，公开接口行为与分配计数不变。
+    fn fuzzy_candidates_arc(
+        &mut self,
+        segmentation: &str,
+        options: FuzzyPinyinOptions,
+    ) -> Arc<Vec<WordItem>> {
+        if options.rules == 0 || !self.database.is_open() {
+            return Arc::new(Vec::new());
+        }
+        if let Some(hit) = HOT_FUZZY_ARC_CACHE
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+            .lock()
+            .ok()
+            .and_then(|map| {
+                map.get(&options.rules)
+                    .and_then(|inner| inner.get(segmentation))
+                    .cloned()
+            })
+        {
+            return hit;
+        }
+        let rows = Arc::new(self.fuzzy_candidates(segmentation, options));
+        if let Ok(mut map) = HOT_FUZZY_ARC_CACHE
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+            .lock()
+        {
+            let total: usize = map.values().map(std::collections::HashMap::len).sum();
+            if total < 512 {
+                map.entry(options.rules)
+                    .or_default()
+                    .insert(segmentation.to_owned(), Arc::clone(&rows));
+            }
+        }
+        rows
+    }
+
     /// 切分的模糊候选按规则与读法缓存（QD:1680-1709），双拼也复用该路径。
     pub fn fuzzy_candidates(
         &mut self,
@@ -486,6 +811,16 @@ impl QuanpinDictionary {
     ) -> Vec<WordItem> {
         if options.rules == 0 || !self.database.is_open() {
             return Vec::new();
+        }
+        // 只读词典的模糊路径结果全局缓存（词典随版本替换，运行期只读）；
+        // 会话 reset / 行缓存核对不再清掉它，预热后单键热路径为一次小 Vec 克隆。
+        {
+            let key = (options.rules, segmentation.to_string());
+            if let Some(hit) = HOT_FUZZY_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new())).lock().ok()
+                .and_then(|m| m.get(&key).cloned())
+            {
+                return hit;
+            }
         }
         self.reset_cache_if_database_changed();
         let hash = fuzzy_cache_hash(options.rules, segmentation);
@@ -530,6 +865,12 @@ impl QuanpinDictionary {
                 typed,
                 &mut result,
             );
+        }
+        if result.len() > HOT_RESULT_LIMIT {
+            result.truncate(HOT_RESULT_LIMIT);
+        }
+        if let Ok(mut map) = HOT_FUZZY_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new())).lock() {
+            if map.len() < 512 { map.insert((options.rules, segmentation.to_string()), result.clone()); }
         }
         self.fuzzy_cache.insert(
             hash,
@@ -725,6 +1066,7 @@ impl QuanpinDictionary {
         self.lattice_span_cache.clear();
         self.segment_row_cache.clear();
         self.longer_row_cache.clear();
+        self.initialism_sentence_cache.clear();
         self.fuzzy_row_cache.clear();
     }
 
@@ -748,6 +1090,11 @@ impl QuanpinDictionary {
             self.database.begin_read();
             self.row_cache_batch = Some(Instant::now());
         }
+        let now = Instant::now();
+        if self.last_row_version_ping.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(250)) {
+            return;
+        }
+        self.last_row_version_ping = Some(now);
         let version = self.database.data_version();
         if version.is_none() || version != self.row_cache_version {
             self.clear_row_caches();
@@ -762,6 +1109,24 @@ impl QuanpinDictionary {
         })
     }
 
+    /// v0.9.101：把精确候选写入复用缓冲；系列热命中时直接 extend_from_slice 到已有容量。
+    fn query_exact_into(
+        &mut self,
+        raw: &str,
+        segmentation: &str,
+        types: u32,
+        out: &mut Vec<WordItem>,
+    ) {
+        let _ = self.query_exact_projected_impl(
+            raw,
+            segmentation,
+            types,
+            ColdRows::Transfer,
+            |rows, _| rows.into_owned(),
+            Some(out),
+        );
+    }
+
     /// 同步投影只能筛选、复制或移交原行，不改字段和顺序；冷页全保留时可交换副本与原页。
     /// 回调的布尔值只标识核对失效后的系列热命中，借用的冷页仍为 `false`。
     fn query_exact_projected<P: Into<ProjectedRows>>(
@@ -772,13 +1137,31 @@ impl QuanpinDictionary {
         cold: ColdRows,
         project: impl FnOnce(Cow<'_, [WordItem]>, bool) -> P,
     ) -> Vec<WordItem> {
+        self.query_exact_projected_impl(raw, segmentation, types, cold, project, None)
+            .expect("无复用输出时必须返回候选")
+    }
+
+    fn query_exact_projected_impl<P: Into<ProjectedRows>>(
+        &mut self,
+        raw: &str,
+        segmentation: &str,
+        types: u32,
+        cold: ColdRows,
+        project: impl FnOnce(Cow<'_, [WordItem]>, bool) -> P,
+        mut out: Option<&mut Vec<WordItem>>,
+    ) -> Option<Vec<WordItem>> {
         if raw.is_empty() {
-            return project(Cow::Owned(Vec::new()), false).into().selected();
+            if let Some(out) = out.as_deref_mut() {
+                out.clear();
+                return None;
+            }
+            return Some(project(Cow::Owned(Vec::new()), false).into().selected());
         }
         self.current_autocorrect_types = types;
         if types & TYPO_EDGE_TYPES != 0 {
-            // Only a stat per query unless the journal changed. Lists built without a mask never depend on the profile.
-            self.typo_profile.refresh_if_changed();
+            // v0.9.105：热路径把日志文件戳核对节流到 250ms（同进程写入即时更新共享 generation）。
+            // Lists built without a mask never depend on the profile.
+            self.typo_profile.refresh_if_changed_throttled();
             let generation = self.typo_profile.generation();
             if generation != self.typo_generation {
                 self.typo_generation = generation;
@@ -831,13 +1214,19 @@ impl QuanpinDictionary {
         self.alternative_segmentations = marking_alternatives;
         self.drop_personal_scored_results();
         if self.series_cache.contains(&slot) {
-            if self.database.database_changed() {
+            let ch = self.database_changed_throttled();
+            if ch {
                 // 清空切分备忘前取得重建需要的音节，保留原先的缓存复用与分配成本。
                 segments.get_or_insert_with(|| self.resolve_segments(raw, segmentation));
                 self.reset_cache();
             }
             if let Some(cached) = self.series_cache.get_ref(&slot) {
-                return project(Cow::Borrowed(cached), true).into().selected();
+                if let Some(out) = out.as_deref_mut() {
+                    out.clear();
+                    out.extend_from_slice(cached);
+                    return None;
+                }
+                return Some(project(Cow::Borrowed(cached), true).into().selected());
             }
         }
 
@@ -896,6 +1285,10 @@ impl QuanpinDictionary {
                 );
             }
         }
+        // 只保留展示上限附近的候选：宿主最多取 80 条，当前/备选/纠错都已合并排序完毕。
+        if result.len() > HOT_RESULT_LIMIT {
+            result.truncate(HOT_RESULT_LIMIT);
+        }
         let (cached, projected) = match cold {
             ColdRows::Transfer => {
                 let cached = result.clone();
@@ -936,7 +1329,12 @@ impl QuanpinDictionary {
         if let Some(slot) = personal_slot {
             self.remember_personal_scored_key(slot);
         }
-        projected
+        if let Some(out) = out.as_deref_mut() {
+            *out = projected;
+            None
+        } else {
+            Some(projected)
+        }
     }
 
     /// 完整词继续按词频合并，字面备选另外补齐前缀和整句，不能叠加一层纠错。
@@ -1123,6 +1521,7 @@ impl QuanpinDictionary {
         }
 
         if segments.len() >= 2 && has_only_complete_pinyin_segments(segments) {
+            let _scope = crate::hot::Scope::new(crate::hot::DECODE);
             if include_typos {
                 self.merge_sentences(&mut result, raw, segmentation, segments);
             } else {
@@ -1384,6 +1783,7 @@ impl QuanpinDictionary {
         segmentation: &str,
         segments: &[String],
     ) -> Vec<WordItem> {
+        let _scope = crate::hot::Scope::new(crate::hot::SQL);
         let result = self.query_database(segments, segmentation);
         self.cache.insert(
             cache_key.to_owned(),
@@ -1497,8 +1897,18 @@ impl QuanpinDictionary {
     }
 
     /// QD:1409-1432.
+    fn database_changed_throttled(&mut self) -> bool {
+        let now = Instant::now();
+        if self.last_db_ping.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(250)) {
+            return false;
+        }
+        self.last_db_ping = Some(now);
+        self.database.database_changed()
+    }
+
     fn reset_cache_if_database_changed(&mut self) {
         if self.database.database_changed() {
+            self.expanded_initial_cache.clear();
             self.reset_cache();
         }
     }

@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">MiniIME</string>
-    <string name="subtype_zh">拼音</string>
+    <string name="app_name">米兰键盘</string>
+    <string name="app_name_en">milaniem</string>
+    <string name="subtype_zh">米兰键盘</string>
 
     <!-- 关于页 -->
-    <string name="settings_title">MiniIME 关于</string>
+    <string name="settings_title">米兰键盘</string>
+    <string name="settings_subtitle">milaniem</string>
+    <string name="about_name_en">英文名：milaniem</string>
     <string name="about_privacy">完全离线、零权限：不申请麦克风、网络、存储等任何权限，不采集或上传任何输入数据，也不做输入行为统计。</string>
-    <string name="about_behavior">全拼输入，内置常见模糊音（zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing、ian/iang、uan/uang）；按键无震动、无音效；固定简体。</string>
+    <string name="about_behavior">全拼输入，内置常见模糊音（zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang）；按键无震动、无音效；固定简体。</string>
     <!-- 键盘右下角动作键文案 -->
     <string name="action_send">发送</string>
     <string name="action_search">搜索</string>
@@ -20,5 +23,5 @@
     <string name="about_dict_pending">首次启用键盘时自动解压</string>
     <string name="about_license">词库数据来自水杉输入法数据包 2.0.41：代码 MPL-2.0，词库 GPL-3.0 与 CC-BY-SA-4.0。许可证原文随 APK 打包在 assets/dict/licenses 目录。</string>
     <string name="settings_slider_label">%1$s%2$s</string>
-    <string name="settings_neural_rerank">神经整句重排（本地 4MB 模型）</string>
+    <string name="settings_neural_rerank">神经整句重排（本地小模型，默认开启）</string>
 </resources>

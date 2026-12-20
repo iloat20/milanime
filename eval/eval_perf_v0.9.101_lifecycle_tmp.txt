@@ -1,0 +1,15 @@
+# run=1
+phase=init init_ms=212.0 alloc=151011 bytes=19812170 rss_kb=40248 hwm_kb=40248 model_loaded=true model_load_us=7669
+phase=first_key key=n cands=40 us=438 alloc=125 bytes=19682 rss_kb=40504 hwm_kb=40504
+phase=warm_first_key reset_us=3 key=n cands=40 us=55 alloc=41 bytes=9955
+phase=resident rss_kb=43192 hwm_kb=43192 after_shutdown_us=577 rss_after_kb=36396 hwm_after_kb=43192
+# run=2
+phase=init init_ms=41.0 alloc=151038 bytes=19815241 rss_kb=40164 hwm_kb=40164 model_loaded=true model_load_us=6704
+phase=first_key key=n cands=40 us=428 alloc=125 bytes=19682 rss_kb=40292 hwm_kb=40292
+phase=warm_first_key reset_us=3 key=n cands=40 us=56 alloc=41 bytes=9955
+phase=resident rss_kb=42724 hwm_kb=42724 after_shutdown_us=571 rss_after_kb=35836 hwm_after_kb=42724
+# run=3
+phase=init init_ms=34.1 alloc=151038 bytes=19815241 rss_kb=40172 hwm_kb=40172 model_loaded=true model_load_us=4385
+phase=first_key key=n cands=40 us=692 alloc=125 bytes=19682 rss_kb=40300 hwm_kb=40300
+phase=warm_first_key reset_us=4 key=n cands=40 us=71 alloc=41 bytes=9955
+phase=resident rss_kb=42988 hwm_kb=42988 after_shutdown_us=867 rss_after_kb=36220 hwm_after_kb=42988

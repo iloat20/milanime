@@ -1,0 +1,15 @@
+# 英文前缀留出验证（en_prefix_holdout.tsv，12 例，非 en_eval 训练集）
+prefix	expected	top1	ok
+pro	products|product|program	products	OK
+con	contact|control|content	contact	OK
+dev	development|develop|device	development	OK
+sec	section|security|second	section	OK
+tra	travel|training|track	travel	OK
+com	company|comments|community	company	OK
+man	man	man	OK
+app	application|apply|applications	application	OK
+go	go	go	OK
+no	no	no	OK
+do	do	do	OK
+up	up	up	OK
+OVERALL top1=12/12 (100.0%)

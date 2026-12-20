@@ -1,0 +1,5 @@
+# v0.9.101 JVM JNI 数组解码基准（旧编码串 substring vs 干净词面+来源单串；!= 真机 JNI 拷贝时间）
+decode input=nihao	cands=40	path=old_encoded_decode	n=500	avg_us=1.19	p50_us=1	p95_us=1	p99_us=4	max_us=28	alloc_bytes_per_op=3256
+decode input=nihao	cands=40	path=clean_direct_decode	n=500	avg_us=2.38	p50_us=0	p95_us=0	p99_us=2	max_us=1166	alloc_bytes_per_op=376
+decode input=zhonggou	cands=40	path=old_encoded_decode	n=500	avg_us=2.01	p50_us=2	p95_us=2	p99_us=4	max_us=21	alloc_bytes_per_op=3256
+decode input=zhonggou	cands=40	path=clean_direct_decode	n=500	avg_us=0.03	p50_us=0	p95_us=0	p99_us=1	max_us=7	alloc_bytes_per_op=376

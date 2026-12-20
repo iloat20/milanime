@@ -1,0 +1,13 @@
+# 英文前缀留出验证集（未参与 en_eval.tsv 与规则设计；期望=常用补全或高频精确词）
+pro	products|product|program
+con	contact|control|content
+dev	development|develop|device
+sec	section|security|second
+tra	travel|training|track
+com	company|comments|community
+man	man
+app	application|apply|applications
+go	go
+no	no
+do	do
+up	up

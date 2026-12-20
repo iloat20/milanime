@@ -42,6 +42,13 @@ pub struct RerankStats {
     pub reranked_snapshots: u64,
     pub last_prefix_us: u64,
     pub last_score_us: u64,
+    /// v0.9.96 P1 诊断：实际进入 Reranker::rerank 的调用次数、正边际事件与最近分数分布。
+    pub rerank_calls: u64,
+    pub margin_positive_events: u64,
+    pub last_min_score: f32,
+    pub last_max_score: f32,
+    pub last_best_margin: f32,
+    pub max_best_margin: f32,
 }
 
 #[cfg(unix)]
@@ -340,6 +347,51 @@ fn quantize(v: &[f32; D_MODEL]) -> ([i8; D_MODEL], f32) {
     (q, scale)
 }
 
+#[allow(dead_code)]
+#[inline]
+fn dot_i8_scalar(a: &[i8], b: &[i8]) -> i32 {
+    let mut acc = 0i32;
+    for i in 0..a.len().min(b.len()) {
+        acc += a[i] as i32 * b[i] as i32;
+    }
+    acc
+}
+
+/// x86_64 基线 SSE2：把 16 个 i8 符号扩展到 i16，再用 pmaddwd 成对乘加为 i32。
+/// 与标量循环整数结果逐位一致（无浮点/饱和），主机基准与 x86 模拟器受益；arm64 仍走 NEON。
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
+unsafe fn dot_i8_sse2(a: &[i8], b: &[i8]) -> i32 {
+    unsafe {
+    use std::arch::x86_64::*;
+    let n = a.len().min(b.len());
+    let mut acc = _mm_setzero_si128();
+    let mut i = 0usize;
+    let zero = _mm_setzero_si128();
+    while i + 16 <= n {
+        let va = _mm_loadu_si128(a.as_ptr().add(i) as *const __m128i);
+        let vb = _mm_loadu_si128(b.as_ptr().add(i) as *const __m128i);
+        let sa = _mm_cmpgt_epi8(zero, va);
+        let sb = _mm_cmpgt_epi8(zero, vb);
+        let alo = _mm_unpacklo_epi8(va, sa);
+        let ahi = _mm_unpackhi_epi8(va, sa);
+        let blo = _mm_unpacklo_epi8(vb, sb);
+        let bhi = _mm_unpackhi_epi8(vb, sb);
+        acc = _mm_add_epi32(acc, _mm_madd_epi16(alo, blo));
+        acc = _mm_add_epi32(acc, _mm_madd_epi16(ahi, bhi));
+        i += 16;
+    }
+    let mut lanes = [0i32; 4];
+    _mm_storeu_si128(lanes.as_mut_ptr() as *mut __m128i, acc);
+    let mut sum = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    while i < n {
+        sum += a[i] as i32 * b[i] as i32;
+        i += 1;
+    }
+    sum
+    }
+}
+
 #[inline]
 fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
     #[cfg(target_arch = "aarch64")]
@@ -347,12 +399,16 @@ fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
         if std::arch::is_aarch64_feature_detected!("neon") {
             return unsafe { dot_i8_neon(a, b) };
         }
+        return dot_i8_scalar(a, b);
     }
-    let mut acc = 0i32;
-    for i in 0..a.len().min(b.len()) {
-        acc += a[i] as i32 * b[i] as i32;
+    #[cfg(target_arch = "x86_64")]
+    {
+        return unsafe { dot_i8_sse2(a, b) };
     }
-    acc
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        dot_i8_scalar(a, b)
+    }
 }
 
 pub struct Reranker {
@@ -387,28 +443,11 @@ impl Reranker {
         token_of(c)
     }
 
-    /// 供离线训练/评估读取候选隐藏向量（与 log Z 头输入完全一致，不改变引擎状态）。
-    pub fn hidden_feature(&mut self, preedit: &str, context: &str, candidate: &str) -> Option<[f32; D_MODEL]> {
-        let tokens = self.build_prefix_tokens(preedit, context);
-        self.update_prefix(&tokens);
-        let mut state = self.prefix_kv;
-        let mut pos = self.prefix_tokens.len();
-        let mut feature = None;
-        for ch in candidate.chars().take(CANDIDATE_CHARS) {
-            if pos >= MAX_LEN {
-                break;
-            }
-            let (f, _) = self.w.forward_step_hidden(token_of(ch), &mut state, pos);
-            feature = Some(f);
-            pos += 1;
-        }
-        feature
-    }
-
     /// 对单个候选计算 log Z（越低越优）；供离线评估/训练使用，不改变引擎候选顺序。
     pub fn score_candidate(&mut self, preedit: &str, context: &str, candidate: &str) -> Option<f32> {
-        let tokens = self.build_prefix_tokens(preedit, context);
-        self.update_prefix(&tokens);
+        let mut tokens = [0u16; MAX_LEN];
+        let token_len = self.build_prefix_tokens_into(preedit, context, &mut tokens);
+        self.update_prefix(&tokens[..token_len]);
         let mut state = self.prefix_kv;
         let mut pos = self.prefix_tokens.len();
         let mut last = None;
@@ -450,46 +489,82 @@ impl Reranker {
         self.stats.last_prefix_us = t0.elapsed().as_micros() as u64;
     }
 
-    fn build_prefix_tokens(&self, preedit: &str, context: &str) -> Vec<u16> {
-        let mut tokens = Vec::with_capacity(MAX_LEN);
-        let ctx_chars: Vec<char> = context.chars().rev().take(4).collect();
-        for &c in ctx_chars.iter().rev() {
-            tokens.push(token_of(c));
-        }
-        for c in preedit.chars() {
-            if tokens.len() >= MAX_LEN {
+    fn build_prefix_tokens_into(&self, preedit: &str, context: &str, out: &mut [u16; MAX_LEN]) -> usize {
+        let mut ctx = ['\0'; 4];
+        let mut ctx_len = 0usize;
+        for ch in context.chars().rev() {
+            if ctx_len == ctx.len() {
                 break;
             }
-            tokens.push(token_of(c));
+            ctx[ctx_len] = ch;
+            ctx_len += 1;
         }
-        tokens
+        let mut len = 0usize;
+        for &ch in ctx[..ctx_len].iter().rev() {
+            out[len] = token_of(ch);
+            len += 1;
+        }
+        for ch in preedit.chars() {
+            if len >= MAX_LEN {
+                break;
+            }
+            out[len] = token_of(ch);
+            len += 1;
+        }
+        len
     }
 
     /// 对当前展示快照执行前缀 KV 增量更新 + 候选池 log Z 重排。
-    pub fn rerank(&mut self, preedit: &str, prediction: bool, context: &str, candidates: &mut Vec<String>) {
+    pub fn rerank(&mut self, preedit: &str, prediction: bool, context: &str, candidates: &mut Vec<String>) -> bool {
         if candidates.is_empty() {
-            return;
+            return false;
         }
-        let tokens = self.build_prefix_tokens(preedit, context);
-        self.update_prefix(&tokens);
+        self.stats.rerank_calls += 1;
+        let mut tokens = [0u16; MAX_LEN];
+        let token_len = self.build_prefix_tokens_into(preedit, context, &mut tokens);
+        self.update_prefix(&tokens[..token_len]);
         let t0 = Instant::now();
         let n = candidates.len().min(SCORED_CANDIDATES);
-        if n < 2 {
+        if n < 3 {
             self.stats.last_score_us = t0.elapsed().as_micros() as u64;
-            return;
+            return false;
         }
         // 预测态（无 preedit）优先用上下文；组字态必须有 preedit 才做重排
         if preedit.is_empty() && !prediction {
             self.stats.last_score_us = t0.elapsed().as_micros() as u64;
-            return;
+            return false;
         }
-        let mut scored: Vec<(usize, f32)> = Vec::with_capacity(n);
-        for (i, cand) in candidates.iter().take(n).enumerate() {
-            let mut state = self.prefix_kv;
+        // v0.9.106：只有与第 2 候选等长、且位于第 2..n 位的候选才可能参与重排。
+        // 第 1 位永不改序；字符长度不同的候选不进入 tail。跳过这些候选的 Transformer 前向，
+        // 长句常见 8 个里只有 5 个可重排候选，直接省约 3/8 评分步骤；结果与逐项打分后丢弃完全等价。
+        let mut lengths = [0usize; SCORED_CANDIDATES];
+        for i in 0..n {
+            lengths[i] = candidates[i].chars().count();
+        }
+        let anchor_chars = lengths[1];
+        let mut eligible = [0usize; SCORED_CANDIDATES];
+        let mut m = 0usize;
+        for i in 1..n {
+            if lengths[i] == anchor_chars {
+                eligible[m] = i;
+                m += 1;
+            }
+        }
+        if m < 2 {
+            self.stats.last_score_us = t0.elapsed().as_micros() as u64;
+            return false;
+        }
+        // 所有候选共享同一段 prefix KV；单个 state 在候选间复用，后一候选只覆盖追加的尾部槽位，
+        // 不再每个候选复制整份 8KB KV 缓存（行为逐位等价）。
+        let mut state = self.prefix_kv;
+        let mut scores = [0f32; SCORED_CANDIDATES - 1];
+        let mut min_s = f32::INFINITY;
+        let mut max_s = f32::NEG_INFINITY;
+        for (slot, &ci) in eligible[..m].iter().enumerate() {
             let mut pos = self.prefix_tokens.len();
             let mut log_z = 0f32;
             let mut any = false;
-            for ch in cand.chars().take(CANDIDATE_CHARS) {
+            for ch in candidates[ci].chars().take(CANDIDATE_CHARS) {
                 if pos >= MAX_LEN {
                     break;
                 }
@@ -500,30 +575,51 @@ impl Reranker {
             if !any || !log_z.is_finite() {
                 log_z = 0f32;
             }
-            scored.push((i, log_z));
+            scores[slot] = log_z;
+            if log_z < min_s { min_s = log_z; }
+            if log_z > max_s { max_s = log_z; }
             self.stats.scored_candidates += 1;
         }
-        // 保留引擎首选不动（离线词频/整句模型已经很强），只对第 2..n 候选做置信重排，
-        // 且只有当新最佳候选明显优于当前第二候选时才改序，宁缺勿错。
-        let tail: Vec<(usize, f32)> = scored.iter().copied().filter(|(i, _)| *i != 0).collect();
-        if tail.len() >= 2 {
-            let current_second = tail.iter().find(|(i, _)| *i == 1).map(|x| x.1).unwrap_or(f32::INFINITY);
-            let (best_idx, best_logz) = tail
-                .iter()
-                .copied()
-                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-                .unwrap_or((1, current_second));
-            if best_idx != 1 && current_second - best_logz > RERANK_MARGIN {
-                let mut tail_sorted = tail;
-                tail_sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                let original: Vec<String> = candidates.iter().take(n).cloned().collect();
-                for (rank, (orig_idx, _)) in tail_sorted.iter().enumerate() {
-                    candidates[rank + 1] = original[*orig_idx].clone();
-                }
-                self.stats.reranked_snapshots += 1;
+        // v0.9.96 P1：记录真实分数分布与最优候选相对当前第二候选的边际，便于诊断“启用但未改序”。
+        self.stats.last_min_score = min_s;
+        self.stats.last_max_score = max_s;
+        let anchor_pos = eligible[0];
+        let current_second = scores[0];
+        let mut best_slot = 0usize;
+        let mut best_logz = current_second;
+        for slot in 1..m {
+            if scores[slot] < best_logz {
+                best_slot = slot;
+                best_logz = scores[slot];
             }
         }
+        let best_idx = eligible[best_slot];
+        let margin = if best_idx != anchor_pos { current_second - best_logz } else { 0.0 };
+        self.stats.last_best_margin = margin;
+        if margin > 0.0 { self.stats.margin_positive_events += 1; }
+        if margin > self.stats.max_best_margin { self.stats.max_best_margin = margin; }
+        let mut changed = false;
+        if best_idx != anchor_pos && margin > RERANK_MARGIN {
+            let mut order = [0usize; SCORED_CANDIDATES - 1];
+            for slot in 0..m {
+                order[slot] = slot;
+            }
+            order[..m].sort_by(|&a, &b| {
+                scores[a].partial_cmp(&scores[b]).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            // 原位搬运候选字符串，避免旧实现 clone 全部前 n 条再写回；只触碰可重排槽位。
+            let mut held: [String; SCORED_CANDIDATES - 1] = std::array::from_fn(|_| String::new());
+            for slot in 0..m {
+                held[slot] = std::mem::take(&mut candidates[eligible[slot]]);
+            }
+            for new_slot in 0..m {
+                candidates[eligible[new_slot]] = std::mem::take(&mut held[order[new_slot]]);
+            }
+            self.stats.reranked_snapshots += 1;
+            changed = true;
+        }
         self.stats.last_score_us = t0.elapsed().as_micros() as u64;
+        changed
     }
 
     pub fn reset_prefix(&mut self) {
@@ -535,25 +631,27 @@ impl Reranker {
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn dot_i8_neon(a: &[i8], b: &[i8]) -> i32 {
-    use std::arch::aarch64::*;
-    let n = a.len().min(b.len());
-    let mut acc = vdupq_n_s32(0);
-    let mut i = 0usize;
-    while i + 16 <= n {
-        let va = vld1q_s8(a.as_ptr().add(i));
-        let vb = vld1q_s8(b.as_ptr().add(i));
-        let prod_lo = vmull_s8(vget_low_s8(va), vget_low_s8(vb));
-        let prod_hi = vmull_s8(vget_high_s8(va), vget_high_s8(vb));
-        acc = vpadalq_s16(acc, prod_lo);
-        acc = vpadalq_s16(acc, prod_hi);
-        i += 16;
+    unsafe {
+        use std::arch::aarch64::*;
+        let n = a.len().min(b.len());
+        let mut acc = vdupq_n_s32(0);
+        let mut i = 0usize;
+        while i + 16 <= n {
+            let va = vld1q_s8(a.as_ptr().add(i));
+            let vb = vld1q_s8(b.as_ptr().add(i));
+            let prod_lo = vmull_s8(vget_low_s8(va), vget_low_s8(vb));
+            let prod_hi = vmull_s8(vget_high_s8(va), vget_high_s8(vb));
+            acc = vpadalq_s16(acc, prod_lo);
+            acc = vpadalq_s16(acc, prod_hi);
+            i += 16;
+        }
+        let mut sum = vaddvq_s32(acc);
+        while i < n {
+            sum += *a.get_unchecked(i) as i32 * *b.get_unchecked(i) as i32;
+            i += 1;
+        }
+        sum
     }
-    let mut sum = vaddvq_s32(acc);
-    while i < n {
-        sum += *a.get_unchecked(i) as i32 * *b.get_unchecked(i) as i32;
-        i += 1;
-    }
-    sum
 }
 
 #[cfg(test)]
@@ -600,7 +698,11 @@ mod tests {
         r.rerank("ni", true, "我", &mut cands);
         assert_eq!(r.stats.prefix_reused_tokens, reused_before + 3);
         assert_eq!(r.stats.prefix_computed_tokens, computed_before);
-        assert_eq!(r.stats.scored_candidates, 9);
+        // v0.9.106：第 1 位永不改序，且仅同长度候选参与评分；本组候选中只有 1 条可重排候选，整段跳过评分。
+        assert_eq!(r.stats.scored_candidates, 0);
+        let mut same_len = vec!["你好".to_owned(), "尼好".to_owned(), "泥好".to_owned()];
+        r.rerank("ni", true, "我", &mut same_len);
+        assert_eq!(r.stats.scored_candidates, 2);
     }
 
     #[test]
@@ -610,6 +712,24 @@ mod tests {
         r.rerank("ni", true, "", &mut cands);
         assert_eq!(cands.len(), 2);
         assert!(cands.contains(&"你".to_owned()));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn sse2_dot_matches_scalar_bitwise() {
+        let mut state: u32 = 0x9e3779b9;
+        let mut next = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 24) as i8
+        };
+        for len in [0usize, 1, 7, 15, 16, 17, 31, 32, 33, 48, 64] {
+            let a: Vec<i8> = (0..len).map(|_| next()).collect();
+            let b: Vec<i8> = (0..len).map(|_| next()).collect();
+            assert_eq!(unsafe { dot_i8_sse2(&a, &b) }, dot_i8_scalar(&a, &b), "len={len}");
+        }
+        let a = [i8::MIN; 32];
+        let b = [i8::MIN; 32];
+        assert_eq!(unsafe { dot_i8_sse2(&a, &b) }, dot_i8_scalar(&a, &b));
     }
 
     #[test]

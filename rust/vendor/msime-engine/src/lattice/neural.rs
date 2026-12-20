@@ -3,6 +3,7 @@
 use std::io::Read;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use chinese_ime_lm::{Reranker, SentenceModel};
@@ -21,6 +22,26 @@ pub const MAX_MODEL_BYTES: u64 = 64 * 1024 * 1024;
 const MODEL_CACHE_CAPACITY: usize = 8;
 
 static MODELS: OnceLock<Mutex<LruCache<PathBuf, Option<Arc<SentenceModel>>>>> = OnceLock::new();
+/// Last successful/failed model load elapsed microseconds (host diagnostics only; no input content).
+static LAST_LOAD_US: AtomicU64 = AtomicU64::new(0);
+
+/// True iff `path` currently has a successfully loaded SentenceModel in the process LRU cache.
+pub fn sentence_model_loaded(path: &Path) -> bool {
+    let Some(cache) = MODELS.get() else { return false; };
+    let mut models = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    models.get(path).is_some_and(|m| m.is_some())
+}
+
+/// Load (or return cached) keyboard sentence model during session init so the first key does not pay
+/// the 4.5 MiB parse cost. Thread-safe via the process LRU + Mutex; missing/corrupt returns false.
+pub fn preload_sentence_model(path: &Path) -> bool {
+    shared_sentence_model(path).is_some()
+}
+
+/// Microseconds spent in the most recent actual `SentenceModel::load` call (cache hit = unchanged).
+pub fn sentence_model_load_micros() -> u64 {
+    LAST_LOAD_US.load(Ordering::Relaxed)
+}
 
 /// A shipped model for tests: from `MSIME_EVAL_RESOURCES` (the dictionary resource set), else from `MSIME_NEURAL_MODEL_DIR` (where `scripts/fetch_neural_model.py` puts both models, `target/neural-model` by default); the error is the reason a test skips.
 #[cfg(test)]
@@ -61,8 +82,15 @@ pub fn shared_sentence_model(path: &Path) -> Option<Arc<SentenceModel>> {
 }
 
 /// A missing, oversized or malformed model means no neural rows, never a failed session: the lattice still answers.
-#[allow(unsafe_code)]
 fn load_model(path: &Path) -> Option<Arc<SentenceModel>> {
+    let started = std::time::Instant::now();
+    let loaded = load_model_inner(path);
+    LAST_LOAD_US.store(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+    loaded
+}
+
+#[allow(unsafe_code)]
+fn load_model_inner(path: &Path) -> Option<Arc<SentenceModel>> {
     if !std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
         return None;
     }

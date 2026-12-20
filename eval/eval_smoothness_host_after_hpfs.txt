@@ -1,0 +1,14 @@
+# smooth_bench init_ms=1384 rounds=40
+metric=key_nihao	n=200	avg_us=321.2	p50_us=318	p95_us=370	p99_us=389	max_us=1016	over_8.3ms=0	over_16.6ms=0	alloc_per_op=729.0	bytes_per_op=114840
+metric=key_zhonggou	n=320	avg_us=322.1	p50_us=284	p95_us=650	p99_us=782	max_us=1764	over_8.3ms=0	over_16.6ms=0	alloc_per_op=765.4	bytes_per_op=161990
+metric=key_long	n=1520	avg_us=409.6	p50_us=387	p95_us=469	p99_us=696	max_us=5796	over_8.3ms=0	over_16.6ms=0	alloc_per_op=788.4	bytes_per_op=100958
+metric=key_single_d	n=40	avg_us=521.3	p50_us=518	p95_us=541	p99_us=669	max_us=669	over_8.3ms=0	over_16.6ms=0	alloc_per_op=699.0	bytes_per_op=470136
+single_d_candidates=80
+metric=repeat_snapshot_nihao	n=800	avg_us=0.0	p50_us=0	p95_us=0	p99_us=0	max_us=0	over_8.3ms=0	over_16.6ms=0	alloc_per_op=0.0	bytes_per_op=0
+metric=repeat_snapshot_zhonggou	n=800	avg_us=0.0	p50_us=0	p95_us=0	p99_us=0	max_us=0	over_8.3ms=0	over_16.6ms=0	alloc_per_op=0.0	bytes_per_op=0
+metric=repeat_snapshot_single_d	n=800	avg_us=0.0	p50_us=0	p95_us=0	p99_us=0	max_us=0	over_8.3ms=0	over_16.6ms=0	alloc_per_op=0.0	bytes_per_op=0
+metric=select_commit_nihao	n=120	avg_us=735.6	p50_us=8	p95_us=84	p99_us=19924	max_us=64906	over_8.3ms=2	over_16.6ms=2	alloc_per_op=139.8	bytes_per_op=4239
+metric=backspace_nihao	n=120	avg_us=356.6	p50_us=362	p95_us=380	p99_us=460	max_us=1283	over_8.3ms=0	over_16.6ms=0	alloc_per_op=708.7	bytes_per_op=75575
+metric=burst_type_backspace	n=2120	avg_us=553.9	p50_us=336	p95_us=464	p99_us=10012	max_us=35332	over_8.3ms=38	over_16.6ms=1	alloc_per_op=869.0	bytes_per_op=91588
+# state sentence_loaded=true sentence_load_us=24190 rerank_loaded=true rerank_enabled=true rerank_calls=6361 rerank_scored=50888 rerank_changed=60
+# state sentence_cache hits=556 misses=4 queued=4 dropped=0 infer_calls=4 scored=21 promotions=198 last_infer_us=6219

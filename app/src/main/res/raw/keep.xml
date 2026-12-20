@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  R8 / 资源缩减保留清单：
+  桌面 adaptive-icon 及其前景/底色虽然被 Manifest 引用，但 v0.9.84 release 包
+  被资源优化重命名为 res/BW.xml 这类短路径。这里显式 keep，保证图标资源不被裁剪；
+  路径名可读性另由 gradle.properties 关闭资源路径优化保证。
+-->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@mipmap/ic_launcher,@drawable/ic_launcher_foreground,@color/ic_launcher_background" />

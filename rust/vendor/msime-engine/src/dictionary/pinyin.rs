@@ -1,12 +1,14 @@
 //! The pinyin tables `tbl_<n>_<initial>` (quanpin.md §9). A missing file or a missing table is an empty answer, never an error: `i`, `u` and `v` name tables that do not exist, and the reference treated a failed prepare as no rows.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Mutex;
 use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{params_from_iter, Connection, OpenFlags, Row};
 
 use super::{column_i64, column_text, sql_limit, DictRow};
+use super::prefix_index::PrefixIndex;
 use crate::error::{EngineError, Result};
 use crate::format::{
     build_table_name, quanpin_table, MAXIMUM_NUMBERED_SYLLABLES, SHIPPED_INITIALS,
@@ -14,7 +16,7 @@ use crate::format::{
 use crate::pinyin::jianpin::{
     build_key_like_pattern, build_mixed_jianpin_scan_limit, can_match_exact_key,
     extract_initial_token, is_pure_jianpin, key_prefix_upper_bound, matches_mixed_segments,
-    needs_mixed_jianpin_query, QuerySource,
+    needs_mixed_jianpin_query, QuerySource, JIANPIN_SCAN_HARD_CAP,
 };
 #[cfg(test)]
 use crate::pinyin::segment::split_segments;
@@ -43,21 +45,76 @@ const INLINE_JIANPIN_ROWS: usize = 64;
 const DICTIONARY_CLOSED: &str = "Pinyin dictionary is not open";
 const INVALID_DICTIONARY_KEY: &str = "Invalid pinyin dictionary key";
 
+/// 联想续词 LRU 缓存：词库更新时清空，避免每次上屏重复多条 SQLite 查询。
+struct NextWordCache {
+    map: HashMap<(String, String, usize), Vec<DictRow>>,
+    order: VecDeque<(String, String, usize)>,
+}
+
+impl NextWordCache {
+    const CAPACITY: usize = 64;
+
+    fn new() -> Self {
+        Self { map: HashMap::new(), order: VecDeque::new() }
+    }
+
+    fn get(&mut self, key: &(String, String, usize)) -> Option<Vec<DictRow>> {
+        let value = self.map.get(key)?.clone();
+        if let Some(pos) = self.order.iter().position(|k| k == key) {
+            if let Some(k) = self.order.remove(pos) {
+                self.order.push_back(k);
+            }
+        }
+        Some(value)
+    }
+
+    fn put(&mut self, key: (String, String, usize), value: Vec<DictRow>) {
+        if let Some(pos) = self.order.iter().position(|k| k == &key) {
+            self.order.remove(pos);
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, value);
+        while self.map.len() > Self::CAPACITY {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+    }
+}
+
 pub struct PinyinDatabase {
     connection: Option<Connection>,
     data_version: Option<i64>,
+    /// 只读前缀索引；`None` 表示回退既有 SQLite 查询路径。
+    index: Option<PrefixIndex>,
+    /// 上屏联想续词缓存（word+pinyin+limit -> rows），LRU 上限 64 条。
+    next_word_cache: Mutex<NextWordCache>,
 }
 
 impl PinyinDatabase {
     /// READWRITE without CREATE, busy timeout 250 ms (QD:239-246). A missing file leaves the database closed and every query empty.
     pub fn open(path: &Path) -> Self {
+        let index = PrefixIndex::load(&path.with_file_name(crate::assets::PINYIN_INDEX));
         let mut database = Self {
             connection: open_connection(path),
             data_version: None,
+            index,
+            next_word_cache: Mutex::new(NextWordCache::new()),
         };
         // The reference constructor records the version, so the first poll after opening already compares (QD:268).
         database.database_changed();
         database
+    }
+
+    fn index(&self) -> Option<&PrefixIndex> {
+        self.index.as_ref()
     }
 
     pub fn is_open(&self) -> bool {
@@ -80,6 +137,11 @@ impl PinyinDatabase {
             .data_version
             .is_some_and(|recorded| recorded != current);
         self.data_version = Some(current);
+        if changed {
+            if let Ok(mut cache) = self.next_word_cache.lock() {
+                cache.clear();
+            }
+        }
         changed
     }
 
@@ -162,19 +224,28 @@ impl PinyinDatabase {
         extra_syllables: usize,
         limit: usize,
     ) -> Vec<DictRow> {
-        if self.connection.is_none()
-            || segments.len() < 2
+        if segments.len() < 2
             || extra_syllables == 0
             || limit == 0
             || !has_only_complete_pinyin_segments(segments)
         {
             return Vec::new();
         }
+        // Keys separate syllables with `'`, so the trailing `'` admits only whole-syllable continuations: ping'guo' reaches ping'guo'ji and nothing spelled differently.
+        let prefix = longer_phrase_prefix(segments);
+        if let Some(index) = self.index() {
+            let mut rows = index.key_prefix(&prefix, limit);
+            deduplicate_by_value(&mut rows);
+            rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+            rows.truncate(limit);
+            return rows;
+        }
+        if self.connection.is_none() {
+            return Vec::new();
+        }
         // 超过编号上限都落到同一个溢出桶，循环和容量预算只计不同表。
         let pages =
             extra_syllables.min(MAXIMUM_NUMBERED_SYLLABLES.saturating_sub(segments.len()) + 1);
-        // Keys separate syllables with `'`, so the trailing `'` admits only whole-syllable continuations: ping'guo' reaches ping'guo'ji and nothing spelled differently.
-        let prefix = longer_phrase_prefix(segments);
         let upper_bound = key_prefix_upper_bound(&prefix);
         let initial = segments[0].as_bytes()[0];
         let mut rows = Vec::new();
@@ -227,7 +298,13 @@ impl PinyinDatabase {
         {
             return Vec::new();
         }
-        let limit = limit.min(32);
+        let limit = limit.min(64);
+        let cache_key = (word.to_owned(), pinyin.to_owned(), limit);
+        if let Ok(mut cache) = self.next_word_cache.lock() {
+            if let Some(hit) = cache.get(&cache_key) {
+                return hit;
+            }
+        }
         let prefix = longer_phrase_prefix(&segments);
         let upper = key_prefix_upper_bound(&prefix);
         let initial = segments[0].as_bytes()[0];
@@ -272,7 +349,96 @@ impl PinyinDatabase {
         });
         deduplicate_by_value(&mut result);
         result.truncate(limit);
+        if let Ok(mut cache) = self.next_word_cache.lock() {
+            cache.put(cache_key, result.clone());
+        }
         result
+    }
+
+    /// v0.9.98：给后台联想预取用的轻量只读查询（不加载 37MiB PrefixIndex、不缓存/不占 Session 连接）。
+    pub(crate) fn query_next_words_readonly(
+        connection: &Connection,
+        word: &str,
+        pinyin: &str,
+        limit: usize,
+    ) -> Vec<DictRow> {
+        let segments: Vec<String> = pinyin.split('\'').map(str::to_owned).collect();
+        if !crate::text::is_all_han(word)
+            || segments.len() != word.chars().count()
+            || !has_only_complete_pinyin_segments(&segments)
+            || limit == 0
+        {
+            return Vec::new();
+        }
+        let limit = limit.min(64);
+        let prefix = longer_phrase_prefix(&segments);
+        let upper = key_prefix_upper_bound(&prefix);
+        let initial = segments[0].as_bytes()[0];
+        let mut result = Vec::new();
+        for size in segments.len() + 1..=MAXIMUM_NUMBERED_SYLLABLES.max(segments.len()) + 1 {
+            let Some(table) = quanpin_table(size, initial) else {
+                continue;
+            };
+            let sql = format!(
+                "SELECT MIN(key), value, MAX(weight) FROM \"{table}\" \
+                 WHERE key>=?1 AND key<?2 AND substr(value,1,?3)=?4 \
+                 AND length(value)>?3 GROUP BY value ORDER BY MAX(weight) DESC, value LIMIT ?5"
+            );
+            let Ok(mut statement) = connection.prepare_cached(&sql) else {
+                continue;
+            };
+            let Ok(mut rows) = statement.query(rusqlite::params![
+                prefix,
+                upper,
+                word.chars().count() as i64,
+                word,
+                limit as i64
+            ]) else {
+                continue;
+            };
+            while let Ok(Some(row)) = rows.next() {
+                let Ok(mut item) = dict_row(row) else {
+                    break;
+                };
+                let Some(suffix) = item.value.strip_prefix(word) else {
+                    continue;
+                };
+                if !crate::text::is_all_han(suffix) {
+                    continue;
+                }
+                item.value = suffix.to_owned();
+                item.key = item.key.strip_prefix(&prefix).unwrap_or_default().to_owned();
+                result.push(item);
+            }
+        }
+        result.sort_by(|left, right| {
+            right
+                .weight
+                .cmp(&left.weight)
+                .then_with(|| left.value.cmp(&right.value))
+        });
+        deduplicate_by_value(&mut result);
+        result.truncate(limit);
+        result
+    }
+
+    /// v0.9.98：后台预取线程使用的只读连接（mmap 读词库，不创建/不写文件）。
+    pub(crate) fn open_read_only_connection(path: &Path) -> Option<Connection> {
+        if path.as_os_str().is_empty() {
+            return None;
+        }
+        let path = crate::paths::sqlite_path_no_follow(path).ok()?;
+        let connection = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .ok()?;
+        let _ = connection.busy_timeout(BUSY_TIMEOUT);
+        connection.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
+        let _ = connection.pragma_update(None, "mmap_size", DICTIONARY_MMAP_SIZE);
+        Some(connection)
     }
 
     /// Exact-key batch lookup of complete segmentations, one `IN (...)` statement per table in table-name order, stable-sorted by weight; no value dedup (QQ:1268-1303).
@@ -325,7 +491,28 @@ impl PinyinDatabase {
         per_key_limit: usize,
     ) -> HashMap<String, Vec<DictRow>> {
         let mut result: HashMap<String, Vec<DictRow>> = HashMap::new();
-        if self.connection.is_none() || keys.is_empty() || per_key_limit == 0 {
+        if keys.is_empty() || per_key_limit == 0 {
+            return result;
+        }
+        if let Some(index) = self.index() {
+            let mut seen =
+                (keys.len() > SMALL_QUERY_KEY_BATCH).then(|| HashSet::with_capacity(keys.len()));
+            for (index_i, key) in keys.iter().enumerate() {
+                if !query_key_is_new(keys, index_i, &mut seen) {
+                    continue;
+                }
+                let mut rows = index.exact(key.as_str());
+                rows.truncate(per_key_limit);
+                if !rows.is_empty() {
+                    if result.capacity() == 0 {
+                        result.reserve(keys.len());
+                    }
+                    result.insert(key.clone(), rows);
+                }
+            }
+            return result;
+        }
+        if self.connection.is_none() {
             return result;
         }
         let mut keys_by_table: BTreeMap<String, Vec<&str>> = BTreeMap::new();
@@ -390,7 +577,20 @@ impl PinyinDatabase {
         codes: &[String],
         table_limit: usize,
     ) -> Vec<DictRow> {
-        if self.connection.is_none() || codes.is_empty() || table_limit == 0 {
+        if codes.is_empty() || table_limit == 0 {
+            return Vec::new();
+        }
+        let table_limit = table_limit.min(JIANPIN_SCAN_HARD_CAP);
+        if let Some(index) = self.index() {
+            let mut rows = Vec::new();
+            for code in codes {
+                rows.extend(index.jp_exact(code));
+            }
+            rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+            deduplicate_by_value(&mut rows);
+            return rows;
+        }
+        if self.connection.is_none() {
             return Vec::new();
         }
         let mut codes_by_table: BTreeMap<String, Vec<&str>> = BTreeMap::new();
@@ -585,7 +785,46 @@ impl PinyinDatabase {
         };
         let key = join_segments(segments);
         let jp = segments_to_jianpin(segments);
-        let bound = sql_limit(limit);
+        let bound = sql_limit(limit.min(JIANPIN_SCAN_HARD_CAP));
+
+        // 索引后端：同一套级联顺序（精确全拼 → 前缀范围 → 混合简拼过滤 → 纯简拼），命中即返回；
+        // 索引缺失时整段回退下面的 SQLite 路径。
+        if let Some(index) = self.index() {
+            if can_match_exact_key(segments) {
+                let rows = index.exact(&key);
+                if !rows.is_empty() {
+                    return rows;
+                }
+            }
+            let pattern = build_key_like_pattern(segments);
+            let prefix = &pattern[..pattern.len() - 1];
+            let rows = index.key_prefix(prefix, limit);
+            if !rows.is_empty() {
+                return rows;
+            }
+            if needs_mixed_jianpin_query(segments, source) {
+                let mut rows = Vec::new();
+                for row in index.jp_exact(&jp) {
+                    if rows.len() >= limit {
+                        break;
+                    }
+                    if !matches_mixed_segments(&row.key, segments, source) {
+                        continue;
+                    }
+                    if rows.capacity() == 0 {
+                        rows.reserve_exact(limit.min(128));
+                    }
+                    rows.push(row);
+                }
+                if !rows.is_empty() {
+                    return rows;
+                }
+            }
+            if !is_pure_jianpin(segments) {
+                return Vec::new();
+            }
+            return index.jp_exact(&jp);
+        }
 
         if can_match_exact_key(segments) {
             let rows = self.rows(
@@ -648,6 +887,15 @@ impl PinyinDatabase {
     fn batch_rows<K: AsRef<str>>(&self, table: &str, keys: &[K], limit: usize) -> Vec<DictRow> {
         if table.is_empty() || keys.is_empty() || limit == 0 {
             return Vec::new();
+        }
+        if let Some(index) = self.index() {
+            let mut out: Vec<DictRow> = Vec::new();
+            for key in keys {
+                out.extend(index.exact(key.as_ref()));
+            }
+            out.sort_by_key(|row| std::cmp::Reverse(row.weight));
+            out.truncate(limit);
+            return out;
         }
         let sql = batch_sql(table, keys.len(), sql_limit(limit));
         self.rows(

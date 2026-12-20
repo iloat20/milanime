@@ -1,0 +1,93 @@
+# MiniIME 中文产品路径离线评测报告（合成/词典样例，无真实用户数据，无真机数据）
+# 原始标签 zh_eval.tsv
+# 口径：raw=Rust 小写引擎 display_snapshot（已含 MAX_CANDIDATES=40 截断）；product=raw 再经真实 Kotlin CandidateFilter/CandidateRanker（含来源标签配额隔离）/PinyinCorrection.correctionOrder（TypedHistory 无历史、hiddenWords 空）
+category	total	raw_top1	raw_top5	raw_top8	raw_top1%	raw_top5%	raw_top8%	prod_top1	prod_top5	prod_top8	prod_top1%	prod_top5%	prod_top8%
+daily	12	11	11	11	91.7	91.7	91.7	11	11	11	91.7	91.7	91.7
+long	8	3	6	6	37.5	75.0	75.0	3	6	6	37.5	75.0	75.0
+jianpin	12	8	9	9	66.7	75.0	75.0	8	9	9	66.7	75.0	75.0
+typo	7	4	5	5	57.1	71.4	71.4	4	5	5	57.1	71.4	71.4
+polyphone	7	7	7	7	100.0	100.0	100.0	7	7	7	100.0	100.0	100.0
+name	6	6	6	6	100.0	100.0	100.0	6	6	6	100.0	100.0	100.0
+mix	6	0	0	0	0.0	0.0	0.0	0	0	0	0.0	0.0	0.0
+protect	4	1	4	4	25.0	100.0	100.0	1	4	4	25.0	100.0	100.0
+OVERALL	62	40	48	48	64.5	77.4	77.4	40	48	48	64.5	77.4	77.4
+
+## 产品路径相对 raw 命中位次变化的样例（0）
+
+## 产品路径 Top8 未命中样例（14）
+daily	qingbangwokaiyixiachuang	expected=请帮我开一下窗	prod_top8=[请帮我开议下床, 请帮我凯伊下床, 青帮我开一下床, 请帮我开一下床, 请帮我开议瞎闯, 请帮我凯伊瞎闯, 请帮我, 请帮]	raw_idx=9999
+long	qingniyihuierdaoanzhuoshangzhaodao	expected=请你一回儿到安卓上找到	prod_top8=[请你一会而到安卓上找到, 请你一会耳道安卓上找到, 请你已回而到安卓上找到, 请你一会儿到岸桌上找到, 请你议会而到安卓上找到, 请你一会儿到案桌上找到, 请你一定, 请你]	raw_idx=9999
+long	womenxuyaoyigerenqingxidejiejuefangan	expected=我们需要一个更清晰的解决方案	prod_top8=[我们需要一个人清晰的解决反感, 我们需要一个人清晰地解决反感, 我们需要以个人清晰的解决反感, 我们需要依个人清晰的解决反感, 我们需要以个人清晰地解决反感, 我们需要依个人清晰地解决反感, 我们需要一个人清晰的解决方案, 我们需要一个人清晰地解决方案]	raw_idx=9999
+jianpin	wn	expected=我们	prod_top8=[无奈, 为你, 我能, 温暖, 五年, 无脑, 问你, 未能]	raw_idx=9999
+jianpin	sh	expected=上海|生活	prod_top8=[是, 上, 说, 数, 书, 谁, 时, 少]	raw_idx=25
+jianpin	wmyqqgy	expected=我们一起去公园	prod_top8=[我们一起, 我们要求, 我们一起去关于, 我们一起青光眼, 我们要求去关于, 我没有全球关于, 我们一起去个月, 我们要全球关于]	raw_idx=34
+typo	shijiee	expected=世界	prod_top8=[世界额, 四姐, 四届, 四节, 四街, 死结, 寺街, 死节]	raw_idx=8
+typo	niko	expected=你好	prod_top8=[你可哦, 尼克哦, 你哦, 拟哦, 妮可哦, 你可噢, 你, 泥]	raw_idx=9999
+mix	wo'yao'meeting	expected=我要meeting	prod_top8=[我要么额挺, 我要么额听, 我要么俄挺, 我要么俄听, 我要么呃挺, 我要么呃听, 我要么恶鹰, 我要]	raw_idx=9999
+mix	wo'yao'wifi	expected=我要wifi	prod_top8=[]	raw_idx=9999
+mix	wo'yao'abc	expected=我要abc	prod_top8=[我要啊, 我要, 窝腰, 我, 握, 沃, 卧, 窝]	raw_idx=9999
+mix	wo'yao'python	expected=我要python	prod_top8=[我要跑, 我要, 窝腰, 我, 握, 沃, 卧, 窝]	raw_idx=9999
+mix	wo'yao'ai	expected=我要AI	prod_top8=[我要哎, 我要, 窝腰, 我呀, 我, 握, 沃, 卧]	raw_idx=9999
+mix	wo'yao'ipo	expected=我要IPO	prod_top8=[我要皮哦, 我要批哦, 我要披哦, 我要匹哦, 我要疲哦, 我要脾哦, 我要, 窝腰]	raw_idx=9999
+
+# 人工复核标签 zh_eval_reviewed.tsv（不改原表）
+# 口径：raw=Rust 小写引擎 display_snapshot（已含 MAX_CANDIDATES=40 截断）；product=raw 再经真实 Kotlin CandidateFilter/CandidateRanker（含来源标签配额隔离）/PinyinCorrection.correctionOrder（TypedHistory 无历史、hiddenWords 空）
+category	total	raw_top1	raw_top5	raw_top8	raw_top1%	raw_top5%	raw_top8%	prod_top1	prod_top5	prod_top8	prod_top1%	prod_top5%	prod_top8%
+daily	12	11	11	11	91.7	91.7	91.7	11	11	11	91.7	91.7	91.7
+long	8	3	6	7	37.5	75.0	87.5	3	6	7	37.5	75.0	87.5
+jianpin	12	9	10	10	75.0	83.3	83.3	9	10	10	75.0	83.3	83.3
+typo	7	4	5	5	57.1	71.4	71.4	4	5	5	57.1	71.4	71.4
+polyphone	7	7	7	7	100.0	100.0	100.0	7	7	7	100.0	100.0	100.0
+name	6	6	6	6	100.0	100.0	100.0	6	6	6	100.0	100.0	100.0
+mix	6	0	0	0	0.0	0.0	0.0	0	0	0	0.0	0.0	0.0
+protect	4	1	4	4	25.0	100.0	100.0	1	4	4	25.0	100.0	100.0
+OVERALL	62	41	49	50	66.1	79.0	80.6	41	49	50	66.1	79.0	80.6
+
+## 产品路径相对 raw 命中位次变化的样例（0）
+
+## 产品路径 Top8 未命中样例（12）
+daily	qingbangwokaiyixiachuang	expected=请帮我开一下窗	prod_top8=[请帮我开议下床, 请帮我凯伊下床, 青帮我开一下床, 请帮我开一下床, 请帮我开议瞎闯, 请帮我凯伊瞎闯, 请帮我, 请帮]	raw_idx=9999
+long	qingniyihuierdaoanzhuoshangzhaodao	expected=请你一会儿到安卓上找到	prod_top8=[请你一会而到安卓上找到, 请你一会耳道安卓上找到, 请你已回而到安卓上找到, 请你一会儿到岸桌上找到, 请你议会而到安卓上找到, 请你一会儿到案桌上找到, 请你一定, 请你]	raw_idx=9999
+jianpin	sh	expected=上海|生活	prod_top8=[是, 上, 说, 数, 书, 谁, 时, 少]	raw_idx=25
+jianpin	wmyqqgy	expected=我们一起去公园	prod_top8=[我们一起, 我们要求, 我们一起去关于, 我们一起青光眼, 我们要求去关于, 我没有全球关于, 我们一起去个月, 我们要全球关于]	raw_idx=34
+typo	shijiee	expected=世界	prod_top8=[世界额, 四姐, 四届, 四节, 四街, 死结, 寺街, 死节]	raw_idx=8
+typo	niko	expected=你好	prod_top8=[你可哦, 尼克哦, 你哦, 拟哦, 妮可哦, 你可噢, 你, 泥]	raw_idx=9999
+mix	wo'yao'meeting	expected=我要meeting	prod_top8=[我要么额挺, 我要么额听, 我要么俄挺, 我要么俄听, 我要么呃挺, 我要么呃听, 我要么恶鹰, 我要]	raw_idx=9999
+mix	wo'yao'wifi	expected=我要wifi	prod_top8=[]	raw_idx=9999
+mix	wo'yao'abc	expected=我要abc	prod_top8=[我要啊, 我要, 窝腰, 我, 握, 沃, 卧, 窝]	raw_idx=9999
+mix	wo'yao'python	expected=我要python	prod_top8=[我要跑, 我要, 窝腰, 我, 握, 沃, 卧, 窝]	raw_idx=9999
+mix	wo'yao'ai	expected=我要AI	prod_top8=[我要哎, 我要, 窝腰, 我呀, 我, 握, 沃, 卧]	raw_idx=9999
+mix	wo'yao'ipo	expected=我要IPO	prod_top8=[我要皮哦, 我要批哦, 我要披哦, 我要匹哦, 我要疲哦, 我要脾哦, 我要, 窝腰]	raw_idx=9999
+
+# 中文留出集 zh_eval_holdout.tsv（不参与调参）
+# 口径：raw=Rust 小写引擎 display_snapshot（已含 MAX_CANDIDATES=40 截断）；product=raw 再经真实 Kotlin CandidateFilter/CandidateRanker（含来源标签配额隔离）/PinyinCorrection.correctionOrder（TypedHistory 无历史、hiddenWords 空）
+category	total	raw_top1	raw_top5	raw_top8	raw_top1%	raw_top5%	raw_top8%	prod_top1	prod_top5	prod_top8	prod_top1%	prod_top5%	prod_top8%
+daily	5	4	4	4	80.0	80.0	80.0	4	4	4	80.0	80.0	80.0
+long	5	5	5	5	100.0	100.0	100.0	5	5	5	100.0	100.0	100.0
+jianpin	5	3	4	5	60.0	80.0	100.0	3	4	5	60.0	80.0	100.0
+typo	5	1	2	2	20.0	40.0	40.0	1	3	3	20.0	60.0	60.0
+polyphone	5	5	5	5	100.0	100.0	100.0	5	5	5	100.0	100.0	100.0
+name	5	2	2	2	40.0	40.0	40.0	2	2	2	40.0	40.0	40.0
+mix	5	0	0	0	0.0	0.0	0.0	0	0	0	0.0	0.0	0.0
+protect	5	0	2	3	0.0	40.0	60.0	0	2	3	0.0	40.0	60.0
+OVERALL	40	20	24	26	50.0	60.0	65.0	20	25	27	50.0	62.5	67.5
+
+## 产品路径相对 raw 命中位次变化的样例（2）
+typo	zhonggou	expected=中国	raw_idx=9999	prod_idx=2	raw_top=[中冓, 中够, 中]	prod_top=[中冓, 中够, 中国]
+typo	jintiantianqizhenhaoo	expected=今天天气真好	raw_idx=9999	prod_idx=11	raw_top=[今天天气真好哦, 今天天启真好哦, 今天天齐真好哦]	prod_top=[今天天气真好哦, 今天天启真好哦, 今天天齐真好哦]
+
+## 产品路径 Top8 未命中样例（13）
+daily	ganmaone	expected=干什么呢	prod_top8=[干毛呢, 感冒呢, 感冒了, 刚毛, 感冒嗯, 敢冒嗯, 感冒恩, 甘冒嗯]	raw_idx=9999
+typo	wanshanghaoo	expected=晚上好	prod_top8=[晚上好哦, 腕上好哦, 玩赏好哦, 挽上好哦, 玩上好哦, 腕伤好哦, 晚上哈哦哦, 晚上哈噢哦]	raw_idx=21
+typo	jintiantianqizhenhaoo	expected=今天天气真好	prod_top8=[今天天气真好哦, 今天天启真好哦, 今天天齐真好哦, 今天田七真好哦, 今天天琪真好哦, 金田天气真好哦, 惊天, 景甜]	raw_idx=9999
+name	zhang'xiao'ming	expected=张晓明	prod_top8=[张小明, 账下, 掌下, 帐下, 张夏, 张骁, 张霞, 展销]	raw_idx=9999
+name	chen'yu'xuan	expected=陈雨萱	prod_top8=[陈预选, 成语, 曾与, 曾于, 程昱, 塍鹬, 称誉, 城隅]	raw_idx=9999
+name	lin'zi'han	expected=林子涵	prod_top8=[林子含, 林子方, 领子, 灵芝, 林芝, 磷脂, 凝脂, 凌志]	raw_idx=9999
+mix	kai'wifi	expected=开wifi	prod_top8=[]	raw_idx=9999
+mix	lian'wifi	expected=连wifi	prod_top8=[]	raw_idx=9999
+mix	kan'ppt	expected=看PPT	prod_top8=[看片, 看盘, 看破, 戡平, 坎普, 勘破, 看牌, 看评论区]	raw_idx=9999
+mix	yong'gpu	expected=用GPU	prod_top8=[佣仆, 永莆, 用尬普, 用咖普, 用噶普, 用嘎普, 用, 拥]	raw_idx=9999
+mix	kan'python	expected=看python	prod_top8=[看拼音, 看片, 看盘, 看破, 戡平, 坎普, 勘破, 看牌]	raw_idx=9999
+protect	dz	expected=地址|电子	prod_top8=[导致, 动作, 都在, 打住, 带着, 读者, 当中, 大众]	raw_idx=9
+protect	yy	expected=语音|应用	prod_top8=[一样, 由于, 也有, 拥有, 原因, 音乐, 语言, 运营]	raw_idx=9
+

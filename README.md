@@ -1,98 +1,81 @@
-# MiniIME
+# 米兰键盘（milaniem）
 
-本地离线、默认 8 候选、带端侧整句模型 / 滑行输入 / 神经校对 / 注意力 Seq2Seq 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.71` / `versionCode 113`）。
+> 曾用代号 MiniIME / Milaniem；当前正式中文名「米兰键盘」，英文标识 `milaniem`（全小写）。
 
-- **包名**：`com.example.miniime`
-- **技术路线**：Kotlin 输入法服务 + Jetpack Compose 键盘表面（键盘/候选栏/展开网格） + Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
+本地离线、默认 8 候选、带端侧整句模型 / 神经校对 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.106` / `versionCode 147`，包名 `com.milaniem`，中文名「米兰键盘」）。
+
+- **包名**：`com.milaniem`（v0.9.84 起由 `com.example.miniime` 更名；新应用，旧版无法覆盖安装，旧学习数据不迁移）
+- **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（NativeInputView = CandidateBar + KeyboardView；不依赖 Compose）+ Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
 - **零业务权限**：不声明麦克风/`RECORD_AUDIO`、INTERNET、网络状态、存储、震动等任何业务权限（仅保留输入法服务必需的 `BIND_INPUT_METHOD` 保护）；`allowBackup=false`、`usesCleartextTraffic=false`
-- **完全离线**：中文词库、bigram/trigram 整句模型、英文滑行词表、纯 Kotlin 端侧神经校对、下一词联想、自学习与已上屏记忆全部在本机运行；无账号、无遥测、无广告 SDK
-- **无障碍与跟手性**：按键抬手容错、多指独立跟踪、滑行/连删/长按均原生 Compose 手势实现；Compose 语义树已保留接入位，逐键 TalkBack 虚拟节点仍待补齐
+- **完全离线**：中文词库、bigram/trigram 整句模型、4.5 MiB 本地整句重排模型（默认开启，v0.9.97 起后台异步评分 + 结果缓存，按键线程不等待长推理）、36.9 KB int8 神经重排（默认开启，可手动关闭）、纯 Kotlin 端侧拼音校对、下一词联想、自学习与已上屏记忆全部在本机运行；无账号、无遥测、无广告 SDK
+- **无障碍与跟手性**：按键抬手容错、多指独立跟踪、点按/长按连删/空格滑动移光标均原生自绘手势实现（v0.9.84 起已移除滑行输入）；Compose 语义树已保留接入位，逐键 TalkBack 虚拟节点仍待补齐
 - **原生 Backdrop 液态玻璃**：编译目标升级到 Android 17 QPR2（SDK 37.2），候选栏展开网格使用 `View.setBackdropRenderEffect()` 实时模糊下方键帽并提升饱和度，叠加半透明磨砂底；旧系统自动回退实色底。键盘背后的其他 App 仍由跨窗口背景模糊（`setBackgroundBlurRadius`）处理
 - **Insets 驱动的显隐动效**：Android 17 QPR2 使用 `ViewTreeObserver.WindowInsetsAnimationListener`（仅 `onPrepare`/`onEnd`，无逐帧回调）观察键盘过渡，并通过 `InputMethodManager.setImeShow/HideAnimationDurationOverrideMillis()` 请求 220ms/180ms 显隐时长；动画期间挂起底部 padding 刷新，结束后补一次，避免每帧重排。API 30–36 回退到 `View.setWindowInsetsAnimationCallback`，`onProgress` 只透传 Insets 不触发布局
 - **内联自动填充建议**：`res/xml/method.xml` 开启 `supportsInlineSuggestions`；Android 11+ 通过 `onCreateInlineSuggestionsRequest()` 请求最多 5 枚轻量芯片，`onInlineSuggestionsResponse()` 把系统自动填充服务返回的 `InlineContentView` 承载在候选栏位置，不新增权限、不读取/记录建议内容；开始输入、切换输入框或隐藏键盘时自动清空
 - **hintLocales 语言预切换**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；同一输入框内 `restarting=true` 不覆盖用户手动切换
 - **仅 arm64-v8a**
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象
-- **依赖白名单**：Compose BOM（UI/Foundation/Runtime）+ activity-compose + Vitro（设置页玻璃预览）+ TensorFlow Lite 2.16.1（仅端侧拼音纠错推理，随 APK 内置 arm64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni`、`msime-engine`、`rusqlite`（无 ONNX Runtime、无网络库）
+- **依赖白名单**：TensorFlow Lite 2.16.1（仅端侧拼音纠错推理，随 APK 内置 arm64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni`、`msime-engine`、`rusqlite`（无 Compose、无 Vitro、无 ONNX Runtime、无网络库）
 
 ## 已实现能力
 
 | 能力 | 说明 |
 |---|---|
-| 全拼输入 | 26 键全键盘 + 常见模糊音（zh/z、ch/c、sh/s、n/l、an/ang、en/eng、in/ing、ian/iang、uan/uang）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
-| 候选栏 | 固定高度两行（上拼音/下候选），单字默认 **8 个**、两字词最多 6 个；**三字/四字候选固定显示 5 个且不压缩字号/文字**（设置页 4/6/8），首选高亮块 + 展开网格（最多 30 个），状态切换 120ms 缓出动效 |
-| 候选重排 | `CandidateRanker`：纯英文精确匹配置顶、末尾英文混输补全（`wo'yao'meeting` → `我要meeting`）、末尾重复字母纠错（`zhong'guoo`/`shijiee` → 中国/世界）、本地搭配前置、重复候选去重 |
-| 小 LLM 增强包（可选） | 不内置大模型权重；设置页通过系统文件选择器导入本地 GGUF 小模型（如 Qwen2.5-0.5B-Instruct Q4_K_M 约 469 MB，默认关闭）。裁剪版 llama.cpp 纯 CPU 静态库（`libminiime_llm.so`）mmap 加载，独立 `MiniIME-llm` 线程；普通输入框停顿 380 ms 后对前 5 个候选批量打分（prompt 只前向一次、候选间复用 prompt KV），仅当候选超过引擎首选 0.35 平均 log-prob 裕量才改首位，否则只重排尾部；敏感输入框/英文模式/键盘隐藏时禁用，按键不等待、过期结果按序号丢弃；`onTrimMemory` 仅在真实内存压力（排除 `UI_HIDDEN`）释放模型，窗口可见后按需重载；无网络权限、不上传不记录输入内容 |
+| 全拼输入 | 26 键全键盘 + 全部 11 组模糊音默认开启（zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang；设置页可整体开关）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
+| 候选栏 | 固定高度两行（上拼音/下候选），单字默认 **8 个**、两字词最多 6 个；**三字/四字候选固定显示 5 个且不压缩字号/文字**（设置页 4/6/8），首选高亮块 + 展开网格（最多 80 个，首行固定、下方滚动），状态切换 120ms 缓出动效 |
+| 候选重排 | `CandidateRanker`：拼音精确匹配/英文原样精确候选置顶、末尾重复字母纠错（`zhong'guoo`/`shijiee` → 中国/世界）、本地搭配前置、重复候选去重；v0.9.96 起全链路携带候选来源标签并在排序/配额层隔离；v0.9.97 按用户要求暂时移除英文混输补全/英文尾词合成（`wo'yao'meeting` 不再合成 `我要meeting`） |
+| 小 LLM 增强包（可选） | 不内置大模型权重；设置页通过系统文件选择器导入本地 GGUF 小模型（如 Qwen2.5-0.5B-Instruct Q4_K_M 约 469 MB，默认关闭）。裁剪版 llama.cpp 纯 CPU 静态库（`libmilaniem_llm.so`，原生库名待主代理随 .so 重命名后同步）mmap 加载，独立 `milaniem-llm` 线程；普通输入框停顿 380 ms 后对前 5 个候选批量打分（prompt 只前向一次、候选间复用 prompt KV），仅当候选超过引擎首选 0.35 平均 log-prob 裕量才改首位，否则只重排尾部；敏感输入框/英文模式/键盘隐藏时禁用，按键不等待、过期结果按序号丢弃；`onTrimMemory` 仅在真实内存压力（排除 `UI_HIDDEN`）释放模型，窗口可见后按需重载；无网络权限、不上传不记录输入内容 |
 | 拼音纠错（Seq2Seq） | 内置 `models/pinyin_seq2seq.tflite`（271 KB，动态范围 int8，约 5.3M MACs）：Encoder 自注意力 + 每字符 3 槽位的交叉注意力 Decoder，对切不成合法全拼的含噪串（如 `zhonngguo` → `zhongguo`、`nihoa` → `nihao`）在拼音层做序列转录；输出串优先与 `PinyinCorrection` 规则变体合并后交给 Rust 引擎结合词频/上下文试算，模型不可用时静默降级；TFLite 推理放到按键之外的单线程后台预计算并缓存结果，按键路径只查内存，完成后回主线程刷新候选；不联网、不记录输入内容 |
 | 本地学习 | 仅保留自学习词库（已取消个人词库）：引擎词频、next-word prediction、`LocalPredictor` 本地词对（最多 600 对）；`TypedHistory` 记录同一拼音上次上屏的字/词，下次输入自动置顶（最多 300 组，600ms 防抖落盘）；密码 / `IME_FLAG_NO_PERSONALIZED_LEARNING` 输入框关闭学习、联想、上下文与校对 |
-| 中英混输 / 英文 | 中文组字时并入英文词；`拼/英` 切换直接英文上屏；英文空格前经纯 Kotlin 端侧小模型校对（权重由 ONNX 模型离线导出并做 parity 校验）（编辑距离 ≤2 候选 + 有界 DP + 复用缓冲，模型缺失静默降级） |
-| 滑行输入 | 中文把轨迹整串喂引擎一次刷新；英文由 `SwipeDecoder` 用本地 SCOWL 前 12000 高频词打分（按真实 QWERTY 三行邻键，Top-8 插入、零分配 LCS）；滑行词表与校对器在引擎就绪后后台预热 |
-| 剪贴板历史 | 本地最多 30 条，后台也持续采集（不依赖键盘可见），去重、自动持久化、面板点选上屏 / 长按删除 / 清空 |
-| 渲染优化 | 候选栏改为 `CandidateBarDirtyView` + `CandidateDiffPlanner` 脏矩形差分（候选变化只重画变化槽位，光标闪烁只 invalidate 光标小矩形）；键盘静态键面由独立 `MiniIME-skin` 线程渲染成 Bitmap 缓存，按压层按每键独立小 Canvas 只重绘被按键，预览层独立重组；液态玻璃模糊仍走独立子窗口/Backdrop |
-| 外观 | 深色扁平键盘 + 浅色/深色液态玻璃（Compose 状态驱动绘制 + 窗口模糊子窗口 `TYPE_APPLICATION_MEDIA`，不支持模糊自动回退清晰半透明）；可选圆角、背景不透明度、模糊强度、键盘高度 1.10/1.24/1.38、候选字号 12~18sp、按键预览 |
-| 触摸韧性 | Compose 画布级多点触控；按键间隙/行间距按最近键命中并将指针坐标平移进该键，后续 MOVE/UP 沿用同一偏移，消除布局 margin 死区；多指独立跟踪，不依赖 View pressed 状态 |
-| 按键/解码线程 | 所有 `NativeBridge` 引擎调用串行到专用 `MiniIME-engine` 线程（Rust `thread_local` 会话固定归属该线程）；按键热路径异步提交并只应用最新一代快照，主线程不再同步跑词典查询/解码；`SelectionEchoTracker` 忽略自己提交后的迟到选区回声，只有光标明确移出有效组字范围才取消组字；键间空隙由 `KeyHitArea` 最近键命中兜底 |
+| 英文 / 拼音核心 | **v0.9.97：英文专项优化已按用户要求暂时移除，仅保留基础直输 / 拼音核心**。中文组字不再并入英文候选、不做英文前缀补全/纠错/上下文排序/英文校对/英文索引；`拼/英` 切换键保留时英文模式只做字母直接上屏与标点直输（候选栏为空、无纠错/自动替换）；`msime-english.db` 仅因引擎初始化强依赖随包保留但不走热路径查询。历史实现归档于 `archive/english_v0.9.96/` 可回滚 |
+| 剪贴板历史 | 本地最多 30 条，后台也持续采集（不依赖键盘可见；密码/验证码 `privateInput` 输入框不采集），去重、自动持久化、带时间与固定元数据；深色液态玻璃面板支持点选上屏 / 固定 / 删除 / 清空 / 空态提示 |
+| 渲染优化 | 候选栏改为 `CandidateBarDirtyView` + `CandidateDiffPlanner` 脏矩形差分（候选变化只重画变化槽位，光标闪烁只 invalidate 光标小矩形）；键盘静态键面由独立 `milaniem-skin` 线程渲染成 Bitmap 缓存，按压层按每键独立小 Canvas 只重绘被按键，预览层独立重组；液态玻璃模糊仍走独立子窗口/Backdrop |
+| 外观 | 深色扁平键盘 + 浅色/深色液态玻璃（原生 Canvas 自绘 + 窗口模糊子窗口 `TYPE_APPLICATION_MEDIA`，不支持模糊自动回退清晰半透明）；可选圆角、背景不透明度、模糊强度、键盘高度 1.10/1.24/1.38、候选字号 12~18sp、按键预览 |
+| 触摸韧性 | 画布级多点触控；按键间隙/行间距由最近键命中并将指针坐标平移进该键，后续 MOVE/UP 沿用同一偏移，消除布局 margin 死区；多指独立跟踪，不依赖 View pressed 状态 |
+| 按键/解码线程 | 所有 `NativeBridge` 引擎调用串行到专用 `milaniem-engine` 线程（Rust `thread_local` 会话固定归属该线程）；按键热路径异步提交并只应用最新一代快照，主线程不再同步跑词典查询/解码；`SelectionEchoTracker` 忽略自己提交后的迟到选区回声，只有光标明确移出有效组字范围才取消组字；键间空隙由 `KeyHitArea` 最近键命中兜底 |
 | 性能基线 | 端侧 `PerformanceMetrics` 内存环形缓冲记录每键延迟、引擎解码耗时与 `FrameMetrics` 帧总耗时，输出 P50/P99 与 jank 比例（不写盘、不记录输入内容）；`scripts/perf-baseline.sh` 提供 adb FrameTimeline/Perfetto 真机采集流程（无设备输出 BLOCKED）；`scripts/perf-regression.sh` 跑主机确定性 FrameTimeline 夹具 + 重排 held-out 评估并对照 `perf/host-frame-baseline.json` 做 P50/P99/掉帧回归门禁（v0.9.70 开发机 x86_64：`host_bench` 1500 键总解码 P50 0.263 ms / P99 0.427 ms，重排层 P50 53 µs / P99 137 µs；多词 3720 键夹具重排 P50 48 µs / P99 97 µs、120/60Hz 虚拟 vsync 掉帧 0；重排 hold-out 成对排序 307/340=90.29%、首位一致 58/68=85.29%；真机数据仍待设备采集） |
 | 行为 | 无震动、无音效、不做简繁转换、无统计；候选与上屏固定简体 |
 
 ## 目录结构
 
 ```
-MiniIME/
+milaniem/  （应用名：米兰键盘；英文标识 milaniem；包名 com.milaniem）
 ├── app/
 │   ├── build.gradle.kts
 │   └── src/main/
 │       ├── AndroidManifest.xml
 │       ├── assets/
-│       │   ├── dict/            # msime-pinyin.db / english.db / bigram.bin / trigram.bin + 许可证
-│       │   └── models/          # english_proofreader.onnx（10→16→1 MLP）+ pinyin_seq2seq.tflite（271 KB 离线拼音纠错）
-│       ├── java/com/example/miniime/
-│       │   ├── ImeService.kt          # 生命周期、按键状态机、JNI 调用、后台预热
-│       │   ├── ComposeInputView.kt    # Compose 键盘表面/候选栏/触摸滑行/展开层
-│       │   ├── ImeInsetsAnimation.kt  # Android 17 QPR2 Insets 动画观察与显隐时长覆盖
-│       │   ├── InlineSuggestionCompat.kt # Android 11+ 内联自动填充建议兼容层
-│       │   ├── HintLocalePolicy.kt    # EditorInfo.hintLocales 语言预切换策略
-│       │   ├── InsetsPolicy.kt        # Insets 刷新闸门与底部避让计算
-│       │   ├── （原 KeyboardView/CandidateBar 自绘实现已移除）
-│       │   ├── CandidateRanker.kt     # 候选重排（纯 Kotlin）
-│       │   ├── PreferenceRules.kt     # 偏好归一化（纯 Kotlin，可 JVM 自测）
-│       │   ├── Prefs.kt               # SharedPreferences 偏好
-│       │   ├── LocalPredictor.kt      # 本地词对联想与防抖持久化
-│       │   ├── NeuralProofreader.kt   # 端侧英文校对（纯 Kotlin MLP）
-│       │   ├── PinyinSeq2SeqCorrector.kt # TFLite 离线拼音纠错推理
-│       │   ├── PinyinSeq2SeqCodec.kt  # 模型 token 编解码（可 JVM 单测）
-│       │   ├── SwipeDecoder.kt        # 英文滑行解码
-│       │   ├── TypedHistory.kt        # 已上屏文本记忆与持久化（同拼音置顶）
-│       │   ├── DictInstaller.kt       # 词典原子安装与校验
-│       │   ├── NativeBridge.kt        # JNI 声明
-│       │   ├── SettingsActivity.kt    # 设置/关于
-│       │   ├── ClipboardStore.kt / ClipboardPanel.kt
-│       │   └── GlassBlurWindow.kt / GlassPreview.kt
-│       └── res/ + jniLibs/arm64-v8a/libminiime.so
+│       │   ├── dict/            # msime-pinyin.db / msime-pinyin.idx / msime-english.db（引擎初始化强依赖，不查热路径）/ bigram.bin / trigram.bin / msime-rerank.bin / sentence-model.safetensors + 许可证
+│       │   └── models/          # pinyin_seq2seq.tflite（离线拼音纠错；英文校对相关资产已移除/留档）
+│       ├── java/com/milaniem/
+│       │   ├── ImeService.kt          # 生命周期、按键状态机、异步引擎线程、JNI 调用、后台预热
+│       │   ├── NativeInputView.kt     # 默认键盘表面：候选栏 + 键盘 + 覆盖层宿主（折叠/展开/剪贴板三态等高）
+│       │   ├── CandidateBar.kt        # 自绘候选栏 / 展开候选网格（覆盖键区、可滚动、右侧箭头固定锚点）
+│       │   ├── KeyboardView.kt        # 自绘键盘（点按、长按连删、空格滑动移光标、按键预览）
+│       │   ├── SafeInputView.kt       # 纯原生安全兜底键盘（仅测量异常时启用）
+│       │   ├── ImeInputView.kt        # 输入视图统一接口
+│       │   ├── ClipboardPanel.kt / ClipboardStore.kt / LearningStorage.kt
+│       │   ├── PinyinCorrection.kt / TouchPredecoder.kt / CandidateRanker.kt / CandidateSpacing.kt / CandidateFilter.kt
+│       │   ├── ActionCommitPolicy.kt / PreferenceRules.kt / HintLocalePolicy.kt / InsetsPolicy.kt
+│       │   ├── LlmService.kt / LlmEnhancer.kt / LlmNative.kt / LlmPack.kt / LlmPendingQueue.kt / LlmRerankPolicy.kt
+│       │   ├── PinyinSeq2SeqCorrector.kt / PinyinSeq2SeqCodec.kt（英文校对/英文会话/英文索引源已归档移除）
+│       │   ├── NativeBridge.kt / DictInstaller.kt / CrashJournal.kt / Prefs.kt / SettingsActivity.kt
+│       │   ├── ImeInsetsAnimation.kt / NativeBackdrop.kt / GlassBlurWindow.kt / InlineSuggestionCompat.kt
+│       │   ├── LocalPredictor.kt / TypedHistory.kt / PerformanceMetrics.kt / SelectionEchoTracker.kt / TrimMemoryPolicy.kt
+│       │   ├── MiniImeApp.kt / UiConstants.kt
+│       │   └── （v0.9.84 已移除：ComposeInputView / KeyboardSkinRenderer / CandidateBarDirtyView / CandidateDiffPlanner / CandidateLayoutCache / KeyHitArea / GlassPreview / SwipeDecoder）
+│       └── res/ + jniLibs/arm64-v8a/libmilaniem.so（原生库名待重命名同步）
 ├── rust/
 │   ├── src/lib.rs                     # JNI 导出（只做类型转换与转发）
-│   ├── src/engine.rs                  # msime-engine 适配层 + Rust 单元测试
-│   └── examples/                      # host_bench / host_eval / host_smoke
+│   ├── src/engine.rs / rerank.rs      # msime-engine 适配层 + Rust 单元测试
+│   └── examples/                      # host_bench / host_eval / host_smoke / frame_timeline_bench 等
 ├── scripts/
-│   ├── build-rust.sh
-│   ├── check-privacy.sh               # 9 项隐私/行为体检
-│   ├── run-selftest.sh                # 纯 JVM 逻辑回归（93 项断言）
-│   ├── selftest/RankerSelfTest.java
-│   ├── bench-host.sh
-│   ├── export_proofreader_weights.py  # ONNX 权重 → 纯 Kotlin 模型
-│   ├── verify-all.sh                  # 零网络/JNI/数据版本/Rust/JVM 一键门禁
-│   ├── train_proofreader_onnx.py
-│   └── train_pinyin_seq2seq.py        # 离线训练/量化导出拼音纠错模型
-├── README.md
-├── OFFLINE_ARCHITECTURE_AUDIT.md
-├── BENCHMARK.md
-├── V0.9.36_ENGINEERING_POLISH_REPORT.md
-├── V0.9.37_W0_W1_ENGINEERING_REPORT.md
-├── V0.9.38_W2_ACCESSIBILITY_REPORT.md
-├── V0.9.39_NATIVE_BACKDROP_GLASS_REPORT.md
-├── V0.9.46_STALE_PENDING_KEYS_FIX_REPORT.md
-├── V0.9.47_P1_P2_COMPLETION_REPORT.md
-└── V0.9.48_NEURAL_RERANK_REPORT.md
+│   ├── build-rust.sh / bench-host.sh / check-privacy.sh / verify-all.sh
+│   ├── perf-baseline.sh / perf-regression.sh / run-selftest.sh / selftest/RankerSelfTest.java
+│   └── export_proofreader_weights.py / train_proofreader_onnx.py / merge-rime-ice.py
+├── tools/                             # build_rerank_weights.py / train_pinyin_seq2seq.py
+├── README.md / BENCHMARK.md / PERF_BASELINE.md / OPTIMIZATION_LOG.md / OFFLINE_ARCHITECTURE_AUDIT.md / MEMORY_BACKGROUND_AUDIT.md
+└── perf/                              # 主机性能基线夹具
 ```
 
 ## 构建与验证
@@ -119,29 +102,42 @@ cargo test --manifest-path rust/Cargo.toml --offline   # Rust 单元测试
 
 # 4. 安装 / 启用
 adb install -r app/build/outputs/apk/release/app-release.apk
-adb shell ime enable com.example.miniime/.ImeService
-adb shell ime set com.example.miniime/.ImeService
+adb shell ime enable com.milaniem/.ImeService
+adb shell ime set com.milaniem/.ImeService
 ```
 
 ## 离线数据与体积
 
 - 词典来源：`msime-engine-data-quanpin-2.0.41` 合并 rime-ice；许可证（MPL-2.0 / GPL-3.0 / CC-BY-SA-4.0）随 `assets/dict/licenses/` 打包。
 - 整句模型：`msime-bigram.bin` + `msime-trigram.bin`（各约 12 MB，中文维基词序列统计，CC BY-SA 4.0）；缺失时引擎自动降级。
-- 英文校对模型：`english_proofreader.onnx`（1,051 字节，仅作权重来源与 parity 基准；运行时由 `EnglishProofreaderModel` 纯 Kotlin 推理，`MIN_SCORE=0.88` 且需领先次优）。
+- 离线评测（v0.9.90，v0.9.97 起仅保留中文）：`eval/zh_eval.tsv`（62 条：日常/长句/简拼/错拼/多音字/人名/混输/保护场景）与中文复核/留出集，入口 `scripts/run-eval.sh`（Rust `eval_baseline` / `eval_engine` + JUnit `ZhProductEvalTest`），报告写入 `eval/eval_report_zh.txt` / `eval/eval_report_engine_{on,off}.txt` / `eval/eval_report_zh_product.txt`；全部为合成样例，无真实用户数据。**英文评测资产/脚本/测试已在 v0.9.97 按用户要求暂时移除（历史 `en_eval.tsv` 等仅作留档，不进入 APK/运行路径）**；Kotlin/Rust 拼音音节表已对齐（413 个音节）并由 `SyllableTableConsistencyTest` 强校验；`query_next_words` 增加 64 条 LRU 缓存；隐藏/销毁时停止候选栏 fling/settle/caret/长按与延迟刷新，解绑剪贴板监听。
+- 质量与重排评测（v0.9.91，历史英文专项已于 v0.9.97 移除）：原英文前缀排序曾改为统一词频尺度（30 分制）+ 精确词阈值钉首；相关英文资产已移出运行路径。P3-1 A/B 显示 `msime-rerank.bin` 在 62 例中文产品路径评测中 Top1/Top5/Top8/MRR 全部无变化，仅重排 8 条尾部且单键多 ~60-80us，v0.9.91 当时默认关闭（v0.9.96 按用户要求恢复默认开启，设置页仍可关闭）；默认 key 延迟 nihao 205→126us、长句 251→185us。中文短错拼（3..8 字母且无法切分合法音节）经 probe 校验词频更优后将前 2 条纠错提到首位，长句/混输仍只追加尾部。
+- 质量与重排评测（v0.9.92）：新增中文产品路径离线评测（Rust 快照经真实 Kotlin CandidateFilter/CandidateRanker/PinyinCorrection 产品层，输出 raw vs product，原标签/人工复核/留出三套数据集）；长句启用 k-best 整句读法（短输入仅保留首条避免挤占短错拼）；收紧短纠错提升阈值并修正已在候选中的纠错词置顶顺序；PrefixIndex 懒校验降低冷启动缺页 ~42–49%；候选首行（平时输入态/展开首行）文字与预编辑左移 5dp，展开第 2–5 行文字左缘逐列锚定首行对应列左缘、行距固定 40dp 紧凑并按实际行数自适应高度。
+- 候选栏对齐修复（v0.9.93）：展开首行保留折叠行全部可见候选（单字 8 个或实际可容纳数量），同一批/同一顺序/同一 x/top/centerY，不再被 5 列上限截断把第 6–8 个挤到第二行；第 2 行起列数与首行一致（8 列），逐列复用首行全部文字左缘锚点，长词顺延/跳列不重叠不压箭头，横跨屏幕可用宽消除右半屏空白；继续沿用 40dp 紧凑行距、按实际行数自适应高度及首行固定层下滚动。联想态横滑修复：联想窗口接入 rowOffset/刚性行偏移/拖动平移，点选仍用全局候选下标不串位，滑动手势不误触上屏；候选栏全部图标（展开/收起箭头、联想收起按钮、工具栏）统一对齐首行候选文字绘制 centerY=30dp；键盘底部留白 19.6→13dp，整体键盘降低 6.6dp，键帽宽高比例、行距与触控命中不变。
+- 单字候选扩充与首行微调（v0.9.94）：单字母/短拼音（d/s/n/a 等）默认受引擎首字母表 `INITIAL_CANDIDATE_LIMIT=24` 限制，且宿主从未调用引擎 `expand_initial_candidates()`；现单字母组字快照调用宿主展开接口并放宽 vendor「必须恰好 24 行」判断（d/s 宿主过滤后为 22/23 也能展开），在去重/整句过滤后按 `MAX_CANDIDATES=80` 返回。实测 d 22→80、s 23→80、n 23→80、a 24→80，原前 8/22 顺序不变；折叠横滑与展开网格都能查看全部单字（80 单字 8×10 行，首行固定不动、第 2 行起锚定首行 8 列、40dp 紧凑 pitch、可滚动到最后一条）。候选栏第一行文字与右侧图标（展开/收起箭头、工具栏、联想收起）中心由 30dp 同步上移 2dp 到 28dp（槽位 top 16→14dp、bottom 44→42dp，命中区域同步；离键盘更远 2dp），折叠栏总高 45.4dp、预编辑行、键盘高度/键帽与触控映射、首行展开原位/横向锚点/联想滑动/选词映射全部不变。
+- 评测驱动质量与单字展开缓存（v0.9.95）：① 声母简拼不再误触「多打一字母」笔误规则（`h'l'l` 不再把 2 字「后来」顶到「回来了」之前）；② 合法音节错拼新增低风险恢复：6 字母及以上相邻换位且音节数不变（`zhonggou→zhongguo`）、末尾重复字母删一字母（`jintiantianqizhenhaoo→…zhenhao`、`wanshanghaoo→wanshanghao`），只作为引擎 probe 候选，需 probe 权重显著更优（重复尾字母按精确音节长度口径 ≥0.5×，其余 ≥3×）才置顶，正常输入（如 `zhongguo`）的换位探针被权重门禁拒绝；③ 修正评测脚本 reviewed/holdout 误用原标签 probes，各数据集读取自身 probe；留出集 typo Top1 1/5→4/5、Top5 2/5→5/5，整体 20/25/25→23/28/28（原标签 42/49/49、复核 43/50/51 不变）；④ 单字母展开缓存：`expanded_initial_cache` 按首字母缓存只读展开行（跨 commit/reset 保留，数据库版本变化时清空），宿主 `expanded_initial` 标记避免同状态重复调用 `expand_initial_candidates`；选词残留单字母也重新展开到 80，前 8 顺序/去重/多字母路径不变。
+- 英文输入（v0.9.89，历史实现已于 v0.9.97 暂时移除）：原 `EnglishSession` 轻量会话提供 Top 12k 前缀补全 + Damerau-Levenshtein 纠错 + 上下文排序，`EnglishProofreaderModel`/`NeuralProofreader` 做英文校对，`EnglishTailIndex` 提供 74k 长尾索引；v0.9.97 已按用户要求整体移出源码/运行路径/APK 资产，备份在 `archive/english_v0.9.96/` 可回滚。当前仅保留基础英文直输（字母/标点直接上屏，不显示英文候选、不纠错、不自动替换、不建英文索引）。
+- v0.9.97（精简回拼音核心 + 打字速度专项）：① 移除英文专项优化与运行路径：删除 `EnglishSession.kt` / `EnglishInputPolicy.kt` / `EnglishProofreaderModel.kt` / `NeuralProofreader.kt` / `EnglishTailIndex.kt` / `EnglishLexiconStore.kt` / `EnglishWordPolicy.kt` / `EnglishCommonWords.kt` 及对应英文测试与 `msime-english-tail.bin`，清理 `ImeService` 英文候选/纠错/注入/替换/持久化、`CandidateFilter` 英文热词豁免、`CandidateRanker` 英文尾词合成、`TypedHistory` 英文尾词豁免与 `english.rs` 的 74k 英文前缀内存索引（`query_exact`/`query_prefix_into` 不再查 SQLite）；纯拼音路径 `vendor[english]`/`vendor[sql]` 均为 0，mixed 慢路径同步消失；`msime-english.db` 仅因引擎初始化/Generation 强依赖保留但不走热路径查询。② 4.5 MiB 句模型默认开启改为**后台异步评分 + 结果记忆化缓存**：按键线程只做缓存查找/投递（有界队列去重、单后台线程持有 Reranker 前缀 KV），命中立即应用分数，未命中不等待长推理，同状态后续快照可补充稳定排序；保留 `MILANIEM_NO_ASYNC_SENTENCE=1` 同步回滚 A/B 开关。③ 修复新装冷启动：引擎初始化时创建空的 `msime_user.db` schema（不写输入内容），消除缺失日志库时每键约 5ms 的失败探测慢路径（host p50 4.93ms→0.27ms）。③ 保留全部既有能力：11 组模糊音、80 单字、UI 几何、长按候选不隐藏、选词映射、联想滑动、神经重排默认开启与 4.5 MiB 模型默认开启。详细基线与前后对照见 `eval/eval_report_v0.9.97.md`。
 - 首次启用会后台解压 `assets/dict` 到 `filesDir/dict`，随后引擎复制代次词库到 `filesDir/msime/user/dictionaries/`；之后启动零拷贝。
-- 神经整句重排：`sentence-model.safetensors`（chinese-ime-lm 4M int8，4.5 MB，Apache-2.0，全部本地推理，无网络）。
-- 小 LLM 增强包：不随 APK 分发模型权重（避免安装包膨胀与许可证绑定），由用户自备 GGUF 并通过设置页导入到 `filesDir/llm/pack.gguf`（校验 `GGUF` magic 与 ≥4 MB，可一键移除）；运行时为 `libminiime_llm.so`（llama.cpp 纯 CPU 裁剪源码，MIT，许可证保留在 `app/src/main/cpp/llama.cpp/licenses/`），权重经 mmap 映射，不反序列化进 Java 堆。主机 x86_64 2 线程实测 Qwen2.5-0.5B-Instruct-Q4_K_M 批量打分 5 个候选约 1.7–2.0 s（prompt 前向占主要成本，候选间回滚/复用 prompt KV）；Qwen 对“公园/公园里”评分显著高于同音错词（-8.10/-7.59 vs -11.35/-11.28/-11.31）。安卓真机延迟与内存占用因无设备尚未测量（BLOCKED）。
-- 当前 release APK 约 **59.6 MB**（62,456,635 B；arm64-v8a 单 ABI；R8 压缩后，含新增 5.1 MB `libminiime_llm.so`）。
+- v0.9.96：① 恢复并默认启用 4.5 MiB `sentence-model.safetensors`（4,486,280 B，SHA-256 `86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1`，从 `Milaniem-v0.9.86.apk` 的 `assets/dict/sentence-model.safetensors` 按字节恢复），重新加入 `DictInstaller.RUNTIME_FILES` 与 `assets/dict`，`DATA_VERSION=2.0.48`；`engine.rs` `NEURAL_ENABLED` 默认 true；初始化阶段后台预加载 4.5 MiB 模型到进程 LRU（`preload_sentence_model`），`Engine` 持有 `SentenceReranker` 在每键快照上对整键候选真实评分并参与排序（保留全部整句 k-best；不再启用会裁剪整句路径的 vendor `neural_keyboard` 行），`sentence_model_inference_metrics()` 可观测调用/评分数/提升次数/耗时；② `Prefs`/`engine.rs`/`host_bench` 的神经重排默认 true（保留设置页开关、前缀 KV 缓存与 int8 mmap）；③ 英文全量长尾 mmap 索引（`msime-english-tail.bin`，1,031,568 B，73,495 词/17,576 桶）后备接入；④ 模糊音按用户决定保持全部 11 组（含 f/h、r/l）默认开启，修正所有“默认不开”矛盾注释并补测试锁定；⑤ `PinyinCorrection.variants` 增加有界 LRU 32 缓存（key=preedit+触点偏移）；⑥ 多字母纯声母简拼通用整句合成（真实词库 `jp` 索引 DP/beam，不硬编码）；⑦ 候选来源标签（精确/简拼/模糊/纠错/混输/联想/动态）从 Rust 快照经 JNI 打通到 Kotlin 过滤/排序与配额隔离；⑧ `Engine` 内部快照缓冲/去重桶/哈希重排签名跨键复用；⑨ 英文上一词搭配与用户历史排序已有有界持久化（≤200 词/128 bigram/64 next）并补测试。A/B（11 组 vs 去 f/h、r/l 9 组）与延迟/RSS 数据见 `eval/eval_report_v0.9.96.md`。
+- 整句重排：`msime-rerank.bin`（36,944 B，VOCAB=1024 / D32 / 1 层 / 2 头，int8 mmap + 前缀 KV 缓存）默认开启（设置页可关闭）；4.5 MiB `sentence-model.safetensors`（4,486,280 B，v0.9.86 原字节恢复）已重新打包并在初始化后台预加载，首次查询真实参与词格重排（`neural_keyboard=true` 默认）。
+- 小 LLM 增强包：不随 APK 分发模型权重（避免安装包膨胀与许可证绑定），由用户自备 GGUF 并通过设置页导入到 `filesDir/llm/pack.gguf`（校验 `GGUF` magic 与 ≥4 MB，可一键移除）；运行时为预编译的 `app/src/main/jniLibs/arm64-v8a/libmilaniem_llm.so`（由 llama.cpp 纯 CPU 裁剪源码编译，MIT；v0.9.102 起源码树已删除，保留 `THIRD_PARTY_NOTICES/llama.cpp-LICENSE` 与 `THIRD_PARTY_NOTICES/llama.cpp-licenses/`，构建不再调用 CMake），权重经 mmap 映射，不反序列化进 Java 堆。主机 x86_64 2 线程实测 Qwen2.5-0.5B-Instruct-Q4_K_M 批量打分 5 个候选约 1.7–2.0 s（prompt 前向占主要成本，候选间回滚/复用 prompt KV）；Qwen 对“公园/公园里”评分显著高于同音错词（-8.10/-7.59 vs -11.35/-11.28/-11.31）。安卓真机延迟与内存占用因无设备尚未测量（BLOCKED）。
+- v0.9.102 代码库减半：删除 `app/src/main/cpp/llama.cpp` 第三方源码树与 `llm_jni.cpp`/`CMakeLists.txt`（约 27.0 万行代码），改为打包同源编译的预编译 `libmilaniem_llm.so`（SHA-256 `228253e5352acf07332117ec71088359b06de1ef6d5b7b096537b4f4c6499a09`，与 v0.9.101 APK 内库逐字节一致）；Kotlin LLM 增强链路与全部功能保持不变。
+- v0.9.103 准确纠错硬分层：候选按「精确/简拼/行内 → 模糊/补全 → 纠错 → 辅助」四桶稳定展示，纠错只在无更高优先级候选或桶内补位时前移；Rust 快照先收集 96 候选再分层截到 40，Kotlin `CandidateSources`/`PinyinCorrection`/`PinyinEditCost` 接入来源标签、逐类规则位掩码与代价表加权编辑距离；新增干净输入误改率门禁 `scripts/check_clean_guard.py`（145 条，0 误改 / 0.0000%）。
+- v0.9.104 性能复核与精简：确认硬分层为固定 4 桶 O(n) 计数排序（暂存数组、无堆分配；微基准 40 候选 144ns、96 候选 306ns），移除累计频率后多余的收尾分层；累计频率先按候选预取次数再比较（避免比较器内哈希查找）；候选收集在精确/简拼/行内同属的最高桶已满 40 时安全早停；`host_bench` 增加快照 p95/p99 输出。行为与评测快照一致，仅时钟类行内候选随运行时间变化。
+- v0.9.105 vendor 组字热路径与测量污染治理：固定位置空表 500ms TTL 快速返回（同进程写入即时失效）；纠错抑制与词典查询的日志文件戳核对统一改为 250ms 节流、空抑制表零分配直接返回；主词典路径解析一次后缓存，消除每键 `symlink_metadata`；profile 开关改 `OnceLock` 且关闭时不调用 `Instant::now()`。固定 CPU 0 三轮中位：长句总 p50/p99 281/460→191/352µs、engine_char p50 206→77µs、vendor session≈74µs、mixed 153→12µs、snapshot 19/44µs、rerank 94µs；`a` p50 160→89µs、`s` 144→91µs。真机 Perfetto 仍因无设备 BLOCKED；跨进程外部 SQLite 写入对节流缓存最多延迟 250/500ms。
+- v0.9.106 非引擎 60% 与长句尾部拆解：同主机交替 A/B 确认非引擎主要是 `rerank`（长句 86→35µs）而非分层（分层仅 0.14–0.3µs）。神经重排只评分第 2..8 位中与第 2 候选等长的可重排候选（长句评分次数 38080→24220），跨候选复用一份 prefix KV 不再每候选复制 8KB，prefix token 用栈缓冲，未改序不重算第二次签名；x86_64 点积加 SSE2（整数结果逐位一致测试覆盖），arm64 保留 NEON。定位并修复长句 pos19/23/28 的词典尖峰来自 `mark_autocorrect_candidates` 的 O(候选×切分×长度) 重复折叠：切分/候选读音各折叠一次并复用缓冲（engine p99 229→105µs）；模糊合并改稳定计数排序 + 原地环置换（+8µs/键），长简拼先字节门禁零分配。同主机三轮交替 A/B：长句总 p50/p99 191/347→130/196µs，p99−p50 156→66µs，非引擎占比约 55%→41%；`a` 89/124→66/98µs，`s` 91/121→68/88µs，`nihao` 163/205→112/134µs。snapshot（收集/分层/截断）长句仍约 19µs，40 候选跨 JNI 未在主机基准内，真机 Perfetto 仍 BLOCKED。
+- 当前 release APK 约 **77 MB**（debug 约 81 MB；含 4.49 MB `sentence-model.safetensors`；arm64-v8a 单 ABI；R8 压缩后，含 5.1 MB 可选 `libmilaniem_llm.so`；v0.9.97 已移除英文长尾索引并精简英文源码，精确大小见交付报告）。
 
 ## 设计约束
 
 - 无 INTERNET / 网络状态权限，无遥测、云联想、账号体系。
 - 偏好直接保存在本机 SharedPreferences；学习数据可在设置页一键重置（自动清空学习目录、隐藏词表与本地词对缓存）。
-- 候选栏固定高度、字号全行统一、不压缩字形；默认方角，圆角可选；保留工具栏图标布局几何。
+- 候选栏固定高度、字号全行统一 19sp、行间距固定 19dp、不压缩字形；展开候选 5×5 首行复用折叠行位置、下方按实际宽度左对齐排布且行 pitch 统一，固定箭头两态同锚点。
 - 无震动、无按键音、无系统彩色 emoji；不做繁体转换。
 - 已知限制：真机 TalkBack 完整走查与 Android 17 QPR2 展开候选视觉验收仍待真机完成；首次词典解压期间的按键会排队回放（最多 64 个），不再丢失；无 adb 真机时 FrameTimeline/Perfetto 基线记为 BLOCKED，当前只有主机侧基准与端侧聚合采集代码。
-- 路线状态（v0.9.72）：按《内存与生命周期 / 功耗与后台 / 按键路径 / 候选栏与网格》完成逐项审计（见 `MEMORY_BACKGROUND_AUDIT.md`）：新增 `LlmPendingQueue` 单飞背压（同时最多 1 个执行中 + 1 个待执行，旧请求覆盖丢弃）与 `CandidateLayoutCache` 候选栏槽位几何跨帧缓存；确认 `onTrimMemory` 仅真实内存压力释放小 LLM、`UI_HIDDEN` 保留暖缓存，隐藏期间无周期轮询；26 键无九键路径；候选上限 30 且单 Canvas 绘制，无需批量建 View；词库 SQLite `mmap_size`、n-gram/gram 索引与重排/GGUF 权重均只读 mmap；整句模型 4.5 MB 仍由第三方引擎读入，列为剩余优化项。
+- 路线状态（v0.9.72）：按《内存与生命周期 / 功耗与后台 / 按键路径 / 候选栏与网格》完成逐项审计（见 `MEMORY_BACKGROUND_AUDIT.md`）：新增 `LlmPendingQueue` 单飞背压（同时最多 1 个执行中 + 1 个待执行，旧请求覆盖丢弃）与 `CandidateLayoutCache` 候选栏槽位几何跨帧缓存；确认 `onTrimMemory` 仅真实内存压力释放小 LLM、`UI_HIDDEN` 保留暖缓存，隐藏期间无周期轮询；26 键无九键路径；候选上限 80 且单 Canvas 绘制，无需批量建 View；词库 SQLite `mmap_size`、n-gram/gram 索引与重排/GGUF 权重均只读 mmap；整句模型 4.5 MB 仍由第三方引擎读入，列为剩余优化项。
 - 路线状态（v0.9.71）：新增可选小 LLM 语义增强包（默认关闭、需本地导入 GGUF；独立线程+单飞背压，失败/关闭自动回落现有 n-gram/整句重排基线）；`onTrimMemory` 区分 `UI_HIDDEN` 与真实内存压力，隐藏时仅停异步任务并保留暖缓存，内存压力才释放模型，窗口重新可见按需重载。无真机，真机内存/延迟/耗电仍 BLOCKED。
-- 路线状态（v0.9.70）：已落地主线程外解码/异步预解码缓存/选区回声与键间死区/候选栏脏矩形差分绘制/每键独立按压小层/独立皮肤渲染线程；因果 Transformer 重排层（VOCAB=1024、36,944 B mmap int8 权重、高频汉字查表、前缀 KV 缓存复用、log-Z 回归头、NEON）已接入并测得主机重排 P50 48–53 µs/P99 97–137 µs；权重由本地词典字频统计离线构建（非随机），hold-out 成对排序 90.29%、首位一致 85.29%，并纳入 `scripts/perf-regression.sh` 回归门禁。限制：重量级神经语义能力仍由现有 4 MB int8 整句重排与 TFLite Seq2Seq 纠错承担；真机 FrameTimeline/Perfetto 与每键 P50/P99 因无 adb 设备仍 BLOCKED，主机确定性夹具不能替代真机轨迹。
+- 路线状态（v0.9.70）：已落地主线程外解码/异步预解码缓存/选区回声与键间死区/候选栏脏矩形差分绘制/每键独立按压小层/独立皮肤渲染线程；因果 Transformer 重排层（VOCAB=1024、36,944 B mmap int8 权重、高频汉字查表、前缀 KV 缓存复用、log-Z 回归头、NEON）已接入并测得主机重排 P50 48–53 µs/P99 97–137 µs；权重由本地词典字频统计离线构建（非随机），hold-out 成对排序 90.29%、首位一致 85.29%，并纳入 `scripts/perf-regression.sh` 回归门禁。限制：语义重排当前由 36,944 B 的 `msime-rerank.bin` 小 Transformer 与 n-gram 展示先验承担，未启用 4M int8 整句重排；TFLite Seq2Seq 纠错仅按需懒加载；真机 FrameTimeline/Perfetto 与每键 P50/P99 因无 adb 设备仍 BLOCKED，主机确定性夹具不能替代真机轨迹。
 - P1/P2 收尾（v0.9.47）：自动学习/自动造词开关、学习库 20 万条/20MB 自动淘汰、个人短语后台同步、Rime `.dict.yaml` 词库导入已完成。
-- 神经整句重排（v0.9.48）：已接入 chinese-ime-lm 4M 本地 int8 模型（设置页可开关，缺失/关闭自动回退 n-gram）；扁平 ByteArray JNI 按收益暂不做，低内存 mmap 分档需本地补丁引擎，未纳入。
+- 整句模型状态更正（v0.9.96）：用户明确要求恢复 4.5 MiB `sentence-model.safetensors` 并默认启用；已从 v0.9.86 APK 按字节恢复并校验 SHA-256，随包打包、首次安装复制到 `filesDir/dict`，引擎初始化预加载并由 `neural_keyboard=true` 接入查询路径；此前“已废弃/默认关闭”说明作废。

@@ -193,6 +193,11 @@ pub struct PersonalNgramStore {
     probed: AtomicBool,
     /// The journal as its last session left it (`note_settled`); taken by the next `for_journal` of this path.
     settled: Mutex<Option<Settled>>,
+    /// v0.9.98：联想 next_words 的内存缓存（previous → 排序后的 (word,count)）；只缓存已查询过的上下文，
+    /// 命中时不碰 writer 锁/SQLite，避免后台 flush 持锁时把选词后的联想查询阻塞 2–3ms。
+    next_cache: RwLock<HashMap<String, Vec<(String, u64)>>>,
+    /// 独立的只读连接，专门用于首次加载某个 previous 的 next_words；不等待后台 writer/flush。
+    next_reader: Mutex<Option<Connection>>,
 }
 
 /// `loaded_generation` before the first load, so a new store is stale and reads the file on first use.
@@ -222,6 +227,32 @@ impl PersonalNgramStore {
             write_failed: AtomicBool::new(false),
             probed: AtomicBool::new(false),
             settled: Mutex::new(None),
+            next_cache: RwLock::new(HashMap::new()),
+            next_reader: Mutex::new(None),
+        }
+    }
+
+    pub fn journal_path(&self) -> &Path {
+        &self.path
+    }
+
+    /// v0.9.98：引擎初始化时（非用户按键线程）预热写连接、个人 ngram 模型与 next_words 只读连接，
+    /// 把首次上屏后的 SQLite 打开/重载/建 schema 开销移出选词热路径。
+    pub fn prewarm(&self) {
+        {
+            let mut writer = lock(&self.writer);
+            if !self.probed.load(Ordering::Acquire) {
+                if self.open_connection(&mut writer).is_ok() {
+                    self.probed.store(true, Ordering::Release);
+                }
+            }
+            if self.stale() {
+                self.reload_locked(&mut writer);
+            }
+        }
+        let mut reader = lock(&self.next_reader);
+        if reader.is_none() {
+            *reader = open_existing_read_only(&self.path).ok().flatten();
         }
     }
 
@@ -260,6 +291,23 @@ impl PersonalNgramStore {
                 }
             }
             pending.extend_from_slice(transitions);
+            // v0.9.98：已缓存的 next_words 上下文同步递增，命中缓存时不再查 SQLite（未缓存的上下文首次仍走只读连接）。
+            let mut cache = self.next_cache.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+            for transition in transitions {
+                if transition.previous.is_empty() || transition.word.is_empty() || transition.times == 0 {
+                    continue;
+                }
+                if let Some(rows) = cache.get_mut(&transition.previous) {
+                    if let Some(row) = rows.iter_mut().find(|(word, _)| word == &transition.word) {
+                        row.1 = row.1.saturating_add(u64::from(transition.times));
+                    } else {
+                        rows.push((transition.word.clone(), u64::from(transition.times)));
+                    }
+                    rows.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+                    rows.truncate(64);
+                }
+            }
+            drop(cache);
             pending.len()
         };
         self.version.fetch_add(1, Ordering::AcqRel);
@@ -284,60 +332,69 @@ impl PersonalNgramStore {
         self.version.load(Ordering::Acquire)
     }
 
-    /// 枚举真实词面供上屏后联想使用；持有 writer 和 pending 直到合并完成，后台刷新不会使同一转移被漏算或重复计数。读取不创建日志。
+    /// 枚举真实词面供上屏后联想使用。v0.9.98：先查内存缓存；未命中时用独立只读连接查询并合并 pending，
+    /// 不获取 writer 锁（避免后台 flush 持锁时阻塞选词/联想 2–3ms），查询结果写入缓存。
     pub fn next_words(&self, previous: &str, limit: usize) -> Vec<(String, u64)> {
         if previous.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let limit = limit.min(32);
-        let writer = lock(&self.writer);
-        let pending = lock(&self.pending);
-        let mut queued = HashMap::<String, u64>::new();
-        for row in pending.iter().filter(|row| row.previous == previous) {
-            let count = queued.entry(row.word.clone()).or_default();
-            *count = count.saturating_add(u64::from(row.times));
+        let limit = limit.min(64);
+        if let Some(hit) = self
+            .next_cache
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(previous)
+        {
+            return hit.iter().take(limit).cloned().collect();
         }
-        let reader = if writer.connection.is_none() {
-            open_existing_read_only(&self.path).ok().flatten()
-        } else {
-            None
-        };
         let mut counts = HashMap::<String, u64>::new();
-        if let Some(connection) = writer.connection.as_ref().or(reader.as_ref()) {
-            if let Ok(mut statement) = connection.prepare_cached(
-                "SELECT word,count FROM personal_bigram WHERE previous=?1 AND count>0 ORDER BY count DESC,word LIMIT ?2"
-            ) {
-                if let Ok(rows) = statement.query_map(params![previous, limit as i64], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?.max(0) as u64))
-                }) {
-                    counts.extend(rows.flatten());
-                }
+        {
+            let mut reader_guard = lock(&self.next_reader);
+            if reader_guard.is_none() {
+                *reader_guard = open_existing_read_only(&self.path).ok().flatten();
             }
-            // 待写词可能尚不在磁盘的前几名；补读这些词的旧计数，合并后它们才有机会进入前几名。
-            if let Ok(mut statement) = connection
-                .prepare_cached("SELECT count FROM personal_bigram WHERE previous=?1 AND word=?2")
-            {
-                for word in queued.keys() {
-                    if !counts.contains_key(word) {
-                        let count = statement
-                            .query_row(params![previous, word], |row| row.get::<_, i64>(0))
-                            .unwrap_or(0);
-                        counts.insert(word.clone(), count.max(0) as u64);
+            if let Some(connection) = reader_guard.as_ref() {
+                if let Ok(mut statement) = connection.prepare_cached(
+                    "SELECT word,count FROM personal_bigram WHERE previous=?1 AND count>0 ORDER BY count DESC,word LIMIT 64"
+                ) {
+                    if let Ok(rows) = statement.query_map(params![previous], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?.max(0) as u64))
+                    }) {
+                        counts.extend(rows.flatten());
                     }
                 }
             }
         }
-        for (word, times) in queued {
-            let count = counts.entry(word).or_default();
-            *count = count.saturating_add(times);
+        // 与 record 保持同一锁序（pending → next_cache）：把查询期间新入队的转移合并进去并落缓存。
+        let pending = lock(&self.pending);
+        for row in pending.iter().filter(|row| row.previous == previous) {
+            if row.word.is_empty() || row.times == 0 {
+                continue;
+            }
+            let count = counts.entry(row.word.clone()).or_default();
+            *count = count.saturating_add(u64::from(row.times));
         }
-        let mut result: Vec<_> = counts
+        let mut result: Vec<(String, u64)> = counts
             .into_iter()
             .filter(|(word, count)| !word.is_empty() && *count > 0)
             .collect();
         result.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+        result.truncate(64);
+        {
+            let mut cache = self.next_cache.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+            cache.insert(previous.to_owned(), result.clone());
+        }
+        drop(pending);
         result.truncate(limit);
         result
+    }
+
+    fn clear_next_cache(&self) {
+        self.next_cache
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        *lock(&self.next_reader) = None;
     }
 
     pub fn flush(&self) -> Result<()> {
@@ -366,6 +423,7 @@ impl PersonalNgramStore {
             }
         }
         self.version.fetch_add(1, Ordering::AcqRel);
+        self.clear_next_cache();
     }
 
     /// Mark this store's model stale without the process-wide generation bump `release_all` makes, so a test can stand in for another connection changing the tables.
@@ -463,6 +521,7 @@ impl PersonalNgramStore {
         self.loaded_generation.store(generation, Ordering::Release);
         self.loaded_invalidations
             .store(invalidations, Ordering::Release);
+        self.clear_next_cache();
     }
 
     /// 完整读取前后用同一连接采样版本，外部提交发生在任意两次 SELECT 之间时不为模型建立可复用来源。
@@ -646,6 +705,7 @@ impl PersonalNgramStore {
             *self.model_write() = fresh;
         }
         self.version.fetch_add(1, Ordering::AcqRel);
+        self.clear_next_cache();
     }
 }
 
@@ -898,6 +958,7 @@ pub(crate) fn note_settled(user_db: &Path) {
 pub(crate) fn invalidate_journal(user_db: &Path) {
     if let Some(store) = PersonalNgramStore::existing(user_db) {
         store.invalidations.fetch_add(1, Ordering::AcqRel);
+        store.clear_next_cache();
     }
 }
 

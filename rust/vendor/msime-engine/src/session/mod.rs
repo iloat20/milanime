@@ -54,6 +54,8 @@ pub struct Session {
     /// `SessionOptions::learn_typed_spellings_on_enter`。
     learn_typed_spellings_on_enter: bool,
     prediction: prediction::Prediction,
+    /// v0.9.98：宿主引擎启用后联想查询走后台预取 + 快照轮询回填；vendor 单测缺省同步。
+    async_prediction: bool,
     /// See [`Self::candidate_revision`].
     revision: u64,
     /// `msime_user.db` of this session's paths, written once more as the session ends.
@@ -113,6 +115,7 @@ impl Session {
                 options.next_word_prediction,
                 options.paths.dictionary(crate::assets::MAIN_DICTIONARY),
             ),
+            async_prediction: false,
             revision: 0,
             journal_use: JournalUse::new(journal.clone()),
             journal,
@@ -181,6 +184,7 @@ impl Session {
             return KeyResult::unhandled();
         }
         self.input.pending_touch = touch;
+        let _scope = crate::hot::Scope::new(crate::hot::SESSION_CHAR);
         self.input.handle_character(value, shift_only)
     }
 
@@ -339,8 +343,11 @@ impl Session {
     fn dispatch_command(&mut self, command: Command) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
-        if !self.prediction.rows.is_empty() {
-            self.prediction.clear();
+        // v0.9.98：即使 rows 尚空（异步联想 pending 等后台预取），任何命令也先取消待回填联想，
+        // 避免旧预测在 reset/新组字后被 poll_prediction 回填成当前快照。
+        let had_prediction = !self.prediction.rows.is_empty();
+        self.prediction.clear();
+        if had_prediction {
             return if command == Command::Cancel {
                 KeyResult::handled()
             } else {
@@ -444,6 +451,24 @@ impl Session {
         self.input.punctuation.balance_after_auto_close(opening);
     }
 
+    /// v0.9.98：宿主初始化时预热个人 ngram 写连接/模型与 next_words 只读连接，避免首次选词阻塞 50–90ms。
+    pub fn prewarm_personal_context(&self) {
+        self.input.personal_context.prewarm();
+    }
+
+    /// v0.9.98：展示候选词 → 引擎原始候选下标；不构造 SessionSnapshot，避免为选词映射整份 clone 80 候选。
+    pub fn raw_candidate_index(&self, display_word: &str) -> Option<usize> {
+        let candidates = self.input.candidates();
+        if let Some(index) = candidates.iter().position(|item| item.word == display_word) {
+            return Some(index);
+        }
+        candidates.iter().enumerate().find_map(|(index, item)| {
+            let mut word = item.word.clone();
+            self.input.apply_english_word_case(item.source, &mut word);
+            (word == display_word).then_some(index)
+        })
+    }
+
     pub fn select(&mut self, index: usize) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
@@ -455,11 +480,16 @@ impl Session {
             self.show_prediction(&word, &pinyin, &row.word);
             return KeyResult::committed(row.word.to_string()).with_diagnostic(diagnostic);
         }
-        let selected = self
-            .prediction
-            .enabled
-            .then(|| self.snapshot().candidates.get(index).cloned())
-            .flatten();
+        // v0.9.98：只克隆选中的那一条候选并补英文大小写，不再为预测上下文整份 clone SessionSnapshot
+        // （80 候选 + annotations + 多个 Vec/String 的 snapshot() 每次选词约 1ms，是选词卡顿主因）。
+        let selected = if self.prediction.enabled {
+            self.input.candidates().get(index).cloned().map(|mut item| {
+                self.input.apply_english_word_case(item.source, &mut item.word);
+                item
+            })
+        } else {
+            None
+        };
         if self.nine_key.active() {
             let result = self.nine_key.select(index);
             let result = self.after_nine_key(result);
@@ -732,12 +762,17 @@ impl Session {
 
     /// Hand over the candidates withheld from a single-letter query; whether the list grew.
     pub fn expand_initial_candidates(&mut self) -> bool {
+        self.expand_initial_candidates_limited(usize::MAX)
+    }
+
+    /// v0.9.99：宿主只显示前 80 条时限制首字母展开查询行数，避免为展示 80 条而展开/克隆数千行。
+    pub fn expand_initial_candidates_limited(&mut self, row_limit: usize) -> bool {
         self.input.pending_touch = None;
         // Nine-key rows come from the spelling session rather than a dictionary query, so nothing is withheld there.
         if self.nine_key.active() {
             return false;
         }
-        let grew = self.input.expand_initial_candidates();
+        let grew = self.input.expand_initial_candidates_limited(row_limit);
         if grew {
             self.candidates_may_change();
         }
@@ -779,6 +814,61 @@ impl Session {
     /// 给宿主画在屏幕上的快照：全拼的 `preedit` 按音节分开（双拼照 `shuangpin_preedit_uses_raw`），辅助码注释照常给出。[`Session::snapshot`] 的 `preedit` 保留全拼的按键原文，参考回放按它比对；其余字段两者相同。C 接口的 `msime_engine_state` 读的是这一份。
     pub fn display_snapshot(&self) -> SessionSnapshot {
         self.snapshot_with_display_options(true, true)
+    }
+
+    /// v0.9.99：宿主快照热路径的借用接口，避免为构建展示快照整份 clone 候选 Vec、来源/注释/答案 Vec。
+    /// 返回 None 表示当前处于九键网格（宿主走原有 display_snapshot 兼容路径）。
+    pub fn display_candidates_borrowed(&self) -> Option<(bool, &[WordItem])> {
+        if !self.prediction.rows.is_empty() {
+            return Some((true, &self.prediction.rows));
+        }
+        if self.nine_key.active() {
+            return None;
+        }
+        Some((false, self.input.candidates()))
+    }
+
+    /// 借用展示预编辑串（全拼与显示快照同规则分词）；联想态/非组字为空串。
+    pub fn display_preedit_borrowed(&self) -> std::borrow::Cow<'_, str> {
+        use std::borrow::Cow;
+        if !self.prediction.rows.is_empty() {
+            return Cow::Borrowed("");
+        }
+        let input = &self.input;
+        let segmented_preedit = (input.scheme() == SchemeType::Quanpin)
+            || (!self.shuangpin_preedit_uses_raw && input.scheme() == SchemeType::Shuangpin);
+        if segmented_preedit
+            && input.local_mode == LocalInputMode::None
+            && !input.dedicated_english
+        {
+            input.pinyin_segmentation_with_cases()
+        } else {
+            Cow::Owned(input.preedit())
+        }
+    }
+
+    /// 借用展示词面（仅英文词典候选且输入大写时按 display_snapshot 规则临时复制改大小写）。
+    pub fn display_candidate_word<'a>(&'a self, item: &'a WordItem, prediction: bool) -> std::borrow::Cow<'a, str> {
+        use std::borrow::Cow;
+        if prediction
+            || item.source != CandidateSource::EnglishDictionary
+            || self.input.local_mode != LocalInputMode::None
+            || self.input.dedicated_english
+            || (self.input.has_active_helpcode() && !self.input.has_literal_input())
+        {
+            return Cow::Borrowed(item.word.as_str());
+        }
+        let raw = &self.input.engine.request().raw_input_with_cases;
+        if !raw.bytes().any(|b| b.is_ascii_uppercase()) {
+            return Cow::Borrowed(item.word.as_str());
+        }
+        let mut word = item.word.as_str().to_owned();
+        self.input.apply_english_word_case(item.source, &mut word);
+        if word == item.word.as_str() {
+            Cow::Borrowed(item.word.as_str())
+        } else {
+            Cow::Owned(word)
+        }
     }
 
     pub(crate) fn snapshot_for_host(&self, show_helpcode: bool) -> SessionSnapshot {
@@ -1064,8 +1154,22 @@ impl Session {
         let personal = self
             .input
             .personal_context_applies()
-            .then_some(self.input.personal_context.as_ref());
-        self.prediction.show(word, pinyin, previous, personal);
+            .then(|| std::sync::Arc::clone(&self.input.personal_context));
+        if self.async_prediction {
+            self.prediction.show_async(word, pinyin, previous, personal);
+            return;
+        }
+        self.prediction.show(word, pinyin, previous, personal.as_deref());
+    }
+
+    /// v0.9.98：宿主引擎启用异步联想（后台预取联想，选词热路径不查 SQLite）。
+    pub fn set_async_prediction(&mut self, enabled: bool) {
+        self.async_prediction = enabled;
+    }
+
+    /// v0.9.98：在每次宿主 snapshot 刷新前轮询后台联想结果并无阻塞回填。
+    pub fn poll_prediction(&mut self) {
+        self.prediction.poll_async();
     }
 }
 

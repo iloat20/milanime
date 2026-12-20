@@ -64,20 +64,37 @@ pub fn query_exact_quick_phrases(
     if code.is_empty() || !code.bytes().all(|byte| byte.is_ascii_lowercase()) {
         return LocalQueryResult::default();
     }
-    let database = match open_local_database(main_db) {
-        None => LocalQueryResult::failure(diagnostics::QUICK_PHRASE_UNAVAILABLE),
-        Some(database) => match read(
-            &lock(&database),
-            EXACT_SQL,
-            rusqlite::params![code, super::sql_limit(RESULT_LIMIT)],
-            RESULT_LIMIT,
-        ) {
-            Ok(candidates) => LocalQueryResult {
-                candidates,
-                diagnostic: None,
-            },
-            Err(_) => LocalQueryResult::failure(diagnostics::QUICK_PHRASE_QUERY_FAILED),
-        },
+    // 热路径缓存：内置 quick_parases 是随词典发布的只读表（当前词典 8 行），
+    // 每个按键重复打开 SQLite 并加锁会耗 3–4ms。按 (db, code) 缓存精确查询结果；
+    // 仅缓存成功结果，损坏/缺表时仍每次走原路径给出诊断。
+    let database = {
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
+        static CACHE: OnceLock<Mutex<HashMap<(std::path::PathBuf, String), Vec<WordItem>>>> = OnceLock::new();
+        let key = (main_db.to_path_buf(), code.to_string());
+        let cached = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().ok()
+            .and_then(|m| m.get(&key).cloned());
+        if let Some(candidates) = cached {
+            LocalQueryResult { candidates, diagnostic: None }
+        } else {
+            match open_local_database(main_db) {
+                None => LocalQueryResult::failure(diagnostics::QUICK_PHRASE_UNAVAILABLE),
+                Some(database) => match read(
+                    &lock(&database),
+                    EXACT_SQL,
+                    rusqlite::params![code, super::sql_limit(RESULT_LIMIT)],
+                    RESULT_LIMIT,
+                ) {
+                    Ok(candidates) => {
+                        if let Ok(mut map) = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+                            if map.len() < 512 { map.insert(key, candidates.clone()); }
+                        }
+                        LocalQueryResult { candidates, diagnostic: None }
+                    }
+                    Err(_) => LocalQueryResult::failure(diagnostics::QUICK_PHRASE_QUERY_FAILED),
+                }
+            }
+        }
     };
     // 宿主短语表按编码排好序，编码相同的行连在一起；只把这一段交给前缀合并，结果就是精确匹配。
     let start = table.partition_point(|entry| entry.key.as_str() < code);
