@@ -1,0 +1,21 @@
+# 纠错召回评测集：input<TAB>expected(|候选)<TAB>说明
+# 重点覆盖：重复尾字母多打、漏打、邻键、换位、两字母错键。
+# expected 允许“精确字面串仍排第一、正确纠错词出现在候选列表中”的严格分层语义（Found Rate 量召回，不强迫篡位）。
+zhongguoo	中国	重复尾字母多打（字面 中国哦 仍应精确首位）
+shijiee	世界	重复尾字母多打
+wanshanghaoo	晚上好	重复尾字母多打（字面 晚上好哦 仍应精确首位）
+jintiantianqizhenhaoo	今天天气真好	长句重复尾字母多打
+xiexiee	谢谢	重复尾字母多打
+nihaoo	你好	重复尾字母多打
+xiexe	谢谢	漏打字母
+nihkao	你好	邻键错打
+nihoa	你好	换位
+zhognguo	中国	换位
+zhonngguo	中国	多打字母
+zhonnguo	中国	多打字母
+wiaini	我爱你	两字母错键 wi→wo
+xiexei	谢谢	换位
+pengyo	朋友	漏打字母
+niko	你好|尼康	两处编辑/合法专名保护（保留原期望）
+woainii	我爱你	重复尾字母多打
+zhongguoo	中国哦	字面精确首选保护校验（期望字面首选）

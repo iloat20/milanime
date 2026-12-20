@@ -611,7 +611,21 @@ pub fn init(dict_dir: &str) -> bool {
     // 自动纠错（拼音打字容错）：开启「相邻键误触 + 字母颠倒」，并自动附带漏打/多打字母纠错
     // （引擎的 request_autocorrect_mask：开启任一主项即同时启用 MISSING_OR_EXTRA；
     // 三个及以上完整音节输入时还会给出整句纠错候选；用户按原样上屏时引擎会记住不再纠正该串）
-    options.autocorrect_types = request_autocorrect_mask(true, true);
+    let mut autocorrect_types = request_autocorrect_mask(true, true);
+    // 逐类诊断开关（默认全开）：可单独关闭换位/邻键/漏打/多打，用于定位是哪类规则贡献了纠错召回或误改。
+    if diag("MILANIME_NO_TRANSPOSE") {
+        autocorrect_types &= !msime_engine::autocorrect_type::TRANSPOSITION;
+    }
+    if diag("MILANIME_NO_NEIGHBOR") {
+        autocorrect_types &= !msime_engine::autocorrect_type::NEIGHBOR;
+    }
+    if diag("MILANIME_NO_DELETION") {
+        autocorrect_types &= !msime_engine::autocorrect_type::DELETION;
+    }
+    if diag("MILANIME_NO_INSERTION") {
+        autocorrect_types &= !msime_engine::autocorrect_type::INSERTION;
+    }
+    options.autocorrect_types = autocorrect_types;
     // 个人语境：上屏后把上下文交给引擎，配合个人 ngram 提高下一词联想命中率
     options.personal_context = true;
     // v0.9.101 累计频率学习：关闭 vendor 的「最近一次选中钉首(Pin)」/阶梯调频，避免后选 B
@@ -833,8 +847,83 @@ fn expand_single_letter_from_buf(engine: &mut Engine) -> bool {
     single && engine.session.expand_initial_candidates_limited(80)
 }
 
+/// 当前按键串的形状（每次快照只算一次，避免逐候选重复切分/分配）。
+struct InputShape {
+    raw: String,
+    complete: bool,
+    has_repeat: bool,
+    pure_initial: bool,
+}
+
+impl InputShape {
+    fn from_preedit(preedit: &str) -> Self {
+        let raw: String = preedit
+            .bytes()
+            .filter(|b| b.is_ascii_lowercase())
+            .map(char::from)
+            .collect();
+        let complete = !raw.is_empty() && msime_engine::is_complete_pinyin_input(&raw);
+        let has_repeat = raw.as_bytes().windows(2).any(|w| w[0] == w[1]);
+        let pure_initial = preedit.contains('\'')
+            && preedit.split('\'').all(|seg| seg.len() <= 1);
+        Self { raw, complete, has_repeat, pure_initial }
+    }
+}
+
+/// 读法 `read` 是否等于原串删掉一个“与相邻字母重复”的多打字母（如 zhongguoo → zhongguo）。
+/// 这类候选是多打纠错，只能进纠错桶，不能因为原串恰好还能切成 zhong'guo'o 就伪装成精确/前缀。
+fn is_repeated_extra_letter(raw: &str, read: &str) -> bool {
+    let rb = raw.as_bytes();
+    let cb = read.as_bytes();
+    if rb.len() != cb.len() + 1 {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < cb.len() && rb[i] == cb[i] {
+        i += 1;
+    }
+    if i == cb.len() {
+        return cb.len() > 0 && rb[cb.len()] == cb[cb.len() - 1];
+    }
+    let duplicated = (i > 0 && rb[i] == rb[i - 1]) || (i + 1 < rb.len() && rb[i] == rb[i + 1]);
+    duplicated && rb[i + 1..] == cb[i..]
+}
+
+/// 两个纯字母拼音串是否至多相差一次编辑（增/删/改/相邻换位）。
+/// 用来确认候选“读的是整条输入改一个键”，而不是只读了前面几个音节、把剩余按键丢掉的普通前缀。
+fn within_one_edit(raw: &str, read: &str) -> bool {
+    let a = raw.as_bytes();
+    let b = read.as_bytes();
+    let (la, lb) = (a.len(), b.len());
+    if la.abs_diff(lb) > 1 || la == 0 || lb == 0 {
+        return false;
+    }
+    if la == lb {
+        let mut i = 0usize;
+        while i < la && a[i] == b[i] {
+            i += 1;
+        }
+        if i == la {
+            return true;
+        }
+        // 单次替换，或一次相邻换位。
+        if a[i + 1..] == b[i + 1..] {
+            return true;
+        }
+        i + 1 < la && a[i] == b[i + 1] && a[i + 1] == b[i] && a[i + 2..] == b[i + 2..]
+    } else {
+        let (short, long) = if la < lb { (a, b) } else { (b, a) };
+        let mut i = 0usize;
+        while i < short.len() && short[i] == long[i] {
+            i += 1;
+        }
+        short[i..] == long[i + 1..]
+    }
+}
+
 fn classify_candidate(
     preedit: &str,
+    shape: &InputShape,
     item: &msime_engine::WordItem,
     source: CandidateSource,
     prediction: bool,
@@ -922,21 +1011,47 @@ fn classify_candidate(
             CAND_SOURCE_COMPLETION
         };
     }
-    if letters_starts_with(raw.clone(), pinyin.clone())
-        || letters_starts_with(pinyin.clone(), raw.clone())
+    if letters_starts_with(raw.clone(), pinyin.clone()) {
+        // 候选读音比用户实际按键短（如 xiexe→谢谢 只读了 xie'x，zhongguoo→中国 只读了 zhong'guo）：
+        // 绝不能因为只看了一部分按键就冒充简拼/精确候选。
+        // 只有“整条输入改一个键（含重复多打）”且候选是成词（≥2 汉字）时才进纠错桶；
+        // 只读了前面音节的单字/残词（如 nihkao→您、你还）仍按前缀兜底，不能挤进纠错桶冒充整词纠错。
+        let word_chars = item.word.chars().count();
+        let canon_letters: String = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase()).map(char::from).collect();
+        let whole_input_correction = word_chars >= 2
+            && (!shape.complete || shape.has_repeat)
+            && (is_repeated_extra_letter(&shape.raw, &canon_letters)
+                || within_one_edit(&shape.raw, &canon_letters));
+        return if whole_input_correction {
+            CAND_SOURCE_CORRECTION
+        } else {
+            CAND_SOURCE_PREFIX
+        };
+    }
+    if letters_starts_with(pinyin.clone(), raw.clone())
         || letters_starts_with(canon.clone(), raw.clone())
     {
         // 拼音本身是规范音节的简写（xie'x、ni'h、w'm'y'q）仍按简拼主桶；
-        // 否则只是“只读了一部分输入”的前缀候选，放最低辅助桶，不能盖过精确/纠错。
+        // 否则只是“只读了一部分输入”的前缀/扩展候选。
         return if abbreviated {
             CAND_SOURCE_JIANPIN
         } else {
             CAND_SOURCE_PREFIX
         };
     }
-    // 既不是精确全拼、也不是简拼/补全，却需要换一个读法才能得到（如 nihkao 的「您」= nin），
-    // 归入纠错桶；即使 vendor 没设置 corrected_from，也不能混进精确桶。
-    CAND_SOURCE_CORRECTION
+    // 既不是精确全拼、也不是简拼/补全/前缀。只有“成词且整条输入只差一次编辑”的读法
+    // 才归纠错桶；其余只读了部分输入的音节/残词（如 nihkao 的「您」、你还）放最低前缀桶。
+    let word_chars = word.chars().count();
+    let canon_letters: String = canon.map(char::from).collect();
+    if word_chars >= 2
+        && !shape.pure_initial
+        && (!shape.complete || shape.has_repeat)
+        && within_one_edit(&shape.raw, &canon_letters)
+    {
+        CAND_SOURCE_CORRECTION
+    } else {
+        CAND_SOURCE_PREFIX
+    }
 }
 
 /// short 是 long 的非空字母前缀。
@@ -1446,6 +1561,40 @@ fn synthesize_jianpin_particle_completion(preedit: &str, item: &msime_engine::Wo
 /// 把当前引擎展示快照填充到 engine.snapshot_buf（候选 Vec/preedit/去重表跨键复用，保持原顺序/去重/40 上限）。
 /// v0.9.99：普通全拼/联想路径直接借用 vendor 候选切片，不再调用 display_snapshot() 复制整份 SessionSnapshot
 /// （候选 Vec、WordItem、sources/annotations/answers 多个 Vec、preedit/segmentation 等字符串）。
+/// 纠错桶内的质量纪律：同一层里，词库整词（Database，如 nihkao→你好）排在生成猜句
+/// （Generated，如 您靠）之前；其余相对顺序保持不变。必须在 enforce_snapshot_layers 之前调用，
+/// 此时 `dict_rows` 与候选一一对应；分层稳定排序会保留桶内新顺序。
+fn prefer_dictionary_rows_in_correction_bucket(snap: &mut UiSnapshot, dict_rows: &[bool]) {
+    let n = snap.candidates.len().min(snap.sources.len()).min(dict_rows.len()).min(CANDIDATE_POOL_LIMIT);
+    let mut order = [0usize; CANDIDATE_POOL_LIMIT];
+    let mut m = 0usize;
+    // 先收集当前顺序下纠错桶里的词库整词，再收集纠错桶里的生成猜句。
+    for want_dict in [true, false] {
+        for i in 0..n {
+            if snap.sources.get(i).copied().map(candidate_layer) == Some(2) && dict_rows[i] == want_dict {
+                order[m] = i;
+                m += 1;
+            }
+        }
+    }
+    if m < 2 {
+        return;
+    }
+    let mut next = 0usize;
+    let mut dest = [0usize; CANDIDATE_POOL_LIMIT];
+    for i in 0..n {
+        dest[i] = i;
+    }
+    for i in 0..n {
+        if snap.sources.get(i).copied().map(candidate_layer) == Some(2) {
+            dest[order[next]] = i;
+            next += 1;
+        }
+    }
+    apply_permutation(&mut snap.candidates[..n], &dest[..n]);
+    apply_permutation(&mut snap.sources[..n], &dest[..n]);
+}
+
 fn snapshot_of_into(engine: &mut Engine) {
     let Engine { session, snapshot_buf: out, seen_buckets, .. } = engine;
     let Some((prediction, cands)) = session.display_candidates_borrowed() else {
@@ -1486,7 +1635,8 @@ fn snapshot_of_into(engine: &mut Engine) {
                 .get(idx)
                 .copied()
                 .unwrap_or(item.source);
-            let src_code = classify_candidate(preedit, item, src, snap.prediction);
+            let shape = InputShape::from_preedit(preedit);
+            let src_code = classify_candidate(preedit, &shape, item, src, snap.prediction);
             let bucket = candidate_layer(src_code) as usize;
             if item.sentence_association && !keep_all_sentences {
                 if kept_sentence[bucket] {
@@ -1522,14 +1672,25 @@ fn snapshot_of_into(engine: &mut Engine) {
     }
     out.sources.clear();
     seen_buckets.clear();
+    let shape = InputShape::from_preedit(preedit);
     let mut dict_hit_flags = [false; CANDIDATE_POOL_LIMIT];
+    let mut dict_row_flags = [false; CANDIDATE_POOL_LIMIT];
     let mut synth_front: Vec<String> = Vec::new();
     // 每个分桶最多保留一条短整句（避免纠错整句先出现而把精确整句过滤掉）。
     let mut kept_sentence = [false; 4];
     let mut out_count = 0usize;
     let mut layer0_count = 0usize;
+    // 纠错只能“加”不能“盖”：非法/重复尾字母等疑似错拼输入时，精确桶最多占 36 席，
+    // 余下至少 4 席留给模糊/纠错桶；层 0 满额后继续扫描低层候选（不能直接 break，
+    // 否则供应商候选表前面 40 条整句同音垃圾会把后面真正想纠的「晚上好」永久挡在池外）。
+    // 单字母/两字母是正在逐键输入的声母或半音节（如 n → 40 单字、zh → 张/这），不是错拼；
+    // 只有 3 个字母以上且不完整/含重复字母时才为纠错候选预留席位。
+    let suspect_correction = !shape.pure_initial
+        && shape.raw.len() >= 3
+        && (!shape.complete || shape.has_repeat);
+    let layer0_limit = if suspect_correction { MAX_CANDIDATES - 4 } else { MAX_CANDIDATES };
     for item in cands.iter() {
-        if out_count >= CANDIDATE_POOL_LIMIT || layer0_count >= MAX_CANDIDATES {
+        if out_count >= CANDIDATE_POOL_LIMIT {
             break;
         }
         let word_cow = session.display_candidate_word(item, prediction);
@@ -1554,8 +1715,11 @@ fn snapshot_of_into(engine: &mut Engine) {
             continue;
         }
         let src = item.source;
-        let src_code = classify_candidate(preedit, item, src, prediction);
+        let src_code = classify_candidate(preedit, &shape, item, src, prediction);
         let bucket = candidate_layer(src_code) as usize;
+        if bucket == 0 && layer0_count >= layer0_limit {
+            continue;
+        }
         if item.sentence_association && !keep_all_sentences {
             if kept_sentence[bucket] {
                 continue;
@@ -1567,6 +1731,9 @@ fn snapshot_of_into(engine: &mut Engine) {
         if bucket == 0 && is_full_dictionary_hit(preedit, item) {
             dict_hit_flags[out_count] = true;
         }
+        if matches!(src, CandidateSource::Database) {
+            dict_row_flags[out_count] = true;
+        }
         seen_buckets.occupy(slot, out_count);
         out_count += 1;
         if bucket == 0 {
@@ -1575,6 +1742,7 @@ fn snapshot_of_into(engine: &mut Engine) {
     }
     out.candidates.truncate(out_count);
     out.sources.truncate(out_count);
+    prefer_dictionary_rows_in_correction_bucket(out, &dict_row_flags[..out_count]);
     let dict_leader = promote_full_dictionary_hits(out, &dict_hit_flags);
     let mut synth_added = false;
     // 已有完整匹配输入的词库简拼整词（如 w's'm -> 为什么）时不再合成“我是吗”；仅在没有全输入整词时补全。
@@ -1652,7 +1820,13 @@ fn rerank_snapshot_buf(
         return;
     }
     let reranked = if let Some(rr) = reranker.as_mut() {
-        rr.rerank(&snap.preedit, snap.prediction, context, &mut snap.candidates)
+        rr.rerank_with_sources(
+            &snap.preedit,
+            snap.prediction,
+            context,
+            &mut snap.candidates,
+            &mut snap.sources,
+        )
     } else {
         false
     };
