@@ -457,7 +457,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "milaniem"
+name = "milanime"
 version = "0.1.0"
 dependencies = [
  "jni",

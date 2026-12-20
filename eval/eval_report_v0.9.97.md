@@ -1,4 +1,4 @@
-# Milaniem v0.9.97（versionCode 138）交付与打字速度专项报告
+# Milanime v0.9.97（versionCode 138）交付与打字速度专项报告
 
 > 口径说明：本轮所有延迟/RSS 均为 **Linux 云主机（host，x86_64 release）** Rust 引擎基准，不是 Android 真机数据；当前环境无 adb / KVM / 真机，真机按键延迟、FrameTimeline、PSS、功耗均 **BLOCKED（无真机数据）**，未伪造。中文评测为合成/词典样例，无真实用户数据。v0.9.97 尚未交付，故“提速 100 倍”专项并入 v0.9.97 / 138。
 
@@ -17,7 +17,7 @@
 1. **句模型后台异步评分 + 结果记忆化缓存**（`rust/src/engine.rs`）
    - 原同步 `reranker.log_probabilities()` 从按键线程移出；新增进程级有界分数缓存（256 条，key=模型路径+context+preedit+候选词面 64-bit 哈希）、去重 pending 集合、有界队列（8）单后台线程；后台线程按模型路径持有 `SentenceReranker` 以保留前缀 KV。
    - 命中：主线程只做哈希+锁查找并立即应用分数/提升；未命中：仅投递后台并返回当前候选，不等待推理；同状态后续快照命中后稳定补充排序。
-   - 保留 `MILANIEM_NO_ASYNC_SENTENCE=1` 同步回滚 / 同机 A/B 开关（默认关闭即走异步）。
+   - 保留 `MILANIME_NO_ASYNC_SENTENCE=1` 同步回滚 / 同机 A/B 开关（默认关闭即走异步）。
    - 新增观测：`sentence_cache_metrics()`（hits/misses/queued/dropped/infer_calls/scored/promotions/last_infer_us），host_bench 输出 `sentence_cache ...`。
 2. **新装冷启动修复：初始化确保 `msime_user.db` 存在**（`msime-engine::ensure_user_journal`，只建空 schema，不写输入内容）
    - 定位：新工作目录缺少 `msime_user.db` 时，每键走失败探测回退，host p50 约 4.93ms；与 74k 英文索引无关，是此前“新目录异常 4.6ms”的真正原因。建库后回到约 0.27ms（约 18x）。
@@ -48,7 +48,7 @@
 - 纯拼音 mixed 路径：`vendor[sql]=0.0µs`、`vendor[english]=0.0µs`；`zhonggou` 句模型缓存 hits=357、misses=3、queued=3、dropped=0、infer_calls=3、scored=15、promotions=238、后台单次推理 last_infer_us=6209µs（~6.2ms，但不阻塞按键）。默认 `nihao` cache hits=319/misses=1/promotions=0。
 - 长句/简拼神经重排：`rerank_diag loaded=true enabled=true`；长句 calls=4560/scored=36480/reranked=120；mtyqq calls=600/scored=4800/reranked=120；均真实执行，未关闭。
 
-### 3.2 异步句模型同机 A/B（同一最终二进制；`MILANIEM_NO_ASYNC_SENTENCE=1` 为同步基线）
+### 3.2 异步句模型同机 A/B（同一最终二进制；`MILANIME_NO_ASYNC_SENTENCE=1` 为同步基线）
 | 用例/模式 | p50 µs | p95 µs | p99 µs | max µs | rerank p50/p99 µs | 说明 |
 |---|---:|---:|---:|---:|---:|---|
 | `zhonggou` 同步（v0.9.97 前语义） | 260 | 6312 | 7781 | 16457 | 47 / 6332 | 360 次同步推理，promotions=240 |
@@ -99,21 +99,21 @@
 ## 5. 测试、构建与校验
 - Rust：`cargo test --release --offline --lib --tests` 全部通过（9 个测试二进制共 18 passed，0 failed，日志 `work96/rust-test97c.log`）。
 - Kotlin：`:app:testDebugUnitTest` 全量 **299 tests, 0 failures, 0 errors, 0 skipped**（日志 `work96/gradle97c.log`；随后 `ZhProductEvalTest` 强制重跑成功，日志 `work96/gradle97zhprod.log`）。
-- 隐私：`scripts/check-privacy.sh Milaniem-v0.9.97.apk` **9 项全部 OK**（零权限、无网络/广告/震动音效、依赖白名单、仅 arm64-v8a）。
+- 隐私：`scripts/check-privacy.sh Milanime-v0.9.97.apk` **9 项全部 OK**（零权限、无网络/广告/震动音效、依赖白名单、仅 arm64-v8a）。
 - APK 校验：versionCode **138** / versionName **0.9.97**；zipalign OK；apksigner 证书 SHA-256 `e99ca02487cfd3437d404d6b91ba2cda21b4b0a7b6b8645ad62ef250a1cc3ba7`。
 
 ## 6. 体积与交付物
 | 文件 | 大小(B) | sha256 |
 |---|---:|---|
-| `/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.97.apk` | 77,649,354 | `0080da1c64ecd1cb5ea7675c4c0b923cf856eac558de5fd66b14cd6e0607293c` |
-| `/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.97-debug.apk` | 81,138,400 | `2f4864009f6d693038123356a19dc8d459153b0e664da391e0518e3340a847c8` |
+| `/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.97.apk` | 77,649,354 | `0080da1c64ecd1cb5ea7675c4c0b923cf856eac558de5fd66b14cd6e0607293c` |
+| `/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.97-debug.apk` | 81,138,400 | `2f4864009f6d693038123356a19dc8d459153b0e664da391e0518e3340a847c8` |
 
 - 相对 v0.9.96：release 78,235,508 → 77,649,354（**-586,154 B / -0.56MiB / -0.75%**）；debug 81,830,808 → 81,138,400（**-692,408 B**）。
-- APK 内已确认无 `msime-english-tail.bin`、无 `english_proofreader.onnx`；保留 `assets/dict/msime-english.db`（引擎初始化强依赖）与 `sentence-model.safetensors`（4,486,280 B）、`lib/arm64-v8a/libmilaniem.so`（新 `.so` 7,627,720 B）、`libmilaniem_llm.so`。
+- APK 内已确认无 `msime-english-tail.bin`、无 `english_proofreader.onnx`；保留 `assets/dict/msime-english.db`（引擎初始化强依赖）与 `sentence-model.safetensors`（4,486,280 B）、`lib/arm64-v8a/libmilanime.so`（新 `.so` 7,627,720 B）、`libmilanime_llm.so`。
 
 ## 7. 遗留风险
 1. **无真机数据**：JNI 拷贝、Kotlin 候选栏刷新、主线程任务队列、FrameTimeline/PSS/功耗需真机验证（BLOCKED）。
-2. **异步句模型的行为变化**：某状态首次出现时先返回词典/神经重排结果，后台完成后同一状态再次刷新快照才会补齐句模型提升；这是为了让按键不等待长推理的有意设计。若需完全同步旧语义可用 `MILANIEM_NO_ASYNC_SENTENCE=1`。
+2. **异步句模型的行为变化**：某状态首次出现时先返回词典/神经重排结果，后台完成后同一状态再次刷新快照才会补齐句模型提升；这是为了让按键不等待长推理的有意设计。若需完全同步旧语义可用 `MILANIME_NO_ASYNC_SENTENCE=1`。
 3. **后台线程 CPU/电量**：单线程队列最多缓存 8 个作业，超出丢弃不阻塞按键；实际功耗/温升未测。
 4. **英文能力边界**：英文仅基础直输；若未来恢复英文优化可从 `archive/english_v0.9.96/` 回滚（但需同步恢复 `msime-english-tail.bin` 与旧测试）。
 5. `msime-english.db` 仍占 APK 4.56MB 且初始化需读取 schema；若引擎未来解除强依赖可再移除。

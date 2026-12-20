@@ -1,4 +1,4 @@
-# MiniIME v0.9.85（com.milaniem / 米兰键盘）静态一致性审查报告
+# milanime v0.9.85（com.milanime / 米兰键盘）静态一致性审查报告
 
 - 审查方式：只读 grep / Read / Python sqlite 查询；未运行 gradle / cargo / 编译 / 测试（Rust 性能工作流另线进行，未审 perf 数字）。
 - 基线：versionCode 126 / versionName 0.9.85（`app/build.gradle.kts:22-23`）。
@@ -8,7 +8,7 @@
 
 | # | 核对项 | 结论 | 关键证据 |
 |---|--------|------|----------|
-| 1 | 命名（米兰键盘 / milaniem / 库名 / jniLibs / CMake） | **PASS** | 见 1.1 |
+| 1 | 命名（米兰键盘 / milanime / 库名 / jniLibs / CMake） | **PASS** | 见 1.1 |
 | 2 | Compose / Vitro / 液态玻璃预览残留 | **PASS（带观察项）** | 见 2.1 |
 | 3 | 清理（keep.xml、资源优化、词典版本、JNI 15↔15、孤儿导出、死代码） | **FAIL（部分）** | 见 3.1 |
 | 4 | 发送键 P0 顺序 | **PASS** | 见 4.1 |
@@ -26,17 +26,17 @@
 ### 1. 命名 — PASS
 
 - 用户可见中文名/英文名：
-  - `strings.xml:2` `app_name=米兰键盘`；`strings.xml:4` `settings_title=米兰键盘`；`strings.xml:5` `settings_subtitle=milaniem`；`strings.xml:6` `about_name_en=英文名：milaniem`；`strings.xml:3` `subtype_zh=米兰键盘`；另存 `app_name_en=milaniem`（4）。
+  - `strings.xml:2` `app_name=米兰键盘`；`strings.xml:4` `settings_title=米兰键盘`；`strings.xml:5` `settings_subtitle=milanime`；`strings.xml:6` `about_name_en=英文名：milanime`；`strings.xml:3` `subtype_zh=米兰键盘`；另存 `app_name_en=milanime`（4）。
   - 设置页头副标题取 `R.string.settings_subtitle`（`SettingsActivity.kt:174`）；关于区取 `R.string.about_name_en`（`SettingsActivity.kt:526`）；诊断行/兜底视图文案均为「米兰键盘」（`CrashJournal.kt:32`、`SafeInputView.kt:141`、`SettingsActivity.kt:93/130/132/133/134/144/190/197/206/227`）。
-  - Manifest：`android:label="@string/app_name"`（`AndroidManifest.xml:20`）、服务 label（27）、活动 label（54）；`applicationId="com.milaniem"`、`namespace="com.milaniem"`（`app/build.gradle.kts:9/17`）。
-- 旧包名扫描：`app/src/main`、`res`、`assets` 内 `com.example` / `example.miniime` / `itshedimisawi` **零命中**。
+  - Manifest：`android:label="@string/app_name"`（`AndroidManifest.xml:20`）、服务 label（27）、活动 label（54）；`applicationId="com.milanime"`、`namespace="com.milanime"`（`app/build.gradle.kts:9/17`）。
+- 旧包名扫描：`app/src/main`、`res`、`assets` 内 `com.example` / `example.milanime` / `itshedimisawi` **零命中**。
 - 允许的兼容残留（均带兼容注释）：
-  - `Prefs.kt:8-9` `miniime_prefs`；`LlmPack.kt:14-15` `miniime_prefs`；`LocalPredictor.kt:11/15-16` `miniime_assoc`；`TypedHistory.kt:73-76` `miniime_typed_history` / `miniime_prefs`；`ClipboardStore.kt:29-30` `miniime_clipboard`。
-  - 允许的类名 `MiniImeApp`（`MiniImeApp.kt:6`，Manifest `:14` 引用）。
+  - `Prefs.kt:8-9` `milanime_prefs`；`LlmPack.kt:14-15` `milanime_prefs`；`LocalPredictor.kt:11/15-16` `milanime_assoc`；`TypedHistory.kt:73-76` `milanime_typed_history` / `milanime_prefs`；`ClipboardStore.kt:29-30` `milanime_clipboard`。
+  - 允许的类名 `MilanimeApp`（`MilanimeApp.kt:6`，Manifest `:14` 引用）。
 - 原生库名：
-  - `NativeBridge.kt:12` `LIB_NAME="milaniem"` → `libmilaniem.so`；`LlmNative.kt:8` `LIB_NAME="milaniem_llm"`；TAG 均为 `milaniem`（`NativeBridge.kt:11`、`LlmNative.kt:7`）。
-  - `app/src/main/jniLibs/arm64-v8a/` 仅 `libmilaniem.so`（无多余 `.so`）。
-  - CMake target `milaniem_llm`（`cpp/CMakeLists.txt:2/32`）；`llm_jni.cpp:13` TAG `"milaniem-llm"`。
+  - `NativeBridge.kt:12` `LIB_NAME="milanime"` → `libmilanime.so`；`LlmNative.kt:8` `LIB_NAME="milanime_llm"`；TAG 均为 `milanime`（`NativeBridge.kt:11`、`LlmNative.kt:7`）。
+  - `app/src/main/jniLibs/arm64-v8a/` 仅 `libmilanime.so`（无多余 `.so`）。
+  - CMake target `milanime_llm`（`cpp/CMakeLists.txt:2/32`）；`llm_jni.cpp:13` TAG `"milanime-llm"`。
 
 ### 2. Compose / Vitro / 预览残留 — PASS（观察项）
 
@@ -54,7 +54,7 @@
 - `res/raw/keep.xml` 存在，`tools:keep="@mipmap/ic_launcher,@drawable/ic_launcher_foreground,@color/ic_launcher_background"`（`keep.xml:7`）；`ic_launcher_background` 在 `colors.xml:5` 已定义，引用链完整。
 - 资源优化关闭属性齐全：`gradle.properties:11` `android.enableResourceOptimizations=false`、`:12` `android.r8.optimizedResourceShrinking=false`。
 - 词典版本一致：`DictInstaller.DATA_VERSION="2.0.46"`（`DictInstaller.kt:29`）↔ `rust/src/engine.rs:26` `DICT_CONTENT_ID="dict-v2_0_46"`。
-- JNI 对齐：`NativeBridge.kt` 恰好 **15** 个 `external fun`；`rust/src/lib.rs` 恰好 **15** 个 `Java_com_milaniem_NativeBridge_*`，名称一一对应（init/prepare/pushKeySnapshot/pushSequenceSnapshot/snapshot/selectSnapshot/probeCorrections/reset/setPredictionAllowed/setRescoringContext/setNeuralRerankEnabled/pruneLearning/resetLearning/setLearningEnabled/shutdown）。
+- JNI 对齐：`NativeBridge.kt` 恰好 **15** 个 `external fun`；`rust/src/lib.rs` 恰好 **15** 个 `Java_com_milanime_NativeBridge_*`，名称一一对应（init/prepare/pushKeySnapshot/pushSequenceSnapshot/snapshot/selectSnapshot/probeCorrections/reset/setPredictionAllowed/setRescoringContext/setNeuralRerankEnabled/pruneLearning/resetLearning/setLearningEnabled/shutdown）。
 - 两个孤儿导出已删：`removeCandidateSnapshot`、`setUserPhrases` 在 Rust 与 Kotlin 双侧均 **零命中**。
 - CandidateBar 旧箭头死分支/死字段已清：`topChevron/TopChevron/usesTopChevron/cachedSlotTopMode/topMode` 在 `CandidateBar.kt` 零命中。
 

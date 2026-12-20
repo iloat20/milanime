@@ -1,4 +1,4 @@
-# MiniIME v0.9.85 独立 UI 审查报告
+# milanime v0.9.85 独立 UI 审查报告
 
 - 审查日期：2026-12-19（Asia/Shanghai）
 - 版本：versionName `0.9.85` / versionCode `126`（`app/build.gradle` 22–23）
@@ -140,8 +140,8 @@
 ### 4) 设置页 —— PASS
 
 - **无**「液态玻璃预览 / Vitro / Compose / 外观模式」块：`SettingsActivity.kt` 内仅 `setContentView`（:555、:576），无 `setContent` / Compose 依赖；无 `Vitro` / `vitro` / `外观模式` / `glassPreview` 字符串。
-- 页头副标题：`settings_subtitle = milaniem`（strings.xml:9），渲染于主标题下方（SettingsActivity.kt:173–179）。
-- 关于区：`about_name_en = 英文名：milaniem`（strings.xml:10），由 `bodyText` 输出（SettingsActivity.kt:526）。
+- 页头副标题：`settings_subtitle = milanime`（strings.xml:9），渲染于主标题下方（SettingsActivity.kt:173–179）。
+- 关于区：`about_name_en = 英文名：milanime`（strings.xml:10），由 `bodyText` 输出（SettingsActivity.kt:526）。
 - 不透明度 / 模糊滑杆深浅色均生效：`sliderRow("背景不透明度…", … Prefs.bgOpacity)`、`sliderRow("高斯模糊强度…", … Prefs.blurDp)`（:362–363）；`GlassSettingsPolicy` 不对深色短路（见第 5 项）。
 - 仅原生 View：imports 为 `LinearLayout / ScrollView / SeekBar / Switch / TextView / EditText` 等（:13–18），无 Compose 控件。
 

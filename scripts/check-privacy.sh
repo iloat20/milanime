@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 隐私与行为体检脚本：确认米兰键盘（milaniem）「零业务权限、无网络、无采集、无语音、无震动、无音效」。
+# 隐私与行为体检脚本：确认米兰键盘（milanime）「零业务权限、无网络、无采集、无语音、无震动、无音效」。
 #
 # 用法：scripts/check-privacy.sh [APK 路径]
 #   - 不传 APK 时只检查源码（Manifest + 权限/API 扫描 + 依赖清单）
@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANIFEST="$ROOT/app/src/main/AndroidManifest.xml"
 GRADLE="$ROOT/app/build.gradle.kts"
 CARGO="$ROOT/rust/Cargo.toml"
-SRC="$ROOT/app/src/main/java/com/milaniem"
+SRC="$ROOT/app/src/main/java/com/milanime"
 APK="${1:-}"
 
 # 不允许多余业务权限声明：零权限（Manifest 仅保留 BIND_INPUT_METHOD 保护）；永不包含 INTERNET

@@ -190,7 +190,7 @@
 - 改动：
   1. Rust 新增 `rerank.rs`：单层因果 Transformer（VOCAB 64/D_MODEL 32/HEADS 2/MAX_LEN 32），只读 mmap int8 权重（6,224 B `msime-rerank.bin`）、NEON `sdot` 行点积、log-Z 回归头、前缀 KV 缓存（最长公共前缀复用，只解码新增 token）；`Engine` 在快照路径应用，保留首选仅尾部按阈值改序；`host_bench` 输出重排 P50/P99 与 KV 复用计数；`DictInstaller` 仅补拷 6 KB 模型不触发 80 MB 整包重装。
   2. 候选栏改为自绘 `CandidateBarDirtyView`（AndroidView 承载）与纯 Kotlin `CandidateDiffPlanner`：内容缓存 ARGB Bitmap，按槽位新旧矩形并集做脏矩形 clip/CLEAR/局部重画 + `View.invalidate(l,t,r,b)`；光标闪烁独立小矩形 invalidate，不进入内容层；新增 5 项 JVM 单测。
-  3. 键盘按压层从整张覆盖层改为每键独立 `graphicsLayer` 小 Canvas（`derivedStateOf` 隔离每键按压态），仅被按键重绘；预览层拆为独立重组作用域 `KeyboardPreviewOverlay`；新增 `KeyboardSkinRenderer`（专用 `milaniem-skin` 线程离线渲染静态键面 Bitmap，代际计数丢弃过期请求，主线程只 blit，旧 Bitmap 延迟 200 ms 回收）；`perf-baseline.sh` 自动探测 SDK platform-tools 内 adb。
+  3. 键盘按压层从整张覆盖层改为每键独立 `graphicsLayer` 小 Canvas（`derivedStateOf` 隔离每键按压态），仅被按键重绘；预览层拆为独立重组作用域 `KeyboardPreviewOverlay`；新增 `KeyboardSkinRenderer`（专用 `milanime-skin` 线程离线渲染静态键面 Bitmap，代际计数丢弃过期请求，主线程只 blit，旧 Bitmap 延迟 200 ms 回收）；`perf-baseline.sh` 自动探测 SDK platform-tools 内 adb。
   4. 版本 0.9.69 / 111；README、PERF_BASELINE 更新。
 - 验证：`:app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease` BUILD SUCCESSFUL（4m13s）；JUnit 54/54（新增 CandidateDiffPlannerTest 5）；Rust 7/7（新增 rerank 3）；selftest 93/93；lint 0 error / 43 warning；`verify-all.sh` 全 OK；隐私体检 9/9；APK 57,348,706 B，sha256 `18ecba08cbe1f57cc6871b081b8fb76126a20c21b9a52e6d8772e69882962764`，versionCode 111 / versionName 0.9.69，包名与零权限不变。
 - 指标：`host_bench`（x86_64 开发机，`nihao` 300 轮 / 1500 键）总解码 avg 194.0 µs / P50 219 µs / P95 252 µs / P99 258 µs / max 298 µs；重排层 P50 45 µs / P99 74 µs；`prefix_kv_reused=4159`、`prefix_computed=1601`、`reranked_snapshots=960`。候选差分单候选变化仅脏对应槽位，光标闪烁 0 脏区。
@@ -209,11 +209,11 @@
 ## R24 2026-12-18 16:25 CST — 可选小 LLM 增强包与内存/可见性生命周期（v0.9.71）
 - 来源：用户指令「增加小 LLM 增强包」及「内存与生命周期：区分键盘隐藏和内存紧张」。
 - 改动：
-  1. 新增 `app/src/main/cpp/llama.cpp`（裁剪 llama.cpp CPU 源码，保留许可证）与 `llm_jni.cpp`：静态编译 llama/ggml 为 `libmilaniem_llm.so`（库名待重命名同步）（arm64-v8a，纯 CPU、零网络），JNI 提供模型加载/卸载与批量候选打分；`llama_backend_init` 只初始化一次；prompt 仅前向一次并复制末位 logits，候选间回滚/复用 prompt KV，权重默认只读 mmap，最终 APK 原生库 5,085,176 B，APK 62,456,635 B。
-  2. 新增 `LlmNative`/`LlmPack`/`LlmEnhancer`/`LlmRerankPolicy`：设置页经系统 SAF `OpenDocument` 导入本地 GGUF 到 `filesDir/llm/pack.gguf`（校验 GGUF magic 与 ≥4 MB），可开关/移除；默认关闭。独立 `milaniem-llm` 单线程按需加载，普通输入框停顿 380 ms 后对前 5 候选批量打分，按键不等待、序号过期丢弃（单飞背压）；仅当候选超过引擎首选 0.35 平均 log-prob 裕量才改首位，否则只重排尾部；敏感输入框/英文模式/窗口隐藏禁用，不改引擎与词库；无新增依赖与权限。
+  1. 新增 `app/src/main/cpp/llama.cpp`（裁剪 llama.cpp CPU 源码，保留许可证）与 `llm_jni.cpp`：静态编译 llama/ggml 为 `libmilanime_llm.so`（arm64-v8a，纯 CPU、零网络），JNI 提供模型加载/卸载与批量候选打分；`llama_backend_init` 只初始化一次；prompt 仅前向一次并复制末位 logits，候选间回滚/复用 prompt KV，权重默认只读 mmap，最终 APK 原生库 5,085,176 B，APK 62,456,635 B。
+  2. 新增 `LlmNative`/`LlmPack`/`LlmEnhancer`/`LlmRerankPolicy`：设置页经系统 SAF `OpenDocument` 导入本地 GGUF 到 `filesDir/llm/pack.gguf`（校验 GGUF magic 与 ≥4 MB），可开关/移除；默认关闭。独立 `milanime-llm` 单线程按需加载，普通输入框停顿 380 ms 后对前 5 候选批量打分，按键不等待、序号过期丢弃（单飞背压）；仅当候选超过引擎首选 0.35 平均 log-prob 裕量才改首位，否则只重排尾部；敏感输入框/英文模式/窗口隐藏禁用，不改引擎与词库；无新增依赖与权限。
   3. 新增 `TrimMemoryPolicy` 并接入 `ImeService.onTrimMemory/onWindowHidden/onWindowShown`：`UI_HIDDEN` 只停异步重排并保留暖缓存；真实内存压力（RUNNING_MODERATE/LOW/CRITICAL、BACKGROUND、COMPLETE）释放模型，窗口再次可见按需重载，失败回落基线。项目无周期性轮询，唯一周期候选路径为按键触发。
   4. 新增 JUnit `LlmRerankPolicyTest`(4)、`TrimMemoryPolicyTest`(3)；版本 0.9.71 / 113；README、`.gitignore` 同步。
-- 验证：`:app:assembleRelease` BUILD SUCCESSFUL；`:app:testDebugUnitTest` 61/61；selftest 93/93；隐私体检 9/9（零权限、仅 arm64-v8a）；zipalign 16KB 页对齐通过，`libmilaniem_llm.so` LOAD 对齐（库名待重命名同步） 0x4000；包名 `.ImeService`/签名不变。宿主机同源 JNI 冒烟：极小 GGUF 打分有限且可区分；Qwen2.5-0.5B-Instruct-Q4_K_M（491,400,032 B）2 线程 5 候选批量打分约 1.3–2.0 s，语义分数合理（公园/公园里 -8.10/-7.59，公员/工院/供圆 -11.35/-11.28/-11.31），卸载后重载分数一致。
+- 验证：`:app:assembleRelease` BUILD SUCCESSFUL；`:app:testDebugUnitTest` 61/61；selftest 93/93；隐私体检 9/9（零权限、仅 arm64-v8a）；zipalign 16KB 页对齐通过，`libmilanime_llm.so` LOAD 对齐 0x4000；包名 `.ImeService`/签名不变。宿主机同源 JNI 冒烟：极小 GGUF 打分有限且可区分；Qwen2.5-0.5B-Instruct-Q4_K_M（491,400,032 B）2 线程 5 候选批量打分约 1.3–2.0 s，语义分数合理（公园/公园里 -8.10/-7.59，公员/工院/供圆 -11.35/-11.28/-11.31），卸载后重载分数一致。
 - 指标：APK 57,344,758 → 62,456,635 B（+5.1 MB，模型不随包）；sha256 `738f7b434d89189080439d2d51fb53121247b61ea906bc19af7d9b9ebc7435fa`。
 - 结论：保留。限制：不内置 GGUF，用户需自备模型；安卓真机延迟/内存（约 300–500 MB 映射页，实际物理占用取决于 OS 页回收）/耗电与 SAF 导入流程尚无设备可验证（BLOCKED）；当前宿主实测延迟对即时重排偏高，仅在停顿后异步生效、连打时存在被下一键丢弃的可能。
 
@@ -236,7 +236,7 @@
 ## R27 2026-12-18 — 修复 v0.9.71–v0.9.73 升级后输入法无法启动（v0.9.75）
 - 来源：用户反馈 v0.9.72/v0.9.73 均无法启动输入法，且明确要求不回退。
 - 修复：
-  - `ImeService.onCreate` 不再构造 `LlmEnhancer`/不接触 `:llm` 与 `libmilaniem_llm.so`（库名待重命名同步）；增强包改为键盘显示后延迟 900 ms 懒创建并绑定，异常只关闭增强。
+  - `ImeService.onCreate` 不再构造 `LlmEnhancer`/不接触 `:llm` 与 `libmilanime_llm.so`；增强包改为键盘显示后延迟 900 ms 懒创建并绑定，异常只关闭增强。
   - `LlmPack.applySafetyMigration` 升级时一次性关闭旧版遗留的 `llm_pack_enabled`（保留已导入模型文件），避免每次弹出键盘自动拉起推理进程；用户可在设置页重新启用。
   - `SettingsActivity` 移除构造阶段 `registerForActivityResult`，改用传统 `startActivityForResult` 导入 GGUF；LLM 状态刷新增加异常保护。
   - `CandidateBarDirtyView` 布局缓存调用增加异常回退直算，离开窗口清理缓存。
@@ -246,7 +246,7 @@
 ## R28 2026-12-18 — 针对“键盘仍弹不出来”的回退变量与诊断加固（v0.9.76）
 - 回退 `CandidateBarDirtyView` 到 v0.9.70 的直算实现，移除 v0.9.72 跨帧布局缓存对首帧窗口的接触（缓存类与单测保留，不在视图启动路径使用）。
 - 保留 v0.9.75 的启动隔离：`ImeService.onCreate` 不创建 `LlmEnhancer`、旧增强包开关升级迁移关闭、`:llm` 延迟到键盘显示后懒绑定；设置页使用传统 `startActivityForResult`。
-- 新增 `MiniImeApp` + `CrashJournal`：Java 未捕获异常写入应用私有 `last_crash.txt`，并在设置页底部展示最近 6 行，零权限、不联网。
+- 新增 `MilanimeApp` + `CrashJournal`：Java 未捕获异常写入应用私有 `last_crash.txt`，并在设置页底部展示最近 6 行，零权限、不联网。
 - 验证：JUnit 68/68、JVM selftest 93/93、隐私 9/9；APK 62,456,703 B，sha256 `5849a218...`。真机仍 BLOCKED（无 adb）。
 - 结论：保留；若仍不弹键盘，先确认系统输入法中米兰键盘已启用且设为当前输入法，再查看设置页“上次异常记录”。
 
@@ -260,7 +260,7 @@
 ## R30 2026-12-18 — 恢复候选栏缓存 + 整句模型只读 mmap（v0.9.79）
 - 恢复 `CandidateBarDirtyView` 的 `CandidateLayoutCache` 跨帧槽位缓存（v0.9.72 实现）；真机崩溃根因已由 R29 定位为 Compose SavedState/Lifecycle 顺序，与缓存无关。
 - vendor `msime-engine 0.2.0` 到 `rust/vendor/msime-engine` 并以 `[patch.crates-io]` 指向本地；`src/lattice/neural.rs::load_model` 对 `sentence-model.safetensors` 使用 `memmap2::MmapOptions` 只读映射（加 `#[allow(unsafe_code)]`），映射失败/0 字节时回退原有界 `read_to_end`，缺失/超大/损坏仍返回 None；`SentenceModel::load(&mapped)` 解析后持有权重的语义不变。
-- 重新交叉编译 arm64-v8a `libmilaniem.so`（库名待重命名同步）（7,506,872 B 打包后，旧 7,513,256 B）并替换 `jniLibs`，APK 内原生库已确认更新。
+- 重新交叉编译 arm64-v8a `libmilanime.so`（7,506,872 B 打包后，旧 7,513,256 B）并替换 `jniLibs`，APK 内原生库已确认更新。
 - 验证：cargo test 7/7、JUnit 68/68、JVM selftest 93/93、隐私 9/9；APK 62,456,703 B，sha256 `bf7f2ab5...`。真机仍 BLOCKED（无 adb）。
 - 结论：保留；两项剩余优化（mmap + 候选栏缓存恢复）已补齐，独立 `:llm` 进程在 v0.9.73 起已实现并保留。
 

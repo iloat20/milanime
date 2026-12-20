@@ -1,4 +1,4 @@
-//! msime-engine 适配层：把引擎的 Session 生命周期包装成 milaniem 需要的 5 个操作。
+//! msime-engine 适配层：把引擎的 Session 生命周期包装成 milanime 需要的 5 个操作。
 //!
 //! 文件系统约定（全部由 Kotlin 传入的 dict_dir 推导，均为绝对路径）：
 //! - resources = dict_dir                         （Kotlin 侧为 filesDir/dict，阶段 5 负责解压到这里）
@@ -43,7 +43,7 @@ const CANDIDATE_POOL_LIMIT: usize = 96;
 
 /// 全拼模糊音规则（msime-engine 的 fuzzy_rule 位掩码，值由引擎定义、不可自造）：
 /// 默认 11 组全开：zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang。
-/// 与 Prefs/设置页说明保持一致；环境变量 MILANIEM_NO_EXTENDED_FUZZY=1 仅供评测 A/B 去掉 f/h、r/l。
+/// 与 Prefs/设置页说明保持一致；环境变量 MILANIME_NO_EXTENDED_FUZZY=1 仅供评测 A/B 去掉 f/h、r/l。
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::C_CH
     | fuzzy_rule::S_SH
@@ -439,7 +439,7 @@ fn sentence_score_sender() -> &'static SyncSender<SentenceScoreJob> {
     SENTENCE_SCORE_SENDER.get_or_init(|| {
         let (sender, receiver) = sync_channel(8);
         let _ = std::thread::Builder::new()
-            .name("milaniem-sentence-score".to_owned())
+            .name("milanime-sentence-score".to_owned())
             .spawn(move || sentence_score_worker(receiver));
         sender
     })
@@ -588,7 +588,7 @@ pub fn init(dict_dir: &str) -> bool {
     // 学习开关：普通输入框开（个人词频/联想 ngram），密码等敏感输入框临时关
     options.learning = learning;
     let mut fuzzy_rules = if FUZZY_ENABLED.with(|c| c.get()) { FUZZY_RULES } else { 0 };
-    if diag("MILANIEM_NO_EXTENDED_FUZZY") {
+    if diag("MILANIME_NO_EXTENDED_FUZZY") {
         fuzzy_rules &= !(fuzzy_rule::F_H | fuzzy_rule::R_L);
     }
     options.fuzzy_pinyin = FuzzyPinyinOptions { rules: fuzzy_rules };
@@ -616,33 +616,33 @@ pub fn init(dict_dir: &str) -> bool {
     // 首页行数设为 4：短语默认落在第 4 个候选位置，4 槽 / 5 槽候选栏都能直接看到（引擎默认 6 会排到第 6 位被挡住）。
     options.quick_phrase_candidates = true;
     options.first_page_rows = 4;
-    if diag("MILANIEM_NO_FUZZY") {
+    if diag("MILANIME_NO_FUZZY") {
         options.fuzzy_pinyin.rules = 0;
     }
-    if diag("MILANIEM_NO_QUICK") {
+    if diag("MILANIME_NO_QUICK") {
         options.quick_phrase_candidates = false;
     }
-    if diag("MILANIEM_NO_MIXED") {
+    if diag("MILANIME_NO_MIXED") {
         options.mixed_candidates = false;
         options.english.mixed_candidates = false;
     }
-    if diag("MILANIEM_NO_AUTOCORRECT") {
+    if diag("MILANIME_NO_AUTOCORRECT") {
         options.autocorrect_types = 0;
     }
-    if diag("MILANIEM_NO_PERSONAL") {
+    if diag("MILANIME_NO_PERSONAL") {
         options.personal_context = false;
     }
     // 整句多读法候选：默认开启，长句输入时返回格点 k-best 整句（如 意见/一件、只是/知识），由宿主排序裁剪；
     // snapshot_of 对 <=3 音节的短输入只保留首条整句，避免短错拼候选被近形整句变体挤出前 8。
-    // 环境变量 MILANIEM_NO_SENTENCE_ALTS=1 可关闭用于 A/B。
-    options.sentence_alternatives = !diag("MILANIEM_NO_SENTENCE_ALTS");
+    // 环境变量 MILANIME_NO_SENTENCE_ALTS=1 可关闭用于 A/B。
+    options.sentence_alternatives = !diag("MILANIME_NO_SENTENCE_ALTS");
     // v0.9.96：按用户明确要求恢复并默认启用 4.5 MiB 键盘句模型（sentence-model.safetensors）。
     // 真实接线：DictInstaller.RUNTIME_FILES 把它复制到 filesDir/dict，初始化在后台引擎线程通过
     // preload_sentence_model 只读 mmap 解析到进程 LRU；随后由 Engine 持有 SentenceReranker，
     // 在每键快照上对整键候选做真实模型评分并参与排序（保留全部整句 k-best，不再用 vendor
     // neural_keyboard 行裁剪整句多读法候选——该路径只输出 2 条整句导致长句 Top5 46/62 退化）。
-    // 模型缺失/损坏时 None 自动降级，不影响字面候选。MILANIEM_NO_NEURAL_KEYBOARD=1 仅供 A/B。
-    let neural_keyboard = !diag("MILANIEM_NO_NEURAL_KEYBOARD");
+    // 模型缺失/损坏时 None 自动降级，不影响字面候选。MILANIME_NO_NEURAL_KEYBOARD=1 仅供 A/B。
+    let neural_keyboard = !diag("MILANIME_NO_NEURAL_KEYBOARD");
     options.sentence_association.neural_keyboard = false;
     let model_path = paths.resource("sentence-model.safetensors");
     if neural_keyboard {
@@ -662,15 +662,15 @@ pub fn init(dict_dir: &str) -> bool {
     session.prewarm_personal_context();
     // v0.9.99：冷启动准备——首个按键的词典/前缀/SQLite 语句冷启动约 11–13ms、8MB 分配；
     // 在 init（宿主放后台线程）先跑一次首字母展开再 Cancel，保持会话为空态，把冷启动从首次输入移走。
-    // 不写学习数据、不改变任何排序语义；MILANIEM_NO_FIRST_KEY_PREWARM=1 可回滚。
-    if !diag("MILANIEM_NO_FIRST_KEY_PREWARM") {
+    // 不写学习数据、不改变任何排序语义；MILANIME_NO_FIRST_KEY_PREWARM=1 可回滚。
+    if !diag("MILANIME_NO_FIRST_KEY_PREWARM") {
         let _ = session.character(b'n', false);
         let _ = session.expand_initial_candidates_limited(80);
         session.command(Command::Cancel);
     }
     // v0.9.98：选词后的联想查询走后台预取 + 快照轮询回填，避免选词瞬间 SQLite 阻塞 3–60ms；
-    // MILANIEM_NO_ASYNC_PREDICTION=1 可回滚同步联想（vendor 单测本身默认同步）。
-    session.set_async_prediction(!diag("MILANIEM_NO_ASYNC_PREDICTION"));
+    // MILANIME_NO_ASYNC_PREDICTION=1 可回滚同步联想（vendor 单测本身默认同步）。
+    session.set_async_prediction(!diag("MILANIME_NO_ASYNC_PREDICTION"));
     // v0.9.97 新装冷启动修复：确保学习日志库存在（空库+schema，不写输入内容）。
     // 缺失 msime_user.db 时 vendor 每次按键会走失败探测回退，host 实测 p50 约 5ms；建库后回到约 0.3ms。
     let user_db_path = paths.user("msime_user.db");
@@ -1013,7 +1013,7 @@ impl UsageWriter {
     fn spawn(path: PathBuf) -> Option<Self> {
         let (tx, rx) = std::sync::mpsc::channel::<UsageWrite>();
         let handle = std::thread::Builder::new()
-            .name("milaniem-usage-writer".to_owned())
+            .name("milanime-usage-writer".to_owned())
             .spawn(move || usage_writer_loop(path, rx))
             .ok()?;
         Some(Self {
@@ -1507,7 +1507,7 @@ fn rerank_snapshot_buf(
 /// 其余情况若模型最高分候选明显优于当前首选则前移（仅前移一条，保持其余相对顺序）。
 fn sentence_async_disabled() -> bool {
     static DISABLED: OnceLock<bool> = OnceLock::new();
-    *DISABLED.get_or_init(|| std::env::var_os("MILANIEM_NO_ASYNC_SENTENCE").is_some())
+    *DISABLED.get_or_init(|| std::env::var_os("MILANIME_NO_ASYNC_SENTENCE").is_some())
 }
 
 fn apply_sentence_scores(snap: &mut UiSnapshot, eligible: &[usize], m: usize, scores: &[f32]) {
@@ -2469,7 +2469,7 @@ mod tests {
 
     #[test]
     fn prune_learning_db_enforces_cap_and_keeps_user_words() {
-        let path = std::env::temp_dir().join(format!("milaniem-prune-{}.db", std::process::id()));
+        let path = std::env::temp_dir().join(format!("milanime-prune-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         {
             let conn = Connection::open(&path).unwrap();

@@ -7,7 +7,7 @@ if [[ ! -x "$BIN" ]]; then
   echo "缺少 $BIN，请先在 rust/ 目录运行: cargo build --release --example host_bench" >&2
   exit 1
 fi
-DIR="$(mktemp -d /tmp/milaniem-bench.XXXXXX)"
+DIR="$(mktemp -d /tmp/milanime-bench.XXXXXX)"
 trap 'rm -rf "$DIR"' EXIT
 cp "$ROOT/app/src/main/assets/dict/msime-pinyin.db" "$ROOT/app/src/main/assets/dict/msime-english.db" \
    "$ROOT/app/src/main/assets/dict/msime-bigram.bin" "$ROOT/app/src/main/assets/dict/msime-trigram.bin" "$DIR/"

@@ -1,4 +1,4 @@
-# MiniIME v0.9.96（versionCode 137）交付报告
+# milanime v0.9.96（versionCode 137）交付报告
 
 日期：2026-12-20　范围：P0 mixed 热路径 SQLite 退化、P1 rerank 诊断、P2 单字母核查、P2 技术完整接入与收尾。模型与神经重排保持默认开启。
 
@@ -6,7 +6,7 @@
 
 ### 根因（两个）
 1. **英文前缀/精确查询**：`EnglishDictionary::query_prefix_into` / `query_exact` 对无命中的前缀不缓存，`nih`/`niha`/`nihao` 每键执行 SQLite 查询约 4–5ms；已有 `prefix_cache` 只在非空结果时缓存。
-2. **快捷短语槽位**：`update_mixed_candidates` 在调用 `insert_quick_phrase_candidates` **之前**无条件执行 `quick_phrase_slot(self.journal_path(), &code)`，每次 `open_journal` + SQLite 查询约 1.8ms；即使当前输入没有任何快捷短语命中、或用户日志中无记录也照查。该路径只在 `mixed_candidates_enabled` 时进入，所以 `MILANIEM_NO_MIXED=1` 时不出现。
+2. **快捷短语槽位**：`update_mixed_candidates` 在调用 `insert_quick_phrase_candidates` **之前**无条件执行 `quick_phrase_slot(self.journal_path(), &code)`，每次 `open_journal` + SQLite 查询约 1.8ms；即使当前输入没有任何快捷短语命中、或用户日志中无记录也照查。该路径只在 `mixed_candidates_enabled` 时进入，所以 `MILANIME_NO_MIXED=1` 时不出现。
 
 ### 改动
 - `rust/vendor/msime-engine/src/dictionary/english.rs`：新增进程级只读内存前缀索引 `EnglishPrefixIndex`（按数据库路径+文件大小+mtime 共享 `Arc`），启动时 `Session::preload_english_prefix_index()` 由 SQLite 一次性加载 74,187 行；`query_prefix_into` / `query_exact` 直接内存二分/排序，排序规则与原 SQL（精确词优先、weight 降序、length、word、display）一致。SQLite 仅保留为冷数据源/索引构建源与持久化。
@@ -48,8 +48,8 @@
 - 神经重排 on/off `eval_engine` 均 39/48/48（诊断见上）；`rerank=off` 路径 `enabled=false calls=0`。
 
 ## 构建与交付
-- arm64 `.so`：`app/src/main/jniLibs/arm64-v8a/libmilaniem.so` 交叉编译成功（7.3 MB）。
-- Release APK：`/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.96.apk`，78,235,508 B，sha256 `48c38977752e229dc90dfe79ec2449d845c362ad0c5d7f25408bed2da7d02bbd`。
-- Debug APK：`/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.96-debug.apk`，81,830,808 B，sha256 `bed3ac291beae034d2a0c1e358f8094c83ce0b708aee2aab8478d29cc17867ea`。
+- arm64 `.so`：`app/src/main/jniLibs/arm64-v8a/libmilanime.so` 交叉编译成功（7.3 MB）。
+- Release APK：`/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.96.apk`，78,235,508 B，sha256 `48c38977752e229dc90dfe79ec2449d845c362ad0c5d7f25408bed2da7d02bbd`。
+- Debug APK：`/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.96-debug.apk`，81,830,808 B，sha256 `bed3ac291beae034d2a0c1e358f8094c83ce0b708aee2aab8478d29cc17867ea`。
 - `zipalign -c -v 4` 两份均通过；`apksigner` 证书 SHA-256 `e99ca02487cfd3437d404d6b91ba2cda21b4b0a7b6b8645ad62ef250a1cc3ba7`；`aapt2 badging` versionCode 137 / versionName 0.9.96；隐私检查 9 项全部 OK、APK 未声明任何权限、原生库仅 arm64-v8a。
 - 真机数据（每键真机延迟/PSS/FrameTimeline/功耗/模型真机加载）仍 **BLOCKED**（无 adb/KVM），以上均为 x86_64 主机离线数据，不冒充真机结论。

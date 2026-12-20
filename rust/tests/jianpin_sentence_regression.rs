@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
-    let work = std::env::temp_dir().join(format!("milaniem-jps-{}-{}", tag, std::process::id()));
+    let work = std::env::temp_dir().join(format!("milanime-jps-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     let dict = work.join("dict");
     std::fs::create_dir_all(&dict).unwrap();
@@ -18,12 +18,12 @@ fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
     (work, dict)
 }
 
-fn type_snapshot(text: &str) -> milaniem::engine::UiSnapshot {
-    milaniem::engine::reset();
-    let mut snap = milaniem::engine::UiSnapshot::default();
+fn type_snapshot(text: &str) -> milanime::engine::UiSnapshot {
+    milanime::engine::reset();
+    let mut snap = milanime::engine::UiSnapshot::default();
     for ch in text.chars() {
         if ch == '\'' { continue; }
-        snap = milaniem::engine::push_key_snapshot(&ch.to_string());
+        snap = milanime::engine::push_key_snapshot(&ch.to_string());
     }
     snap
 }
@@ -31,26 +31,26 @@ fn type_snapshot(text: &str) -> milaniem::engine::UiSnapshot {
 #[test]
 fn jianpin_sentence_generation_and_sources_are_real_but_bounded() {
     let (work, dict) = setup_dict("main");
-    assert!(milaniem::engine::init(dict.to_str().unwrap()), "engine init failed");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
 
     // 通用 DP：留出集 mtyqq → 明天一起去 进入 Top8（此前 Top80 无整句）
     let m = type_snapshot("mtyqq");
     assert_eq!(m.candidates.len(), m.sources.len(), "候选与来源标签必须一一对应");
     let pos = m.candidates.iter().take(8).position(|w| w == "明天一起去");
     assert!(pos.is_some(), "mtyqq Top8 应含 明天一起去，实际 Top8={:?}", m.candidates.iter().take(8).collect::<Vec<_>>());
-    assert_eq!(m.sources[pos.unwrap()], milaniem::engine::CAND_SOURCE_JIANPIN);
+    assert_eq!(m.sources[pos.unwrap()], milanime::engine::CAND_SOURCE_JIANPIN);
 
     // 固定集 wmyqqgy → 我们一起去公园 进入 Top80（多候选歧义下仍不在 Top8，如实保留失败证据）
     let w = type_snapshot("wmyqqgy");
     let wpos = w.candidates.iter().position(|w| w == "我们一起去公园");
     assert!(wpos.is_some(), "wmyqqgy Top80 应召回 我们一起去公园");
     assert!(wpos.unwrap() >= 8, "受词频歧义影响目前不应虚称进入 Top8");
-    assert_eq!(w.sources[wpos.unwrap()], milaniem::engine::CAND_SOURCE_JIANPIN);
+    assert_eq!(w.sources[wpos.unwrap()], milanime::engine::CAND_SOURCE_JIANPIN);
 
     // 正常完整拼音不触发简拼整句合成；既有首选与来源标签不回归
     let nihao = type_snapshot("nihao");
     assert!(nihao.candidates.first().map(|s| s.as_str()) == Some("你好"));
-    assert_eq!(nihao.sources[0], milaniem::engine::CAND_SOURCE_EXACT);
+    assert_eq!(nihao.sources[0], milanime::engine::CAND_SOURCE_EXACT);
     assert!(!nihao.candidates.iter().any(|w| w.chars().count() >= 4 && w.contains("一起")));
 
     // 2 字母输入 sh 不被简拼整句合成干预（长度门槛 >=4）
@@ -59,21 +59,21 @@ fn jianpin_sentence_generation_and_sources_are_real_but_bounded() {
     assert_eq!(sh.candidates.len(), sh.sources.len());
 
     // JNI 同路径的 with 接口与拥有型快照输出完全一致（缓冲区复用不改变语义）
-    milaniem::engine::reset();
+    milanime::engine::reset();
     let mut via = (String::new(), Vec::new(), Vec::new());
     for ch in "mtyqq".chars() {
-        via = milaniem::engine::push_key_snapshot_with(&ch.to_string(), |s| (s.preedit.clone(), s.candidates.clone(), s.sources.clone()));
+        via = milanime::engine::push_key_snapshot_with(&ch.to_string(), |s| (s.preedit.clone(), s.candidates.clone(), s.sources.clone()));
     }
-    milaniem::engine::reset();
-    let mut last = milaniem::engine::UiSnapshot::default();
+    milanime::engine::reset();
+    let mut last = milanime::engine::UiSnapshot::default();
     for ch in "mtyqq".chars() {
-        last = milaniem::engine::push_key_snapshot(&ch.to_string());
+        last = milanime::engine::push_key_snapshot(&ch.to_string());
     }
     assert_eq!(via.0, last.preedit);
     assert_eq!(via.1, last.candidates);
     assert_eq!(via.2, last.sources);
     assert_eq!(last.candidates.len(), last.sources.len());
 
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }

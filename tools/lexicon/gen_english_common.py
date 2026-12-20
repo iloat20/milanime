@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB = ROOT / "app/src/main/assets/dict/msime-english.db"
-DEFAULT_OUT = ROOT / "app/src/main/java/com/milaniem/EnglishCommonWords.kt"
+DEFAULT_OUT = ROOT / "app/src/main/java/com/milanime/EnglishCommonWords.kt"
 MIN_LEN = 3
 TOP_N = 6000
 
@@ -68,7 +68,7 @@ def main() -> int:
     lines = [
         "// 自动生成：tools/lexicon/gen_english_common.py，请勿手工修改。",
         f"// 来源：assets/dict/msime-english.db（SCOWL，许可见 assets/dict/msime-scowl_Copyright.txt），按词频 Top {top_n} 离线提取 + 必要高频缩写。",
-        "package com.milaniem",
+        "package com.milanime",
         "",
         "/** 常用英文词表（纯小写字母），主线程 HashSet O(1) 查表；词表冷启动初始化一次。 */",
         "internal object EnglishCommonWords {",

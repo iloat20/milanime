@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
-    let work = std::env::temp_dir().join(format!("milaniem-layer-{}-{}", tag, std::process::id()));
+    let work = std::env::temp_dir().join(format!("milanime-layer-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     let dict = work.join("dict");
     std::fs::create_dir_all(&dict).unwrap();
@@ -20,25 +20,25 @@ fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
     (work, dict)
 }
 
-fn layers(snap: &milaniem::engine::UiSnapshot) -> Vec<u8> {
+fn layers(snap: &milanime::engine::UiSnapshot) -> Vec<u8> {
     snap.sources.iter().map(|&s| match s {
-        milaniem::engine::CAND_SOURCE_EXACT | milaniem::engine::CAND_SOURCE_JIANPIN => 0,
-        milaniem::engine::CAND_SOURCE_FUZZY | milaniem::engine::CAND_SOURCE_COMPLETION => 1,
-        milaniem::engine::CAND_SOURCE_CORRECTION => 2,
+        milanime::engine::CAND_SOURCE_EXACT | milanime::engine::CAND_SOURCE_JIANPIN => 0,
+        milanime::engine::CAND_SOURCE_FUZZY | milanime::engine::CAND_SOURCE_COMPLETION => 1,
+        milanime::engine::CAND_SOURCE_CORRECTION => 2,
         _ => 3,
     }).collect()
 }
 
-fn type_snapshot(text: &str) -> milaniem::engine::UiSnapshot {
-    milaniem::engine::reset();
-    let mut snap = milaniem::engine::UiSnapshot::default();
+fn type_snapshot(text: &str) -> milanime::engine::UiSnapshot {
+    milanime::engine::reset();
+    let mut snap = milanime::engine::UiSnapshot::default();
     for ch in text.chars() {
-        if ch != '\'' { snap = milaniem::engine::push_key_snapshot(&ch.to_string()); }
+        if ch != '\'' { snap = milanime::engine::push_key_snapshot(&ch.to_string()); }
     }
     snap
 }
 
-fn assert_non_decreasing(snap: &milaniem::engine::UiSnapshot, tag: &str) {
+fn assert_non_decreasing(snap: &milanime::engine::UiSnapshot, tag: &str) {
     let ls = layers(snap);
     assert_eq!(ls.len(), snap.candidates.len(), "{tag}: sources 必须与候选一一对应");
     for i in 1..ls.len() {
@@ -50,7 +50,7 @@ fn assert_non_decreasing(snap: &milaniem::engine::UiSnapshot, tag: &str) {
 #[test]
 fn exact_candidates_stay_first_across_clean_and_noisy_inputs() {
     let (work, dict) = setup_dict("order");
-    assert!(milaniem::engine::init(dict.to_str().unwrap()), "engine init failed");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
     // 干净输入：精确桶必须包含真实精确候选并占据首位，低优先级桶不得跨桶。
     for (input, expected) in [
         ("nihao", "你好"),
@@ -62,7 +62,7 @@ fn exact_candidates_stay_first_across_clean_and_noisy_inputs() {
         let snap = type_snapshot(input);
         assert_non_decreasing(&snap, input);
         assert_eq!(snap.candidates.first().map(String::as_str), Some(expected), "{input} 精确首选不得被覆盖: {:?}", snap.candidates.first());
-        assert_eq!(snap.sources.first().copied(), Some(milaniem::engine::CAND_SOURCE_EXACT), "{input} 首选来源应为精确");
+        assert_eq!(snap.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_EXACT), "{input} 首选来源应为精确");
     }
     // 带多余字母的笔误：原始输入可精确读成“中国哦”，纠错/补全“中国”不得压过精确整句。
     let dup = type_snapshot("zhongguoo");
@@ -74,7 +74,7 @@ fn exact_candidates_stay_first_across_clean_and_noisy_inputs() {
     // 模糊音串：精确桶在前，模糊桶在后。
     let fuzzy = type_snapshot("zongguo");
     assert_non_decreasing(&fuzzy, "zongguo");
-    assert!(fuzzy.sources.iter().any(|&s| s == milaniem::engine::CAND_SOURCE_FUZZY), "zongguo 应保留模糊音召回");
+    assert!(fuzzy.sources.iter().any(|&s| s == milanime::engine::CAND_SOURCE_FUZZY), "zongguo 应保留模糊音召回");
     // 非法错拼：原 vendor 纠错整句（如“您靠”）不得排在精确/简拼/补全之前。
     let typo = type_snapshot("nihkao");
     assert_non_decreasing(&typo, "nihkao");
@@ -83,8 +83,8 @@ fn exact_candidates_stay_first_across_clean_and_noisy_inputs() {
     let jp = type_snapshot("hll");
     assert_non_decreasing(&jp, "hll");
     assert_eq!(jp.candidates.first().map(String::as_str), Some("回来了"));
-    assert_eq!(jp.sources.first().copied(), Some(milaniem::engine::CAND_SOURCE_JIANPIN));
+    assert_eq!(jp.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_JIANPIN));
 
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }

@@ -19,25 +19,25 @@ fn main() {
         if cols.len() < 3 { continue; }
         cases.push((cols[0].to_string(), cols[1].to_string(), cols[2].split('|').map(str::to_string).collect::<Vec<_>>()));
     }
-    let _ = milaniem::engine::set_neural_rerank_enabled(rerank_on);
-    if !milaniem::engine::init(dict_dir) { eprintln!("init failed {dict_dir}"); std::process::exit(1); }
+    let _ = milanime::engine::set_neural_rerank_enabled(rerank_on);
+    if !milanime::engine::init(dict_dir) { eprintln!("init failed {dict_dir}"); std::process::exit(1); }
     // 预热
     for probe in ["nihao", "zhongguo", "jintiantianqi"] {
-        milaniem::engine::reset();
-        for c in probe.chars() { let _ = milaniem::engine::push_key_snapshot(&c.to_string()); }
-        let _ = milaniem::engine::snapshot();
+        milanime::engine::reset();
+        for c in probe.chars() { let _ = milanime::engine::push_key_snapshot(&c.to_string()); }
+        let _ = milanime::engine::snapshot();
     }
     let mut overall = [0usize; 4]; // total top1 top5 top8
     let mut bycat: BTreeMap<String, [usize; 4]> = BTreeMap::new();
     let mut lat = Vec::new();
     let mut detail_out = String::new();
     for (cat, pre, exp) in &cases {
-        milaniem::engine::reset();
+        milanime::engine::reset();
         let t0 = Instant::now();
         let pre_no_apos: String = pre.chars().filter(|c| *c != '\'').collect();
-        let mut snap = milaniem::engine::UiSnapshot::default();
+        let mut snap = milanime::engine::UiSnapshot::default();
         for c in pre_no_apos.chars() {
-            snap = milaniem::engine::push_key_snapshot(&c.to_string());
+            snap = milanime::engine::push_key_snapshot(&c.to_string());
         }
         lat.push(t0.elapsed().as_secs_f64() * 1000.0);
         let words: Vec<String> = snap.candidates.iter().take(8).cloned().collect();
@@ -50,14 +50,14 @@ fn main() {
     lat.sort_by(|a,b| a.partial_cmp(b).unwrap());
     let pct = |p: f64| lat[((lat.len() as f64 -1.0)*p).round() as usize];
     let mut out = String::new();
-    out.push_str(&format!("# MiniIME 产品路径引擎评测 rerank={} cases={}\n", if rerank_on {"ON"} else {"OFF"}, cases.len()));
+    out.push_str(&format!("# milanime 产品路径引擎评测 rerank={} cases={}\n", if rerank_on {"ON"} else {"OFF"}, cases.len()));
     out.push_str("category\ttotal\ttop1\ttop5\ttop8\ttop1%\ttop5%\ttop8%\n");
     for (c,m) in &bycat { out.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{:.1}\t{:.1}\t{:.1}\n", c,m[0],m[1],m[2],m[3],100.0*m[1] as f64/m[0] as f64,100.0*m[2] as f64/m[0] as f64,100.0*m[3] as f64/m[0] as f64)); }
     out.push_str(&format!("OVERALL\t{}\t{}\t{}\t{}\t{:.1}\t{:.1}\t{:.1}\n", overall[0],overall[1],overall[2],overall[3],100.0*overall[1] as f64/overall[0] as f64,100.0*overall[2] as f64/overall[0] as f64,100.0*overall[3] as f64/overall[0] as f64));
     out.push_str(&format!("latency_ms/case: min={:.3} p50={:.3} p95={:.3} p99={:.3} max={:.3}\n", lat[0], pct(0.5), pct(0.95), pct(0.99), lat[lat.len()-1]));
-    let (loaded, enabled, calls, scored, reranked, positive, min_s, max_s, last_m, max_m) = milaniem::engine::rerank_diagnostics();
+    let (loaded, enabled, calls, scored, reranked, positive, min_s, max_s, last_m, max_m) = milanime::engine::rerank_diagnostics();
     out.push_str(&format!("rerank_diag loaded={loaded} enabled={enabled} calls={calls} scored={scored} reranked={reranked} positive_margin={positive} last_score_range=[{min_s:.4},{max_s:.4}] last_best_margin={last_m:.4} max_best_margin={max_m:.4}\n"));
     std::fs::write(report_path, out).expect("write report");
     if detail { print!("{}", detail_out); }
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
 }

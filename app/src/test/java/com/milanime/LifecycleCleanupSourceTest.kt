@@ -1,0 +1,57 @@
+package com.milanime
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** P2-5 静态生命周期/后台清理约束：延迟 Runnable、剪贴板监听、后台线程与按需模型均须在隐藏/销毁时清理。 */
+class LifecycleCleanupSourceTest {
+    private val bar = File("src/main/java/com/milanime/CandidateBar.kt").readText()
+    private val keyboard = File("src/main/java/com/milanime/KeyboardView.kt").readText()
+    private val ime = File("src/main/java/com/milanime/ImeService.kt").readText()
+
+    @Test fun candidateBarStopsAllDelayedCallbacksOnDetachAndHide() {
+        val detach = bar.substringAfter("override fun onDetachedFromWindow()").substringBefore("private fun restartCaretBlink")
+        assertTrue("detach 停止光标闪烁", detach.contains("mainHandler.removeCallbacks(caretRunnable)"))
+        assertTrue("detach 停止长按", detach.contains("mainHandler.removeCallbacks(longPressRunnable)"))
+        assertTrue("detach 停止 settle 动画（View 队列）", detach.contains("removeCallbacks(settleRunnable)"))
+        assertTrue("detach 停止 row fling（View 队列）", detach.contains("removeCallbacks(rowFlingRunnable)"))
+        assertTrue(detach.contains("rowFlingRunning = false"))
+        assertTrue(detach.contains("longPressFired = false"))
+        assertTrue("隐藏停止光标", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("mainHandler.removeCallbacks(caretRunnable)"))
+        assertTrue("隐藏停止长按", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("mainHandler.removeCallbacks(longPressRunnable)"))
+        assertTrue("隐藏停止 settle", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("removeCallbacks(settleRunnable)"))
+        assertTrue("隐藏停止 row fling", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("stopRowFling(true)"))
+    }
+
+    @Test fun keyboardAndServiceStopPendingWork() {
+        val kd = keyboard.substringAfter("override fun onDetachedFromWindow()").substringBefore("super.onDetachedFromWindow()")
+        assertTrue("键盘 detach 取消长按/连删/预览", kd.contains("cancelPendingInput()"))
+        val hidden = ime.substringAfter("override fun onWindowHidden()").substringBefore("super.onWindowHidden()")
+        assertTrue("隐藏停止 syncGlass", hidden.contains("mainHandler.removeCallbacks(syncGlassRunnable)"))
+        assertTrue("隐藏停止 autoCaps 延迟", hidden.contains("mainHandler.removeCallbacks(autoCapsRunnable)"))
+        assertTrue("隐藏停止 actionState 延迟", hidden.contains("mainHandler.removeCallbacks(actionStateRunnable)"))
+        assertTrue("隐藏取消键盘按压任务", hidden.contains("composeInput?.cancelPendingInput()"))
+        assertTrue("隐藏停止异步联想/重排", hidden.contains("clearLlmPresentation()"))
+        val destroy = ime.substringAfter("override fun onDestroy()").substringBefore("super.onDestroy()")
+        assertTrue("销毁解绑剪贴板监听", destroy.contains("unregisterClipboardListener()"))
+        assertTrue("销毁清理全部 Handler 消息", destroy.contains("mainHandler.removeCallbacksAndMessages(null)"))
+        assertTrue("销毁停纠错线程", destroy.contains("correctionWorker.shutdownNow()"))
+        assertTrue("销毁停 LLM 增强进程", destroy.contains("llmEnhancer?.shutdown()"))
+        assertTrue("销毁有界等待 native shutdown", destroy.contains("CountDownLatch") && destroy.contains("done.await(400"))
+        assertFalse("销毁不得主线程 FutureTask.get", destroy.contains("FutureTask(") || destroy.contains("task.get("))
+    }
+
+    @Test fun heavyModelsRemainLazyAndClipboardListenerUnregisters() {
+        // TFLite 纠错仅按需懒加载（不在 warm 无条件预热）；LLM 不在 onCreate 常驻
+        val warm = ime.substringAfter("private fun warmAuxiliaryDecoders()").substringBefore("private fun drainPendingEngineKeys")
+        assertFalse("warm 不得无条件预热 TFLite", warm.contains("PinyinSeq2SeqCorrector.get("))
+        assertFalse("warm 不得预热旧 NeuralProofreader", warm.contains("NeuralProofreader.get("))
+        assertTrue("剪贴板监听注册/注销成对存在", ime.contains("registerClipboardListener()") && ime.contains("private fun unregisterClipboardListener()"))
+        val unreg = ime.substringAfter("private fun unregisterClipboardListener()").take(400)
+        assertTrue(unreg.contains("removePrimaryClipChangedListener"))
+        assertTrue("销毁 flush 本地联想", ime.substringAfter("override fun onDestroy()").contains("localPredictor.flush()"))
+        assertTrue("销毁 flush 已上屏记忆", ime.substringAfter("override fun onDestroy()").contains("typedHistoryStore.flush()"))
+    }
+}

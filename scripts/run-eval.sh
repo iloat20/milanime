@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DICT="${DICT_DIR:-$ROOT/app/src/main/assets/dict}"
 export PATH="/home/user/.cargo/bin:${PATH}"
-TMPROOT="$(mktemp -d /tmp/milaniem-eval-XXXXXX)"
+TMPROOT="$(mktemp -d /tmp/milanime-eval-XXXXXX)"
 trap 'rm -rf "$TMPROOT"' EXIT
 mkdir -p "$TMPROOT/base/dict" "$TMPROOT/snap/dict" "$TMPROOT/probe/dict"
 cp -r "$DICT/." "$TMPROOT/base/dict/"
@@ -43,15 +43,15 @@ if [ -x "${JAVA_HOME:-/home/user/.andtools/jdk-17.0.21.1+2}/bin/java" ]; then
   export PATH="$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/platform-tools:$JAVA_HOME/bin:$PATH"
   export GRADLE_OPTS="${GRADLE_OPTS:--Djavax.net.ssl.trustStore=/home/user/.andtools/ts.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=P11}"
   run_gradle() {
-    (cd "$ROOT" && find . -name "*.lock" -delete && rm -rf .gradle/buildOutputCleanup && mkdir -p .gradle/buildOutputCleanup && ./gradlew --no-daemon :app:testDebugUnitTest "$@" --rerun-tasks --offline --console=plain >/tmp/milaniem-eval-gradle.log 2>&1)
+    (cd "$ROOT" && find . -name "*.lock" -delete && rm -rf .gradle/buildOutputCleanup && mkdir -p .gradle/buildOutputCleanup && ./gradlew --no-daemon :app:testDebugUnitTest "$@" --rerun-tasks --offline --console=plain >/tmp/milanime-eval-gradle.log 2>&1)
   }
   echo "== 中文产品路径：Kotlin 纠错变体 -> Rust 探针 -> Kotlin 产品层评测 =="
-  run_gradle --tests "com.milaniem.ZhCorrectionVariantsDumpTest"
+  run_gradle --tests "com.milanime.ZhCorrectionVariantsDumpTest"
   for suf in "" _reviewed _holdout; do
     rm -rf "$TMPROOT/probe/msime"
     "$ROOT/rust/target/release/examples/eval_probe_batch" "$TMPROOT/probe/dict" "$ROOT/eval/zh_correction_variants$suf.tsv" "$ROOT/eval/zh_correction_probes$suf.tsv" >/dev/null
   done
-  run_gradle --tests "com.milaniem.ZhProductEvalTest"
+  run_gradle --tests "com.milanime.ZhProductEvalTest"
   echo "--- 中文产品路径（raw vs product；含原始/复核/留出）---"
   grep -E "^# |^category|^daily|^jianpin|^long|^mix|^name|^polyphone|^protect|^typo|^OVERALL" "$ROOT/eval/eval_report_zh_product.txt"
 else

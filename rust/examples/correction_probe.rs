@@ -4,7 +4,7 @@
 //!
 //! 用法：cargo run --release --example correction_probe -- <dict_dir>
 
-use milaniem::engine;
+use milanime::engine;
 
 /// 一条探针：展示串（含分隔符，仅用于记录）+ 实际喂给引擎的字母序列。
 struct Probe {

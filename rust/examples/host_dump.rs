@@ -28,7 +28,7 @@ fn main() {
     let probes: Vec<String> = args.iter().skip(2).cloned().collect();
     assert!(!probes.is_empty(), "至少给一个拼音");
 
-    let work = std::env::temp_dir().join("milaniem_dump");
+    let work = std::env::temp_dir().join("milanime_dump");
     let _ = std::fs::remove_dir_all(&work);
     let user = work.join("user");
     let cache = work.join("cache");

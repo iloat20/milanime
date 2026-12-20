@@ -32,7 +32,7 @@ fn main() {
             expected: cols[2].split('|').map(str::to_string).collect(),
         });
     }
-    let work = std::env::temp_dir().join("milaniem_eval_baseline");
+    let work = std::env::temp_dir().join("milanime_eval_baseline");
     let _ = std::fs::remove_dir_all(&work);
     let paths = prepare_runtime_paths(Path::new(dict_dir), &work.join("user"), &work.join("cache"), "eval_baseline").unwrap();
     let _access = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries).unwrap().unwrap();
@@ -83,7 +83,7 @@ fn main() {
     latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let pct = |p: f64| -> f64 { if latencies_ms.is_empty() { 0.0 } else { latencies_ms[((latencies_ms.len() as f64 - 1.0) * p).round() as usize] } };
     let mut out = String::new();
-    out.push_str("# MiniIME 固定中文离线评测报告（合成/词典样例，无真实用户数据）\n# 口径：原始引擎 display_snapshot，不含 Kotlin CandidateFilter/CandidateRanker/PinyinCorrection（mix 英文补全/纠错由 Kotlin 层处理）\n");
+    out.push_str("# milanime 固定中文离线评测报告（合成/词典样例，无真实用户数据）\n# 口径：原始引擎 display_snapshot，不含 Kotlin CandidateFilter/CandidateRanker/PinyinCorrection（mix 英文补全/纠错由 Kotlin 层处理）\n");
     out.push_str(&format!("dataset={} cases={}\n", dataset, cases.len()));
     out.push_str("category\ttotal\ttop1\ttop5\ttop8\ttop1%\ttop5%\ttop8%\n");
     for (cat, m) in &by_category {

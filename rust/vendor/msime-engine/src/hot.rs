@@ -98,9 +98,9 @@ impl Drop for Scope {
 /// 诊断环境开关只读一次，避免生产热路径每键查询进程环境变量。
 pub fn profile_mixed() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("MILANIEM_PROFILE_MIXED").is_some())
+    *ON.get_or_init(|| std::env::var_os("MILANIME_PROFILE_MIXED").is_some())
 }
 pub fn profile_refresh() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("MILANIEM_PROFILE_REFRESH").is_some())
+    *ON.get_or_init(|| std::env::var_os("MILANIME_PROFILE_REFRESH").is_some())
 }

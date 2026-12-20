@@ -1,0 +1,288 @@
+package com.milanime
+
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.Window
+import android.view.WindowManager
+import java.util.function.Consumer
+
+/**
+ * 键盘背后的「真·毛玻璃」：一块只盖住键盘卡片的子窗口（TYPE_APPLICATION_MEDIA）。
+ *
+ * 原理（公开 API，参考 CyIME / Xime 的做法）：
+ * - 系统的 `Window.setBackgroundBlurRadius()` 按**窗口矩形**模糊它下面的内容；
+ *   输入法主窗口在 Android 15+ 是全屏的，直接开会把整屏糊掉。
+ * - `TYPE_APPLICATION_MEDIA` 是父窗口（输入法窗口）的子窗口，合成顺序在父窗口**之下**、
+ *   App 之上。把它的大小设成键盘卡片的矩形，背景设成透明 + 上圆角，
+ *   再开背景模糊 → 模糊只落在键盘这一块，键盘的文字和键帽仍然画在它上面的输入法主窗口里。
+ * - 全部是公开 API：不需要权限、不截屏、不改系统设置。
+ * - 系统关闭跨窗口模糊（省电模式等）时自动退回「清晰透明玻璃」。
+ */
+internal class GlassBlurWindow(
+    private val context: Context,
+    private val parentDecor: () -> View?,
+) {
+    private var dialog: Dialog? = null
+    private var background: GradientDrawable? = null
+    private var boundToken: IBinder? = null
+    private var failedToken: IBinder? = null
+    private val bounds = Rect()
+    private var hasBounds = false
+    private var radiusPx = 0
+    private var cornerTopPx = 0f
+    private var cornerBottomPx = 0f
+    private var visible = false
+    private var disposed = false
+
+    private val appliedBounds = Rect()
+    private var hasAppliedBounds = false
+    private var appliedRadius = -1
+    private var appliedCorners: FloatArray? = null
+
+    private var blurAvailable = false
+    private var availabilityRegistered = false
+    private var availabilityListener: Consumer<Boolean>? = null
+
+    /**
+     * 当前液态玻璃降级档位。跨窗口子窗口只有系统 `setBackgroundBlurRadius` 模糊，
+     * 没有 AGSL shader；这里仅记录档位 —— OFF 档也保留原系统 blur（它本身就是兜底路径），
+     * 不在这里关闭模糊。
+     */
+    @Volatile
+    var degradeLevel: GlassLevel = GlassLevel.NORMAL
+        private set
+
+    fun setDegradeLevel(level: GlassLevel) {
+        degradeLevel = level
+    }
+
+    /** 模糊层此刻是否真的生效（子窗口已显示且系统允许跨窗口模糊） */
+    val isActive: Boolean
+        get() = visible && blurAvailable && dialog?.isShowing == true
+
+    fun configure(radiusPx: Int, cornerTopPx: Float, cornerBottomPx: Float) {
+        val r = radiusPx.coerceAtLeast(0)
+        val ct = cornerTopPx.coerceAtLeast(0f)
+        val cb = cornerBottomPx.coerceAtLeast(0f)
+        if (this.radiusPx == r && this.cornerTopPx == ct && this.cornerBottomPx == cb) return
+        this.radiusPx = r
+        this.cornerTopPx = ct
+        this.cornerBottomPx = cb
+        refresh()
+    }
+
+    fun setBounds(rect: Rect?) {
+        val empty = rect == null || rect.isEmpty
+        if (empty) {
+            if (!hasBounds) return
+            hasBounds = false
+        } else {
+            if (hasBounds && bounds == rect) return
+            bounds.set(rect!!)
+            hasBounds = true
+        }
+        refresh()
+    }
+
+    fun setVisible(v: Boolean) {
+        if (visible == v) return
+        visible = v
+        if (!v) failedToken = null
+        refresh()
+    }
+
+    fun dispose() {
+        disposed = true
+        visible = false
+        unregisterAvailability()
+        removeWindow()
+    }
+
+    private fun refresh() {
+        if (disposed || !visible || radiusPx <= 0) {
+            removeWindow()
+            return
+        }
+        ensureAvailability()
+        val rect = if (hasBounds) bounds else null
+        val parent = parentDecor()
+        val token = parent?.windowToken
+        if (!blurAvailable || rect == null || parent == null || !parent.isAttachedToWindow || token == null) {
+            removeWindow()
+            return
+        }
+        if (token == failedToken) return
+        if (dialog != null && boundToken != token) removeWindow()
+        try {
+            val d = dialog ?: createWindow(parent, token).also {
+                dialog = it
+                boundToken = token
+            }
+            val w = d.window ?: return
+            apply(w, rect)
+            if (!d.isShowing) {
+                d.show()
+                Log.i(TAG, "毛玻璃子窗口已显示 bounds=$rect radius=$radiusPx")
+            }
+        } catch (t: RuntimeException) {
+            // 机型不允许子窗口时静默失败，回退透明玻璃
+            failedToken = token
+            removeWindow()
+            Log.w(TAG, "毛玻璃子窗口不可用，回退透明玻璃", t)
+        }
+    }
+
+    private fun ensureAvailability() {
+        if (availabilityRegistered) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            blurAvailable = false
+            return
+        }
+        try {
+            val wm = context.getSystemService(WindowManager::class.java) ?: return
+            blurAvailable = wm.isCrossWindowBlurEnabled
+            val listener = Consumer<Boolean> { available ->
+                val changed = blurAvailable != available
+                blurAvailable = available
+                if (changed) {
+                    failedToken = null
+                    refresh()
+                }
+            }
+            wm.addCrossWindowBlurEnabledListener(context.mainExecutor, listener)
+            availabilityListener = listener
+            availabilityRegistered = true
+        } catch (t: RuntimeException) {
+            Log.w(TAG, "监听跨窗口模糊可用性失败", t)
+        }
+    }
+
+    private fun unregisterAvailability() {
+        val listener = availabilityListener ?: return
+        availabilityListener = null
+        availabilityRegistered = false
+        blurAvailable = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                context.getSystemService(WindowManager::class.java)
+                    ?.removeCrossWindowBlurEnabledListener(listener)
+            } catch (_: RuntimeException) {
+            }
+        }
+    }
+
+    private fun createWindow(parent: View, token: IBinder): Dialog {
+        // View.getDisplay() 是 API 30(R) 引入；低版本直接用原 Context，不访问新方法
+        val windowContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            parent.display?.let { context.createDisplayContext(it) } ?: context
+        } else {
+            context
+        }
+        // Theme_InputMethod：系统自带的浮动、透明、无标题、不压暗的窗口主题
+        val child = Dialog(windowContext, android.R.style.Theme_InputMethod)
+        child.setCancelable(false)
+        child.setCanceledOnTouchOutside(false)
+        val window = child.window!!
+        window.requestFeature(Window.FEATURE_NO_TITLE)
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Color.TRANSPARENT)
+        }
+        window.setBackgroundDrawable(background)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        }
+        window.setDimAmount(0f)
+        window.attributes = window.attributes.apply {
+            type = WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA
+            this.token = token
+            gravity = Gravity.TOP or Gravity.LEFT
+            flags = (flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) and
+                (WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN).inv()
+            format = PixelFormat.TRANSLUCENT
+            windowAnimations = 0
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setFitInsetsTypes(0)
+            }
+        }
+        window.decorView.setPadding(0, 0, 0, 0)
+        window.decorView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        window.setContentView(View(windowContext))
+        window.setWindowAnimations(0)
+        return child
+    }
+
+    private fun apply(window: Window, rect: Rect) {
+        if (!hasAppliedBounds || appliedBounds != rect) {
+            window.attributes = window.attributes.apply {
+                x = rect.left
+                y = rect.top
+                width = rect.width()
+                height = rect.height()
+            }
+            appliedBounds.set(rect)
+            hasAppliedBounds = true
+        }
+        val maxCorner = minOf(rect.width(), rect.height()) / 2f
+        val ct = cornerTopPx.coerceAtMost(maxCorner)
+        val cb = cornerBottomPx.coerceAtMost(maxCorner)
+        val prev = appliedCorners
+        val cornersChanged = prev == null || prev[0] != ct || prev[4] != cb
+        if (cornersChanged) {
+            val radii = floatArrayOf(ct, ct, ct, ct, cb, cb, cb, cb)
+            background?.cornerRadii = radii
+            window.decorView.invalidateOutline()
+            appliedCorners = radii
+        }
+        if (appliedRadius != radiusPx) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                window.setBackgroundBlurRadius(radiusPx)
+            }
+            appliedRadius = radiusPx
+        }
+    }
+
+    private fun removeWindow() {
+        val previous = dialog
+        dialog = null
+        background = null
+        boundToken = null
+        hasAppliedBounds = false
+        appliedRadius = -1
+        appliedCorners = null
+        if (previous != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    previous.window?.setBackgroundBlurRadius(0)
+                } catch (_: RuntimeException) {
+                }
+            }
+            try {
+                previous.dismiss()
+            } catch (_: RuntimeException) {
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "milanime"
+    }
+}

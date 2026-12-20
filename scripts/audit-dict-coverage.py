@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""米兰键盘（milaniem）拼音词典覆盖审计与幂等补全脚本。
+"""米兰键盘（milanime）拼音词典覆盖审计与幂等补全脚本。
 
 只读写词典数据与审计产物，不触碰 Rust / Kotlin / Gradle / APK。
 

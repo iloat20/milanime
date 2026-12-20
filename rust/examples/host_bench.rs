@@ -59,10 +59,10 @@ fn main() {
     let rounds: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(300);
     // v0.9.96：默认路径同时开启神经重排与 4.5 MiB 键盘句模型（与产品默认一致）；传 "off" 可用于 A/B。
     let rerank_on = args.get(4).map(|s| s != "off").unwrap_or(true);
-    let _ = milaniem::engine::set_neural_rerank_enabled(rerank_on);
+    let _ = milanime::engine::set_neural_rerank_enabled(rerank_on);
 
     let t_init = Instant::now();
-    if !milaniem::engine::init(dict_dir) {
+    if !milanime::engine::init(dict_dir) {
         eprintln!("init failed: {dict_dir}");
         std::process::exit(1);
     }
@@ -87,27 +87,27 @@ fn main() {
     // 预热，避免首次绑定/缓存建立计入统计；第 5 参数传 "cold" 可跳过预热测冷启动（清空句模型分数缓存）。
     let cold = args.get(5).map(String::as_str) == Some("cold");
     if cold {
-        milaniem::engine::sentence_cache_reset();
+        milanime::engine::sentence_cache_reset();
     }
     let warmup_rounds = if cold { 0 } else { 20 };
     for _ in 0..warmup_rounds {
         for ch in text.chars() {
-            let _ = milaniem::engine::push_key_snapshot_with(&ch.to_string(), |s| {
+            let _ = milanime::engine::push_key_snapshot_with(&ch.to_string(), |s| {
                 std::hint::black_box(s.candidates.len())
             });
         }
-        milaniem::engine::reset();
+        milanime::engine::reset();
     }
     // vendor 在全拼第一次 query 时懒加载 sentence-model.safetensors；预热后读取才代表真实加载状态。
-    let (sentence_model_loaded, sentence_model_load_us) = milaniem::engine::sentence_model_status();
+    let (sentence_model_loaded, sentence_model_load_us) = milanime::engine::sentence_model_status();
 
     reset_alloc();
     let total = Instant::now();
     for _ in 0..rounds {
         for (pos, ch) in text.chars().enumerate() {
-            milaniem::engine::hot_vendor_reset();
+            milanime::engine::hot_vendor_reset();
             let t0 = Instant::now();
-            let candidate_count = milaniem::engine::push_key_snapshot_with(&ch.to_string(), |snap| {
+            let candidate_count = milanime::engine::push_key_snapshot_with(&ch.to_string(), |snap| {
                 std::hint::black_box(snap.candidates.len())
             });
             let elapsed_us = t0.elapsed().as_micros();
@@ -115,18 +115,18 @@ fn main() {
             if let Some(v) = per_pos.get_mut(pos) {
                 v.push(elapsed_us);
             }
-            let (c_us, s_us, r_us) = milaniem::engine::hot_metrics();
+            let (c_us, s_us, r_us) = milanime::engine::hot_metrics();
             char_us.push(c_us as u128);
             snap_us.push(s_us as u128);
             rerank_us.push(r_us as u128);
-            let vs = milaniem::engine::hot_vendor();
+            let vs = milanime::engine::hot_vendor();
             for (i, v) in vs.iter().enumerate() {
                 stages[i].push(*v as u128);
                 if let Some(row) = per_pos_stages.get_mut(pos).and_then(|r| r.get_mut(i)) {
                     row.push(*v as u128);
                 }
             }
-            let (prefix_us, score_us, reused, computed, reranked) = milaniem::engine::rerank_metrics();
+            let (prefix_us, score_us, reused, computed, reranked) = milanime::engine::rerank_metrics();
             rerank_prefix_us.push(prefix_us as u128);
             rerank_score_us.push(score_us as u128);
             prev_reused = reused;
@@ -134,7 +134,7 @@ fn main() {
             prev_reranked = reranked;
             std::hint::black_box(candidate_count);
         }
-        milaniem::engine::reset();
+        milanime::engine::reset();
     }
     let elapsed_ms = total.elapsed().as_millis();
     let alloc_with = ALLOC_COUNT.load(Ordering::Relaxed);
@@ -183,7 +183,7 @@ fn main() {
         "split: engine_char p50={}us p99={}us snapshot p50={}us p95={}us p99={}us rerank p50={}us p99={}us rerank_prefix p50={}us p99={}us rerank_score p50={}us p99={}us prefix_kv_reused={} computed={} reranked_snapshots={}",
         cp50, ep99, sp50, sp95, sp99, rp50, rp99, rpre50, rpre99, rsp50, rsp99, prev_reused, prev_computed, prev_reranked
     );
-    if std::env::var_os("MILANIEM_BENCH_POS").is_some() && text_len <= 48 {
+    if std::env::var_os("MILANIME_BENCH_POS").is_some() && text_len <= 48 {
         let mut parts = Vec::new();
         for (pos, values) in per_pos.iter_mut().enumerate() {
             let mut v = values.clone();
@@ -202,12 +202,12 @@ fn main() {
             println!("pos_hot {pos}: {}", hot.join(" "));
         }
     }
-    let (loaded, enabled, calls, scored, reranked, positive, min_s, max_s, last_m, max_m) = milaniem::engine::rerank_diagnostics();
+    let (loaded, enabled, calls, scored, reranked, positive, min_s, max_s, last_m, max_m) = milanime::engine::rerank_diagnostics();
     println!(
         "rerank_diag loaded={loaded} enabled={enabled} calls={calls} scored={scored} reranked={reranked} positive_margin={positive} last_score_range=[{min_s:.4},{max_s:.4}] last_best_margin={last_m:.4} max_best_margin={max_m:.4}"
     );
     let (sc_hits, sc_misses, sc_queued, sc_dropped, sc_calls, sc_scored, sc_promotions, sc_last_us) =
-        milaniem::engine::sentence_cache_metrics();
+        milanime::engine::sentence_cache_metrics();
     println!(
         "sentence_cache hits={sc_hits} misses={sc_misses} queued={sc_queued} dropped={sc_dropped} infer_calls={sc_calls} scored={sc_scored} promotions={sc_promotions} last_infer_us={sc_last_us}"
     );
@@ -218,10 +218,10 @@ fn main() {
         alloc_bytes_with as f64 / keys_total as f64,
     );
     // 同一引擎状态下走拥有型快照封装（旧调用风格：每键 clone 整份快照），仅作分配对照。
-    milaniem::engine::reset();
+    milanime::engine::reset();
     reset_alloc();
     for ch in text.chars() {
-        let snap = milaniem::engine::push_key_snapshot(&ch.to_string());
+        let snap = milanime::engine::push_key_snapshot(&ch.to_string());
         std::hint::black_box(snap.candidates.len());
     }
     let alloc_owned = ALLOC_COUNT.load(Ordering::Relaxed);
@@ -233,7 +233,7 @@ fn main() {
         alloc_owned as f64 / owned_keys as f64,
         alloc_bytes_owned as f64 / owned_keys as f64,
     );
-    milaniem::engine::reset();
+    milanime::engine::reset();
     for (i, name) in STAGE_NAMES.iter().enumerate() {
         let mut v = stages[i].clone();
         let p50 = percentile(&mut v, 0.50);
@@ -241,5 +241,5 @@ fn main() {
         let avg = stages[i].iter().sum::<u128>() as f64 / stages[i].len().max(1) as f64;
         println!("vendor[{name}] avg={:.1}us p50={}us p95={}us", avg, p50, p95);
     }
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
 }

@@ -60,7 +60,7 @@ fn main() {
     let rounds: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(300);
     let (f0, _) = proc_faults();
     let t0 = Instant::now();
-    let ok = milaniem::engine::init(dict_dir);
+    let ok = milanime::engine::init(dict_dir);
     let init_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let (f1, _) = proc_faults();
     let (idx_size, idx_rss, idx_shared) = smaps_for("msime-pinyin.idx");
@@ -69,11 +69,11 @@ fn main() {
         proc_status_kb("VmRSS:"), proc_status_kb("VmHWM:"), idx_size, idx_rss, idx_shared);
     if !ok { std::process::exit(1); }
     // 首键：从空态按第一个字母，测量冷查询（含 index / sqlite 首次触页）
-    milaniem::engine::reset();
+    milanime::engine::reset();
     let (k0f, _) = proc_faults();
     let kt0 = Instant::now();
     let first_key = text.chars().next().unwrap_or('n').to_string();
-    let first_snap = milaniem::engine::push_key_snapshot(&first_key);
+    let first_snap = milanime::engine::push_key_snapshot(&first_key);
     let first_us = kt0.elapsed().as_secs_f64() * 1_000_000.0;
     let (k1f, _) = proc_faults();
     let (idx_rss2, _, _) = smaps_for("msime-pinyin.idx");
@@ -81,10 +81,10 @@ fn main() {
     // 逐键 warm：每个 round 重新输入整串，统计每次 push_key_snapshot 的 μs
     let mut lat = Vec::with_capacity(rounds * text.len());
     for _ in 0..rounds {
-        milaniem::engine::reset();
+        milanime::engine::reset();
         for ch in text.chars() {
             let ks = Instant::now();
-            let _ = milaniem::engine::push_key_snapshot(&ch.to_string());
+            let _ = milanime::engine::push_key_snapshot(&ch.to_string());
             lat.push(ks.elapsed().as_nanos());
         }
     }
@@ -94,5 +94,5 @@ fn main() {
     let (idx_size3, idx_rss3, idx_shared3) = smaps_for("msime-pinyin.idx");
     println!("after_warm rss_kb={} hwm_kb={} idx_size_kb={} idx_rss_kb={} idx_shared_clean_kb={}",
         proc_status_kb("VmRSS:"), proc_status_kb("VmHWM:"), idx_size3, idx_rss3, idx_shared3);
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
 }

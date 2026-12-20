@@ -1,4 +1,4 @@
-# MiniIME 固定英文离线评测报告（合成样例 + msime-english.db Top12k 快照，无真实用户数据）
+# milanime 固定英文离线评测报告（合成样例 + msime-english.db Top12k 快照，无真实用户数据）
 cases=33 lexicon=12000
 category	total	top1	top5	top8	top1%	top5%	top8%
 case	1	1	1	1	100.0	100.0	100.0

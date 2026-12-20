@@ -1,4 +1,4 @@
-# 拼音词典覆盖审计与补全报告（milaniem / msime-pinyin.db）
+# 拼音词典覆盖审计与补全报告（milanime / msime-pinyin.db）
 
 数据版本：`data_revision = 2.0.47`（引擎读取的 `format_version` 仍为 `1`，未改动）
 审计脚本：`scripts/audit-dict-coverage.py`

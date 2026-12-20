@@ -2,7 +2,7 @@
 
 对照文章《内存与生命周期 / 功耗与后台 / 按键路径 / 候选栏与网格 / 架构韧性》逐项给出代码证据与改动。
 
-| 文章项 | 米兰键盘（milaniem）现状与证据 | 处理 |
+| 文章项 | 米兰键盘（milanime）现状与证据 | 处理 |
 |---|---|---|
 | `onTrimMemory` 区分 `UI_HIDDEN` 与真实内存压力 | `TrimMemoryPolicy.kt`：`isHidden` 只认 `TRIM_MEMORY_UI_HIDDEN`；`shouldReleaseLlm` 只对 RUNNING_MODERATE/LOW/CRITICAL、BACKGROUND、COMPLETE 返回 true。`ImeService.onTrimMemory` 先判隐藏，仅清展示与取消重排；真实压力才 `llmEnhancer.configure(false, null)`，窗口再次可见按需重载。`TrimMemoryPolicyTest` 3 项。 | 已实现并测试 |
 | 键盘隐藏时保留暖缓存、停止后台工作 | `ImeService.onWindowHidden` 调 `clearLlmPresentation()`（取消 380 ms debounce、清空待执行队列、序号失效）；不卸载已加载模型；`onWindowShown` 恢复 `syncLlmPack()`。项目没有 `Timer`/`scheduleAtFixedRate` 周期性轮询，全部 `postDelayed` 均为一次性按键/延迟任务；光标闪烁仅在 `preedit` 非空且 `windowVisible` 时调度。 | 已实现（静态核对） |
@@ -13,7 +13,7 @@
 | 候选网格分批建格 | `rust/src/engine.rs` 的 `MAX_CANDIDATES = 30` 限制单次快照最多 30 个候选；展开网格 `ExpandedGridContent` 是单个 ComposeCanvas 直接绘制 `gridSlots`，不创建每格 View，30 个槽位低于文章首批 48 格阈值，不存在「一次建几百个视图」问题。 | 已受限，不适用分批视图 |
 | 大词典/索引落盘 + mmap，不反序列化进堆 | `DictInstaller` 首次把 assets 词典复制到 `filesDir/dict` 持久化，后续启动直接复用；`msime-engine` 词库为 SQLite 并设置 `PRAGMA mmap_size`，`msime-bigram/trigram` 与 `.gram` 索引经 `memmap2::Mmap` 只读映射；米兰键盘 36,944 B 重排权重经只读 mmap；小 LLM GGUF 权重由 llama.cpp mmap 只读映射，不反序列化进 Java 堆。整句模型 `sentence-model.safetensors`（4.5 MB）仍由第三方引擎一次读入，属剩余优化项。 | 主路径已 mmap；整句模型为已知剩余项 |
 | 候选栏阴影九宫格复用 | 候选栏使用位图 + 脏矩形自绘，不包含每帧高斯模糊；展开层的背景模糊由 `NativeBackdrop` 原生层在展开时应用一次，不随每键重算，因此不存在 D2D 每帧两遍模糊型开销。 | 不适用当前渲染路径 |
-| 独立推理进程 + 基线回退 | 小 LLM 运行在独立线程 `milaniem-llm`（非独立进程），加载失败/无包/关闭/内存压力均回落现有词库 + n-gram + 整句引擎候选；不采用独立进程是 Android 零权限 + 单 APK 约束下的折中，`LlmEnhancer.state` 暴露 `no_pack/native_unavailable/load_failed`，不阻塞输入。 | 线程级隔离 + 基线回退；独立进程未做 |
+| 独立推理进程 + 基线回退 | 小 LLM 运行在独立线程 `milanime-llm`（非独立进程），加载失败/无包/关闭/内存压力均回落现有词库 + n-gram + 整句引擎候选；不采用独立进程是 Android 零权限 + 单 APK 约束下的折中，`LlmEnhancer.state` 暴露 `no_pack/native_unavailable/load_failed`，不阻塞输入。 | 线程级隔离 + 基线回退；独立进程未做 |
 | 按键路径裁剪（候选过滤/早退） | `ImeService.presentComposingCandidates` 统一快照；`filterCandidates` 先构造隐藏词集合再按需过滤（无命中直接返回原列表，不复制）；`LlmRerankPolicy` 仅前 `min(count, scores.size, 5)` 有效候选参与排序，尾部原序追加。 | 既有实现 + 本轮审计确认 |
 
 ## 验证

@@ -242,7 +242,7 @@ impl Prediction {
             .cloned()
     }
 
-    /// 同步联想（缺省语义，vendor 单测与回滚路径：`MILANIEM_NO_ASYNC_PREDICTION=1`）。
+    /// 同步联想（缺省语义，vendor 单测与回滚路径：`MILANIME_NO_ASYNC_PREDICTION=1`）。
     pub fn show(
         &mut self,
         word: &str,

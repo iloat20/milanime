@@ -6,10 +6,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="${ROOT}/perf/host-frame-baseline.json"
-CUR="/tmp/milaniem-host-frame-current.json"
-EVAL="/tmp/milaniem-rerank-eval-current.txt"
-BENCH_DIR="/tmp/milaniem-bench/files/dict"
-rm -rf /tmp/milaniem-bench && mkdir -p /tmp/milaniem-bench/files
+CUR="/tmp/milanime-host-frame-current.json"
+EVAL="/tmp/milanime-rerank-eval-current.txt"
+BENCH_DIR="/tmp/milanime-bench/files/dict"
+rm -rf /tmp/milanime-bench && mkdir -p /tmp/milanime-bench/files
 cp -r "${ROOT}/app/src/main/assets/dict" "${BENCH_DIR}"
 export PATH="/home/user/.cargo/bin:${PATH}"
 cd "${ROOT}/rust"

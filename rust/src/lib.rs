@@ -1,4 +1,4 @@
-//! milaniem 的 Rust 侧：JNI 导出层。
+//! milanime 的 Rust 侧：JNI 导出层。
 //!
 //! 所有 JNI 函数都只做“类型转换 + 转发”，真正的逻辑在 engine.rs（msime-engine 适配层）。
 //! 边界约定：只传 UTF-8 字符串和字符串数组（Java String / String[]），不传复杂对象。
@@ -35,7 +35,7 @@ fn to_string_array(env: &mut Env, items: &[String]) -> JniResult<jobjectArray> {
 
 /// init(dict_dir: String) -> Boolean
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_init<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_init<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     dict_dir: JString<'local>,
@@ -52,7 +52,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_init<'local>(
 
 /// prepare(dict_dir: String) -> Boolean：后台准备运行目录/代次（不创建会话）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_prepare<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_prepare<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     dict_dir: JString<'local>,
@@ -68,7 +68,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_prepare<'local>(
 
 /// reset()
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_reset<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_reset<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
@@ -82,7 +82,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_reset<'local>(
 
 /// setPredictionAllowed(allowed: Boolean)：临时开关联想（英文模式关闭）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_setPredictionAllowed<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_setPredictionAllowed<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     allowed: jboolean,
@@ -97,7 +97,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_setPredictionAllowed<'loca
 
 /// setLearningEnabled(enabled: Boolean) -> Boolean：临时开关学习（敏感输入框关闭，普通输入框恢复）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_setLearningEnabled<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_setLearningEnabled<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     enabled: jboolean,
@@ -112,7 +112,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_setLearningEnabled<'local>
 
 /// setFuzzyEnabled(enabled: Boolean) -> Boolean：开关全拼模糊音（重建会话，保留个人短语）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_setFuzzyEnabled<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_setFuzzyEnabled<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     enabled: jboolean,
@@ -127,7 +127,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_setFuzzyEnabled<'local>(
 
 /// pruneLearning() -> Long：学习库超过 20 万条或 20MB 时清理旧记录并重建会话；返回删除行数，-1 表示重建失败
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_pruneLearning<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_pruneLearning<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> jlong {
@@ -138,7 +138,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_pruneLearning<'local>(
 
 /// setNeuralRerankEnabled(enabled: Boolean) -> Boolean：开关本地神经整句重排（重建会话）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_setNeuralRerankEnabled<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_setNeuralRerankEnabled<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     enabled: jboolean,
@@ -153,7 +153,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_setNeuralRerankEnabled<'lo
 
 /// shutdown()：补充接口，释放引擎资源（写完学习日志、停掉后台写线程）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_shutdown<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_shutdown<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
@@ -232,7 +232,7 @@ fn select_result_to_array(env: &mut Env, text: &str, snap: &engine::UiSnapshot) 
 
 /// selectSnapshot(index: Int) -> Array<String>：选中候选并一次取回 [上屏文本, composing, preedit, prediction, 候选...]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_selectSnapshot<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_selectSnapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     index: jint,
@@ -252,7 +252,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_selectSnapshot<'local>(
 
 /// pushKeySnapshot(key: String) -> Array<String>：推入按键并一次取回完整展示快照
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_pushKeySnapshot<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_pushKeySnapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     key: JString<'local>,
@@ -267,7 +267,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_pushKeySnapshot<'local>(
 
 /// pushSequenceSnapshot(keys: String) -> Array<String>：滑行批量推入字母并取一次快照
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_pushSequenceSnapshot<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_pushSequenceSnapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     keys: JString<'local>,
@@ -282,7 +282,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_pushSequenceSnapshot<'loca
 
 /// snapshot() -> Array<String>：只读当前展示快照
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_snapshot<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_snapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> jobjectArray {
@@ -297,7 +297,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_snapshot<'local>(
 /// probeCorrections(variants: String) -> Array<String>：上下文感知纠错探测。
 /// variants 为空格分隔的小写纠错候选串；返回 [胜出纠错串, 候选词...]，无可用纠错时返回空数组。
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_probeCorrections<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_probeCorrections<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     variants: JString<'local>,
@@ -313,7 +313,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_probeCorrections<'local>(
 
 /// resetLearning() -> Boolean：清空学习数据并重建会话
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_resetLearning<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_resetLearning<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> jboolean {
@@ -331,7 +331,7 @@ pub extern "system" fn Java_com_milaniem_NativeBridge_resetLearning<'local>(
 
 /// setRescoringContext(context: String)：把最近上屏的文字作为整句联想/神经重排的上下文
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milaniem_NativeBridge_setRescoringContext<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_setRescoringContext<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     context: JString<'local>,

@@ -6,7 +6,7 @@ fn main() {
     let variants_path = args.get(2).expect("variants");
     let out_path = args.get(3).expect("out");
     let text = std::fs::read_to_string(variants_path).expect("read variants");
-    if !milaniem::engine::init(dict_dir) { eprintln!("init failed {dict_dir}"); std::process::exit(1); }
+    if !milanime::engine::init(dict_dir) { eprintln!("init failed {dict_dir}"); std::process::exit(1); }
     let mut out = String::new();
     out.push_str("# engine_preedit\tvariant\twords('|')\n");
     for raw in text.lines() {
@@ -16,16 +16,16 @@ fn main() {
         let preedit = cols.next().unwrap_or("");
         let variants = cols.next().unwrap_or("").trim();
         if variants.is_empty() { continue; }
-        milaniem::engine::reset();
+        milanime::engine::reset();
         for ch in preedit.chars() {
             if ch == '\'' { continue; }
-            let _ = milaniem::engine::push_key_snapshot(&ch.to_string());
+            let _ = milanime::engine::push_key_snapshot(&ch.to_string());
         }
-        let res = milaniem::engine::probe_corrections(variants);
+        let res = milanime::engine::probe_corrections(variants);
         if res.len() > 1 {
             out.push_str(&format!("{}\t{}\t{}\n", preedit, res[0], res[1..].join("|")));
         }
     }
     std::fs::write(out_path, out).expect("write probes");
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
 }

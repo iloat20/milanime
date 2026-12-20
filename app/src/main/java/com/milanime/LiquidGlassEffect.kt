@@ -1,0 +1,105 @@
+package com.milanime
+
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.util.Log
+
+/**
+ * 把 AGSL RuntimeShader 接到系统 backdrop 渲染链上。
+ *
+ * 链顺序（[RenderEffect.createChainEffect] 前一段先作用于背景内容）：
+ * ```
+ * backdrop 内容 → createBlurEffect（系统高斯模糊）→ 饱和度色调 ColorFilter
+ *              → RuntimeShaderEffect(液态透镜：折射/色散/菲涅尔/sheen/tint)
+ * ```
+ * 模糊始终交给系统 RenderEffect；着色器只做单通道液态透镜，不自行模糊。
+ *
+ * 所有构造路径 try/catch：任何解析/着色器/API 异常都返回 null，由调用方回退
+ * v0.9.84 的纯 blur + tint 路径，绝不允许 shader 问题导致键盘弹不出来。
+ */
+@Suppress("NewApi")
+internal object LiquidGlassEffect {
+    private const val TAG = "milanime"
+
+    @Volatile
+    private var prewarmed = false
+
+    /**
+     * 键盘初始化阶段异步调用一次：构造 RuntimeShader 并喂一遍默认 uniform，
+     * 触发源码解析/预热；任何异常吞掉，绝不影响弹键盘。
+     */
+    fun prewarm() {
+        if (prewarmed) return
+        prewarmed = true
+        try {
+            val shader = RuntimeShader(LiquidGlassShader.SOURCE)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_VIEW_SIZE, 1f, 1f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_CORNER_RADIUS, 1f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_REFRACTION, 1f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_DISPERSION, 1f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_FRESNEL, 1f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_SHEEN, 1f)
+            shader.setColorUniform(LiquidGlassShader.UNIFORM_TINT, LiquidGlassShader.TINT_COLOR)
+        } catch (t: Throwable) {
+            Log.w(TAG, "液态玻璃着色器预热失败，回退纯模糊路径", t)
+        }
+    }
+
+    /**
+     * 构造「blur → 色调 → runtimeShader」链效果。
+     * @param params  当前降级档位参数；OFF 档或视图尺寸未就绪时返回 null。
+     * @return 链效果；构造失败返回 null。
+     */
+    fun buildChain(
+        radiusPx: Float,
+        width: Int,
+        height: Int,
+        params: GlassEffectParams,
+        saturation: Float,
+    ): RenderEffect? {
+        if (!params.shaderEnabled || width <= 0 || height <= 0 || radiusPx <= 0f) return null
+        return try {
+            val blur = RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+            val matrix = ColorMatrix().apply { setSaturation(saturation) }
+            val tone = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix), blur)
+
+            val shader = RuntimeShader(LiquidGlassShader.SOURCE)
+            // uniform 在构造时一次性设置并随效果对象缓存，不做每帧重复设置
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_VIEW_SIZE, width.toFloat(), height.toFloat())
+            shader.setFloatUniform(
+                LiquidGlassShader.UNIFORM_CORNER_RADIUS,
+                (minOf(width, height) * 0.18f).coerceAtLeast(1f),
+            )
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_REFRACTION, params.refraction)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_DISPERSION, params.dispersion)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_FRESNEL, params.fresnel)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_SHEEN, params.sheen)
+            shader.setColorUniform(LiquidGlassShader.UNIFORM_TINT, LiquidGlassShader.TINT_COLOR)
+
+            // "content" 由系统把 backdrop 内容作为子 shader 绑定进来
+            val shaderEffect = RenderEffect.createRuntimeShaderEffect(
+                shader,
+                LiquidGlassShader.UNIFORM_CONTENT,
+            )
+            RenderEffect.createChainEffect(tone, shaderEffect)
+        } catch (t: Throwable) {
+            Log.w(TAG, "液态透镜链效果构造失败，回退纯模糊路径", t)
+            null
+        }
+    }
+
+    /** v0.9.84 既有兜底路径：纯系统模糊 + 饱和度色调，不经过 RuntimeShader。 */
+    fun buildFallback(radiusPx: Float, saturation: Float): RenderEffect? {
+        return try {
+            val blur = RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+            val matrix = ColorMatrix().apply { setSaturation(saturation) }
+            RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix), blur)
+        } catch (t: Throwable) {
+            Log.w(TAG, "纯模糊兜底路径构造失败", t)
+            null
+        }
+    }
+}
