@@ -1,6 +1,6 @@
-import com.milaniem.CandidateFilter;
-import com.milaniem.CandidateRanker;
-import com.milaniem.PreferenceRules;
+import com.milanime.CandidateFilter;
+import com.milanime.CandidateRanker;
+import com.milanime.PreferenceRules;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -172,6 +172,6 @@ public class RankerSelfTest {
         check(pinyinDropped.getWords().equals(list("你好", "拟好")),
                 "nihao drops raw pinyin and english suggestions");
 
-        System.out.println("milaniem logic selftest: " + passed + " checks passed.");
+        System.out.println("milanime logic selftest: " + passed + " checks passed.");
     }
 }

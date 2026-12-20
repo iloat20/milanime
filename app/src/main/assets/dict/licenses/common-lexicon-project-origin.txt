@@ -2,7 +2,7 @@
 
 - 数据源：tools/lexicon/common_lexicon.tsv（本项目离线手写原创选录）
 - 合并脚本：scripts/merge-common-lexicon.py（幂等、可复现；不联网下载任何外部词库）
-- 引入版本：米兰键盘（milaniem） 词典 2.0.46（DATA_VERSION 与 Rust 侧 DICT_CONTENT_ID 同步）
+- 引入版本：米兰键盘（milanime） 词典 2.0.46（DATA_VERSION 与 Rust 侧 DICT_CONTENT_ID 同步）
 
 ## 来源声明
 
@@ -13,7 +13,7 @@
 
 ## 许可
 
-上述词条作为 米兰键盘（milaniem） 项目的原创数据，随项目整体许可证分发；如项目未另行约定，
+上述词条作为 米兰键盘（milanime） 项目的原创数据，随项目整体许可证分发；如项目未另行约定，
 按 GPL-3.0 提供（见同目录 GPL-3.0.txt）。保留本说明文件与来源标注即可。
 
 ## 合规说明

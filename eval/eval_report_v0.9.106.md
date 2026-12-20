@@ -1,8 +1,8 @@
-# MiniIME v0.9.106 性能优化与验证报告
+# milanime v0.9.106 性能优化与验证报告
 
 日期：2026-12-20  
 版本：`versionCode 147` / `versionName "0.9.106"`  
-仓库：`/home/user/Doubao/chats/38460722808620290/MiniIME`
+仓库：`/home/user/Doubao/chats/38460722808620290/milanime`
 
 ## 1. 本轮目标与结论
 
@@ -11,7 +11,7 @@
 1. `engine_char` 只占总 p50 的 36–42%，非引擎部分约占 60%；
 2. 长句 p99 尾部偏长（v0.9.105 同机 A/B 下 p99/p50≈1.82）。
 
-**拆解结论**：在 `host_bench` 中 `total = engine_char + snapshot + rerank`。v0.9.105 长句非引擎约 114µs，其中神经重排 `rerank≈86µs` 是大头，`snapshot≈19µs`（收集/分层/截断）不是主因；固定四桶分层本身仍为 O(n) 计数排序，耗时约 0.14–0.3µs。长句尾部尖峰经 `MILANIEM_PROFILE_DICT=1` 定位到 `mark_autocorrect_candidates` 中重复整串读音折叠扫描（`mark` 尖峰 76–138µs），属于引擎内部；同时重排与合并路径存在可消除的冗余工作量。
+**拆解结论**：在 `host_bench` 中 `total = engine_char + snapshot + rerank`。v0.9.105 长句非引擎约 114µs，其中神经重排 `rerank≈86µs` 是大头，`snapshot≈19µs`（收集/分层/截断）不是主因；固定四桶分层本身仍为 O(n) 计数排序，耗时约 0.14–0.3µs。长句尾部尖峰经 `MILANIME_PROFILE_DICT=1` 定位到 `mark_autocorrect_candidates` 中重复整串读音折叠扫描（`mark` 尖峰 76–138µs），属于引擎内部；同时重排与合并路径存在可消除的冗余工作量。
 
 **结果**：同主机交替 A/B 三轮中位，长句 `qingniyihuierdaoanzhuoshangzhaodao` 的 p50/p95/p99 从 191/286/347µs 降至 130/174/196µs，尾部差 p99−p50 从 156µs 收窄至 66µs，p99/p50 从 1.82 降至 1.51；非引擎（snapshot+rerank）占长句总 p50 比例从约 55% 降至约 41%。注意本机存在宿主调度快慢窗口波动，以上采用同窗口交替 A/B 的保守数据。
 
@@ -37,7 +37,7 @@
 
 ### 2.4 诊断埋点（仅 `examples/host_bench.rs`，不进入 APK）
 - 新增输出 `engine_char p50/p99`、`rerank_prefix p50/p99`、`rerank_score p50/p99`。
-- `MILANIEM_BENCH_POS=1` 输出每位置 `pos_p50` 与 `pos_hot` 阶段中位，用于定位长句尖峰。
+- `MILANIME_BENCH_POS=1` 输出每位置 `pos_p50` 与 `pos_hot` 阶段中位，用于定位长句尖峰。
 
 ## 3. 同主机公平 A/B（交替运行 v0.9.105 真基线与 v0.9.106，三轮中位）
 
@@ -79,16 +79,16 @@
 
 | 产物 | 大小 | SHA-256 |
 |---|---:|---|
-| `Milaniem-v0.9.106.apk`（Release） | 77,764,046 B | `adddfb641a0b8ed07af5bf56d821de79ce7fec434b5a46cdda4fa67c63658c79` |
-| `Milaniem-v0.9.106-debug.apk`（Debug） | 89,015,085 B | `45b6f0c007385bdf29107ba0e8b5eed768563c82dc27d0c90c8ec2061fad9246` |
-| `app/src/main/jniLibs/arm64-v8a/libmilaniem.so`（strip 前） | 7,742,800 B | `2dffde96bbda0b7b0c78a472a93403cd0e2e9e7edb366d1bf6a9b0ad8f6a719f` |
-| APK 内 strip 后 `libmilaniem.so` | 7,742,784 B | `e6efe865c46308e51d8df31ac4ccbfba08df12d38e1f32bc71f029a9ca96a7f3` |
+| `Milanime-v0.9.106.apk`（Release） | 77,764,046 B | `adddfb641a0b8ed07af5bf56d821de79ce7fec434b5a46cdda4fa67c63658c79` |
+| `Milanime-v0.9.106-debug.apk`（Debug） | 89,015,085 B | `45b6f0c007385bdf29107ba0e8b5eed768563c82dc27d0c90c8ec2061fad9246` |
+| `app/src/main/jniLibs/arm64-v8a/libmilanime.so`（strip 前） | 7,742,800 B | `2dffde96bbda0b7b0c78a472a93403cd0e2e9e7edb366d1bf6a9b0ad8f6a719f` |
+| APK 内 strip 后 `libmilanime.so` | 7,742,784 B | `e6efe865c46308e51d8df31ac4ccbfba08df12d38e1f32bc71f029a9ca96a7f3` |
 
-- `aapt2 dump badging`：`package com.milaniem`，`versionCode=147`，`versionName=0.9.106`，minSdk 26。
+- `aapt2 dump badging`：`package com.milanime`，`versionCode=147`，`versionName=0.9.106`，minSdk 26。
 - `zipalign -c 4`：Release/Debug 均通过。
 - `apksigner verify --print-certs`：Release/Debug 证书 SHA-256 均为 `e99ca02487cfd3437d404d6b91ba2cda21b4b0a7b6b8645ad62ef250a1cc3ba7`。
 - `scripts/check-privacy.sh`：9 项全部 OK（无权限、仅 arm64-v8a、无网络代码/URL、无震动音效、依赖白名单通过）。
-- 预编译库保持不变：`libmilaniem_llm.so` SHA-256 `228253e5352acf07332117ec71088359b06de1ef6d5b7b096537b4f4c6499a09`；`libtensorflowlite_jni.so` SHA-256 `ac03d4398fef782eb004438bdf56f3e2cc240d99f00c17e0f6d6910f01e4ab63`。
+- 预编译库保持不变：`libmilanime_llm.so` SHA-256 `228253e5352acf07332117ec71088359b06de1ef6d5b7b096537b4f4c6499a09`；`libtensorflowlite_jni.so` SHA-256 `ac03d4398fef782eb004438bdf56f3e2cc240d99f00c17e0f6d6910f01e4ab63`。
 
 ## 6. 未解决与限制（如实说明）
 

@@ -11,7 +11,7 @@
 - **索引随代次复制到工作副本旁**：`msime-pinyin.idx` 纳入 `GENERATION_COPIES`，冷启动代次准备/就绪代次补拷都会把它从资源目录复制到工作 `msime-pinyin.db` 旁；运行时实测 `index=true`。
 - **单字覆盖上限修正**：`MAX_CANDIDATES` 由 30 提到 **80**（快照去重上限与三处 `take` 共用同一常量）。`ji` 快照由 30 条放宽到 80 条，常用字「挤」（DB 内权重排第 35）进入可见范围。
 - **版本同步**：Rust `DICT_CONTENT_ID = "dict-v2_0_47"`；Kotlin `DictInstaller.DATA_VERSION = "2.0.47"`。
-- **回归**：`cargo test` 7 passed；`host_smoke` 通过（含 `ji` 含「挤」、数量 6–80 断言）；`correction_probe` 关键用例首选不退化。交叉编译 `libmilaniem.so` 7.2MB，`nm -D` 恰好 15 个 `Java_com_milaniem_*`，0 个 `miniime/example/com_example` 导出。
+- **回归**：`cargo test` 7 passed；`host_smoke` 通过（含 `ji` 含「挤」、数量 6–80 断言）；`correction_probe` 关键用例首选不退化。交叉编译 `libmilanime.so` 7.2MB，`nm -D` 恰好 15 个 `Java_com_milanime_*`，0 个 `milanime/example/com_example` 导出。
 - **性能尚未达标**：host 单键 p50 仍 14.7–19.3ms、p95 18.5–25.0ms，距目标 p50<5ms / p95<16ms 仍有缺口。索引只替换了词典 DB 查表段；剩余主成本在整句拼装（mixed/decode）、刷新与热路径分配，需下一轮词格增量/剪枝与去分配（见 §8 剩余事项）。
 
 ## 2. 本轮改动清单
@@ -142,12 +142,12 @@
 ## 8. 产物、符号与剩余事项
 
 ### 8.1 产物
-- `app/src/main/jniLibs/arm64-v8a/libmilaniem.so`：7.2 MB，已按本轮改动重编。
+- `app/src/main/jniLibs/arm64-v8a/libmilanime.so`：7.2 MB，已按本轮改动重编。
 - `app/src/main/assets/dict/msime-pinyin.idx`：37.65 MB（IDXM v1，基于 2.0.47 DB，3000 抽检 0 不一致）。
 - 索引为**打包资产**，不是运行时生成：APK 内携带 `.idx`，`DictInstaller` 首次安装拷到 `filesDir/dict/`，引擎代次准备再复制到工作副本旁；运行时无编译器/无解压依赖。
 
 ### 8.2 符号核验
-- `nm -D libmilaniem.so`：`Java_com_milaniem_NativeBridge_*` 恰好 **15** 个；`Java_(miniime|example|com_example)` **0** 个。
+- `nm -D libmilanime.so`：`Java_com_milanime_NativeBridge_*` 恰好 **15** 个；`Java_(milanime|example|com_example)` **0** 个。
 
 ### 8.3 剩余事项（下一轮）
 1. **词格增量 + 剪枝 + 热路径去分配/缓存复用**（任务 #11）：`mixed`/`refresh` 段与每键 `String`/`Vec` 分配是当前主成本；相邻键前缀继承、退格快照回退、增量解码与候选缓存复用待落地。

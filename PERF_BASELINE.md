@@ -1,4 +1,4 @@
-# 米兰键盘（milaniem）流畅性落地与基线（v0.9.70 / versionCode 112）
+# 米兰键盘（milanime）流畅性落地与基线（v0.9.70 / versionCode 112）
 
 APK 与构建验证结果见文末；Rust 7/7、`scripts/perf-regression.sh` 全部 PASS。
 
@@ -6,7 +6,7 @@ APK 与构建验证结果见文末；Rust 7/7、`scripts/perf-regression.sh` 全
 
 | 优先级 | 子项 | 状态 | 代码 / 证据 |
 |---|---|---|---|
-| 第一步 | 词典查询/解码移出主线程 | 已落地 | `ImeService.kt` 专用单线程 `engineWorker`（`milaniem-engine`）串行全部 `NativeBridge` 调用；快照异步回传，主线程只应用最新一代结果 |
+| 第一步 | 词典查询/解码移出主线程 | 已落地 | `ImeService.kt` 专用单线程 `engineWorker`（`milanime-engine`）串行全部 `NativeBridge` 调用；快照异步回传，主线程只应用最新一代结果 |
 | 第一步 | `KeyboardKeyArea` 键间死区 | 已落地（v0.9.66） | `KeyHitArea.kt` 最近键命中 + MOVE/UP 同偏移；`KeyHitAreaTest` 4 项 |
 | 第一步 | `SelectionEchoTracker` 选区回声竞争 | 已落地（v0.9.68） | `SelectionEchoTracker.kt` 预期光标/组字范围匹配→回声，5 项单测 |
 | 第二步 | 异步预解码 + 结果缓存复用 | 已落地（v0.9.65/0.9.69） | `correctionWorker` + 64 条 LRU `modelHintCache`；`engineWorker` 快照式解码；Rust 重排层前缀 KV 缓存（最长公共前缀复用，只解码新增 token） |
@@ -15,14 +15,14 @@ APK 与构建验证结果见文末；Rust 7/7、`scripts/perf-regression.sh` 全
 | 第三步 | 非逐帧 WindowInsetsAnimationListener | 已落地（v0.9.61） | `ImeInsetsAnimation.kt`：Android 17 QPR2 用 `ViewTreeObserver.WindowInsetsAnimationListener`（仅 `onPrepare`/`onEnd`，无逐帧回调）并请求 220/180 ms 覆盖时长；API 30–36 回退 |
 | 第三步 | 候选栏差分绘制 | 已落地（v0.9.69） | `CandidateBarDirtyView` + `CandidateDiffPlanner`：按槽位新旧矩形并集算脏区，`clipRect+CLEAR` 局部重画并 `invalidate(l,t,r,b)`；光标闪烁只刷光标小矩形；`CandidateDiffPlannerTest` 5 项 |
 | 第三步 | 键盘只重绘变化键区域 | 已落地（v0.9.69） | 静态键面层 + 每键独立小 Canvas/`graphicsLayer` + 独立预览重组作用域，按下/抬起只重绘该键 |
-| 第三步 | 复杂皮肤独立渲染链路 | 已落地（v0.9.69） | `KeyboardSkinRenderer` 专用 `milaniem-skin` 线程离线渲染静态键面 ARGB_8888 Bitmap，代际计数丢弃过期请求，主线程只 `drawBitmap`；玻璃模糊走独立子窗口 `GlassBlurWindow` |
+| 第三步 | 复杂皮肤独立渲染链路 | 已落地（v0.9.69） | `KeyboardSkinRenderer` 专用 `milanime-skin` 线程离线渲染静态键面 ARGB_8888 Bitmap，代际计数丢弃过期请求，主线程只 `drawBitmap`；玻璃模糊走独立子窗口 `GlassBlurWindow` |
 | 持续 | 每键延迟 / 帧异常 P50/P99 基线 | 真机 FrameTimeline+Perfetto BLOCKED；已建立主机确定性回归门禁 | 端侧 `PerformanceMetrics.kt` 采集每键/解码/`FrameMetrics` 帧耗时，不写盘。`scripts/perf-baseline.sh` 负责真机 adb `dumpsys gfxinfo framestats` + Perfetto（含 FrameTimeline/Input 轨道），当前云主机与 Windows 主机 `adb devices` 均为空 → 明确 BLOCKED。可执行替代门禁：`scripts/perf-regression.sh` 运行 `frame_timeline_bench`（多词 3720 键，真实引擎耗时驱动 120Hz/60Hz 虚拟 vsync 网格）与 `eval_rerank`，对照 `perf/host-frame-baseline.json` 检查 P50/P99/掉帧与 hold-out 下限。基线：基线（`perf/host-frame-baseline.json`）：引擎每键 P50 247.8 µs / P99 1107.0 µs，重排 P50 48 µs / P99 97 µs，120Hz 呈现延迟 P50/P99 8333.3 µs、60Hz 16666.7 µs，jank 0/3720，KV 前缀复用 13160 / 新算 5040 / 重排触发 1820；复跑门禁实测引擎 P50 204.5 µs / P99 1025.0 µs、重排 P99 85.0 µs、jank 0、hold-out 指标一致，全部 PASS |
 
 ## 复现命令
 
 ```bash
-rm -rf /tmp/milaniem-bench && mkdir -p /tmp/milaniem-bench/files && cp -r app/src/main/assets/dict /tmp/milaniem-bench/files/dict
-cd rust && cargo run --release --example host_bench -- /tmp/milaniem-bench/files/dict nihao 300
+rm -rf /tmp/milanime-bench && mkdir -p /tmp/milanime-bench/files && cp -r app/src/main/assets/dict /tmp/milanime-bench/files/dict
+cd rust && cargo run --release --example host_bench -- /tmp/milanime-bench/files/dict nihao 300
 # 主机确定性 FrameTimeline + 重排语义回归门禁（对照 perf/host-frame-baseline.json）
 cd .. && ./scripts/perf-regression.sh
 # 真机 FrameTimeline/Perfetto（需要已授权 adb 设备）
@@ -42,5 +42,5 @@ cd .. && ./scripts/perf-regression.sh
 
 - Gradle：`:app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease` BUILD SUCCESSFUL（3m22s）；JUnit 54/54；lint 0 error / 43 warning。
 - Rust：`cargo test --offline` 7/7；`scripts/verify-all.sh` exit 0；`scripts/run-selftest.sh` 93/93；`scripts/check-privacy.sh` 9 项全 OK（无 INTERNET/业务权限、无网络代码）。
-- APK：`app-release.apk` 57,344,758 B，sha256 `575aec439acbefc2334feb89f183a3925c54a44037140fe747336467fdde18a8`；aapt2 核对 `com.example.miniime` versionCode 112 / versionName 0.9.70 / minSdk 26 / compileSdk 37；内含 `assets/dict/msime-rerank.bin` 36,944 B、`lib/arm64-v8a/libminiime.so` 7,513,272 B。
+- APK：`app-release.apk` 57,344,758 B，sha256 `575aec439acbefc2334feb89f183a3925c54a44037140fe747336467fdde18a8`；aapt2 核对 `com.example.milanime` versionCode 112 / versionName 0.9.70 / minSdk 26 / compileSdk 37；内含 `assets/dict/msime-rerank.bin` 36,944 B、`lib/arm64-v8a/libmilanime.so` 7,513,272 B。
 - `scripts/perf-regression.sh`：PASS（主机确定性 FrameTimeline + hold-out 语义门禁；真机 FrameTimeline+Perfetto 仍 BLOCKED）。

@@ -386,7 +386,7 @@ impl QuanpinDictionary {
         fuzzy: FuzzyPinyinOptions,
         out: &mut Vec<WordItem>,
     ) {
-        let pd = std::env::var_os("MILANIEM_PROFILE_DICT").is_some();
+        let pd = std::env::var_os("MILANIME_PROFILE_DICT").is_some();
         let t0 = pd.then(std::time::Instant::now);
         out.clear();
         self.query_exact_into(raw, segmentation, autocorrect_types, out);

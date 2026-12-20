@@ -1,4 +1,4 @@
-# Milaniem v0.9.98（versionCode 139）打字丝滑度专项报告
+# Milanime v0.9.98（versionCode 139）打字丝滑度专项报告
 
 > 结论先行：本轮把“丝滑度”拆成可在 host/JVM 复现的端到端指标，并把**最坏主线程停顿/尾部抖动、重复快照刷新、选词上屏、后台回填阻塞**做到了数量级改善。
 > **没有把局部指标包装成整体 100x**：同一状态重复刷新快照（`repeat_snapshot_*`）与选词上屏（`select_commit_nihao`）在严格口径下达到 >100x（见 §3）；单键 p50 仅 1.5–2.6x，每键分配基本未变（仍 699–788 alloc/key、~100–470KB/key），这是下一轮的首要瓶颈。
@@ -42,10 +42,10 @@
    - `next_words` 增加内存缓存 `next_cache`（previous→top64 词/计数）与独立只读连接 `next_reader`；命中缓存不碰 writer 锁/SQLite；未命中用独立只读连接查询并合并 pending 后落缓存；`record` 同步递增已缓存上下文；reload/decay/remove/invalidate 清理缓存。
    - 新增 `prewarm()`：引擎初始化（非按键线程）预热写连接/模型与读连接；`engine::init` 调用 `session.prewarm_personal_context()`，把首次选词后的 SQLite 打开/重载/建 schema 移出热路径。
 4. **选词后的联想查询异步化 + 后台预取**（`rust/vendor/msime-engine/src/session/prediction.rs`、`mod.rs`）
-   - 新增 `Session::set_async_prediction(true)`（宿主 `engine::init` 默认开启；`MILANIEM_NO_ASYNC_PREDICTION=1` 可回滚同步；vendor 单测缺省同步）。
+   - 新增 `Session::set_async_prediction(true)`（宿主 `engine::init` 默认开启；`MILANIME_NO_ASYNC_PREDICTION=1` 可回滚同步；vendor 单测缺省同步）。
    - `Prediction::show_async`：选词瞬间只查内存缓存，未命中入队单 worker `msime-prediction-prefetch`（独立只读字典连接 + `PersonalNgramStore::next_words`），**不在选词线程做任何 SQLite 查询**；`poll_prediction()` 在每次宿主快照刷新前无阻塞回填；worker 复用只读连接、缓存上限 384 键。
    - 修复异步联想的 pending 残留：`Prediction::clear()` 同时清 `pending`；`Session::dispatch_command()` 即使 `rows` 为空也先无条件 `prediction.clear()`，保证 reset/新组字不会把旧联想回填；`select_display_index_regression` 增加“选词→异步 pending→reset→新输入 ni 必须是组字态且候选>5”回归断言。
-5. **句模型/神经重排保持默认开启**：4.5MiB `sentence-model.safetensors` 真实加载并参与排序（`sentence_loaded=true`，`rerank_loaded=true rerank_enabled=true`）；`RERANK_MARGIN=0.85` 未改；`MILANIEM_NO_ASYNC_SENTENCE=1` 仅作 A/B 回滚。
+5. **句模型/神经重排保持默认开启**：4.5MiB `sentence-model.safetensors` 真实加载并参与排序（`sentence_loaded=true`，`rerank_loaded=true rerank_enabled=true`）；`RERANK_MARGIN=0.85` 未改；`MILANIME_NO_ASYNC_SENTENCE=1` 仅作 A/B 回滚。
 
 ### 2.2 Kotlin/候选栏管线
 1. **重复 `applySnapshot` 摘要跳过**（新增 `SnapshotDigest.kt`，`ImeService.applySnapshot`）
@@ -149,27 +149,27 @@
 - **Rust**：`cargo test --release --offline --lib --tests`：**9 个测试二进制 19 passed, 0 failed**（日志 `work96/rust-test98e.log`，EC=0；含新增异步联想 pending→reset 回归断言）。
 - **Kotlin**：全量 `:app:testDebugUnitTest :app:assembleRelease :app:assembleDebug` **BUILD SUCCESSFUL**（`work96/gradle98-full.log`，EC=0）；测试结果 XML 汇总 **300 tests, 0 failures, 0 errors, 0 skipped**（含 `SmoothnessJvmBenchTest` 与 `ZhProductEvalTest`）。JVM 基准日志 `work96/gradle98-jvmbench.log`。
 - **中文三套评测**：见 §6（`eval/eval_report_engine_{on,off}.txt`、`eval/eval_report_zh.txt`、`eval/eval_report_zh_product.txt`）。
-- **隐私**：`scripts/check-privacy.sh Milaniem-v0.9.98.apk` **9 项全部 OK**（`work96/privacy98.log`：零权限、无震动/音效、依赖白名单、无网络代码、仅 arm64-v8a）。
+- **隐私**：`scripts/check-privacy.sh Milanime-v0.9.98.apk` **9 项全部 OK**（`work96/privacy98.log`：零权限、无震动/音效、依赖白名单、无网络代码、仅 arm64-v8a）。
 - **APK 校验**：
   - release：`aapt2` versionCode **139** / versionName **0.9.98**；`zipalign -c -v 4` OK；`apksigner verify` 成功，证书 SHA-256 `e99ca02487cfd3437d404d6b91ba2cda21b4b0a7b6b8645ad62ef250a1cc3ba7`。
   - debug：`apksigner verify` 成功，同一证书 SHA-256。
-  - `.so` 核对：`libmilaniem.so` 由 `scripts/build-rust.sh` 于 **09:07** 重建（jniLibs 7,673,848B，AGP strip 后 APK 内 7,673,832B）；APK 解包 `.so` sha256 `5acaddb17d829dbb6137760ffc67e8a77a12604187582d602a52ff0fda1e4f1a` 与 release stripped 中间产物一致（09:09）；APK 内 `libmilaniem_llm.so` 5,085,160B、`assets/dict/msime-english.db` 4,558,848B、`sentence-model.safetensors` 4,486,280B；无 `msime-english-tail.bin` / `english_proofreader.onnx`。
+  - `.so` 核对：`libmilanime.so` 由 `scripts/build-rust.sh` 于 **09:07** 重建（jniLibs 7,673,848B，AGP strip 后 APK 内 7,673,832B）；APK 解包 `.so` sha256 `5acaddb17d829dbb6137760ffc67e8a77a12604187582d602a52ff0fda1e4f1a` 与 release stripped 中间产物一致（09:09）；APK 内 `libmilanime_llm.so` 5,085,160B、`assets/dict/msime-english.db` 4,558,848B、`sentence-model.safetensors` 4,486,280B；无 `msime-english-tail.bin` / `english_proofreader.onnx`。
 
 | 文件 | 大小(B) | sha256 |
 |---|---:|---|
-| `/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.98.apk` | 77,698,506 | `6de0769a3e469b6a83aa572213b8c0bcf2638d5d496f4fb423a17e2114b5481c` |
-| `/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.98-debug.apk` | 81,203,936 | `af9d591b6d1a004362b74c7d83ca0f540feb2e2217d72e86f492158526f9b381` |
+| `/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.98.apk` | 77,698,506 | `6de0769a3e469b6a83aa572213b8c0bcf2638d5d496f4fb423a17e2114b5481c` |
+| `/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.98-debug.apk` | 81,203,936 | `af9d591b6d1a004362b74c7d83ca0f540feb2e2217d72e86f492158526f9b381` |
 
 - 相对 v0.9.97：release 77,649,354 → 77,698,506（+49,152B，新增异步联想/缓存/摘要逻辑与 `.so` 体积变化）；debug 81,138,400 → 81,203,936。
 
 ## 8. 复现命令（离线、无真机）
 ```bash
-cd /home/user/Doubao/chats/38460722808620290/MiniIME
+cd /home/user/Doubao/chats/38460722808620290/milanime
 # 1) host 丝滑度基准（务必 fresh 目录；优先 /tmp 本地盘，避免 HPFS 共享盘抖动）
 export PATH="/home/user/.cargo/bin:$PATH" CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=2
 cargo build --release --offline --example smooth_bench
-rm -rf /tmp/milaniem98 && mkdir -p /tmp/milaniem98 && cp -r app/src/main/assets/dict /tmp/milaniem98/dict
-./rust/target/release/examples/smooth_bench /tmp/milaniem98/dict 40
+rm -rf /tmp/milanime98 && mkdir -p /tmp/milanime98 && cp -r app/src/main/assets/dict /tmp/milanime98/dict
+./rust/target/release/examples/smooth_bench /tmp/milanime98/dict 40
 # 基线原始数据见 eval/eval_smoothness_host_before_hpfs.txt（/home/user HPFS）
 # 最终数据见 eval/eval_smoothness_host_after_tmp.txt
 
@@ -178,7 +178,7 @@ export JAVA_HOME=/home/user/.andtools/jdk-17.0.21.1+2 ANDROID_HOME=/home/user/.a
 export GRADLE_USER_HOME=/home/user/.gradle
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/platform-tools:$PATH"
 export GRADLE_OPTS="-Djavax.net.ssl.trustStore=/home/user/.andtools/ts.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=P11"
-./gradlew --no-daemon :app:testDebugUnitTest --tests "com.milaniem.SmoothnessJvmBenchTest" --offline --console=plain \
+./gradlew --no-daemon :app:testDebugUnitTest --tests "com.milanime.SmoothnessJvmBenchTest" --offline --console=plain \
   -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx1600m -XX:MaxMetaspaceSize=512m"
 
 # 3) Rust 测试
@@ -193,15 +193,15 @@ export ANDROID_NDK_HOME=/home/user/.andtools/sdk/ndk/30.0.16248370
 ```
 
 ## 9. 回滚与开关
-- `MILANIEM_NO_ASYNC_PREDICTION=1`：回滚为同步联想（选词路径重新同步查询；保留 snapshot 缓存/next_words 缓存）。默认开启异步联想（后台预取 + 快照轮询回填，Kotlin 32ms/96ms 无阻塞回填）。
-- `MILANIEM_NO_ASYNC_SENTENCE=1`：回滚句模型同步评分（A/B）。
-- 既有 `MILANIEM_NO_NEURAL_KEYBOARD=1` / `MILANIEM_NO_FUZZY=1` / `MILANIEM_NO_EXTENDED_FUZZY=1` / `MILANIEM_NO_MIXED=1` / `MILANIEM_NO_SENTENCE_ALTS=1` 保持有效。
+- `MILANIME_NO_ASYNC_PREDICTION=1`：回滚为同步联想（选词路径重新同步查询；保留 snapshot 缓存/next_words 缓存）。默认开启异步联想（后台预取 + 快照轮询回填，Kotlin 32ms/96ms 无阻塞回填）。
+- `MILANIME_NO_ASYNC_SENTENCE=1`：回滚句模型同步评分（A/B）。
+- 既有 `MILANIME_NO_NEURAL_KEYBOARD=1` / `MILANIME_NO_FUZZY=1` / `MILANIME_NO_EXTENDED_FUZZY=1` / `MILANIME_NO_MIXED=1` / `MILANIME_NO_SENTENCE_ALTS=1` 保持有效。
 - `SnapshotDigest` 跳过：位于 `ImeService.applySnapshot` 顶部；回滚可移除该段并保留 `SnapshotDigest.kt` 不影响其他路径；`invalidateEngineSnapshots()` 已覆盖输入框/会话切换失效。
 - 英文专项归档仍在 `archive/english_v0.9.96/`；未改动评测表 `eval/zh_eval.tsv`；无硬编码词/标签。
 
 ## 10. 遗留风险与 BLOCKED 项
 1. **真机 BLOCKED**：无 adb/KVM/真机；主线程 Looper 实测阻塞、FrameTimeline 帧预算、候选栏布局/动画掉帧、输入事件队列、JNI `NewObjectArray/GetStringUTFChars` 拷贝、PSS、功耗、真实打字速度均未测，不伪造。
-2. **异步联想行为变化**：选词后联想可能延迟到后台预取完成后的下一次刷新（Kotlin 32ms/96ms 回填）；已通过摘要跳过避免无效刷新/闪烁，但“空态→联想行”在真机上的视觉过渡/是否跳位未验证（BLOCKED）。若需完全同步旧体验设置 `MILANIEM_NO_ASYNC_PREDICTION=1`。
+2. **异步联想行为变化**：选词后联想可能延迟到后台预取完成后的下一次刷新（Kotlin 32ms/96ms 回填）；已通过摘要跳过避免无效刷新/闪烁，但“空态→联想行”在真机上的视觉过渡/是否跳位未验证（BLOCKED）。若需完全同步旧体验设置 `MILANIME_NO_ASYNC_PREDICTION=1`。
 3. **每键分配未降**：仍 ~699–788 alloc/key、~100–470KB/key；后续可做 `display_snapshot_into` 复用缓冲/借用视图、`UiSnapshot` 预分配、候选字符串 `SharedString` 复用、单字 80 候选按需截断分配，目标把每键分配再降一个数量级。
 4. **共享 FS 抖动**：`/home/user` hpvs_fs 冷页/SQLite fsync 可把 p99 放大到 10–60ms；最终数据使用 `/tmp` 本地盘并已注明，真机闪存/低端设备未测。
 5. **异步预取缓存内存**：`Prediction` 全局缓存上限 384 键（每键最多 48 行），只存短词联想；长期内存/PSS 未在真机测（BLOCKED）。

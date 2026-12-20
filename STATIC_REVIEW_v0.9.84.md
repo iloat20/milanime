@@ -1,4 +1,4 @@
-# 米兰键盘（milaniem）v0.9.84 只读静态审查报告
+# 米兰键盘（milanime）v0.9.84 只读静态审查报告
 
 审查方式：仅 grep / Read / 脚本化静态检查，未执行 gradle / cargo / 编译 / 测试。
 范围：`app/src/main`、`app/src/test`、`scripts/`、`app/build.gradle.kts`。结论按「OK / 问题」给出，证据附文件:行号。
@@ -9,7 +9,7 @@
 
 **结论：OK。** 已删除类/字段/旧包名在源码与脚本中无有效引用，仅 2 处注释性提及（不参与编译）。
 
-扫描词表：`ComposeInputView`、`KeyboardSkinRenderer`、`GlassPreview`、`CandidateBarDirtyView`、`CandidateDiffPlanner`、`CandidateLayoutCache`、`ComposeInputState`、`KeyHitArea`、`locateKey`、`SwipeDecoder`、`onSwipeListener`、`handleSwipe`、`swipeCandidates`、`fullKeyboardEnabled`、`fullModeBtn`、`io.github.itshedimisawi`、`androidx.compose`、`com.example.miniime`、`Java_com_example_miniime_`。
+扫描词表：`ComposeInputView`、`KeyboardSkinRenderer`、`GlassPreview`、`CandidateBarDirtyView`、`CandidateDiffPlanner`、`CandidateLayoutCache`、`ComposeInputState`、`KeyHitArea`、`locateKey`、`SwipeDecoder`、`onSwipeListener`、`handleSwipe`、`swipeCandidates`、`fullKeyboardEnabled`、`fullModeBtn`、`io.github.itshedimisawi`、`androidx.compose`、`com.example.milanime`、`Java_com_example_milanime_`。
 
 命中（仅注释）：
 - `ImeService.kt:988` —— 注释「v0.9.84 起已整条移除实验性 ComposeInputView 路径与 androidx.compose 依赖」。
@@ -17,7 +17,7 @@
 
 补充核对：
 - 旧包名 `com.example` / `Java_com_example_`：`rust/src`、`app/src/main/cpp`（排除 vendor `llama.cpp`）均无残留。
-- Rust 导出符号全部为 `Java_com_milaniem_NativeBridge_*`（`rust/src/lib.rs`）；C++ 为 `Java_com_milaniem_LlmNative_*`（`llm_jni.cpp:83/124/203`）。
+- Rust 导出符号全部为 `Java_com_milanime_NativeBridge_*`（`rust/src/lib.rs`）；C++ 为 `Java_com_milanime_LlmNative_*`（`llm_jni.cpp:83/124/203`）。
 - `Prefs.kt` 中已无 `fullKeyboardEnabled` 字段；`CrashJournal.kt`、`SafeInputView.kt`、`SettingsActivity.kt` 均无 `fullModeBtn` / `fullKeyboard` / `vitroPreview` / `fullSw` 引用。
 - 脚本（`run-selftest.sh`、`selftest/`、`perf-*.sh`、`build-rust.sh`、`bench-host.sh`）无删除类/旧包名残留。
 
@@ -36,7 +36,7 @@
 ### 2.2 CandidateBar 新增布局/绘制元素 —— OK
 - 高度注入：`CandidateBar.kt:106` `var expandedKeyboardHeight: (() -> Int)? = null`；`NativeInputView.kt:70` 注入 `{ keyboard.height }`。
 - 折叠高度：`CandidateBar.kt:109` `fun foldedHeightPx(): Int`。
-- 策略对象：`CandidateBar.kt:1562-1573` 顶层 `internal object PanelLayoutPolicy`，同包 `com.milaniem`，签名 `panelHeightPx(foldedBarPx: Int, keyboardPx: Int)` / `overlayHeightPx(keyboardPx: Int)` / `clampScroll(scroll: Float, contentH: Float, areaH: Float)`。
+- 策略对象：`CandidateBar.kt:1562-1573` 顶层 `internal object PanelLayoutPolicy`，同包 `com.milanime`，签名 `panelHeightPx(foldedBarPx: Int, keyboardPx: Int)` / `overlayHeightPx(keyboardPx: Int)` / `clampScroll(scroll: Float, contentH: Float, areaH: Float)`。
 - onMeasure：`CandidateBar.kt:679-693`，展开态 `kbH = expandedKeyboardHeight?.invoke()`，兜底 `MeasureSpec.getSize(...)`，未照抄父级 AT_MOST 上限；`PanelLayoutPolicy.panelHeightPx(foldedH, extra)` 计算总高。
 - 按压矩形：`pressRect` 类型 `RectF`（`CandidateBar.kt:268`）；`expandedBgPaint` 存在（`CandidateBar.kt:266`）。`drawRoundRect(pressRect, rx, ry, paint)` 与 `drawRoundRect(slot.rect, ...)` 调用的重载均为 Canvas 既有 API。
 - 裁剪：滚动层 `clipRect(0f, contentTop, width.toFloat(), height.toFloat())`（`CandidateBar.kt:881`）；固定文字 `drawFixedText` 内 `clipRect(rect.left, rect.top, rect.right, rect.bottom)`（`CandidateBar.kt:975`）。
@@ -201,7 +201,7 @@ ImeService 接线（`ImeService.kt:2413-2438`）与上述签名逐一对应：`o
 5. **自检 `RankerSelfTest.java` 依赖 Kotlin `object` 的 `INSTANCE` 与内部类 getter，混淆/裁剪风险**
    - 位置：`scripts/selftest/RankerSelfTest.java:31/41/81` 等。
    - 风险：release R8 若未保留 `CandidateRanker/CandidateFilter/EnglishProofreaderModel/PreferenceRules` 及 `Ranked/Tail/Plan/Result`，自测入口反射/INSTANCE 调用可能被裁。
-   - 一行改法：在 `proguard-rules.pro` 为上述 `com.milaniem.**` 纯 JVM 策略类加 `-keep class com.milaniem.** { *; }`（或确认现有 keep 规则覆盖）。
+   - 一行改法：在 `proguard-rules.pro` 为上述 `com.milanime.**` 纯 JVM 策略类加 `-keep class com.milanime.** { *; }`（或确认现有 keep 规则覆盖）。
 
 6. **`LlmPendingQueue.coalesced` 只写不读，背压计数语义未闭环**
    - 位置：`LlmPendingQueue.kt:15/23`。

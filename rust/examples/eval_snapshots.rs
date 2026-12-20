@@ -9,7 +9,7 @@ fn main() {
     let dataset = args.get(2).expect("dataset");
     let out_path = args.get(3).expect("out");
     let text = std::fs::read_to_string(dataset).expect("read dataset");
-    if !milaniem::engine::init(dict_dir) { eprintln!("init failed {dict_dir}"); std::process::exit(1); }
+    if !milanime::engine::init(dict_dir) { eprintln!("init failed {dict_dir}"); std::process::exit(1); }
     let mut out = String::new();
     out.push_str("# category\tinput\tengine_preedit\tcandidates('|')\tsources(0..6 per candidate)\n");
     for raw in text.lines() {
@@ -17,14 +17,14 @@ fn main() {
         if line.is_empty() || line.starts_with('#') { continue; }
         let cols: Vec<&str> = line.split('\t').collect();
         if cols.len() < 3 { continue; }
-        milaniem::engine::reset();
-        let mut snap = milaniem::engine::UiSnapshot::default();
+        milanime::engine::reset();
+        let mut snap = milanime::engine::UiSnapshot::default();
         for ch in cols[1].chars() {
             if ch == '\'' { continue; }
-            snap = milaniem::engine::push_key_snapshot(&ch.to_string());
+            snap = milanime::engine::push_key_snapshot(&ch.to_string());
         }
         // 无组字时也取一次最终快照（reset 后未按键的空态）
-        if snap.preedit.is_empty() && snap.candidates.is_empty() { snap = milaniem::engine::snapshot(); }
+        if snap.preedit.is_empty() && snap.candidates.is_empty() { snap = milanime::engine::snapshot(); }
         let sources: String = (0..snap.candidates.len())
             .map(|i| char::from(b'0' + snap.sources.get(i).copied().unwrap_or(0).min(9)))
             .collect();
@@ -32,5 +32,5 @@ fn main() {
     }
     std::fs::write(out_path, out).expect("write snapshots");
     let _ = Path::new(out_path);
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
 }

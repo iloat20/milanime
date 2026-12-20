@@ -5,14 +5,14 @@
 //! 3) 单字、词组、单字母展开、模糊音、简拼均生效；重置学习数据清空计数；未使用词不被误伤。
 use std::path::{Path, PathBuf};
 
-use milaniem::engine::UiSnapshot;
+use milanime::engine::UiSnapshot;
 
 /// 复制真实词典（不含 4.5MiB 句模型，避免后台异步句模型回填带来的排序时序抖动；
 /// 神经重排 msime-rerank.bin 仍保留，验证累计频率排序叠加在原有重排之后）。
 fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
     let work = std::env::temp_dir().join(format!(
-        "milaniem-usage-{}-{}",
+        "milanime-usage-{}-{}",
         tag,
         std::process::id()
     ));
@@ -36,10 +36,10 @@ fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
 }
 
 fn candidates_for(input: &str) -> UiSnapshot {
-    milaniem::engine::reset();
+    milanime::engine::reset();
     let mut snap = UiSnapshot::default();
     for ch in input.chars() {
-        snap = milaniem::engine::push_key_snapshot(&ch.to_string());
+        snap = milanime::engine::push_key_snapshot(&ch.to_string());
     }
     assert!(!snap.prediction, "{input} 应为组字态");
     assert!(snap.candidates.len() <= 40, "{input} 候选不得超过 40: {}", snap.candidates.len());
@@ -54,8 +54,8 @@ fn pick_word(input: &str, word: &str) -> String {
         .iter()
         .position(|w| w == word)
         .unwrap_or_else(|| panic!("输入 {input} 候选未包含「{word}」: {:?}", snap.candidates));
-    let (text, _) = milaniem::engine::select_snapshot(idx);
-    milaniem::engine::reset();
+    let (text, _) = milanime::engine::select_snapshot(idx);
+    milanime::engine::reset();
     text
 }
 
@@ -75,7 +75,7 @@ fn first_unused_candidate<'a>(snap: &'a UiSnapshot, used: &[&str], min_chars: us
 fn cumulative_usage_orders_a3_before_b1_across_restart_and_reset_clears_counts() {
     let (work, dict) = setup_dict("ni");
     let dict_dir = dict.to_str().unwrap();
-    assert!(milaniem::engine::init(dict_dir), "engine init failed");
+    assert!(milanime::engine::init(dict_dir), "engine init failed");
 
     let base = candidates_for("ni");
     assert_eq!(base.candidates.len(), 40, "普通整句/词组候选应按 40 上限展示");
@@ -105,17 +105,17 @@ fn cumulative_usage_orders_a3_before_b1_across_restart_and_reset_clears_counts()
     assert_eq!(rest_after, rest_before, "未使用候选的相对顺序不得改变");
 
     // 换会话/重启后仍保持累计排序。
-    milaniem::engine::shutdown();
-    assert!(milaniem::engine::init(dict_dir), "engine re-init failed");
+    milanime::engine::shutdown();
+    assert!(milanime::engine::init(dict_dir), "engine re-init failed");
     let restarted = candidates_for("ni");
     assert_eq!(restarted.candidates, learned.candidates, "重启后累计频率排序必须保持");
 
     // 用户配置页“重置学习数据”应清空计数，回到原始静态顺序。
-    assert!(milaniem::engine::reset_learning(), "reset_learning failed");
+    assert!(milanime::engine::reset_learning(), "reset_learning failed");
     let cleared = candidates_for("ni");
     assert_eq!(cleared.candidates, base.candidates, "重置学习数据后累计次数与排序应清空");
 
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
 
@@ -123,7 +123,7 @@ fn cumulative_usage_orders_a3_before_b1_across_restart_and_reset_clears_counts()
 fn single_letter_expansion_uses_forty_cap_and_learned_char_rises_to_front() {
     let (work, dict) = setup_dict("single");
     let dict_dir = dict.to_str().unwrap();
-    assert!(milaniem::engine::init(dict_dir), "engine init failed");
+    assert!(milanime::engine::init(dict_dir), "engine init failed");
 
     let base = candidates_for("n");
     assert_eq!(base.candidates.len(), 40, "单字母展开必须收敛为 40 个候选");
@@ -143,16 +143,16 @@ fn single_letter_expansion_uses_forty_cap_and_learned_char_rises_to_front() {
     assert_eq!(learned.candidates[1], b, "单字母展开快照里 B(1次) 应排第 2");
 
     // 重复读取当前快照（不按键）保持同一累计排序，不被重新展开打回原顺序。
-    let same = milaniem::engine::snapshot();
+    let same = milanime::engine::snapshot();
     assert_eq!(same.candidates, learned.candidates);
 
-    milaniem::engine::shutdown();
-    assert!(milaniem::engine::init(dict_dir), "engine re-init failed");
+    milanime::engine::shutdown();
+    assert!(milanime::engine::init(dict_dir), "engine re-init failed");
     let restarted = candidates_for("n");
     assert_eq!(restarted.candidates.len(), 40);
     assert_eq!(restarted.candidates[0], a, "重启后单字母展开累计排序保持");
 
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
 
@@ -160,7 +160,7 @@ fn single_letter_expansion_uses_forty_cap_and_learned_char_rises_to_front() {
 fn phrase_fuzzy_and_jianpin_usage_ranking_persist_and_reset_clears_all() {
     let (work, dict) = setup_dict("contexts");
     let dict_dir = dict.to_str().unwrap();
-    assert!(milaniem::engine::init(dict_dir), "engine init failed");
+    assert!(milanime::engine::init(dict_dir), "engine init failed");
 
     // 1) 词组/整句（完整全拼 nihao）：选一个非首选双字词
     let base_nihao = candidates_for("nihao");
@@ -180,8 +180,8 @@ fn phrase_fuzzy_and_jianpin_usage_ranking_persist_and_reset_clears_all() {
     let exact_leader = base_fuzzy.candidates[0].clone();
     let fuzzy_word = base_fuzzy.candidates[1].clone();
     assert_ne!(fuzzy_word, exact_leader);
-    let first_fuzzy_pos = |snap: &milaniem::engine::UiSnapshot| {
-        snap.sources.iter().position(|&s| s == milaniem::engine::CAND_SOURCE_FUZZY)
+    let first_fuzzy_pos = |snap: &milanime::engine::UiSnapshot| {
+        snap.sources.iter().position(|&s| s == milanime::engine::CAND_SOURCE_FUZZY)
     };
     let fuzzy_pos = first_fuzzy_pos(&base_fuzzy).expect("zongguo 应有模糊来源候选");
     assert_eq!(base_fuzzy.candidates[fuzzy_pos], fuzzy_word, "测试目标应为原始模糊桶第一");
@@ -204,8 +204,8 @@ fn phrase_fuzzy_and_jianpin_usage_ranking_persist_and_reset_clears_all() {
     assert_eq!(learned_jianpin.candidates[0], jianpin_word, "简拼路径也应按累计次数排序");
 
     // 重启后三类上下文均保持
-    milaniem::engine::shutdown();
-    assert!(milaniem::engine::init(dict_dir), "engine re-init failed");
+    milanime::engine::shutdown();
+    assert!(milanime::engine::init(dict_dir), "engine re-init failed");
     assert_eq!(candidates_for("nihao").candidates[0], phrase, "重启后词组累计排序保持");
     let restarted_fuzzy = candidates_for("zongguo");
     assert_eq!(restarted_fuzzy.candidates[0], exact_leader, "重启后精确候选仍保持首位");
@@ -214,11 +214,11 @@ fn phrase_fuzzy_and_jianpin_usage_ranking_persist_and_reset_clears_all() {
     assert_eq!(candidates_for("zg").candidates[0], jianpin_word, "重启后简拼累计排序保持");
 
     // 重置学习数据清空全部累计计数，恢复原始顺序
-    assert!(milaniem::engine::reset_learning(), "reset_learning failed");
+    assert!(milanime::engine::reset_learning(), "reset_learning failed");
     assert_eq!(candidates_for("nihao").candidates, base_nihao.candidates, "重置后 nihao 应恢复原始顺序");
     assert_eq!(candidates_for("zongguo").candidates, base_fuzzy.candidates, "重置后 zongguo 应恢复原始顺序");
     assert_eq!(candidates_for("zg").candidates, base_jianpin.candidates, "重置后 zg 应恢复原始顺序");
 
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }

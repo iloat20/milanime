@@ -1,4 +1,4 @@
-# MiniIME v0.9.84 Rust 侧性能 / 纠错 / 清理报告
+# milanime v0.9.84 Rust 侧性能 / 纠错 / 清理报告
 
 - 范围：仅 `rust/`（`src/`、`examples/`、`Cargo.toml`、`vendor/msime-engine` 只读审计）；未改任何 Kotlin/Android 文件；未写 `app/src/main/assets/dict`（运行时词典在 `mtmp/dict` 与应用私有目录）。
 - 构建环境：2 vCPU / 4GB 容器，`cargo` 串行；未跑 gradle。
@@ -6,11 +6,11 @@
 
 ## 1. JNI 符号核验（17 + 3，一一对应）
 
-核验方法：脚本从 `rust/src/lib.rs`、`app/src/main/cpp/llm_jni.cpp` 提取 `Java_com_milaniem_*` 导出名，与 `NativeBridge.kt` / `LlmNative.kt` 的 `external fun` 列表按 JNI 命名规则比对（本批方法名均无 `_`，无需 `_1` 转义）；并用 `nm -D` 检查交叉编译产物 `libminiime.so` 的动态导出与旧包名残留。
+核验方法：脚本从 `rust/src/lib.rs`、`app/src/main/cpp/llm_jni.cpp` 提取 `Java_com_milanime_*` 导出名，与 `NativeBridge.kt` / `LlmNative.kt` 的 `external fun` 列表按 JNI 命名规则比对（本批方法名均无 `_`，无需 `_1` 转义）；并用 `nm -D` 检查交叉编译产物 `libmilanime.so` 的动态导出与旧包名残留。
 
 ### NativeBridge（Rust 17 导出 / Kotlin 15 声明）
 
-| Kotlin external fun | Rust 导出 `Java_com_milaniem_NativeBridge_*` | 核验 |
+| Kotlin external fun | Rust 导出 `Java_com_milanime_NativeBridge_*` | 核验 |
 |---|---|---|
 | prepare | prepare | OK |
 | init | init | OK |
@@ -34,12 +34,12 @@
 
 | Kotlin external fun | cpp 符号 | 核验 |
 |---|---|---|
-| nativeLoadModel | Java_com_milaniem_LlmNative_nativeLoadModel | OK |
-| nativeScoreCandidates | Java_com_milaniem_LlmNative_nativeScoreCandidates | OK |
-| nativeUnloadModel | Java_com_milaniem_LlmNative_nativeUnloadModel | OK |
+| nativeLoadModel | Java_com_milanime_LlmNative_nativeLoadModel | OK |
+| nativeScoreCandidates | Java_com_milanime_LlmNative_nativeScoreCandidates | OK |
+| nativeUnloadModel | Java_com_milanime_LlmNative_nativeUnloadModel | OK |
 
-- 旧包名残留：`nm -D libminiime.so | grep example_miniime` = **0**；`rust/src/`、`app/src/main/cpp/` 源码 grep `com_example / example_miniime` = **0**。
-- 产物导出实测：`nm -D app/src/main/jniLibs/arm64-v8a/libminiime.so` 列出 17 个 `Java_com_milaniem_NativeBridge_*` 文本符号；LlmNative 3 个符号在 `llm_jni.cpp`（CMake 独立构建，不在本 `.so` 内）。
+- 旧包名残留：`nm -D libmilanime.so | grep example_milanime` = **0**；`rust/src/`、`app/src/main/cpp/` 源码 grep `com_example / example_milanime` = **0**。
+- 产物导出实测：`nm -D app/src/main/jniLibs/arm64-v8a/libmilanime.so` 列出 17 个 `Java_com_milanime_NativeBridge_*` 文本符号；LlmNative 3 个符号在 `llm_jni.cpp`（CMake 独立构建，不在本 `.so` 内）。
 
 ## 2. 改前 / 改后基准（host_bench 长串口径）
 
@@ -190,12 +190,12 @@ shutdown 完成
 ```
 Finished `release` profile [optimized] target(s) in 6.56s
 Copying libraries to .../app/src/main/jniLibs
--rwxr-xr-x 1 user user 7.2M Dec 18 22:34 app/src/main/jniLibs/arm64-v8a/libminiime.so
-构建完成：.../arm64-v8a/libminiime.so
+-rwxr-xr-x 1 user user 7.2M Dec 18 22:34 app/src/main/jniLibs/arm64-v8a/libmilanime.so
+构建完成：.../arm64-v8a/libmilanime.so
 ```
 
 - `.so`（22:34:22）新于全部 `rust/src/*.rs`；交叉编译 warning 数 = 0（修复后）。
-- `nm -D` 导出 17 个 `Java_com_milaniem_NativeBridge_*`，旧包名符号 0 个。
+- `nm -D` 导出 17 个 `Java_com_milanime_NativeBridge_*`，旧包名符号 0 个。
 
 ### 5.4 复现命令
 
@@ -203,7 +203,7 @@ Copying libraries to .../app/src/main/jniLibs
 export GRADLE_USER_HOME=/home/user/.gradle ANDROID_HOME=/home/user/.andtools/sdk \
   ANDROID_NDK_HOME=/home/user/.andtools/sdk/ndk/30.0.16248370 \
   PATH=/home/user/.andtools/sdk/build-tools/36.0.0:/home/user/.andtools/sdk/platform-tools:/home/user/.cargo/bin:/home/user/.andtools/jdk-17.0.21.1+2/bin:$PATH
-cd MiniIME/rust
+cd milanime/rust
 cargo test --release --offline
 cargo run --release --example host_smoke -- /home/user/Doubao/chats/38460722808620290/mtmp/dict nihao
 cargo run --release --example host_bench -- /home/user/Doubao/chats/38460722808620290/mtmp/dict jintiantianqizhenhaowomenyiqichukuaiba 200
@@ -229,7 +229,7 @@ cd .. && ./scripts/build-rust.sh
 | 2 | 按需触发纠错 + 分桶：先精确前缀，精确不足/停顿后才纠错；精确占首屏、纠错次屏降权 | **部分满足**：`probe_corrections` 只试算不进主候选（`engine.rs:503`）；分桶隔离与 ×0.01 / ×0.5 降权在 vendor 引擎内，本轮未改；纠错候选追加尾部由 Kotlin 侧完成。 |
 | 3 | 英文路径独立：英文 Trie/词频前缀补全，每键只查当前前缀；编辑距离词边界触发；混输先判合法拼音还是英文前缀 | **部分满足**：混输开关与英文前缀门槛在 `engine.rs:244-248`（`mixed_candidates`、`english.minimum_prefix=3`）；Rust 侧未实现双引擎并行判定，查询由 vendor 引擎统一调度。 |
 | 4 | JNI 只传轻量字段（文本/稳定 ID/类型/选中态），扁平数组不 JSON；槽位池化；同帧只读一次前置文本 | **已满足（Rust 边界）**：`lib.rs` 仅传 UTF-8 字符串与扁平 `String[]`（`to_string_array`），无 JSON 序列化；候选 `Vec::with_capacity` 预分配。稳定 ID / 类型标签未随数组带出（Kotlin 侧槽位缓存处理）。 |
-| 5 | 固定会话线程 + 背压：主线程只投递与接收不可变快照，过时结果丢弃 | **已满足（Rust 侧）**：引擎 `thread_local` 单例（`engine.rs:153`），不跨线程共享；单线程 + generation 丢弃旧结果在 Kotlin `MiniIME-engine` 侧（未改）。 |
+| 5 | 固定会话线程 + 背压：主线程只投递与接收不可变快照，过时结果丢弃 | **已满足（Rust 侧）**：引擎 `thread_local` 单例（`engine.rs:153`），不跨线程共享；单线程 + generation 丢弃旧结果在 Kotlin `milanime-engine` 侧（未改）。 |
 | 6 | Rust 热路径零分配：`Cow`/切片、编码缓冲移动而非复制、栈上/可复用容器 | **部分满足**：重排前缀 KV 复用（`rerank.rs`）；快照候选仍有 `String` 克隆（JNI 边界必需）；未全面改造为 `Cow`/栈上缓冲。 |
 | 7 | 拼音 / 英文 / 中英混输三场景改前/改后分段 p50/p95/p99 + 纠错回归 | **部分满足**：长串分段 p50/p95/p99 见第 2 节；纠错回归见第 3 节；英文/混输场景分位数据未采集（风险 2）。 |
 | 8 | 基线永在、增强可选、故障隔离；LLM 独立进程 | **已满足**：内置神经模型恒关（`engine.rs:258`）；本工程重排可关（`engine.rs:366-387`）；host_smoke off/on 首选一致（2.4）；LLM 未在本轮改动，保持独立进程。 |

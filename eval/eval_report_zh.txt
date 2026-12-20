@@ -1,6 +1,6 @@
-# MiniIME 固定中文离线评测报告（合成/词典样例，无真实用户数据）
+# milanime 固定中文离线评测报告（合成/词典样例，无真实用户数据）
 # 口径：原始引擎 display_snapshot，不含 Kotlin CandidateFilter/CandidateRanker/PinyinCorrection（mix 英文补全/纠错由 Kotlin 层处理）
-dataset=/home/user/Doubao/chats/38460722808620290/MiniIME/eval/zh_eval.tsv cases=62
+dataset=/home/user/Doubao/chats/38460722808620290/milanime/eval/zh_eval.tsv cases=62
 category	total	top1	top5	top8	top1%	top5%	top8%
 daily	12	11	11	11	91.7	91.7	91.7
 jianpin	12	8	9	9	66.7	75.0	75.0

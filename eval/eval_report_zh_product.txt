@@ -1,4 +1,4 @@
-# MiniIME 中文产品路径离线评测报告（合成/词典样例，无真实用户数据，无真机数据）
+# milanime 中文产品路径离线评测报告（合成/词典样例，无真实用户数据，无真机数据）
 # 原始标签 zh_eval.tsv
 # 口径：raw=Rust 小写引擎 display_snapshot（已含 MAX_CANDIDATES=40 截断）；product=raw 再经真实 Kotlin CandidateFilter/CandidateRanker（含来源标签配额隔离）/PinyinCorrection.correctionOrder（TypedHistory 无历史、hiddenWords 空）
 category	total	raw_top1	raw_top5	raw_top8	raw_top1%	raw_top5%	raw_top8%	prod_top1	prod_top5	prod_top8	prod_top1%	prod_top5%	prod_top8%

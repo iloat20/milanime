@@ -1,6 +1,6 @@
-# MiniIME v0.9.105 vendor 组字去污染与调度噪声拆解报告
+# milanime v0.9.105 vendor 组字去污染与调度噪声拆解报告
 
-- 版本：v0.9.105（versionCode 146），包名 `com.milaniem`
+- 版本：v0.9.105（versionCode 146），包名 `com.milanime`
 - 日期：2026-12-20
 - 目标：继续拆解 v0.9.104 之后的剩余延迟，剔除 vendor 热路径里的“每键固定开销”和测量工具自身污染，并把可复现的确定性 CPU 成本与 2 核主机调度噪声分开报告。
 
@@ -54,10 +54,10 @@ v0.9.104 查到分层不是长句尾延迟主因；v0.9.105 把 vendor 内部拆
 
 ### 2.5 测量工具自身污染热路径
 
-- 生产热路径每键调用 `std::env::var_os("MILANIEM_PROFILE_*")` 做环境探测，即使没开 profiling 也有固定成本；
+- 生产热路径每键调用 `std::env::var_os("MILANIME_PROFILE_*")` 做环境探测，即使没开 profiling 也有固定成本；
 - `hot.rs` 改为 `OnceLock` 缓存 `profile_mixed()`/`profile_refresh()`；
 - `mixed_from`、`update_mixed_candidates`、`queries.mixed` 的 `Instant::now()` 仅在 profile 开启时执行；
-- `refresh_profile`、`mixed_pre`、`mixed_profile`、`mixed_stage` 的 eprintln 诊断仅在对应环境变量开启时输出。注意打开 `MILANIEM_PROFILE_MIXED=1` 时 eprintln 本身会加约 100µs，因此用于拆阶段，不用于性能结论。
+- `refresh_profile`、`mixed_pre`、`mixed_profile`、`mixed_stage` 的 eprintln 诊断仅在对应环境变量开启时输出。注意打开 `MILANIME_PROFILE_MIXED=1` 时 eprintln 本身会加约 100µs，因此用于拆阶段，不用于性能结论。
 
 ## 3. 主机调度噪声：如何不污染判断
 
@@ -122,7 +122,7 @@ v0.9.104 数据引用上一版报告；v0.9.105 为本轮实测。
 | 干净输入误改率门禁 | 145 条，`mis_corrections=0`，`mis_rate=0.0000%` ≤ 0.1%，PASS（1 条 exact fix `lin'zi'han` 林子方→林子含） |
 | 真机 Perfetto / FrameTimeline | **BLOCKED**：无 Android 真机/模拟器，未伪造数据 |
 | 隐私体检 | 9 项全 OK；零权限、仅 arm64-v8a、无网络/音视频/震动残留 |
-| APK 对齐与签名 | Release/Debug 均 `zipalign -c 4` OK；证书 SHA-256 `e99ca02487cfd3437d404d6b91ba2cda21b4b0a7b6b8645ad62ef250a1cc3ba7`；aapt2 确认 `com.milaniem` versionCode 146 / versionName 0.9.105 |
+| APK 对齐与签名 | Release/Debug 均 `zipalign -c 4` OK；证书 SHA-256 `e99ca02487cfd3437d404d6b91ba2cda21b4b0a7b6b8645ad62ef250a1cc3ba7`；aapt2 确认 `com.milanime` versionCode 146 / versionName 0.9.105 |
 | vendor crate 独立 `cargo test --offline` | 仍无法离线运行：缺少可选包 `wana_kana`，非代码回归；以主 crate 测试为准 |
 
 ## 7. 改动文件
@@ -145,8 +145,8 @@ v0.9.104 数据引用上一版报告；v0.9.105 为本轮实测。
 
 ## 9. v0.9.105 产物
 
-- Release APK：`Milaniem-v0.9.105.apk`，77,764,046 B，SHA-256 `5e7cab28a46aef12187b939cf53b381375d3a881a88fb91876fe6363b4b076ca`
-- Debug APK：`Milaniem-v0.9.105-debug.apk`，81,269,476 B，SHA-256 `da529d333cb021a9793491734e19340bb09be6fad7befd3098e08503b2d80550`
-- jniLibs `libmilaniem.so`：SHA-256 `3dbcebda5132496361c6b62625bbbd7c6c16b48ceb4aa5101d730c4b5424ee84`；APK 内 strip 后 7,739,936 B，SHA-256 `a9e5ca61f21a472b10bea9a6d3045eb1fec4760a40cb9a32cf06f61c5c3a7f08`
-- `libmilaniem_llm.so`：SHA-256 `228253e5352acf07332117ec71088359b06de1ef6d5b7b096537b4f4c6499a09`（与历史一致）
+- Release APK：`Milanime-v0.9.105.apk`，77,764,046 B，SHA-256 `5e7cab28a46aef12187b939cf53b381375d3a881a88fb91876fe6363b4b076ca`
+- Debug APK：`Milanime-v0.9.105-debug.apk`，81,269,476 B，SHA-256 `da529d333cb021a9793491734e19340bb09be6fad7befd3098e08503b2d80550`
+- jniLibs `libmilanime.so`：SHA-256 `3dbcebda5132496361c6b62625bbbd7c6c16b48ceb4aa5101d730c4b5424ee84`；APK 内 strip 后 7,739,936 B，SHA-256 `a9e5ca61f21a472b10bea9a6d3045eb1fec4760a40cb9a32cf06f61c5c3a7f08`
+- `libmilanime_llm.so`：SHA-256 `228253e5352acf07332117ec71088359b06de1ef6d5b7b096537b4f4c6499a09`（与历史一致）
 - `libtensorflowlite_jni.so`：SHA-256 `ac03d4398fef782eb004438bdf56f3e2cc240d99f00c17e0f6d6910f01e4ab63`（与历史一致）

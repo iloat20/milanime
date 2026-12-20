@@ -16,30 +16,30 @@ unsafe impl GlobalAlloc for CountingAlloc {
 #[global_allocator] static G: CountingAlloc = CountingAlloc;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let dir = args.get(1).map(String::as_str).unwrap_or("/tmp/milaniem99a/dict");
+    let dir = args.get(1).map(String::as_str).unwrap_or("/tmp/milanime99a/dict");
     let t0 = Instant::now();
-    if !milaniem::engine::init(dir) { eprintln!("init failed"); std::process::exit(1); }
+    if !milanime::engine::init(dir) { eprintln!("init failed"); std::process::exit(1); }
     println!("# init_ms={} init_alloc={} init_bytes={}", t0.elapsed().as_millis(), A.load(Ordering::Relaxed), B.load(Ordering::Relaxed));
     for text in ["nihao", "zhonggou", "jintiantianqizhenhaowomenyiqichukuaiba", "d"] {
         for _ in 0..20 {
-            for ch in text.chars() { let _ = milaniem::engine::push_key_snapshot_with(&ch.to_string(), |s| s.candidates.len()); }
-            milaniem::engine::reset();
+            for ch in text.chars() { let _ = milanime::engine::push_key_snapshot_with(&ch.to_string(), |s| s.candidates.len()); }
+            milanime::engine::reset();
         }
         println!("# text={text}");
         for b in 0..24 { H[b].store(0, Ordering::Relaxed); HB[b].store(0, Ordering::Relaxed); }
         for ch in text.chars() {
             let (a0,b0)=(A.load(Ordering::Relaxed),B.load(Ordering::Relaxed));
             let t=Instant::now();
-            let n=milaniem::engine::push_key_snapshot_with(&ch.to_string(), |s| s.candidates.len());
+            let n=milanime::engine::push_key_snapshot_with(&ch.to_string(), |s| s.candidates.len());
             let us=t.elapsed().as_micros();
             println!("key={ch} cands={n} us={us} alloc={} bytes={}", A.load(Ordering::Relaxed)-a0, B.load(Ordering::Relaxed)-b0);
             let mut hb = String::new(); for b in 0..24 { let c=H[b].swap(0, Ordering::Relaxed); if c>0 { hb.push_str(&format!(" [2^{}={}c/{}B]", b, c, HB[b].swap(0, Ordering::Relaxed))); } }
             println!("  sizes:{hb}");
         }
         let (a0,b0)=(A.load(Ordering::Relaxed),B.load(Ordering::Relaxed));
-        milaniem::engine::reset();
+        milanime::engine::reset();
         let (a1,b1)=(A.load(Ordering::Relaxed),B.load(Ordering::Relaxed));
         println!("reset alloc={} bytes={}", a1-a0, b1-b0);
     }
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
 }

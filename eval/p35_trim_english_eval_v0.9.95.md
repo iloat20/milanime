@@ -10,5 +10,5 @@
 ## 2. P3-5 vendor 裁剪前置评估（未实施裁剪）
 - `rust/vendor/msime-engine/Cargo.toml` 没有 `[features]` 段；`src/lib.rs` 无条件 `mod` 全拼/双拼/九键/五笔/日文/韩文/多语言等模块，依赖（`vi`、`ewts`、`lindera` 等）也未按 feature 可选。
 - 因此不存在“现成 Cargo feature 一键关闭且不改查询语义”的纯裁剪项；若要裁剪必须改上游 vendor 源码，把语言模块与字典/解码依赖做条件编译并重新验证核心查询，不符合本轮“低风险、可一键回退”的界限，先只评估不实施。
-- 体积现状：`libmilaniem.so` 7,555,512 B（APK 内 Stored 7,555,496 B；v0.9.94 为 7,552,000 B，增量约 3.5 KB 来自展开缓存/纠错逻辑）；release APK 73,643,096 B，主要由 `assets/dict`（`msime-pinyin.db` 40.5MB、`msime-pinyin.idx` 37.6MB、`msime-bigram.bin` 12MB、`msime-trigram.bin` 12MB、`msime-english.db` 4.6MB）决定。裁剪 .so 对 APK 总体积收益有限，风险不成比例。
+- 体积现状：`libmilanime.so` 7,555,512 B（APK 内 Stored 7,555,496 B；v0.9.94 为 7,552,000 B，增量约 3.5 KB 来自展开缓存/纠错逻辑）；release APK 73,643,096 B，主要由 `assets/dict`（`msime-pinyin.db` 40.5MB、`msime-pinyin.idx` 37.6MB、`msime-bigram.bin` 12MB、`msime-trigram.bin` 12MB、`msime-english.db` 4.6MB）决定。裁剪 .so 对 APK 总体积收益有限，风险不成比例。
 - `PrefixIndex` 零拷贝/RSS 现状未改；`host_bench` `nihao` p50 195→190us、p95 291→287us，无退化。

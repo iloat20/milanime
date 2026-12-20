@@ -1,6 +1,6 @@
-# MiniIME v0.9.103 准确纠错：硬分层架构报告
+# milanime v0.9.103 准确纠错：硬分层架构报告
 
-- 版本：v0.9.103（versionCode 144），包名 `com.milaniem`
+- 版本：v0.9.103（versionCode 144），包名 `com.milanime`
 - 日期：2026-12-20
 - 目标：精确匹配候选永远不可被模糊音、补全、纠错、神经重排或累计频率覆盖；纠错只做附加召回。
 
@@ -79,15 +79,15 @@ CLEAN_GUARD=PASS
 
 ## 4. 原生库与 APK
 
-- `libmilaniem.so`（jniLibs）：7,733,008 B，SHA-256 `c87788873cdfc093327ebc91287eae9db2619f727451ff0482d17c91ef0720c8`；APK 内 strip 后 7,732,992 B，SHA-256 `32df5a2c0f6a12f9a7c35057af655141bdb6c2c8c415028463af28c6b37e0038`。
-- `libmilaniem_llm.so`：与 v0.9.101/102 同源预编译保持一致，SHA-256 `228253e5352acf07332117ec71088359b06de1ef6d5b7b096537b4f4c6499a09`（5,085,160 B）。
+- `libmilanime.so`（jniLibs）：7,733,008 B，SHA-256 `c87788873cdfc093327ebc91287eae9db2619f727451ff0482d17c91ef0720c8`；APK 内 strip 后 7,732,992 B，SHA-256 `32df5a2c0f6a12f9a7c35057af655141bdb6c2c8c415028463af28c6b37e0038`。
+- `libmilanime_llm.so`：与 v0.9.101/102 同源预编译保持一致，SHA-256 `228253e5352acf07332117ec71088359b06de1ef6d5b7b096537b4f4c6499a09`（5,085,160 B）。
 - `libtensorflowlite_jni.so`：SHA-256 `ac03d4398fef782eb004438bdf56f3e2cc240d99f00c17e0f6d6910f01e4ab63`（3,401,664 B）。
-- Release APK：`Milaniem-v0.9.103.apk`，77,747,662 B，SHA-256 `35f287435685bd7b1b84b62eb01775ed177e8187df5d29e8ec6ddd2ef4fedd43`。
-- Debug APK：`Milaniem-v0.9.103-debug.apk`，81,253,092 B，SHA-256 `465e224c1b64a43b89a8a2cc9c87f4c6424268481bd8817ef0f7b54f79a7275a`。
+- Release APK：`Milanime-v0.9.103.apk`，77,747,662 B，SHA-256 `35f287435685bd7b1b84b62eb01775ed177e8187df5d29e8ec6ddd2ef4fedd43`。
+- Debug APK：`Milanime-v0.9.103-debug.apk`，81,253,092 B，SHA-256 `465e224c1b64a43b89a8a2cc9c87f4c6424268481bd8817ef0f7b54f79a7275a`。
 
 ## 5. 主要改动文件
 
-- Rust：`rust/src/engine.rs`、`rust/tests/hard_layer_correction.rs`（新）、`rust/tests/candidate_usage_frequency_regression.rs`、`app/src/main/jniLibs/arm64-v8a/libmilaniem.so`
+- Rust：`rust/src/engine.rs`、`rust/tests/hard_layer_correction.rs`（新）、`rust/tests/candidate_usage_frequency_regression.rs`、`app/src/main/jniLibs/arm64-v8a/libmilanime.so`
 - Kotlin：`CandidateSources.kt`、`PinyinCorrection.kt`、`ImeService.kt`、`PinyinEditCost.kt`（新）
 - 测试与评测：`HardLayerCorrectionV0103Test.kt`（新）、`ZhProductEvalTest.kt`、`eval/zh_product_snapshots*.tsv`、`eval/clean_guard_baseline_v0.9.102.tsv`（新）、`scripts/check_clean_guard.py`（新）、`eval/eval_report_zh_product.txt`
 - 版本：`app/build.gradle.kts` → versionCode 144 / versionName 0.9.103

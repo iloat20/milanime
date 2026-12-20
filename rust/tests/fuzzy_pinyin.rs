@@ -24,7 +24,7 @@ fn dict_dir() -> PathBuf {
 }
 
 fn make_session(tag: &str, rules: u32) -> (Session, PathBuf) {
-    let work = std::env::temp_dir().join(format!("milaniem-fuzzy-{}-{}", tag, std::process::id()));
+    let work = std::env::temp_dir().join(format!("milanime-fuzzy-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     let user = work.join("user");
     let cache = work.join("cache");

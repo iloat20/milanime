@@ -15,7 +15,7 @@ if [[ -z "$KSTD" ]]; then
 fi
 JAVAC="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
-OUT="$(mktemp -d /tmp/milaniem-selftest.XXXXXX)"
+OUT="$(mktemp -d /tmp/milanime-selftest.XXXXXX)"
 trap 'rm -rf "$OUT"' EXIT
 CP="$CLASSES:$KSTD"
 "$JAVAC" -encoding UTF-8 -cp "$CP" -d "$OUT" "$ROOT/scripts/selftest/RankerSelfTest.java"

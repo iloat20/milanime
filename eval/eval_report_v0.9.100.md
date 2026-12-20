@@ -1,4 +1,4 @@
-# Milaniem v0.9.100（versionCode 141）工具栏图标轻量化变更报告
+# Milanime v0.9.100（versionCode 141）工具栏图标轻量化变更报告
 
 日期：2026-12-20（Asia/Shanghai）
 基线：v0.9.99 / versionCode 140
@@ -26,7 +26,7 @@
 - 玻璃圆钮：`toolRadius = 15.7f`、`toolSize = 31.4f`、浅色底 `0xD9FFFFFF` / 按压 `0xFFFFFFFF`、深色底 `0xFF2A2A2A` / 按压 `0xFF3E3E3E`、浅色阴影 `0x12000000` + `BlurMaskFilter(2.4dp)`；
 - 工具栏中心距、`TOOLBAR_EDGE_LEFT_DP=31.4`、`TOOLBAR_EDGE_RIGHT_DP=32`、`TOOLBAR_GAP_CLIPBOARD_TO_HIDE_DP=42.6`、`TOOLBAR_HIT_TOLERANCE_DP=12` 与 `CandidateSpacing` 命中逻辑全部未改；
 - 图标包围盒/候选箭头锚点（`width-24dp`）与文本布局未改；
-- **Rust/JNI/拼音引擎/神经重排/键盘主体零改动**；`libmilaniem.so` 与 v0.9.99 stripped 产物逐字节一致（SHA-256 `08140a7d5e6e9ed9adb4f408eaa0fcd300962dda6b84d5a55f9c52953e19da40`）。
+- **Rust/JNI/拼音引擎/神经重排/键盘主体零改动**；`libmilanime.so` 与 v0.9.99 stripped 产物逐字节一致（SHA-256 `08140a7d5e6e9ed9adb4f408eaa0fcd300962dda6b84d5a55f9c52953e19da40`）。
 
 ## 2. 测试与评测
 
@@ -39,23 +39,23 @@
 | 中文原始引擎 `eval_baseline` | `eval/eval_report_zh.txt`：**39/45/45**（62 例，与 v0.9.99 一致） |
 | 中文产品路径 `eval_engine` | `eval/eval_report_engine_on.txt` / `_off.txt`：均 **39/48/48**；rerank ON `loaded=true/enabled=true/calls=725/scored=5800/reranked=50`（与 v0.9.99 一致） |
 | 中文产品路径 Kotlin 层（快照重生成后复跑 `ZhProductEvalTest`） | 原标签 raw 39/48/48 → product **42/49/49**；人工复核 40/49/50 → **43/50/51**；留出集 20/24/26 → **23/27/29**；与 v0.9.99 完全一致；快照 63/63/41 行 |
-| 隐私检查 | `scripts/check-privacy.sh Milaniem-v0.9.100.apk`：**9 项全部 OK**（零权限、仅 arm64-v8a、无网络/音效/震动/URL 残留、依赖白名单通过） |
+| 隐私检查 | `scripts/check-privacy.sh Milanime-v0.9.100.apk`：**9 项全部 OK**（零权限、仅 arm64-v8a、无网络/音效/震动/URL 残留、依赖白名单通过） |
 | 构建/测试日志 | `work100base/gradle100-full.log`、`gradle100-alltests.log`、`gradle100-tooltone.log`、`gradle100-zheval.log`、`rust-test100.log`、`privacy100.log` |
 
 ## 3. 交付物
 
 | 文件 | 大小（字节） | SHA-256 |
 |---|---:|---|
-| `/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.100.apk`（release） | 77,698,510 | `8d9478bdf91fc8c18d2aef5eedccfff014b0bbb4af9bee995039f855cc98c61f` |
-| `/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.100-debug.apk`（debug） | 81,203,944 | `041e94b384b77a6454fc631779b3d78a680c335c9c7a215d9885f51a7a1358e2` |
-| `/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.100-toolbar-preview.png`（宿主端 UI 预览） | 196,568 | `f6baf3166fb8f1303a5a177f0ee4f050c3b80e1e0173c2ab434a4f062020f419` |
-| `/home/user/Doubao/chats/38460722808620290/MiniIME/eval/eval_report_v0.9.100.md`（本报告） | — | — |
+| `/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.100.apk`（release） | 77,698,510 | `8d9478bdf91fc8c18d2aef5eedccfff014b0bbb4af9bee995039f855cc98c61f` |
+| `/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.100-debug.apk`（debug） | 81,203,944 | `041e94b384b77a6454fc631779b3d78a680c335c9c7a215d9885f51a7a1358e2` |
+| `/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.100-toolbar-preview.png`（宿主端 UI 预览） | 196,568 | `f6baf3166fb8f1303a5a177f0ee4f050c3b80e1e0173c2ab434a4f062020f419` |
+| `/home/user/Doubao/chats/38460722808620290/milanime/eval/eval_report_v0.9.100.md`（本报告） | — | — |
 
 APK 校验：release/debug 均为 `versionCode 141` / `versionName 0.9.100`；`aapt2` 仅 `arm64-v8a`；`zipalign -c -v 4` 通过；`apksigner verify` 通过，证书 SHA-256 `e99ca02487cfd3437d404d6b91ba2cda21b4b0a7b6b8645ad62ef250a1cc3ba7`。
 
 ## 4. 截图验证说明
-- **宿主端 UI 预览已生成**：`Milaniem-v0.9.100-toolbar-preview.png`，按 `CandidateBar.kt` 的实际几何、颜色 alpha 与线宽，以 Python/PIL 渲染浅色/深色 v0.9.99 vs v0.9.100 对照（旧齿轮/实黑实白 vs 新工具箱/柔和半透明）。该图是**宿主端按代码参数生成的示意图，不是真机截图**。
-- **真机截图 BLOCKED**：当前执行环境为 Linux VM，未连接 Android 真机/模拟器，无 ADB 或设备可执行安装与截图；未伪造真机截图或真机帧率/触控数据。真机效果需安装 `Milaniem-v0.9.100.apk` 后确认。
+- **宿主端 UI 预览已生成**：`Milanime-v0.9.100-toolbar-preview.png`，按 `CandidateBar.kt` 的实际几何、颜色 alpha 与线宽，以 Python/PIL 渲染浅色/深色 v0.9.99 vs v0.9.100 对照（旧齿轮/实黑实白 vs 新工具箱/柔和半透明）。该图是**宿主端按代码参数生成的示意图，不是真机截图**。
+- **真机截图 BLOCKED**：当前执行环境为 Linux VM，未连接 Android 真机/模拟器，无 ADB 或设备可执行安装与截图；未伪造真机截图或真机帧率/触控数据。真机效果需安装 `Milanime-v0.9.100.apk` 后确认。
 
 ## 5. 已知边界
 - 颜色与线宽变化只影响候选栏空闲态工具栏与展开/收起箭头的绘制；未触碰键盘主体、候选文本、拼音引擎、JNI 快照、神经重排或任何布局/命中几何。

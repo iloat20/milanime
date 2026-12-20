@@ -81,7 +81,7 @@ fn print_stat(s: &Stat) {
 fn type_text(text: &str) {
     for ch in text.chars() {
         let key = ch.to_string();
-        let _ = milaniem::engine::push_key_snapshot_with(&key, |s| std::hint::black_box(s.candidates.len()));
+        let _ = milanime::engine::push_key_snapshot_with(&key, |s| std::hint::black_box(s.candidates.len()));
     }
 }
 
@@ -90,7 +90,7 @@ fn main() {
     let dict_dir = args.get(1).map(String::as_str).unwrap_or("/tmp/dicttest/files/dict");
     let rounds: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(50);
     let t_init = Instant::now();
-    if !milaniem::engine::init(dict_dir) {
+    if !milanime::engine::init(dict_dir) {
         eprintln!("init failed: {dict_dir}");
         std::process::exit(1);
     }
@@ -100,7 +100,7 @@ fn main() {
     for _ in 0..20 {
         for text in ["nihao", "zhonggou", "jintiantianqizhenhaowomenyiqichukuaiba", "d"] {
             type_text(text);
-            milaniem::engine::reset();
+            milanime::engine::reset();
         }
     }
 
@@ -115,12 +115,12 @@ fn main() {
         let mut an = 0u64;
         let mut ab = 0u64;
         for _ in 0..rounds {
-            milaniem::engine::reset();
+            milanime::engine::reset();
             for ch in text.chars() {
                 let key = ch.to_string();
                 let (n0, b0) = alloc_snapshot();
                 let t0 = Instant::now();
-                let _ = milaniem::engine::push_key_snapshot_with(&key, |s| std::hint::black_box(s.candidates.len()));
+                let _ = milanime::engine::push_key_snapshot_with(&key, |s| std::hint::black_box(s.candidates.len()));
                 us.push(t0.elapsed().as_micros());
                 let (n1, b1) = alloc_snapshot();
                 an += n1.saturating_sub(n0);
@@ -130,8 +130,8 @@ fn main() {
         print_stat(&summarize(label, us, an, ab));
         if label == "key_single_d" {
             // 单字展开 40 候选快照 count（只报告一次）
-            milaniem::engine::reset();
-            let _ = milaniem::engine::push_key_snapshot_with("d", |s| {
+            milanime::engine::reset();
+            let _ = milanime::engine::push_key_snapshot_with("d", |s| {
                 println!("single_d_candidates={}", s.candidates.len());
                 s.candidates.len()
             });
@@ -144,12 +144,12 @@ fn main() {
         let mut an = 0u64;
         let mut ab = 0u64;
         for _ in 0..rounds {
-            milaniem::engine::reset();
+            milanime::engine::reset();
             type_text(text);
             for _ in 0..20 {
                 let (n0, b0) = alloc_snapshot();
                 let t0 = Instant::now();
-                let _ = milaniem::engine::snapshot_with(|s| std::hint::black_box(s.candidates.len()));
+                let _ = milanime::engine::snapshot_with(|s| std::hint::black_box(s.candidates.len()));
                 us.push(t0.elapsed().as_micros());
                 let (n1, b1) = alloc_snapshot();
                 an += n1.saturating_sub(n0);
@@ -165,12 +165,12 @@ fn main() {
         let mut an = 0u64;
         let mut ab = 0u64;
         for _ in 0..rounds {
-            milaniem::engine::reset();
+            milanime::engine::reset();
             type_text("nihao");
             for idx in [0usize, 0, 0] {
                 let (n0, b0) = alloc_snapshot();
                 let t0 = Instant::now();
-                let (text, snap) = milaniem::engine::select_snapshot(idx);
+                let (text, snap) = milanime::engine::select_snapshot(idx);
                 us.push(t0.elapsed().as_micros());
                 std::hint::black_box((text.len(), snap.candidates.len()));
                 let (n1, b1) = alloc_snapshot();
@@ -189,12 +189,12 @@ fn main() {
         let mut an = 0u64;
         let mut ab = 0u64;
         for _ in 0..rounds {
-            milaniem::engine::reset();
+            milanime::engine::reset();
             type_text("nihao");
             for _ in 0..3 {
                 let (n0, b0) = alloc_snapshot();
                 let t0 = Instant::now();
-                let _ = milaniem::engine::push_key_snapshot_with("backspace", |s| std::hint::black_box(s.candidates.len()));
+                let _ = milanime::engine::push_key_snapshot_with("backspace", |s| std::hint::black_box(s.candidates.len()));
                 us.push(t0.elapsed().as_micros());
                 let (n1, b1) = alloc_snapshot();
                 an += n1.saturating_sub(n0);
@@ -211,12 +211,12 @@ fn main() {
         let mut an = 0u64;
         let mut ab = 0u64;
         for _ in 0..rounds {
-            milaniem::engine::reset();
+            milanime::engine::reset();
             for ch in seq.chars() {
                 let key = ch.to_string();
                 let (n0, b0) = alloc_snapshot();
                 let t0 = Instant::now();
-                let _ = milaniem::engine::push_key_snapshot_with(&key, |s| std::hint::black_box(s.candidates.len()));
+                let _ = milanime::engine::push_key_snapshot_with(&key, |s| std::hint::black_box(s.candidates.len()));
                 us.push(t0.elapsed().as_micros());
                 let (n1, b1) = alloc_snapshot();
                 an += n1.saturating_sub(n0);
@@ -225,7 +225,7 @@ fn main() {
             for _ in 0..10 {
                 let (n0, b0) = alloc_snapshot();
                 let t0 = Instant::now();
-                let _ = milaniem::engine::push_key_snapshot_with("backspace", |s| std::hint::black_box(s.candidates.len()));
+                let _ = milanime::engine::push_key_snapshot_with("backspace", |s| std::hint::black_box(s.candidates.len()));
                 us.push(t0.elapsed().as_micros());
                 let (n1, b1) = alloc_snapshot();
                 an += n1.saturating_sub(n0);
@@ -236,11 +236,11 @@ fn main() {
     }
 
     // 6) 句模型/神经重排状态（证明默认开启、按键不阻塞）
-    let (loaded, load_us) = milaniem::engine::sentence_model_status();
+    let (loaded, load_us) = milanime::engine::sentence_model_status();
     let (sc_hits, sc_misses, sc_queued, sc_dropped, sc_calls, sc_scored, sc_promotions, sc_last_us) =
-        milaniem::engine::sentence_cache_metrics();
-    let (loaded_r, enabled_r, calls_r, scored_r, reranked_r, _, _, _, _, _) = milaniem::engine::rerank_diagnostics();
+        milanime::engine::sentence_cache_metrics();
+    let (loaded_r, enabled_r, calls_r, scored_r, reranked_r, _, _, _, _, _) = milanime::engine::rerank_diagnostics();
     println!("# state sentence_loaded={loaded} sentence_load_us={load_us} rerank_loaded={loaded_r} rerank_enabled={enabled_r} rerank_calls={calls_r} rerank_scored={scored_r} rerank_changed={reranked_r}");
     println!("# state sentence_cache hits={sc_hits} misses={sc_misses} queued={sc_queued} dropped={sc_dropped} infer_calls={sc_calls} scored={sc_scored} promotions={sc_promotions} last_infer_us={sc_last_us}");
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
 }

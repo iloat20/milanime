@@ -4,7 +4,7 @@ use msime_engine::{Command, DictionaryAccess, FuzzyPinyinOptions, Session, Sessi
 
 fn session(tag: &str) -> (Session, PathBuf) {
     let dict = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
-    let work = std::env::temp_dir().join(format!("milaniem-pred-{}-{}", tag, std::process::id()));
+    let work = std::env::temp_dir().join(format!("milanime-pred-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     let paths = prepare_runtime_paths(&dict, &work.join("user"), &work.join("cache"), "eval").unwrap();
     let _access = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries).unwrap().unwrap();

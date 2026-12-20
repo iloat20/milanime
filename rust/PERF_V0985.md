@@ -27,13 +27,13 @@
 
 ### 2.2 `rust/src/engine.rs`
 - 新增 5 个诊断隔离开关，读环境变量，**默认全关 = 生产行为不变**，不参与候选排序/学习：
-  `MILANIEM_NO_FUZZY` / `MILANIEM_NO_QUICK` / `MILANIEM_NO_MIXED` / `MILANIEM_NO_AUTOCORRECT` / `MILANIEM_NO_PERSONAL`。
+  `MILANIME_NO_FUZZY` / `MILANIME_NO_QUICK` / `MILANIME_NO_MIXED` / `MILANIME_NO_AUTOCORRECT` / `MILANIME_NO_PERSONAL`。
 - `DICT_CONTENT_ID = "dict-v2_0_46"`（对应词库 `DATA_VERSION=2.0.46`），未回退到 `v2_0_45`。
 - 热路径算法、排序、纠错分桶、学习/恢复语义本轮未改动。
 
 ### 2.3 上一轮已落地（保持，勿回退）
-- crate / cdylib 名 `milaniem`；产物 `libmilaniem.so`；旧 `libminiime.so` 已删。
-- JNI 导出 15 个 `Java_com_milaniem_NativeBridge_*`，与 Kotlin `NativeBridge.kt` 一一对应。
+- crate / cdylib 名 `milanime`；产物 `libmilanime.so`；旧 `libmilanime.so` 已删。
+- JNI 导出 15 个 `Java_com_milanime_NativeBridge_*`，与 Kotlin `NativeBridge.kt` 一一对应。
 
 ## 3. 离线索引可行性验证（对 assets 2.0.46 词典实测）
 
@@ -118,9 +118,9 @@
 
 ## 6. 产物与符号核验
 
-- 产物：`app/src/main/jniLibs/arm64-v8a/libmilaniem.so`（7.2MB，2026-12-19 01:03，由 `./scripts/build-rust.sh` 交叉编译）。
-- 旧 `libminiime.so` **不存在**；目录内仅 `libmilaniem.so`。
-- `nm -D`：`Java_com_milaniem_NativeBridge_*` **恰好 15 个**；`miniime / com_example / example_` 导出 **0 个**。
+- 产物：`app/src/main/jniLibs/arm64-v8a/libmilanime.so`（7.2MB，2026-12-19 01:03，由 `./scripts/build-rust.sh` 交叉编译）。
+- 旧 `libmilanime.so` **不存在**；目录内仅 `libmilanime.so`。
+- `nm -D`：`Java_com_milanime_NativeBridge_*` **恰好 15 个**；`milanime / com_example / example_` 导出 **0 个**。
 - 15 符号：init / prepare / probeCorrections / pruneLearning / pushKeySnapshot / pushSequenceSnapshot / reset / resetLearning / selectSnapshot / setLearningEnabled / setNeuralRerankEnabled / setPredictionAllowed / setRescoringContext / shutdown / snapshot。
 
 ## 7. 剩余瓶颈与下一轮（2+1）

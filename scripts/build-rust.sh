@@ -21,9 +21,9 @@ fi
 export ANDROID_NDK_HOME
 
 cd "$ROOT/rust"
-# -t 指定 ABI；-o 指定 jniLibs 输出目录（会生成 arm64-v8a/libmilaniem.so）
+# -t 指定 ABI；-o 指定 jniLibs 输出目录（会生成 arm64-v8a/libmilanime.so）
 cargo ndk -t arm64-v8a -o "$OUT_DIR" build --release
 
-SO="$OUT_DIR/arm64-v8a/libmilaniem.so"
+SO="$OUT_DIR/arm64-v8a/libmilanime.so"
 ls -lh "$SO"
 echo "构建完成：$SO"

@@ -1,6 +1,6 @@
-# MiniIME v0.9.104 硬分层性能复核与精简报告
+# milanime v0.9.104 硬分层性能复核与精简报告
 
-- 版本：v0.9.104（versionCode 145），包名 `com.milaniem`
+- 版本：v0.9.104（versionCode 145），包名 `com.milanime`
 - 日期：2026-12-20
 - 目标：逐项核对 v0.9.103 硬分层的性能疑点，做可验证的精简；保持硬分层纪律与评测行为不变。
 
@@ -92,10 +92,10 @@
 
 ## 6. v0.9.104 产物
 
-- Release APK：`Milaniem-v0.9.104.apk`，77,747,662 B，SHA-256 `7d57c73a6550589a355d3120de1dbe4db0c2ea4734cb5c1a0256f62cb498427b`
-- Debug APK：`Milaniem-v0.9.104-debug.apk`，81,253,092 B，SHA-256 `d49434429cc3d3e4518151228a5480e5016cc5d50f20ddd20a904931e9e54958`
-- `libmilaniem.so`（jniLibs）：SHA-256 `2b66a0807bef1f148fd698a3c45ef56ff2f98bb53cf6bafc9725eaa7313b900d`；APK 内 strip 后 7,732,928 B，SHA-256 `9692bc8cf62078ac792210213f2a1f3d1ec25cb56d95546778358838a330cc3f`
-- `libmilaniem_llm.so`：SHA-256 `228253e5352acf07332117ec71088359b06de1ef6d5b7b096537b4f4c6499a09`（与历史一致）
+- Release APK：`Milanime-v0.9.104.apk`，77,747,662 B，SHA-256 `7d57c73a6550589a355d3120de1dbe4db0c2ea4734cb5c1a0256f62cb498427b`
+- Debug APK：`Milanime-v0.9.104-debug.apk`，81,253,092 B，SHA-256 `d49434429cc3d3e4518151228a5480e5016cc5d50f20ddd20a904931e9e54958`
+- `libmilanime.so`（jniLibs）：SHA-256 `2b66a0807bef1f148fd698a3c45ef56ff2f98bb53cf6bafc9725eaa7313b900d`；APK 内 strip 后 7,732,928 B，SHA-256 `9692bc8cf62078ac792210213f2a1f3d1ec25cb56d95546778358838a330cc3f`
+- `libmilanime_llm.so`：SHA-256 `228253e5352acf07332117ec71088359b06de1ef6d5b7b096537b4f4c6499a09`（与历史一致）
 - `libtensorflowlite_jni.so`：SHA-256 `ac03d4398fef782eb004438bdf56f3e2cc240d99f00c17e0f6d6910f01e4ab63`（与历史一致）
 
 ## 7. 建议的下一步

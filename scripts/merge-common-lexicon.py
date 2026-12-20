@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把本项目原创常用/流行/金融经济词库幂等合并进米兰键盘（milaniem）的运行时词典。
+"""把本项目原创常用/流行/金融经济词库幂等合并进米兰键盘（milanime）的运行时词典。
 
 离线、可复现：
   数据源：tools/lexicon/common_lexicon.tsv（本项目原创手写，无第三方版权）

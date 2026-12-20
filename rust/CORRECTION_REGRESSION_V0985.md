@@ -7,7 +7,7 @@
 ## 0. 采集方法与隔离
 
 - 词典版本：词库 2.0.46（`app/src/main/assets/dict`，pinyin.db 581,431 条 / english.db 74,187 条，含常用/金融词与英文混输策略）。
-- 词典副本：`app/src/main/assets/dict` → `mtmp/dict_reg`（71 MB，只读使用）；未触碰 `mtmp/dict`（本就不存在）。引擎运行目录落在 `mtmp/msime/`，host_eval 临时目录落在系统 temp `milaniem_eval_*`。
+- 词典副本：`app/src/main/assets/dict` → `mtmp/dict_reg`（71 MB，只读使用）；未触碰 `mtmp/dict`（本就不存在）。引擎运行目录落在 `mtmp/msime/`，host_eval 临时目录落在系统 temp `milanime_eval_*`。
 - 所有 cargo 命令均经 `flock heavy.lock` 串行；工具链 rustc/cargo 1.100.1，release profile。
 - 复用示例：`host_eval --probe <串>`（单串回放，取前 15 候选）、`correction_probe`（内置纠错探针）、`host_smoke`（内置断言冒烟）、`host_bench`（单键延迟分布）。未新增/修改示例源码。
 - 原始日志：`mtmp/baseline_raw.txt`（批量 probe）、`mtmp/baseline_probe.txt`（correction_probe）、`mtmp/baseline_smoke.txt`（host_smoke）；复现脚本 `mtmp/run_baseline.sh`。
@@ -121,7 +121,7 @@
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
-cd MiniIME/rust
+cd milanime/rust
 # 词典副本（首次）
 rm -rf ../mtmp/dict_reg && cp -r ../app/src/main/assets/dict ../mtmp/dict_reg
 # 构建（串行锁）

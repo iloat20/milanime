@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""离线训练米兰键盘（milaniem）拼音纠错小模型并导出 TFLite。
+"""离线训练米兰键盘（milanime）拼音纠错小模型并导出 TFLite。
 
 任务：含错拼音字母串 -> 正确拼音字母串（如 zhonngguo -> zhongguo）。
 结构：字符级注意力 Seq2Seq——Encoder 自注意力编码含噪拼音，Decoder 以

@@ -1,4 +1,4 @@
-# Milaniem v0.9.101（versionCode 142）性能 · 40 候选上限 · 真正累计频率排序报告
+# Milanime v0.9.101（versionCode 142）性能 · 40 候选上限 · 真正累计频率排序报告
 
 日期：2026-12-20（Asia/Shanghai）
 基线：v0.9.100 / versionCode 141
@@ -28,7 +28,7 @@
 - **覆盖范围**：单字展开/首字母、词组（如 `nihao`）、模糊音（如 `zongguo`）、简拼（如 `zg`）、全拼、换会话/重启后均保持计数与排序；`reset_learning()` 先 drop 引擎（flush 并 join 写线程），再由 vendor `reset_learned_data` 换新空 journal，自动清空 `candidate_usage_counts`，用户配置页“重置学习数据”恢复基线；`LEARNING_EVICTION` 已加入该表（先清 `use_count` 低的旧记录）。
 - **持久化不阻塞选词**：初版同步 SQLite 写在 HPFS 上 `select_commit_nihao` p95 达 **5192µs**（基线 55µs），已消除：
   - `init` 一次性把全表载入内存 `usage_cache`（`load_usage_cache`），按键/选词/排序热路径只读写内存、零 SQLite 访问，避免与写线程争锁；
-  - 首次选择才懒启动 `milaniem-usage-writer` 后台线程，channel 发送 `Upsert{context,word,count,updated_at}`，worker 合并事务批量落盘（`MAX(existing, excluded)` 防读锁漏读回退）；空闲 **250ms**（用户停顿）或积压 **128 条**才 flush，Drop/Shutdown 发送 Shutdown 并 join，保证重启/重置前落盘；
+  - 首次选择才懒启动 `milanime-usage-writer` 后台线程，channel 发送 `Upsert{context,word,count,updated_at}`，worker 合并事务批量落盘（`MAX(existing, excluded)` 防读锁漏读回退）；空闲 **250ms**（用户停顿）或积压 **128 条**才 flush，Drop/Shutdown 发送 Shutdown 并 join，保证重启/重置前落盘；
   - 写连接使用 `PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF`，消除 HPFS/慢盘上单次 fsync 5–15ms 的长尾（commit 仍 write 到数据库文件，正常进程退出/重建/重启可读；掉电级强持久不在本表语义内）；
   - 表在 worker 首次启动时 `ensure_usage_table` 创建，`init` 不再做 DDL/fsync；建表/事务失败时保留 pending 重试，不丢弃计数。
 - **回归测试**：新增 `rust/tests/candidate_usage_frequency_regression.rs`（3 tests）：① A 选 3 次、B 选 1 次，B 后选仍 A 在前；重启保持；重置恢复基线；② 未用词过滤后顺序不变；单字母展开 40 上限且学习字置前；③ 词组/模糊音/简拼/全拼学习、重启、重置、选词展示下标全覆盖。
@@ -44,7 +44,7 @@
 | 中文原始引擎 `eval_baseline`（最终代码复跑） | `eval/eval_report_zh.txt`：**39/45/45**（62 例，Top1/Top5/Top8，与 v0.9.100 一致） |
 | 中文产品路径引擎 rerank on/off（最终代码复跑） | `eval/eval_report_engine_on.txt` / `_off.txt`：均 **39/48/48**；ON `loaded=true enabled=true calls=725 scored=5800 reranked=50 positive_margin=210` |
 | 中文产品路径 Kotlin 层（快照重生成后复跑 `ZhProductEvalTest`） | 原标签 raw 39/48/48 → product **42/49/49**；人工复核 40/49/50 → **43/50/51**；留出集 20/24/26 → **23/27/29**；与 v0.9.100 完全一致；快照 63/63/41 行 |
-| 隐私检查 | `scripts/check-privacy.sh ../Milaniem-v0.9.101.apk`：**9 项全部 OK**（零权限、仅 arm64-v8a、无网络/音效/震动/URL 残留、依赖白名单通过） |
+| 隐私检查 | `scripts/check-privacy.sh ../Milanime-v0.9.101.apk`：**9 项全部 OK**（零权限、仅 arm64-v8a、无网络/音效/震动/URL 残留、依赖白名单通过） |
 | 日志 | `work101base/{gradle101-full,gradle101-jvmbench,gradle101-zheval,rust-test101,build-rust101,privacy101,eval101}.log` |
 
 ## 3. 性能基准（宿主与 JVM；非真机）
@@ -94,15 +94,15 @@
 
 | 文件 | 大小（字节） | SHA-256 |
 |---|---:|---|
-| `/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.101.apk`（release） | 77,747,662 | `95a4c8842613cc8b7c7b2fc84a1f2d97720549b744edff2396a8c77c714552ac` |
-| `/home/user/Doubao/chats/38460722808620290/Milaniem-v0.9.101-debug.apk`（debug） | 81,253,096 | `80d89a8ab5693d00a5565a4778ccd02976b6eedaa9527cc344afec4d2688f935` |
-| `/home/user/Doubao/chats/38460722808620290/MiniIME/eval/eval_report_v0.9.101.md`（本报告） | — | — |
+| `/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.101.apk`（release） | 77,747,662 | `95a4c8842613cc8b7c7b2fc84a1f2d97720549b744edff2396a8c77c714552ac` |
+| `/home/user/Doubao/chats/38460722808620290/Milanime-v0.9.101-debug.apk`（debug） | 81,253,096 | `80d89a8ab5693d00a5565a4778ccd02976b6eedaa9527cc344afec4d2688f935` |
+| `/home/user/Doubao/chats/38460722808620290/milanime/eval/eval_report_v0.9.101.md`（本报告） | — | — |
 
-APK 校验：release/debug 均 `versionCode 142` / `versionName 0.9.101`；`aapt2` 仅 `arm64-v8a`；`zipalign -c -v 4` 通过；`apksigner verify` 通过，证书 SHA-256 `e99ca02487cfd3437d404d6b91ba2cda21b4b0a7b6b8645ad62ef250a1cc3ba7`；release/debug 包内 stripped `libmilaniem.so` SHA-256 均为 `20d36938ace0601114c72f553b523d2cb7e9598692510297ad04853b93a286d7`（与 `jniLibs/arm64-v8a/libmilaniem.so` 未 strip 源码产物 `ffe20fd80a44461d80086c6701ea5b44a71ab1389c62f47e581b52c0b3773513` 对应，Gradle 打包时自动 strip）。
+APK 校验：release/debug 均 `versionCode 142` / `versionName 0.9.101`；`aapt2` 仅 `arm64-v8a`；`zipalign -c -v 4` 通过；`apksigner verify` 通过，证书 SHA-256 `e99ca02487cfd3437d404d6b91ba2cda21b4b0a7b6b8645ad62ef250a1cc3ba7`；release/debug 包内 stripped `libmilanime.so` SHA-256 均为 `20d36938ace0601114c72f553b523d2cb7e9598692510297ad04853b93a286d7`（与 `jniLibs/arm64-v8a/libmilanime.so` 未 strip 源码产物 `ffe20fd80a44461d80086c6701ea5b44a71ab1389c62f47e581b52c0b3773513` 对应，Gradle 打包时自动 strip）。
 
 ## 5. 已知边界与口径
 - **真机数据 BLOCKED**：当前 Linux VM 无 Android 真机/模拟器、无 ADB 设备，未伪造真机帧率/触控/截图数据；全部性能数字来自宿主 host 二进制与 JVM 基准，真机效果需安装 APK 后确认。
 - **40 候选与网格**：每键最多 40 已统一到 Rust/Kotlin/JNI/测试；标准 5 列展开网格 40=8 行有单测锁定；单字母展开沿用既有首行 8 槽位几何（40 字=5 行），未改 UI 几何。
 - **频率持久化**：计数表与 vendor 学习日志同在 `msime_user.db`；异步写线程在停顿/退出时落盘，正常重启/换会话/重置前可读一致；为消除慢盘 fsync 长尾写连接使用 `MEMORY` 日志+`synchronous=OFF`，不做掉电级强一致保证（计数仍写入数据库文件）。
-- **vendor 独立单测**：`vendor/msime-engine` 作为独立 crate 离线跑 `cargo test` 因 dev-dependency `wana_kana` 不在离线缓存而无法解析（`work101base/vendor-tests101.log`）；vendor 改动由 milaniem 全量 Rust 测试、中文评测与宿主/JVM 基准实际覆盖。
+- **vendor 独立单测**：`vendor/msime-engine` 作为独立 crate 离线跑 `cargo test` 因 dev-dependency `wana_kana` 不在离线缓存而无法解析（`work101base/vendor-tests101.log`）；vendor 改动由 milanime 全量 Rust 测试、中文评测与宿主/JVM 基准实际覆盖。
 - **v0.9.100 工具栏**：虚化图标/工具箱/玻璃圆钮与几何保持不变。

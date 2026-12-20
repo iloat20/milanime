@@ -1,4 +1,4 @@
-# MiniIME 产品路径引擎评测 rerank=OFF cases=62
+# milanime 产品路径引擎评测 rerank=OFF cases=62
 category	total	top1	top5	top8	top1%	top5%	top8%
 daily	12	11	11	11	91.7	91.7	91.7
 jianpin	12	8	9	9	66.7	75.0	75.0

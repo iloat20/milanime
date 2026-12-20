@@ -11,7 +11,7 @@
         android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         tools:node="remove" />
     <application
-        android:name=".MiniImeApp"
+        android:name=".MilanimeApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:fullBackupContent="@xml/backup_rules"
@@ -27,7 +27,7 @@
             android:label="@string/app_name"
             android:permission="android.permission.BIND_INPUT_METHOD"
             android:theme="@style/ImeTheme"
-            android:settingsActivity="com.milaniem.SettingsActivity">
+            android:settingsActivity="com.milanime.SettingsActivity">
 
             <intent-filter>
                 <action android:name="android.view.InputMethod" />

@@ -1,0 +1,126 @@
+package com.milanime
+
+/**
+ * v0.9.96：候选来源标签与配额隔离。
+ * Rust 快照每个候选以 `\u0001<来源数字><词面>` 编码，经 JNI 原样送到 Kotlin；
+ * 来源：0 精确全拼 / 1 简拼 / 2 模糊 / 3 纠错 / 4 混输 / 5 联想 / 6 动态（整句合成/快捷短语/个人/兜底）/ 7 补全 / 8 行内上下文建议 / 9 前缀候选。
+ * v0.9.103 硬分层：精确+简拼+行内建议（0/1/8）→ 模糊+补全（2/7）→ 纠错（3）→ 辅助（4/5/6/9）。
+ * 分桶只做稳定排序，桶内保持词频/上下文/累计频率；配额溢出项仍稳定移到尾部。
+ * 纠错/模糊/补全永远不能压过精确候选；map/local 同步重排。
+ */
+object CandidateSources {
+    const val EXACT = 0
+    const val JIANPIN = 1
+    const val FUZZY = 2
+    const val CORRECTION = 3
+    const val MIXED = 4
+    const val PREDICTION = 5
+    const val DYNAMIC = 6
+    const val COMPLETION = 7
+    const val INLINE = 8
+    const val PREFIX = 9
+    private const val ENCODE_PREFIX = '\u0001'
+    const val CORRECTION_CAP = 4
+    const val MIXED_CAP = 4
+    const val DYNAMIC_CAP = 48
+
+    data class Decoded(val word: String, val source: Int)
+
+    /** 解析 JNI 候选串；旧格式/无前缀按精确来源兜底，保持向后兼容。 */
+    fun decode(encoded: String): Decoded {
+        if (encoded.length >= 2 && encoded[0] == ENCODE_PREFIX && encoded[1] in '0'..'9') {
+            return Decoded(encoded.substring(2), encoded[1] - '0')
+        }
+        return Decoded(encoded, EXACT)
+    }
+
+    fun encode(word: String, source: Int): String = "$ENCODE_PREFIX${source.coerceIn(0, 9)}$word"
+
+    data class QuotaResult(
+        val words: List<String>,
+        val map: IntArray?,
+        val local: Array<String?>?,
+        val sources: IntArray
+    )
+
+    /** 硬分层桶号：精确/简拼 0，模糊/补全 1，纠错 2，其余辅助 3。 */
+    fun layerOf(source: Int): Int = when (source) {
+        EXACT, JIANPIN, INLINE -> 0
+        FUZZY, COMPLETION -> 1
+        CORRECTION -> 2
+        else -> 3
+    }
+
+    /** 是否存在比纠错更高优先级的候选（精确/简拼/模糊/补全）；存在时纠错不得被提到首位。 */
+    fun hasHigherPriorityThanCorrection(sources: IntArray?): Boolean {
+        if (sources == null) return false
+        for (s in sources) if (layerOf(s) < layerOf(CORRECTION)) return true
+        return false
+    }
+
+    /**
+     * 稳定硬分层 + 来源配额：
+     * 1. 先按 精确/简拼 → 模糊/补全 → 纠错 → 辅助 分桶，桶内保持原有相对次序；
+     * 2. 存在正常候选时，纠错/混输/动态超过配额的部分稳定移到全表尾部（不丢候选）；
+     * 3. 返回 null 表示无需调整。
+     */
+    fun enforceQuota(
+        words: List<String>,
+        map: IntArray?,
+        local: Array<String?>?,
+        sources: IntArray?
+    ): QuotaResult? {
+        val n = words.size
+        if (n <= 1 || sources == null || sources.size != n) return null
+        var primary = 0
+        for (s in sources) if (layerOf(s) <= 1) primary++
+        val keep = BooleanArray(n) { true }
+        if (primary > 0) {
+            var corr = 0
+            var mixed = 0
+            var dynamic = 0
+            for (i in 0 until n) {
+                when (sources[i]) {
+                    CORRECTION -> if (++corr > CORRECTION_CAP) keep[i] = false
+                    MIXED -> if (++mixed > MIXED_CAP) keep[i] = false
+                    DYNAMIC -> if (++dynamic > DYNAMIC_CAP) keep[i] = false
+                }
+            }
+        }
+        // 稳定计数排序键：0..3 正常分层；8..11 为配额溢出项（全部排到正常项之后）。
+        val keyCount = 12
+        val counts = IntArray(keyCount)
+        fun keyAt(i: Int): Int = layerOf(sources[i]) + if (keep[i]) 0 else 8
+        var ordered = true
+        var prevKey = -1
+        for (i in 0 until n) {
+            val k = keyAt(i)
+            counts[k]++
+            if (k < prevKey) ordered = false
+            prevKey = k
+        }
+        if (ordered) return null
+        val cursor = IntArray(keyCount)
+        for (k in 1 until keyCount) cursor[k] = cursor[k - 1] + counts[k - 1]
+        val order = IntArray(n)
+        for (i in 0 until n) order[cursor[keyAt(i)]++] = i
+
+        val outWords = ArrayList<String>(n)
+        val outSrc = ArrayList<Int>(n)
+        val outMapList = IntArray(n)
+        val outLocalList = ArrayList<String?>(n)
+        var outCount = 0
+        for (i in order) {
+            val id = map?.getOrNull(i) ?: i
+            outWords.add(words[i])
+            outSrc.add(sources[i])
+            outMapList[outCount] = id
+            outLocalList.add(if (id < 0) (local?.getOrNull(i) ?: words[i]) else null)
+            outCount++
+        }
+        var hasSynthetic = false
+        for (i in 0 until outCount) if (outMapList[i] < 0) hasSynthetic = true
+        val newLocal = if (!hasSynthetic) null else outLocalList.toTypedArray()
+        return QuotaResult(outWords, outMapList, newLocal, outSrc.toIntArray())
+    }
+}

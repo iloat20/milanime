@@ -87,7 +87,7 @@ fn main() {
         }
         i += 1;
     }
-    let work = std::env::temp_dir().join(format!("milaniem_eval_{tag}"));
+    let work = std::env::temp_dir().join(format!("milanime_eval_{tag}"));
     let _ = std::fs::remove_dir_all(&work);
     let user = work.join("user");
     let cache = work.join("cache");

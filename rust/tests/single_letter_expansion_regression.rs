@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
-    let work = std::env::temp_dir().join(format!("milaniem-single-{}-{}", tag, std::process::id()));
+    let work = std::env::temp_dir().join(format!("milanime-single-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     let dict = work.join("dict");
     std::fs::create_dir_all(&dict).unwrap();
@@ -20,11 +20,11 @@ fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
     (work, dict)
 }
 
-fn type_snapshot(text: &str) -> milaniem::engine::UiSnapshot {
-    milaniem::engine::reset();
-    let mut snap = milaniem::engine::UiSnapshot::default();
+fn type_snapshot(text: &str) -> milanime::engine::UiSnapshot {
+    milanime::engine::reset();
+    let mut snap = milanime::engine::UiSnapshot::default();
     for ch in text.chars() {
-        snap = milaniem::engine::push_key_snapshot(&ch.to_string());
+        snap = milanime::engine::push_key_snapshot(&ch.to_string());
     }
     snap
 }
@@ -32,7 +32,7 @@ fn type_snapshot(text: &str) -> milaniem::engine::UiSnapshot {
 #[test]
 fn single_initial_letters_expand_to_full_host_cap_and_keep_prefix_order() {
     let (work, dict) = setup_dict("expand");
-    assert!(milaniem::engine::init(dict.to_str().unwrap()), "engine init failed");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
 
     for (letter, old_top) in [
         ("d", vec!["的", "得", "地", "对", "但", "等", "都", "到"]),
@@ -55,19 +55,19 @@ fn single_initial_letters_expand_to_full_host_cap_and_keep_prefix_order() {
     }
 
     // v0.9.95：合法音节错拼与末尾重复字母笔误由 probe 权重门禁确认（不硬编码词表）
-    milaniem::engine::reset();
-    for ch in "zhonggou".chars() { let _ = milaniem::engine::push_key_snapshot(&ch.to_string()); }
-    let transposed = milaniem::engine::probe_corrections("zhongguo");
+    milanime::engine::reset();
+    for ch in "zhonggou".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    let transposed = milanime::engine::probe_corrections("zhongguo");
     assert_eq!(transposed.first().map(String::as_str), Some("zhongguo"), "zhonggou 应探测到 zhongguo: {:?}", transposed);
     assert_eq!(transposed.get(1).map(String::as_str), Some("中国"));
     // 正常正确串 zhongguo 的换位探针必须被权重门禁拒绝，不改动首选
-    milaniem::engine::reset();
-    for ch in "zhongguo".chars() { let _ = milaniem::engine::push_key_snapshot(&ch.to_string()); }
-    assert!(milaniem::engine::probe_corrections("zhonggou").is_empty(), "正常 zhongguo 不得被 zhonggou 换位覆盖");
+    milanime::engine::reset();
+    for ch in "zhongguo".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    assert!(milanime::engine::probe_corrections("zhonggou").is_empty(), "正常 zhongguo 不得被 zhonggou 换位覆盖");
     // 末尾重复字母：删掉最后一个 o 后，正确整句词频与带「哦」错串接近也应按精确音节长度优先
-    milaniem::engine::reset();
-    for ch in "jintiantianqizhenhaoo".chars() { let _ = milaniem::engine::push_key_snapshot(&ch.to_string()); }
-    let dup_tail = milaniem::engine::probe_corrections("jintiantianqizhenhao");
+    milanime::engine::reset();
+    for ch in "jintiantianqizhenhaoo".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    let dup_tail = milanime::engine::probe_corrections("jintiantianqizhenhao");
     assert_eq!(dup_tail.first().map(String::as_str), Some("jintiantianqizhenhao"), "末尾重复 o 应识别为删一字母: {:?}", dup_tail);
     assert_eq!(dup_tail.get(1).map(String::as_str), Some("今天天气真好"));
 
@@ -77,43 +77,43 @@ fn single_initial_letters_expand_to_full_host_cap_and_keep_prefix_order() {
         "nihao 应保留 你好，Top8={:?}", nihao.candidates.iter().take(8).collect::<Vec<_>>());
     assert!(nihao.candidates.len() <= 40);
 
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
 
 #[test]
 fn backspace_to_single_letter_reexpands_and_plain_snapshot_is_stable() {
     let (work, dict) = setup_dict("backspace");
-    assert!(milaniem::engine::init(dict.to_str().unwrap()), "engine init failed");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
 
-    milaniem::engine::reset();
-    let _ = milaniem::engine::push_key_snapshot("n");
-    let _ = milaniem::engine::push_key_snapshot("i");
-    let back = milaniem::engine::push_key_snapshot("backspace");
+    milanime::engine::reset();
+    let _ = milanime::engine::push_key_snapshot("n");
+    let _ = milanime::engine::push_key_snapshot("i");
+    let back = milanime::engine::push_key_snapshot("backspace");
     assert_eq!(back.preedit, "n");
     assert_eq!(back.candidates.len(), 40, "删除回单字母 n 后也应展开到 40");
 
     // 重复读取当前快照（不按键）保持同样 40 条且不重复请求引擎展开导致状态损坏
-    let again = milaniem::engine::snapshot();
+    let again = milanime::engine::snapshot();
     assert_eq!(again.preedit, "n");
     assert_eq!(again.candidates, back.candidates);
     // 多次重复快照仍稳定（expanded_initial 标记命中，不反复调用 expand_initial_candidates）
     for _ in 0..20 {
-        let s = milaniem::engine::snapshot();
+        let s = milanime::engine::snapshot();
         assert_eq!(s.candidates, back.candidates);
     }
     // 选中上屏后重开同字母组字（会 commit 并清空字典缓存），仍应展开到 40 且顺序一致
-    let committed = milaniem::engine::select(0);
+    let committed = milanime::engine::select(0);
     assert!(!committed.is_empty());
-    let reopened = milaniem::engine::push_key_snapshot("n");
+    let reopened = milanime::engine::push_key_snapshot("n");
     assert_eq!(reopened.preedit, "n");
     assert_eq!(reopened.candidates.len(), 40);
     assert_eq!(reopened.candidates, back.candidates);
     // reset/退格切换后再次输入同一字母也不回归
-    milaniem::engine::reset();
-    let after_reset = milaniem::engine::push_key_snapshot("n");
+    milanime::engine::reset();
+    let after_reset = milanime::engine::push_key_snapshot("n");
     assert_eq!(after_reset.candidates, back.candidates);
 
-    milaniem::engine::shutdown();
+    milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }

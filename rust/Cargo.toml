@@ -1,12 +1,12 @@
 [package]
-name = "milaniem"
+name = "milanime"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [lib]
-name = "milaniem"
-# cdylib：Android 通过 System.loadLibrary("milaniem") 加载的动态库
+name = "milanime"
+# cdylib：Android 通过 System.loadLibrary("milanime") 加载的动态库
 # rlib：让桌面冒烟示例（examples/host_smoke.rs）可以直接调用同一份 engine.rs 代码
 crate-type = ["cdylib", "rlib"]
 
