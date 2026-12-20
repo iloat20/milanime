@@ -1,0 +1,778 @@
+# 米兰键盘（milanime）金融/股票证券/基金/财报/宏观/商品衍生词库（可审计数据源）
+# 列：词 <TAB> 全拼（音节空格分隔） <TAB> 权重 <TAB> 类别
+# 本项目原创整理，不含商业词库、个股推荐或投资建议；合并脚本 scripts/merge-common-lexicon.py 幂等可复现。
+
+# ===== 股市交易 =====
+股票	gu piao	20000	股市交易
+证券	zheng quan	20000	股市交易
+基金	ji jin	20000	股市交易
+债券	zhai quan	20000	股市交易
+期货	qi huo	20000	股市交易
+期权	qi quan	20000	股市交易
+港股	gang gu	20000	股市交易
+美股	mei gu	20000	股市交易
+A股	a gu	20000	股市交易
+B股	b gu	20000	股市交易
+H股	h gu	20000	股市交易
+科创板	ke chuang ban	20000	股市交易
+创业板	chuang ye ban	20000	股市交易
+北交所	bei jiao suo	20000	股市交易
+上交所	shang jiao suo	20000	股市交易
+深交所	shen jiao suo	20000	股市交易
+新三板	xin san ban	20000	股市交易
+主板	zhu ban	20000	股市交易
+中小板	zhong xiao ban	20000	股市交易
+注册制	zhu ce zhi	20000	股市交易
+退市	tui shi	20000	股市交易
+上市	shang shi	20000	股市交易
+IPO	ipo	20000	股市交易
+打新	da xin	20000	股市交易
+新股	xin gu	20000	股市交易
+次新股	ci xin gu	20000	股市交易
+涨停	zhang ting	20000	股市交易
+跌停	die ting	20000	股市交易
+涨停板	zhang ting ban	20000	股市交易
+跌停板	die ting ban	20000	股市交易
+一字板	yi zi ban	20000	股市交易
+连板	lian ban	20000	股市交易
+首板	shou ban	20000	股市交易
+二板	er ban	20000	股市交易
+三板	san ban	20000	股市交易
+炸板	zha ban	20000	股市交易
+封板	feng ban	20000	股市交易
+开板	kai ban	20000	股市交易
+打板	da ban	20000	股市交易
+天地板	tian di ban	20000	股市交易
+地天板	di tian ban	20000	股市交易
+集合竞价	ji he jing jia	20000	股市交易
+连续竞价	lian xu jing jia	20000	股市交易
+早盘	zao pan	20000	股市交易
+午盘	wu pan	20000	股市交易
+尾盘	wei pan	20000	股市交易
+盘前	pan qian	20000	股市交易
+盘后	pan hou	20000	股市交易
+开盘	kai pan	20000	股市交易
+收盘	shou pan	20000	股市交易
+高开	gao kai	20000	股市交易
+低开	di kai	20000	股市交易
+平开	ping kai	20000	股市交易
+高走	gao zou	20000	股市交易
+低走	di zou	20000	股市交易
+红盘	hong pan	20000	股市交易
+绿盘	lv pan	20000	股市交易
+平盘	ping pan	20000	股市交易
+横盘	heng pan	20000	股市交易
+盘整	pan zheng	20000	股市交易
+上涨	shang zhang	20000	股市交易
+下跌	xia die	20000	股市交易
+大涨	da zhang	20000	股市交易
+大跌	da die	20000	股市交易
+暴涨	bao zhang	20000	股市交易
+暴跌	bao die	20000	股市交易
+反弹	fan tan	20000	股市交易
+回调	hui tiao	20000	股市交易
+反转	fan zhuan	20000	股市交易
+震荡	zhen dang	20000	股市交易
+拉升	la sheng	20000	股市交易
+跳水	tiao shui	20000	股市交易
+冲高	chong gao	20000	股市交易
+回落	hui luo	20000	股市交易
+突破	tu po	20000	股市交易
+跌破	die po	20000	股市交易
+假突破	jia tu po	20000	股市交易
+回踩	hui cai	20000	股市交易
+支撑位	zhi cheng wei	20000	股市交易
+压力位	ya li wei	20000	股市交易
+箱体	xiang ti	20000	股市交易
+通道	tong dao	20000	股市交易
+趋势	qu shi	20000	股市交易
+趋势线	qu shi xian	20000	股市交易
+均线	jun xian	20000	股市交易
+五日线	wu ri xian	20000	股市交易
+十日线	shi ri xian	20000	股市交易
+二十日线	er shi ri xian	20000	股市交易
+六十日线	liu shi ri xian	20000	股市交易
+年线	nian xian	20000	股市交易
+半年线	ban nian xian	20000	股市交易
+季线	ji xian	20000	股市交易
+月线	yue xian	20000	股市交易
+周线	zhou xian	20000	股市交易
+日线	ri xian	20000	股市交易
+金叉	jin cha	20000	股市交易
+死叉	si cha	20000	股市交易
+多头	duo tou	20000	股市交易
+空头	kong tou	20000	股市交易
+多头排列	duo tou pai lie	20000	股市交易
+空头排列	kong tou pai lie	20000	股市交易
+做多	zuo duo	20000	股市交易
+做空	zuo kong	20000	股市交易
+看多	kan duo	20000	股市交易
+看空	kan kong	20000	股市交易
+看涨	kan zhang	20000	股市交易
+看跌	kan die	20000	股市交易
+逼空	bi kong	20000	股市交易
+踏空	ta kong	20000	股市交易
+套牢	tao lao	20000	股市交易
+解套	jie tao	20000	股市交易
+割肉	ge rou	20000	股市交易
+抄底	chao di	20000	股市交易
+追高	zhui gao	20000	股市交易
+杀跌	sha die	20000	股市交易
+止盈	zhi ying	20000	股市交易
+止损	zhi sun	20000	股市交易
+仓位	cang wei	20000	股市交易
+建仓	jian cang	20000	股市交易
+加仓	jia cang	20000	股市交易
+减仓	jian cang	20000	股市交易
+平仓	ping cang	20000	股市交易
+清仓	qing cang	20000	股市交易
+补仓	bu cang	20000	股市交易
+满仓	man cang	20000	股市交易
+空仓	kong cang	20000	股市交易
+重仓	chong cang	20000	股市交易
+轻仓	qing cang	20000	股市交易
+持仓	chi cang	20000	股市交易
+调仓	diao cang	20000	股市交易
+换仓	huan cang	20000	股市交易
+波段	bo duan	20000	股市交易
+短线	duan xian	20000	股市交易
+中线	zhong xian	20000	股市交易
+长线	chang xian	20000	股市交易
+低吸	di xi	20000	股市交易
+高抛	gao pao	20000	股市交易
+做T	zuo t	20000	股市交易
+日内交易	ri nei jiao yi	20000	股市交易
+网格交易	wang ge jiao yi	20000	股市交易
+量化交易	liang hua jiao yi	20000	股市交易
+程序化交易	cheng xu hua jiao yi	20000	股市交易
+高频交易	gao pin jiao yi	20000	股市交易
+融资融券	rong zi rong quan	20000	股市交易
+融资	rong zi	20000	股市交易
+融券	rong quan	20000	股市交易
+杠杆	gang gan	20000	股市交易
+配资	pei zi	20000	股市交易
+质押	zhi ya	20000	股市交易
+回购	hui gou	20000	股市交易
+大宗交易	da zong jiao yi	20000	股市交易
+龙虎榜	long hu bang	20000	股市交易
+席位	xi wei	20000	股市交易
+游资	you zi	20000	股市交易
+散户	san hu	20000	股市交易
+机构	ji gou	20000	股市交易
+主力	zhu li	20000	股市交易
+主力资金	zhu li zi jin	20000	股市交易
+北向资金	bei xiang zi jin	20000	股市交易
+南向资金	nan xiang zi jin	20000	股市交易
+净流入	jing liu ru	20000	股市交易
+净流出	jing liu chu	20000	股市交易
+资金流向	zi jin liu xiang	20000	股市交易
+两市	liang shi	20000	股市交易
+三大指数	san da zhi shu	20000	股市交易
+权重股	quan zhong gu	20000	股市交易
+周期股	zhou qi gu	20000	股市交易
+成长股	cheng zhang gu	20000	股市交易
+价值股	jia zhi gu	20000	股市交易
+概念股	gai nian gu	20000	股市交易
+赛道股	sai dao gu	20000	股市交易
+绩优股	ji you gu	20000	股市交易
+超跌股	chao die gu	20000	股市交易
+低价股	di jia gu	20000	股市交易
+小盘股	xiao pan gu	20000	股市交易
+中盘股	zhong pan gu	20000	股市交易
+大盘股	da pan gu	20000	股市交易
+壳资源	ke zi yuan	20000	股市交易
+ST股	st gu	20000	股市交易
+摘帽	zhai mao	20000	股市交易
+戴帽	dai mao	20000	股市交易
+恢复上市	hui fu shang shi	20000	股市交易
+终止上市	zhong zhi shang shi	20000	股市交易
+主动退市	zhu dong tui shi	20000	股市交易
+强制退市	qiang zhi tui shi	20000	股市交易
+面值退市	mian zhi tui shi	20000	股市交易
+财务退市	cai wu tui shi	20000	股市交易
+风险警示	feng xian jing shi	20000	股市交易
+退市整理期	tui shi zheng li qi	20000	股市交易
+涨停潮	zhang ting chao	20000	股市交易
+跌停潮	die ting chao	20000	股市交易
+千股跌停	qian gu die ting	20000	股市交易
+百股涨停	bai gu zhang ting	20000	股市交易
+普涨	pu zhang	20000	股市交易
+普跌	pu die	20000	股市交易
+轮动	lun dong	20000	股市交易
+抱团	bao tuan	20000	股市交易
+分歧	fen qi	20000	股市交易
+一致	yi zhi	20000	股市交易
+情绪周期	qing xu zhou qi	20000	股市交易
+赚钱效应	zhuan qian xiao ying	20000	股市交易
+亏钱效应	kui qian xiao ying	20000	股市交易
+
+# ===== 交易盘口 =====
+成交量	cheng jiao liang	15000	交易盘口
+成交额	cheng jiao e	15000	交易盘口
+换手率	huan shou lv	15000	交易盘口
+量比	liang bi	15000	交易盘口
+委比	wei bi	15000	交易盘口
+委差	wei cha	15000	交易盘口
+外盘	wai pan	15000	交易盘口
+内盘	nei pan	15000	交易盘口
+买盘	mai pan	15000	交易盘口
+卖盘	mai pan	15000	交易盘口
+买一	mai yi	15000	交易盘口
+卖一	mai yi	15000	交易盘口
+涨停价	zhang ting jia	15000	交易盘口
+跌停价	die ting jia	15000	交易盘口
+开盘价	kai pan jia	15000	交易盘口
+收盘价	shou pan jia	15000	交易盘口
+昨收	zuo shou	15000	交易盘口
+今开	jin kai	15000	交易盘口
+最高价	zui gao jia	15000	交易盘口
+最低价	zui di jia	15000	交易盘口
+振幅	zhen fu	15000	交易盘口
+涨幅	zhang fu	15000	交易盘口
+跌幅	die fu	15000	交易盘口
+涨幅榜	zhang fu bang	15000	交易盘口
+跌幅榜	die fu bang	15000	交易盘口
+缩量	suo liang	15000	交易盘口
+放量	fang liang	15000	交易盘口
+天量	tian liang	15000	交易盘口
+地量	di liang	15000	交易盘口
+量价关系	liang jia guan xi	15000	交易盘口
+量价背离	liang jia bei li	15000	交易盘口
+量价齐升	liang jia qi sheng	15000	交易盘口
+价升量增	jia sheng liang zeng	15000	交易盘口
+价跌量缩	jia die liang suo	15000	交易盘口
+大盘	da pan	15000	交易盘口
+小盘	xiao pan	15000	交易盘口
+盘面	pan mian	15000	交易盘口
+盘口	pan kou	15000	交易盘口
+竞价	jing jia	15000	交易盘口
+成交	cheng jiao	15000	交易盘口
+撮合	cuo he	15000	交易盘口
+挂单	gua dan	15000	交易盘口
+撤单	che dan	15000	交易盘口
+委托单	wei tuo dan	15000	交易盘口
+限价单	xian jia dan	15000	交易盘口
+市价单	shi jia dan	15000	交易盘口
+止损单	zhi sun dan	15000	交易盘口
+止盈单	zhi ying dan	15000	交易盘口
+冰山订单	bing shan ding dan	15000	交易盘口
+流动性	liu dong xing	15000	交易盘口
+深度	shen du	15000	交易盘口
+买卖价差	mai mai jia cha	15000	交易盘口
+滑点	hua dian	15000	交易盘口
+冲击成本	chong ji cheng ben	15000	交易盘口
+手续费	shou xu fei	15000	交易盘口
+佣金	yong jin	15000	交易盘口
+印花税	yin hua shui	15000	交易盘口
+过户费	guo hu fei	15000	交易盘口
+交易成本	jiao yi cheng ben	15000	交易盘口
+涨跌幅限制	zhang die fu xian zhi	15000	交易盘口
+涨跌停	zhang die ting	15000	交易盘口
+股票代码	gu piao dai ma	15000	交易盘口
+证券代码	zheng quan dai ma	15000	交易盘口
+交易所	jiao yi suo	15000	交易盘口
+证券公司	zheng quan gong si	15000	交易盘口
+券商	quan shang	15000	交易盘口
+经纪业务	jing ji ye wu	15000	交易盘口
+两融	liang rong	15000	交易盘口
+融资余额	rong zi yu e	15000	交易盘口
+融券余额	rong quan yu e	15000	交易盘口
+融资买入	rong zi mai ru	15000	交易盘口
+融券卖出	rong quan mai chu	15000	交易盘口
+转融通	zhuan rong tong	15000	交易盘口
+场外配资	chang wai pei zi	15000	交易盘口
+场内交易	chang nei jiao yi	15000	交易盘口
+场外交易	chang wai jiao yi	15000	交易盘口
+北证50	bei zheng wu shi	15000	交易盘口
+沪深300	hu shen san bai	15000	交易盘口
+中证500	zhong zheng wu bai	15000	交易盘口
+中证1000	zhong zheng yi qian	15000	交易盘口
+上证50	shang zheng wu shi	15000	交易盘口
+上证指数	shang zheng zhi shu	15000	交易盘口
+深证成指	shen zheng cheng zhi	15000	交易盘口
+创业板指	chuang ye ban zhi	15000	交易盘口
+科创50	ke chuang wu shi	15000	交易盘口
+恒生指数	heng sheng zhi shu	15000	交易盘口
+恒生科技	heng sheng ke ji	15000	交易盘口
+纳斯达克	na si da ke	15000	交易盘口
+道琼斯	dao qiong si	15000	交易盘口
+标普500	biao pu wu bai	15000	交易盘口
+日经225	ri jing er bai er shi wu	15000	交易盘口
+富时罗素	fu shi luo su	15000	交易盘口
+MSCI	msci	15000	交易盘口
+
+# ===== 公司财报 =====
+财报	cai bao	15000	公司财报
+年报	nian bao	15000	公司财报
+半年报	ban nian bao	15000	公司财报
+季报	ji bao	15000	公司财报
+一季报	yi ji bao	15000	公司财报
+中报	zhong bao	15000	公司财报
+三季报	san ji bao	15000	公司财报
+业绩预告	ye ji yu gao	15000	公司财报
+业绩快报	ye ji kuai bao	15000	公司财报
+业绩预增	ye ji yu zeng	15000	公司财报
+业绩预减	ye ji yu jian	15000	公司财报
+业绩暴雷	ye ji bao lei	15000	公司财报
+营收	ying shou	15000	公司财报
+营业收入	ying ye shou ru	15000	公司财报
+营业总收入	ying ye zong shou ru	15000	公司财报
+营业成本	ying ye cheng ben	15000	公司财报
+营业利润	ying ye li run	15000	公司财报
+利润总额	li run zong e	15000	公司财报
+净利润	jing li run	15000	公司财报
+归母净利润	gui mu jing li run	15000	公司财报
+扣非净利润	kou fei jing li run	15000	公司财报
+毛利	mao li	15000	公司财报
+毛利率	mao li lv	15000	公司财报
+净利率	jing li lv	15000	公司财报
+营业利润率	ying ye li run lv	15000	公司财报
+期间费用	qi jian fei yong	15000	公司财报
+三费	san fei	15000	公司财报
+费用率	fei yong lv	15000	公司财报
+研发费用	yan fa fei yong	15000	公司财报
+销售费用	xiao shou fei yong	15000	公司财报
+管理费用	guan li fei yong	15000	公司财报
+财务费用	cai wu fei yong	15000	公司财报
+所得税费用	suo de shui fei yong	15000	公司财报
+少数股东损益	shao shu gu dong sun yi	15000	公司财报
+息税前利润	xi shui qian li run	15000	公司财报
+EBITDA	ebitda	15000	公司财报
+EBIT	ebit	15000	公司财报
+每股收益	mei gu shou yi	15000	公司财报
+EPS	eps	15000	公司财报
+每股净资产	mei gu jing zi chan	15000	公司财报
+BPS	bps	15000	公司财报
+每股经营现金流	mei gu jing ying xian jin liu	15000	公司财报
+净资产收益率	jing zi chan shou yi lv	15000	公司财报
+ROE	roe	15000	公司财报
+总资产收益率	zong zi chan shou yi lv	15000	公司财报
+ROA	roa	15000	公司财报
+投入资本回报率	tou ru zi ben hui bao lv	15000	公司财报
+ROIC	roic	15000	公司财报
+资本回报率	zi ben hui bao lv	15000	公司财报
+资产负债率	zi chan fu zhai lv	15000	公司财报
+流动比率	liu dong bi lv	15000	公司财报
+速动比率	su dong bi lv	15000	公司财报
+现金比率	xian jin bi lv	15000	公司财报
+存货周转率	cun huo zhou zhuan lv	15000	公司财报
+应收账款周转率	ying shou zhang kuan zhou zhuan lv	15000	公司财报
+总资产周转率	zong zi chan zhou zhuan lv	15000	公司财报
+应收账款	ying shou zhang kuan	15000	公司财报
+应付账款	ying fu zhang kuan	15000	公司财报
+预收账款	yu shou zhang kuan	15000	公司财报
+合同负债	he tong fu zhai	15000	公司财报
+存货	cun huo	15000	公司财报
+固定资产	gu ding zi chan	15000	公司财报
+无形资产	wu xing zi chan	15000	公司财报
+在建工程	zai jian gong cheng	15000	公司财报
+商誉	shang yu	15000	公司财报
+商誉减值	shang yu jian zhi	15000	公司财报
+资产减值	zi chan jian zhi	15000	公司财报
+信用减值	xin yong jian zhi	15000	公司财报
+坏账准备	huai zhang zhun bei	15000	公司财报
+存货跌价准备	cun huo die jia zhun bei	15000	公司财报
+折旧	zhe jiu	15000	公司财报
+摊销	tan xiao	15000	公司财报
+资本开支	zi ben kai zhi	15000	公司财报
+资本支出	zi ben zhi chu	15000	公司财报
+经营现金流	jing ying xian jin liu	15000	公司财报
+经营性现金流	jing ying xing xian jin liu	15000	公司财报
+投资活动现金流	tou zi huo dong xian jin liu	15000	公司财报
+筹资活动现金流	chou zi huo dong xian jin liu	15000	公司财报
+自由现金流	zi you xian jin liu	15000	公司财报
+现金流量表	xian jin liu liang biao	15000	公司财报
+资产负债表	zi chan fu zhai biao	15000	公司财报
+利润表	li run biao	15000	公司财报
+所有者权益	suo you zhe quan yi	15000	公司财报
+股东权益	gu dong quan yi	15000	公司财报
+总资产	zong zi chan	15000	公司财报
+总负债	zong fu zhai	15000	公司财报
+有息负债	you xi fu zhai	15000	公司财报
+无息负债	wu xi fu zhai	15000	公司财报
+净负债率	jing fu zhai lv	15000	公司财报
+债务结构	zhai wu jie gou	15000	公司财报
+资本结构	zi ben jie gou	15000	公司财报
+净资产	jing zi chan	15000	公司财报
+总股本	zong gu ben	15000	公司财报
+流通股本	liu tong gu ben	15000	公司财报
+限售股	xian shou gu	15000	公司财报
+流通股	liu tong gu	15000	公司财报
+实际流通股	shi ji liu tong gu	15000	公司财报
+总市值	zong shi zhi	15000	公司财报
+流通市值	liu tong shi zhi	15000	公司财报
+分红	fen hong	15000	公司财报
+派息	pai xi	15000	公司财报
+股息	gu xi	15000	公司财报
+送转	song zhuan	15000	公司财报
+送股	song gu	15000	公司财报
+转增	zhuan zeng	15000	公司财报
+除权	chu quan	15000	公司财报
+除息	chu xi	15000	公司财报
+填权	tian quan	15000	公司财报
+贴权	tie quan	15000	公司财报
+股权登记日	gu quan deng ji ri	15000	公司财报
+除权除息日	chu quan chu xi ri	15000	公司财报
+分红率	fen hong lv	15000	公司财报
+派息率	pai xi lv	15000	公司财报
+股息率	gu xi lv	15000	公司财报
+股利支付率	gu li zhi fu lv	15000	公司财报
+留存收益	liu cun shou yi	15000	公司财报
+未分配利润	wei fen pei li run	15000	公司财报
+资本公积	zi ben gong ji	15000	公司财报
+盈余公积	ying yu gong ji	15000	公司财报
+政府补助	zheng fu bu zhu	15000	公司财报
+投资收益	tou zi shou yi	15000	公司财报
+公允价值	gong yun jia zhi	15000	公司财报
+公允价值变动损益	gong yun jia zhi bian dong sun yi	15000	公司财报
+汇兑损益	hui dui sun yi	15000	公司财报
+非经常性损益	fei jing chang xing sun yi	15000	公司财报
+股权激励	gu quan ji li	15000	公司财报
+股份支付	gu fen zhi fu	15000	公司财报
+员工持股	yuan gong chi gu	15000	公司财报
+股份回购	gu fen hui gou	15000	公司财报
+增持	zeng chi	15000	公司财报
+减持	jian chi	15000	公司财报
+举牌	ju pai	15000	公司财报
+要约收购	yao yue shou gou	15000	公司财报
+协议转让	xie yi zhuan rang	15000	公司财报
+增发	zeng fa	15000	公司财报
+定增	ding zeng	15000	公司财报
+配股	pei gu	15000	公司财报
+可转债	ke zhuan zhai	15000	公司财报
+可交换债	ke jiao huan zhai	15000	公司财报
+转股价	zhuan gu jia	15000	公司财报
+转股期	zhuan gu qi	15000	公司财报
+溢价率	yi jia lv	15000	公司财报
+折价率	zhe jia lv	15000	公司财报
+破净	po jing	15000	公司财报
+破发	po fa	15000	公司财报
+破净股	po jing gu	15000	公司财报
+市净率	shi jing lv	15000	公司财报
+市销率	shi xiao lv	15000	公司财报
+市现率	shi xian lv	15000	公司财报
+市盈率	shi ying lv	15000	公司财报
+静态市盈率	jing tai shi ying lv	15000	公司财报
+动态市盈率	dong tai shi ying lv	15000	公司财报
+滚动市盈率	gun dong shi ying lv	15000	公司财报
+估值	gu zhi	15000	公司财报
+估值修复	gu zhi xiu fu	15000	公司财报
+估值切换	gu zhi qie huan	15000	公司财报
+估值溢价	gu zhi yi jia	15000	公司财报
+估值折价	gu zhi zhe jia	15000	公司财报
+高估值	gao gu zhi	15000	公司财报
+低估值	di gu zhi	15000	公司财报
+杀估值	sha gu zhi	15000	公司财报
+业绩驱动	ye ji qu dong	15000	公司财报
+业绩超预期	ye ji chao yu qi	15000	公司财报
+业绩不及预期	ye ji bu ji yu qi	15000	公司财报
+预期差	yu qi cha	15000	公司财报
+景气度	jing qi du	15000	公司财报
+渗透率	shen tou lv	15000	公司财报
+市占率	shi zhan lv	15000	公司财报
+护城河	hu cheng he	15000	公司财报
+竞争格局	jing zheng ge ju	15000	公司财报
+商业模式	shang ye mo shi	15000	公司财报
+现金流折现	xian jin liu zhe xian	15000	公司财报
+戴维斯双击	dai wei si shuang ji	15000	公司财报
+戴维斯双杀	dai wei si shuang sha	15000	公司财报
+杀业绩	sha ye ji	15000	公司财报
+杀逻辑	sha luo ji	15000	公司财报
+中特估	zhong te gu	15000	公司财报
+国企改革	guo qi gai ge	15000	公司财报
+中字头	zhong zi tou	15000	公司财报
+并购重组	bing gou chong zu	15000	公司财报
+资产注入	zi chan zhu ru	15000	公司财报
+借壳上市	jie ke shang shi	15000	公司财报
+分拆上市	fen chai shang shi	15000	公司财报
+整体上市	zheng ti shang shi	15000	公司财报
+
+# ===== 基金理财 =====
+公募基金	gong mu ji jin	15000	基金理财
+私募基金	si mu ji jin	15000	基金理财
+股票型基金	gu piao xing ji jin	15000	基金理财
+混合型基金	hun he xing ji jin	15000	基金理财
+债券型基金	zhai quan xing ji jin	15000	基金理财
+指数型基金	zhi shu xing ji jin	15000	基金理财
+货币基金	huo bi ji jin	15000	基金理财
+联接基金	lian jie ji jin	15000	基金理财
+养老目标基金	yang lao mu biao ji jin	15000	基金理财
+基金经理	ji jin jing li	15000	基金理财
+基金公司	ji jin gong si	15000	基金理财
+基金净值	ji jin jing zhi	15000	基金理财
+单位净值	dan wei jing zhi	15000	基金理财
+累计净值	lei ji jing zhi	15000	基金理财
+基金份额	ji jin fen e	15000	基金理财
+基金规模	ji jin gui mo	15000	基金理财
+净值估算	jing zhi gu suan	15000	基金理财
+净值化	jing zhi hua	15000	基金理财
+申购	shen gou	15000	基金理财
+赎回	shu hui	15000	基金理财
+认购	ren gou	15000	基金理财
+定投	ding tou	15000	基金理财
+智能定投	zhi neng ding tou	15000	基金理财
+止盈定投	zhi ying ding tou	15000	基金理财
+申购费	shen gou fei	15000	基金理财
+赎回费	shu hui fei	15000	基金理财
+管理费	guan li fei	15000	基金理财
+托管费	tuo guan fei	15000	基金理财
+销售服务费	xiao shou fu wu fei	15000	基金理财
+持有期	chi you qi	15000	基金理财
+封闭期	feng bi qi	15000	基金理财
+建仓期	jian cang qi	15000	基金理财
+业绩基准	ye ji ji zhun	15000	基金理财
+超额收益	chao e shou yi	15000	基金理财
+相对收益	xiang dui shou yi	15000	基金理财
+绝对收益	jue dui shou yi	15000	基金理财
+年化收益	nian hua shou yi	15000	基金理财
+年化收益率	nian hua shou yi lv	15000	基金理财
+累计收益	lei ji shou yi	15000	基金理财
+最大回撤	zui da hui che	15000	基金理财
+回撤	hui che	15000	基金理财
+波动率	bo dong lv	15000	基金理财
+夏普比率	xia pu bi lv	15000	基金理财
+阿尔法	a er fa	15000	基金理财
+贝塔	bei ta	15000	基金理财
+跟踪误差	gen zong wu cha	15000	基金理财
+风险测评	feng xian ce ping	15000	基金理财
+风险等级	feng xian deng ji	15000	基金理财
+适当性	shi dang xing	15000	基金理财
+风险承受能力	feng xian cheng shou neng li	15000	基金理财
+投资顾问	tou zi gu wen	15000	基金理财
+投顾	tou gu	15000	基金理财
+智能投顾	zhi neng tou gu	15000	基金理财
+财富管理	cai fu guan li	15000	基金理财
+私人银行	si ren yin hang	15000	基金理财
+理财子公司	li cai zi gong si	15000	基金理财
+刚性兑付	gang xing dui fu	15000	基金理财
+打破刚兑	da po gang dui	15000	基金理财
+ETF	etf	15000	基金理财
+LOF	lof	15000	基金理财
+QDII	qdii	15000	基金理财
+FOF	fof	15000	基金理财
+REITs	reits	15000	基金理财
+养老FOF	yang lao fof	15000	基金理财
+目标日期基金	mu biao ri qi ji jin	15000	基金理财
+目标风险基金	mu biao feng xian ji jin	15000	基金理财
+指数增强	zhi shu zeng qiang	15000	基金理财
+被动指数	bei dong zhi shu	15000	基金理财
+主动管理	zhu dong guan li	15000	基金理财
+重仓股	chong cang gu	15000	基金理财
+前十大重仓股	qian shi da chong cang gu	15000	基金理财
+资产配置	zi chan pei zhi	15000	基金理财
+再平衡	zai ping heng	15000	基金理财
+仓位管理	cang wei guan li	15000	基金理财
+风险溢价	feng xian yi jia	15000	基金理财
+无风险利率	wu feng xian li lv	15000	基金理财
+贴现率	tie xian lv	15000	基金理财
+现值	xian zhi	15000	基金理财
+终值	zhong zhi	15000	基金理财
+复利	fu li	15000	基金理财
+单利	dan li	15000	基金理财
+72法则	qi shi er fa ze	15000	基金理财
+
+# ===== 银行宏观 =====
+央行	yang hang	15000	银行宏观
+中国人民银行	zhong guo ren min yin hang	15000	银行宏观
+证监会	zheng jian hui	15000	银行宏观
+国家金融监督管理总局	guo jia jin rong jian du guan li zong ju	15000	银行宏观
+美联储	mei lian chu	15000	银行宏观
+欧洲央行	ou zhou yang hang	15000	银行宏观
+日本央行	ri ben yang hang	15000	银行宏观
+英格兰银行	ying ge lan yin hang	15000	银行宏观
+商业银行	shang ye yin hang	15000	银行宏观
+国有银行	guo you yin hang	15000	银行宏观
+股份制银行	gu fen zhi yin hang	15000	银行宏观
+城商行	cheng shang hang	15000	银行宏观
+农商行	nong shang hang	15000	银行宏观
+政策性银行	zheng ce xing yin hang	15000	银行宏观
+投资银行	tou zi yin hang	15000	银行宏观
+银行理财	yin hang li cai	15000	银行宏观
+理财产品	li cai chan pin	15000	银行宏观
+存款	cun kuan	15000	银行宏观
+贷款	dai kuan	15000	银行宏观
+存款利率	cun kuan li lv	15000	银行宏观
+贷款利率	dai kuan li lv	15000	银行宏观
+存贷比	cun dai bi	15000	银行宏观
+不良贷款	bu liang dai kuan	15000	银行宏观
+不良率	bu liang lv	15000	银行宏观
+拨备覆盖率	bo bei fu gai lv	15000	银行宏观
+资本充足率	zi ben chong zu lv	15000	银行宏观
+核心一级资本	he xin yi ji zi ben	15000	银行宏观
+净息差	jing xi cha	15000	银行宏观
+净利差	jing li cha	15000	银行宏观
+同业业务	tong ye ye wu	15000	银行宏观
+同业存单	tong ye cun dan	15000	银行宏观
+表外业务	biao wai ye wu	15000	银行宏观
+影子银行	ying zi yin hang	15000	银行宏观
+信贷	xin dai	15000	银行宏观
+社融	she rong	15000	银行宏观
+社会融资规模	she hui rong zi gui mo	15000	银行宏观
+新增贷款	xin zeng dai kuan	15000	银行宏观
+信贷投放	xin dai tou fang	15000	银行宏观
+企业中长期贷款	qi ye zhong chang qi dai kuan	15000	银行宏观
+居民中长期贷款	ju min zhong chang qi dai kuan	15000	银行宏观
+M0	m ling	15000	银行宏观
+M1	m yi	15000	银行宏观
+M2	m er	15000	银行宏观
+货币供应量	huo bi gong ying liang	15000	银行宏观
+GDP	gdp	15000	银行宏观
+CPI	cpi	15000	银行宏观
+PPI	ppi	15000	银行宏观
+PMI	pmi	15000	银行宏观
+LPR	lpr	15000	银行宏观
+MLF	mlf	15000	银行宏观
+SLF	slf	15000	银行宏观
+逆回购	ni hui gou	15000	银行宏观
+正回购	zheng hui gou	15000	银行宏观
+公开市场操作	gong kai shi chang cao zuo	15000	银行宏观
+降准	jiang zhun	15000	银行宏观
+降息	jiang xi	15000	银行宏观
+加息	jia xi	15000	银行宏观
+降息周期	jiang xi zhou qi	15000	银行宏观
+加息周期	jia xi zhou qi	15000	银行宏观
+缩表	suo biao	15000	银行宏观
+扩表	kuo biao	15000	银行宏观
+量化宽松	liang hua kuan song	15000	银行宏观
+量化紧缩	liang hua jin suo	15000	银行宏观
+财政政策	cai zheng zheng ce	15000	银行宏观
+货币政策	huo bi zheng ce	15000	银行宏观
+积极财政	ji ji cai zheng	15000	银行宏观
+稳健货币	wen jian huo bi	15000	银行宏观
+财政赤字	cai zheng chi zi	15000	银行宏观
+赤字率	chi zi lv	15000	银行宏观
+专项债	zhuan xiang zhai	15000	银行宏观
+地方债	di fang zhai	15000	银行宏观
+城投债	cheng tou zhai	15000	银行宏观
+产业债	chan ye zhai	15000	银行宏观
+利率债	li lv zhai	15000	银行宏观
+信用债	xin yong zhai	15000	银行宏观
+国债	guo zhai	15000	银行宏观
+美债	mei zhai	15000	银行宏观
+收益率曲线	shou yi lv qu xian	15000	银行宏观
+倒挂	dao gua	15000	银行宏观
+利差	li cha	15000	银行宏观
+信用利差	xin yong li cha	15000	银行宏观
+汇率	hui lv	15000	银行宏观
+人民币汇率	ren min bi hui lv	15000	银行宏观
+中间价	zhong jian jia	15000	银行宏观
+美元指数	mei yuan zhi shu	15000	银行宏观
+离岸人民币	li an ren min bi	15000	银行宏观
+在岸人民币	zai an ren min bi	15000	银行宏观
+外汇储备	wai hui chu bei	15000	银行宏观
+资本外流	zi ben wai liu	15000	银行宏观
+通胀	tong zhang	15000	银行宏观
+通缩	tong suo	15000	银行宏观
+滞胀	zhi zhang	15000	银行宏观
+衰退	shuai tui	15000	银行宏观
+复苏	fu su	15000	银行宏观
+过热	guo re	15000	银行宏观
+软着陆	ruan zhuo lu	15000	银行宏观
+硬着陆	ying zhuo lu	15000	银行宏观
+经济周期	jing ji zhou qi	15000	银行宏观
+库存周期	ku cun zhou qi	15000	银行宏观
+产能周期	chan neng zhou qi	15000	银行宏观
+信用周期	xin yong zhou qi	15000	银行宏观
+宽货币	kuan huo bi	15000	银行宏观
+紧信用	jin xin yong	15000	银行宏观
+宽信用	kuan xin yong	15000	银行宏观
+风险偏好	feng xian pian hao	15000	银行宏观
+流动性陷阱	liu dong xing xian jing	15000	银行宏观
+国债收益率	guo zhai shou yi lv	15000	银行宏观
+美债收益率	mei zhai shou yi lv	15000	银行宏观
+到期收益率	dao qi shou yi lv	15000	银行宏观
+票面利率	piao mian li lv	15000	银行宏观
+久期	jiu qi	15000	银行宏观
+凸性	tu xing	15000	银行宏观
+信用评级	xin yong ping ji	15000	银行宏观
+违约	wei yue	15000	银行宏观
+展期	zhan qi	15000	银行宏观
+城投	cheng tou	15000	银行宏观
+中期票据	zhong qi piao ju	15000	银行宏观
+短期融资券	duan qi rong zi quan	15000	银行宏观
+
+# ===== 商品衍生品 =====
+黄金	huang jin	12000	商品衍生品
+白银	bai yin	12000	商品衍生品
+原油	yuan you	12000	商品衍生品
+铜	tong	12000	商品衍生品
+铝	lv	12000	商品衍生品
+螺纹钢	luo wen gang	12000	商品衍生品
+铁矿石	tie kuang shi	12000	商品衍生品
+煤炭	mei tan	12000	商品衍生品
+天然气	tian ran qi	12000	商品衍生品
+大宗商品	da zong shang pin	12000	商品衍生品
+现货	xian huo	12000	商品衍生品
+合约	he yue	12000	商品衍生品
+主力合约	zhu li he yue	12000	商品衍生品
+基差	ji cha	12000	商品衍生品
+升水	sheng shui	12000	商品衍生品
+贴水	tie shui	12000	商品衍生品
+移仓	yi cang	12000	商品衍生品
+保证金	bao zheng jin	12000	商品衍生品
+爆仓	bao cang	12000	商品衍生品
+强平	qiang ping	12000	商品衍生品
+强制平仓	qiang zhi ping cang	12000	商品衍生品
+套期保值	tao qi bao zhi	12000	商品衍生品
+对冲	dui chong	12000	商品衍生品
+套利	tao li	12000	商品衍生品
+跨期套利	kua qi tao li	12000	商品衍生品
+跨品种套利	kua pin zhong tao li	12000	商品衍生品
+股指期货	gu zhi qi huo	12000	商品衍生品
+股指期权	gu zhi qi quan	12000	商品衍生品
+商品期货	shang pin qi huo	12000	商品衍生品
+期货公司	qi huo gong si	12000	商品衍生品
+交割	jiao ge	12000	商品衍生品
+交割日	jiao ge ri	12000	商品衍生品
+行权价	xing quan jia	12000	商品衍生品
+到期日	dao qi ri	12000	商品衍生品
+权利金	quan li jin	12000	商品衍生品
+看涨期权	kan zhang qi quan	12000	商品衍生品
+看跌期权	kan die qi quan	12000	商品衍生品
+认购期权	ren gou qi quan	12000	商品衍生品
+认沽期权	ren gu qi quan	12000	商品衍生品
+隐含波动率	yin han bo dong lv	12000	商品衍生品
+波动率指数	bo dong lv zhi shu	12000	商品衍生品
+希腊字母	xi la zi mu	12000	商品衍生品
+Delta	delta	12000	商品衍生品
+Gamma	gamma	12000	商品衍生品
+Theta	theta	12000	商品衍生品
+Vega	vega	12000	商品衍生品
+保证金比例	bao zheng jin bi li	12000	商品衍生品
+杠杆倍数	gang gan bei shu	12000	商品衍生品
+风险准备金	feng xian zhun bei jin	12000	商品衍生品
+
+# ===== 热门公司 =====
+贵州茅台	gui zhou mao tai	12000	热门公司
+宁德时代	ning de shi dai	12000	热门公司
+比亚迪	bi ya di	12000	热门公司
+中国平安	zhong guo ping an	12000	热门公司
+招商银行	zhao shang yin hang	12000	热门公司
+工商银行	gong shang yin hang	12000	热门公司
+建设银行	jian she yin hang	12000	热门公司
+农业银行	nong ye yin hang	12000	热门公司
+中国银行	zhong guo yin hang	12000	热门公司
+中国石油	zhong guo shi you	12000	热门公司
+中国石化	zhong guo shi hua	12000	热门公司
+中国神华	zhong guo shen hua	12000	热门公司
+长江电力	chang jiang dian li	12000	热门公司
+美的集团	mei de ji tuan	12000	热门公司
+格力电器	ge li dian qi	12000	热门公司
+五粮液	wu liang ye	12000	热门公司
+隆基绿能	long ji lv neng	12000	热门公司
+中芯国际	zhong xin guo ji	12000	热门公司
+腾讯控股	teng xun kong gu	12000	热门公司
+阿里巴巴	a li ba ba	12000	热门公司
+美团	mei tuan	12000	热门公司
+小米集团	xiao mi ji tuan	12000	热门公司
+京东	jing dong	12000	热门公司
+拼多多	pin duo duo	12000	热门公司
+网易	wang yi	12000	热门公司
+百度	bai du	12000	热门公司
+快手	kuai shou	12000	热门公司
+理想汽车	li xiang qi che	12000	热门公司
+蔚来	wei lai	12000	热门公司
+小鹏汽车	xiao peng qi che	12000	热门公司
+特斯拉	te si la	12000	热门公司
+英伟达	ying wei da	12000	热门公司
+台积电	tai ji dian	12000	热门公司

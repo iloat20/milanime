@@ -30,7 +30,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_0_51";
+pub const DICT_CONTENT_ID: &str = "dict-v2_0_52";
 
 /// 单次 pushKey 最多返回的候选数（v0.9.94：单字母初始查询默认只返回 24 行，
 /// 单字母/短拼音场景由 [expand_single_letter_candidates] 调用引擎宿主展开接口取回被暂存候选，
