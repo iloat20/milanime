@@ -412,7 +412,13 @@ fn sentence_score_key(model_path: &str, context: &str, preedit: &str, texts: &[&
 fn sentence_score_worker(receiver: std::sync::mpsc::Receiver<SentenceScoreJob>) {
     // 单个后台线程持有每个模型路径一个 Reranker，保留其前缀 KV / 候选续算缓存。
     let mut rerankers: HashMap<String, msime_engine::SentenceReranker> = HashMap::new();
-    while let Ok(job) = receiver.recv() {
+    while let Ok(mut job) = receiver.recv() {
+        // 只保留排队中最新的输入状态，丢弃连续暂停产生的过期长句任务，避免模型队列拖慢最新结果。
+        while let Ok(newer) = receiver.try_recv() {
+            let mut cache = sentence_score_cache().lock().unwrap_or_else(|e| e.into_inner());
+            cache.pending.remove(&job.key);
+            job = newer;
+        }
         let mut scores = Vec::new();
         let started = std::time::Instant::now();
         if let Some(model) = msime_engine::shared_sentence_model(Path::new(&job.model_path)) {
@@ -440,7 +446,17 @@ fn sentence_score_sender() -> &'static SyncSender<SentenceScoreJob> {
         let (sender, receiver) = sync_channel(8);
         let _ = std::thread::Builder::new()
             .name("milanime-sentence-score".to_owned())
-            .spawn(move || sentence_score_worker(receiver));
+            .spawn(move || {
+                // 后台长句重排降低线程优先级：即使模型推理尚未结束，输入解码线程也优先获得 CPU。
+                #[cfg(unix)]
+                unsafe {
+                    unsafe extern "C" {
+                        fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+                    }
+                    setpriority(0, 0, 10);
+                }
+                sentence_score_worker(receiver);
+            });
         sender
     })
 }
@@ -1510,7 +1526,7 @@ fn sentence_async_disabled() -> bool {
     *DISABLED.get_or_init(|| std::env::var_os("MILANIME_NO_ASYNC_SENTENCE").is_some())
 }
 
-fn apply_sentence_scores(snap: &mut UiSnapshot, eligible: &[usize], m: usize, scores: &[f32]) {
+fn apply_sentence_scores(snap: &mut UiSnapshot, eligible: &[usize], m: usize, scores: &[f32], margin: f32) {
     if scores.len() != m {
         return;
     }
@@ -1520,7 +1536,7 @@ fn apply_sentence_scores(snap: &mut UiSnapshot, eligible: &[usize], m: usize, sc
             best_pos = j;
         }
     }
-    if best_pos > 0 && scores[best_pos] > scores[0] + 0.02 {
+    if best_pos > 0 && scores[best_pos] > scores[0] + margin {
         let best = snap.candidates[eligible[best_pos]].clone();
         let best_src = snap.sources.get(eligible[best_pos]).copied();
         for pos in (1..=best_pos).rev() {
@@ -1540,7 +1556,7 @@ fn apply_sentence_scores(snap: &mut UiSnapshot, eligible: &[usize], m: usize, sc
     }
 }
 
-fn sentence_keyboard_rerank_buf(engine: &mut Engine) {
+fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
     let Engine {
         snapshot_buf: snap,
         sentence_reranker,
@@ -1565,23 +1581,23 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine) {
         .filter(|s| !s.is_empty())
         .count()
         .max(1);
-    // 长句（>3 音节）候选串长、模型评分会显著抬高按键延迟，跳过；短键（<=3 音节）参与真实推理。
-    if syllables > 3 {
+    // 长句只在用户停顿后由空闲轮询送入后台模型；按键线程仅消费缓存结果，不增加按键延迟。
+    if syllables > 24 {
         *last_sentence_key = None;
         *sentence_pending = false;
         return;
     }
     let leader_src = snap.sources.first().copied().unwrap_or(0);
     let trusted_leader = leader_src == CAND_SOURCE_EXACT || leader_src == CAND_SOURCE_JIANPIN;
-    if trusted_leader {
-        // 精确/简拼整词首选：模型真实参与排序但尊重词典强命中，不覆盖（避免把你好型精确命中换成低频同音）。
+    if trusted_leader && syllables <= 3 {
+        // 精确/简拼整词首选：短键尊重词典强命中，不覆盖（避免把你好型精确命中换成低频同音）。
         *last_sentence_key = Some(sig);
         *sentence_pending = false;
         return;
     }
-    let mut eligible = [0usize; 6];
+    let mut eligible = [0usize; 8];
     let mut m = 0usize;
-    for i in 0..snap.candidates.len().min(9) {
+    for i in 0..snap.candidates.len().min(16) {
         let src = snap.sources.get(i).copied().unwrap_or(0);
         if snap.candidates[i].chars().count() == syllables
             && src != CAND_SOURCE_MIXED
@@ -1602,10 +1618,12 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine) {
         *sentence_pending = false;
         return;
     };
-    let mut texts = [""; 6];
+    let mut texts = [""; 8];
     for (slot, &idx) in texts[..m].iter_mut().zip(eligible[..m].iter()) {
         *slot = snap.candidates[idx].as_str();
     }
+    // 4–6 音节存在较多词典强短语，只有模型明显更优时才改首选；长句按低门槛精排。
+    let margin = if syllables <= 3 { 0.02 } else if syllables <= 6 { 0.22 } else { 0.02 };
     if sentence_async_disabled() {
         // A/B 与一键回滚路径：v0.9.97 同步推理语义（仅用于同机对照基准，默认不走此处）。
         let Some(reranker) = sentence_reranker.as_mut() else {
@@ -1617,7 +1635,7 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine) {
         SENTENCE_INFER_CALLS.fetch_add(1, Ordering::Relaxed);
         SENTENCE_INFER_CANDIDATES.fetch_add(m as u64, Ordering::Relaxed);
         SENTENCE_INFER_LAST_US.store(elapsed, Ordering::Relaxed);
-        apply_sentence_scores(snap, &eligible[..m], m, &scores);
+        apply_sentence_scores(snap, &eligible[..m], m, &scores, margin);
         *sentence_pending = false;
         *last_sentence_key = Some(rerank_signature(&snap.preedit, &snap.candidates));
         return;
@@ -1636,6 +1654,14 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine) {
             (None, cache.pending.insert(key))
         }
     };
+    if queue_now && !allow_infer && syllables > 3 {
+        // 4 音节以上的长句只在用户停顿后的空闲轮询入队；短键保留原行为，避免改变既有短词体验。
+        let mut cache = sentence_score_cache().lock().unwrap_or_else(|e| e.into_inner());
+        cache.pending.remove(&key);
+        *last_sentence_key = None;
+        *sentence_pending = true;
+        return;
+    }
     if queue_now {
         let job = SentenceScoreJob {
             key,
@@ -1658,13 +1684,13 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine) {
         *sentence_pending = true;
         return;
     };
-    apply_sentence_scores(snap, &eligible[..m], m, &scores);
+    apply_sentence_scores(snap, &eligible[..m], m, &scores, margin);
     *sentence_pending = false;
     *last_sentence_key = Some(rerank_signature(&snap.preedit, &snap.candidates));
 }
 
 /// 重新计算 engine.snapshot_buf（快照 + 单字展开 + 重排）；未变更的重复快照直接复用。
-fn refresh_snapshot(engine: &mut Engine) {
+fn refresh_snapshot(engine: &mut Engine, allow_sentence_infer: bool) {
     // 后台联想预取完成后在本次刷新无阻塞回填（未完成时保持空，后续刷新再取）。
     engine.session.poll_prediction();
     if engine.snapshot_valid && !engine.sentence_pending {
@@ -1682,7 +1708,7 @@ fn refresh_snapshot(engine: &mut Engine) {
         &mut engine.last_rerank_key,
         &mut engine.snapshot_buf,
     );
-    sentence_keyboard_rerank_buf(engine);
+    sentence_keyboard_rerank_buf(engine, allow_sentence_infer);
     // apply_usage_order 的比较器先按硬分层桶号排序，因此它返回后桶序已保证单调；
     // 无需在末尾重复做一次全量分层（此前每次收尾都多跑一遍 40 候选分桶）。
     apply_usage_order(engine);
@@ -1718,7 +1744,7 @@ pub fn push_key_snapshot_with<R>(key: &str, f: impl FnOnce(&UiSnapshot) -> R) ->
             &mut engine.last_rerank_key,
             &mut engine.snapshot_buf,
         );
-        sentence_keyboard_rerank_buf(engine);
+        sentence_keyboard_rerank_buf(engine, false);
         apply_usage_order(engine);
         engine.snapshot_valid = true;
         HOT_RERANK_US.with(|c| c.set(t_rerank.elapsed().as_micros() as u64));
@@ -1747,7 +1773,7 @@ pub fn push_sequence_snapshot_with<R>(keys: &str, f: impl FnOnce(&UiSnapshot) ->
                 engine.session.character(b, false);
             }
         }
-        refresh_snapshot(engine);
+        refresh_snapshot(engine, true);
         f(&engine.snapshot_buf)
     })
 }
@@ -1764,7 +1790,7 @@ pub fn snapshot_with<R>(f: impl FnOnce(&UiSnapshot) -> R) -> R {
             let empty = UiSnapshot::default();
             return f(&empty);
         };
-        refresh_snapshot(engine);
+        refresh_snapshot(engine, true);
         f(&engine.snapshot_buf)
     })
 }
@@ -1821,7 +1847,7 @@ pub fn select(index: usize) -> String {
 /// 未去重/未重排的原始候选表。直接传展示下标会选错词，因此先按当前展示顺序取回目标词，
 /// 再在原始候选表中找到它的位置。
 fn resolve_display_index(engine: &mut Engine, display_index: usize) -> usize {
-    refresh_snapshot(engine);
+    refresh_snapshot(engine, true);
     // 联想态：Session::select 直接按预测行下标取词，不需要映射。
     if engine.snapshot_buf.prediction {
         return display_index;
@@ -1870,7 +1896,7 @@ pub fn select_snapshot_with<R>(index: usize, f: impl FnOnce(&str, &UiSnapshot) -
             }
         }
         // 选词后若仍残留单个字母（如 dd 选掉首字剩 d），refresh_snapshot 会重新展开到 40 单字。
-        refresh_snapshot(engine);
+        refresh_snapshot(engine, true);
         f(&text, &engine.snapshot_buf)
     })
 }
@@ -1891,7 +1917,7 @@ pub fn remove_candidate_snapshot_with<R>(index: usize, f: impl FnOnce(bool, &UiS
         engine.snapshot_valid = false;
         engine.sentence_pending = false;
         let handled = engine.session.remove(raw_index).handled;
-        refresh_snapshot(engine);
+        refresh_snapshot(engine, true);
         f(handled, &engine.snapshot_buf)
     })
 }
