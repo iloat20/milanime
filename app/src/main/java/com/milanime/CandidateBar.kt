@@ -398,8 +398,7 @@ class CandidateBar(context: Context) : View(context) {
     private val toolRadius = 15.7f
     private val toolSize = 31.4f
     /** 圆钮圆心相对面板顶（候选栏坐标）高度：参考图 105px = 30dp */
-    /** 工具栏图标绘制中心 dp：与首行候选文字实际绘制 centerY 同一行（v0.9.94：28dp，较 v0.9.93 上移 2dp） */
-    private val toolbarCenterY = CandidateSpacing.CANDIDATE_ROW_CENTER_DP
+    /** 工具栏图标视觉绘制中心：同处候选行，较候选文字中心上移 2dp（v0.9.121：26dp） */
     /** 圆钮圆心到左右屏幕边缘：参考图 110px / 112px */
     private val toolEdgeLeft = CandidateSpacing.TOOLBAR_EDGE_LEFT_DP
     private val toolEdgeRight = CandidateSpacing.TOOLBAR_EDGE_RIGHT_DP
@@ -1095,7 +1094,7 @@ class CandidateBar(context: Context) : View(context) {
                 chevronPaint.color = if (pressed) {
                     if (glassMode) ToolbarIconTone.GLASS_CHEVRON_PRESSED_ARGB else ToolbarIconTone.DARK_CHEVRON_PRESSED_ARGB
                 } else normal
-                drawChevron(canvas, slot.rect.centerX(), slot.rect.centerY(), up = false)
+                drawChevron(canvas, slot.rect.centerX(), CandidateSpacing.candidateIconCenterYPx(density), up = false)
             }
             KIND_COLLAPSE -> {
                 if (expanded && gridScrollY > 0f) {
@@ -1111,9 +1110,9 @@ class CandidateBar(context: Context) : View(context) {
                 chevronPaint.color = if (pressed) {
                     if (glassMode) ToolbarIconTone.GLASS_CHEVRON_PRESSED_ARGB else ToolbarIconTone.DARK_CHEVRON_PRESSED_ARGB
                 } else normal
-                drawChevron(canvas, slot.rect.centerX(), slot.rect.centerY(), up = true)
+                drawChevron(canvas, slot.rect.centerX(), CandidateSpacing.candidateIconCenterYPx(density), up = true)
             }
-            KIND_TOOL_BASE -> drawToolIcon(canvas, slot.index, slot.rect.centerX(), slot.rect.centerY(), pressed)
+            KIND_TOOL_BASE -> drawToolIcon(canvas, slot.index, slot.rect.centerX(), CandidateSpacing.candidateIconCenterYPx(density), pressed)
             else -> Unit
         }
     }
@@ -1179,7 +1178,7 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 空闲态工具栏图标（线稿矢量，与键盘图标同一画风） ----------
 
     private fun drawToolbar(canvas: Canvas) {
-        val cy = toolbarCenterY * density
+        val cy = CandidateSpacing.candidateIconCenterYPx(density)
         val settingsCx = toolEdgeLeft * density
         val hideCx = width - toolEdgeRight * density
         val clipCx = hideCx - toolGapClipboardToHide * density
