@@ -143,3 +143,25 @@ fn jianpin_dictionary_word_beats_character_by_character_sentence() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn jianpin_trailing_particle_is_completed_and_garbage_word_salad_filtered() {
+    let (work, dict) = setup_dict("jianpin_particle");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    milanime::engine::reset();
+    let mut snap = milanime::engine::UiSnapshot::default();
+    for ch in "gldd".chars() {
+        snap = milanime::engine::push_key_snapshot(&ch.to_string());
+    }
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("高利贷的"), "g'l'd'd 应补全为 高利贷的");
+    assert!(!snap.candidates.iter().any(|w| w == "管理的的" || w == "管理的等" || w == "过来的的"), "四字简拼虚词垃圾组合应被过滤");
+    // 已有完整词典简拼整词时不得被合成候选抢占（w's'm -> 为什么）。
+    milanime::engine::reset();
+    let mut snap2 = milanime::engine::UiSnapshot::default();
+    for ch in "wsm".chars() {
+        snap2 = milanime::engine::push_key_snapshot(&ch.to_string());
+    }
+    assert_eq!(snap2.candidates.first().map(String::as_str), Some("为什么"));
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}

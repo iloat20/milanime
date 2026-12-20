@@ -1377,6 +1377,72 @@ fn promote_full_dictionary_hits(snap: &mut UiSnapshot, flags: &[bool; CANDIDATE_
     true
 }
 
+/// 纯简拼逐字拼接出的四字候选若只是“词 + 的/得/地/对/但”等虚词叠用（如 管理的的/过来了的），
+/// 对用户没有实际组词价值，过滤掉，避免展开面板铺满同音垃圾组合。
+fn is_low_quality_jianpin_completion(word: &str, item: &msime_engine::WordItem) -> bool {
+    if !item.sentence_association || !item.canonical_pinyin.is_empty() {
+        return false;
+    }
+    let chars: Vec<char> = word.chars().collect();
+    if chars.len() != 4 {
+        return false;
+    }
+    let is_particle = |c: char| matches!(c, '的' | '得' | '地' | '了' | '着' | '过' | '对' | '但' | '吗' | '呢' | '吧' | '啊');
+    // 4 字纯简拼合成句第 3 字是“的/得/地”时，几乎都是“管理+的+等/都/到…”这类虚词拼接，无词库整词支撑。
+    let particle_middle = matches!(chars[2], '的' | '得' | '地');
+    let repeated_particle = chars.windows(2).any(|w| w[0] == w[1] && is_particle(w[0]));
+    particle_middle || repeated_particle
+}
+
+/// 简拼输入尾随单个声母（如 g'l'd'd 的最后一个 d）：映射为最常见的高频虚词，用于补全“词库整词 + 的/了/吗”类短语。
+fn trailing_particle_for_initial(initial: &str) -> Option<&'static str> {
+    match initial {
+        "d" => Some("的"),
+        "l" => Some("了"),
+        "m" => Some("吗"),
+        "b" => Some("吧"),
+        "a" => Some("啊"),
+        "n" => Some("呢"),
+        "y" => Some("呀"),
+        "z" => Some("着"),
+        "o" => Some("哦"),
+        "g" => Some("过"),
+        _ => None,
+    }
+}
+
+/// 判断是否为纯声母简拼（每个分段恰好 1 个 ASCII 字母，如 g'l'd'd）。
+fn is_pure_initial_preedit(preedit: &str) -> bool {
+    let mut any = false;
+    for seg in preedit.split('\'') {
+        if seg.is_empty() { continue; }
+        any = true;
+        if seg.len() != 1 || !seg.as_bytes()[0].is_ascii_lowercase() { return false; }
+    }
+    any
+}
+
+/// 词库整词读音恰好是简拼输入去掉最后一个声母前缀时，返回补全后的短语（如 高利贷 + d → 高利贷的）。
+fn synthesize_jianpin_particle_completion(preedit: &str, item: &msime_engine::WordItem) -> Option<String> {
+    if !item.sentence_association && item.source == msime_engine::CandidateSource::Database
+        && !item.fuzzy && item.corrected_from.is_empty()
+        && item.word.chars().count() >= 2
+        && is_pure_initial_preedit(preedit)
+        && is_pure_initial_preedit(&item.pinyin)
+    {
+        let pre_segs: Vec<&str> = preedit.split('\'').filter(|s| !s.is_empty()).collect();
+        let word_segs: Vec<&str> = item.pinyin.split('\'').filter(|s| !s.is_empty()).collect();
+        if pre_segs.len() == word_segs.len() + 1 && pre_segs[..word_segs.len()] == word_segs[..] {
+            let suffix = trailing_particle_for_initial(pre_segs[word_segs.len()])?;
+            let word = item.word.as_str();
+            if !word.ends_with(suffix) {
+                return Some(format!("{word}{suffix}"));
+            }
+        }
+    }
+    None
+}
+
 /// 把当前引擎展示快照填充到 engine.snapshot_buf（候选 Vec/preedit/去重表跨键复用，保持原顺序/去重/40 上限）。
 /// v0.9.99：普通全拼/联想路径直接借用 vendor 候选切片，不再调用 display_snapshot() 复制整份 SessionSnapshot
 /// （候选 Vec、WordItem、sources/annotations/answers 多个 Vec、preedit/segmentation 等字符串）。
@@ -1457,6 +1523,7 @@ fn snapshot_of_into(engine: &mut Engine) {
     out.sources.clear();
     seen_buckets.clear();
     let mut dict_hit_flags = [false; CANDIDATE_POOL_LIMIT];
+    let mut synth_front: Vec<String> = Vec::new();
     // 每个分桶最多保留一条短整句（避免纠错整句先出现而把精确整句过滤掉）。
     let mut kept_sentence = [false; 4];
     let mut out_count = 0usize;
@@ -1467,6 +1534,16 @@ fn snapshot_of_into(engine: &mut Engine) {
         }
         let word_cow = session.display_candidate_word(item, prediction);
         let word = word_cow.as_ref();
+        if is_low_quality_jianpin_completion(word, item) {
+            continue;
+        }
+        if synth_front.len() < 4 {
+            if let Some(syn) = synthesize_jianpin_particle_completion(preedit, item) {
+                if !synth_front.iter().any(|w| w == &syn) {
+                    synth_front.push(syn);
+                }
+            }
+        }
         if word.is_empty() {
             continue;
         }
@@ -1498,7 +1575,24 @@ fn snapshot_of_into(engine: &mut Engine) {
     }
     out.candidates.truncate(out_count);
     out.sources.truncate(out_count);
-    out.exact_dict_leader = promote_full_dictionary_hits(out, &dict_hit_flags);
+    let dict_leader = promote_full_dictionary_hits(out, &dict_hit_flags);
+    let mut synth_added = false;
+    // 已有完整匹配输入的词库简拼整词（如 w's'm -> 为什么）时不再合成“我是吗”；仅在没有全输入整词时补全。
+    if !dict_leader {
+        for syn in synth_front.iter().rev() {
+            if out.candidates.iter().any(|w| w == syn) {
+                continue;
+            }
+            out.candidates.insert(0, syn.clone());
+            out.sources.insert(0, CAND_SOURCE_JIANPIN);
+            synth_added = true;
+        }
+    }
+    if out.candidates.len() > CANDIDATE_POOL_LIMIT {
+        out.candidates.truncate(CANDIDATE_POOL_LIMIT);
+        out.sources.truncate(CANDIDATE_POOL_LIMIT);
+    }
+    out.exact_dict_leader = dict_leader || synth_added;
     enforce_snapshot_layers(out);
     out.candidates.truncate(MAX_CANDIDATES);
     out.sources.truncate(MAX_CANDIDATES);
