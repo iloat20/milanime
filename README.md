@@ -92,6 +92,7 @@ export PATH="$JAVA_HOME/bin:$HOME/.cargo/bin:$ANDROID_HOME/build-tools/36.0.0:$P
 ./scripts/build-rust.sh
 
 # 2. 构建 release APK（已配置 R8 + 资源缩减，沿用 debug 签名便于覆盖安装）
+# 交付只构建 release APK，不再构建或交付 debug APK
 ./gradlew :app:assembleRelease --console=plain
 
 # 3. 验证
