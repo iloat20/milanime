@@ -17,6 +17,13 @@ class ExpandedGridPolicyTest {
         return ExpandedGridPolicy.geom(w, 300f * d, ExpandedGridPolicy.gridTop(anchor, top), CandidateSpacing.SIDE_PAD_DP, d, ref)
     }
 
+    @Test fun longGridCandidateTextIsEllipsizedWithoutChangingShortOnes() {
+        assertEquals("表达一下", ExpandedGridPolicy.ellipsizeForGrid("表达一下"))
+        assertEquals("百度一下也不等…", ExpandedGridPolicy.ellipsizeForGrid("百度一下也不等于需要不低于需要"))
+        assertEquals("abcdefgh", ExpandedGridPolicy.ellipsizeForGrid("abcdefgh"))
+        assertEquals("abcdefg…", ExpandedGridPolicy.ellipsizeForGrid("abcdefghi"))
+    }
+
     @Test fun firstRowStaysFoldedAndRestRowsMatchItsTextLeftAnchors() {
         val d = 3.5f; val w = 1256f; val single = 19.5f * d
         val g = refGeom(d, w)

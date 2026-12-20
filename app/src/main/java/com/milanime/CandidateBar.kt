@@ -733,6 +733,51 @@ class CandidateBar(context: Context) : View(context) {
         return out
     }
 
+    /** 展开网格显示文本/宽度缓存：首行保持折叠槽位原文，第 2 行起长候选省略号截断。 */
+    private var cachedGridTextsSource: List<String>? = null
+    private var cachedGridTextsFirst = -1
+    private var cachedGridTexts: List<String> = emptyList()
+    private var cachedGridWidthsSource: List<String>? = null
+    private var cachedGridWidthsSize = -1f
+    private var cachedGridWidthsFirst = -1
+    private var cachedGridWidths = FloatArray(0)
+
+    private fun gridFirstRowCount(): Int = minOf(candidates.size, effectiveSlotCount())
+
+    private fun ensureGridTexts(): List<String> {
+        val first = gridFirstRowCount()
+        if (cachedGridTextsSource === candidates && cachedGridTextsFirst == first) return cachedGridTexts
+        val n = candidates.size
+        val out = ArrayList<String>(n)
+        for (i in 0 until n) {
+            out += if (i < first) candidates[i] else ExpandedGridPolicy.ellipsizeForGrid(candidates[i])
+        }
+        cachedGridTexts = out
+        cachedGridTextsSource = candidates
+        cachedGridTextsFirst = first
+        return out
+    }
+
+    private fun ensureGridWidths(): FloatArray {
+        val texts = ensureGridTexts()
+        val first = gridFirstRowCount()
+        val sizePx = gridTextSize * density
+        if (cachedGridWidthsSource === candidates && cachedGridWidthsSize == sizePx &&
+            cachedGridWidthsFirst == first && cachedGridWidths.size == candidates.size
+        ) return cachedGridWidths
+        val n = candidates.size
+        if (cachedGridWidths.size != n) cachedGridWidths = FloatArray(n)
+        val folded = ensureCandidateWidths()
+        candPaint.textSize = sizePx
+        for (i in 0 until n) {
+            cachedGridWidths[i] = if (i < first) folded[i] else candPaint.measureText(texts[i])
+        }
+        cachedGridWidthsSource = candidates
+        cachedGridWidthsSize = sizePx
+        cachedGridWidthsFirst = first
+        return cachedGridWidths
+    }
+
     /** 展开网格最长候选文字宽度缓存：候选列表/字号不变时不逐帧重复 measureText */
     private var gridMaxWidthSource: List<String>? = null
     private var gridMaxWidthSize = -1f
@@ -788,7 +833,7 @@ class CandidateBar(context: Context) : View(context) {
 
     /** 展开网格按首行全部列锚点排布（含首行；长词按文字宽度顺延/跳列），命中/绘制/滚动都复用同一份矩形。 */
     private fun gridLayout(g: ExpandedGridPolicy.Geom): ExpandedGridPolicy.GridLayout =
-        ExpandedGridPolicy.layoutGrid(ensureCandidateWidths(), g)
+        ExpandedGridPolicy.layoutGrid(ensureGridWidths(), g)
 
     private fun gridHeight(): Float {
         val first = foldedFirstRowCells()
@@ -1106,7 +1151,8 @@ class CandidateBar(context: Context) : View(context) {
         }
         val paint = if (first) firstPaint else candPaint
         paint.textSize = gridTextSize * density
-        val text = candidates[slot.index]
+        val texts = ensureGridTexts()
+        val text = texts.getOrElse(slot.index) { candidates.getOrElse(slot.index) { "" } }
         val baseline = slot.rect.centerY() + baselineOffset(gridTextSize * density)
         // 字号固定 19sp 不缩小；v0.9.92 单元格宽=实际文字宽、left=列锚点（首行折叠槽位/首行文字左缘），
         // 以 centerX 居中绘制后文字左缘严格等于 cell.left，各行列左缘完全对齐。
