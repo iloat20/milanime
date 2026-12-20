@@ -169,7 +169,7 @@ class SettingsActivity : Activity() {
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             setPadding(0, dp(4), 0, dp(2))
         })
-        // 页头副标题：英文标识 milaniem（全小写），与中文名同处一眼可见
+        // 页头副标题：英文标识 milanime（全小写），与中文名同处一眼可见
         root.addView(TextView(this).apply {
             text = getString(R.string.settings_subtitle)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)

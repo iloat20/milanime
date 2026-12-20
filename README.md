@@ -1,8 +1,8 @@
 # 米兰键盘（milaniem）
 
-> 曾用代号 MiniIME / Milaniem；当前正式中文名「米兰键盘」，英文标识 `milaniem`（全小写）。
+> 曾用代号 MiniIME / Milaniem；当前正式中文名「米兰键盘」，设置页英文显示名 `milanime`（全小写；包名与原生库仍保留 `com.milaniem` / `libmilaniem`）。
 
-本地离线、默认 8 候选、带端侧整句模型 / 神经校对 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.106` / `versionCode 147`，包名 `com.milaniem`，中文名「米兰键盘」）。
+本地离线、默认 8 候选、带端侧整句模型 / 神经校对 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.107` / `versionCode 148`，包名 `com.milaniem`，中文名「米兰键盘」）。
 
 - **包名**：`com.milaniem`（v0.9.84 起由 `com.example.miniime` 更名；新应用，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（NativeInputView = CandidateBar + KeyboardView；不依赖 Compose）+ Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
@@ -127,6 +127,7 @@ adb shell ime set com.milaniem/.ImeService
 - v0.9.104 性能复核与精简：确认硬分层为固定 4 桶 O(n) 计数排序（暂存数组、无堆分配；微基准 40 候选 144ns、96 候选 306ns），移除累计频率后多余的收尾分层；累计频率先按候选预取次数再比较（避免比较器内哈希查找）；候选收集在精确/简拼/行内同属的最高桶已满 40 时安全早停；`host_bench` 增加快照 p95/p99 输出。行为与评测快照一致，仅时钟类行内候选随运行时间变化。
 - v0.9.105 vendor 组字热路径与测量污染治理：固定位置空表 500ms TTL 快速返回（同进程写入即时失效）；纠错抑制与词典查询的日志文件戳核对统一改为 250ms 节流、空抑制表零分配直接返回；主词典路径解析一次后缓存，消除每键 `symlink_metadata`；profile 开关改 `OnceLock` 且关闭时不调用 `Instant::now()`。固定 CPU 0 三轮中位：长句总 p50/p99 281/460→191/352µs、engine_char p50 206→77µs、vendor session≈74µs、mixed 153→12µs、snapshot 19/44µs、rerank 94µs；`a` p50 160→89µs、`s` 144→91µs。真机 Perfetto 仍因无设备 BLOCKED；跨进程外部 SQLite 写入对节流缓存最多延迟 250/500ms。
 - v0.9.106 非引擎 60% 与长句尾部拆解：同主机交替 A/B 确认非引擎主要是 `rerank`（长句 86→35µs）而非分层（分层仅 0.14–0.3µs）。神经重排只评分第 2..8 位中与第 2 候选等长的可重排候选（长句评分次数 38080→24220），跨候选复用一份 prefix KV 不再每候选复制 8KB，prefix token 用栈缓冲，未改序不重算第二次签名；x86_64 点积加 SSE2（整数结果逐位一致测试覆盖），arm64 保留 NEON。定位并修复长句 pos19/23/28 的词典尖峰来自 `mark_autocorrect_candidates` 的 O(候选×切分×长度) 重复折叠：切分/候选读音各折叠一次并复用缓冲（engine p99 229→105µs）；模糊合并改稳定计数排序 + 原地环置换（+8µs/键），长简拼先字节门禁零分配。同主机三轮交替 A/B：长句总 p50/p99 191/347→130/196µs，p99−p50 156→66µs，非引擎占比约 55%→41%；`a` 89/124→66/98µs，`s` 91/121→68/88µs，`nihao` 163/205→112/134µs。snapshot（收集/分层/截断）长句仍约 19µs，40 候选跨 JNI 未在主机基准内，真机 Perfetto 仍 BLOCKED。
+- v0.9.107 设置页英文显示名统一改为 `milanime`：页头副标题、关于页「英文名：milanime」与 `app_name_en` 资源同步更新；中文名「米兰键盘」、包名 `com.milaniem`、原生库名与技术标识不变。
 - 当前 release APK 约 **77 MB**（debug 约 81 MB；含 4.49 MB `sentence-model.safetensors`；arm64-v8a 单 ABI；R8 压缩后，含 5.1 MB 可选 `libmilaniem_llm.so`；v0.9.97 已移除英文长尾索引并精简英文源码，精确大小见交付报告）。
 
 ## 设计约束

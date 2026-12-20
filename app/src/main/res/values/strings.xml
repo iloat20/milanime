@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">米兰键盘</string>
-    <string name="app_name_en">milaniem</string>
+    <string name="app_name_en">milanime</string>
     <string name="subtype_zh">米兰键盘</string>
 
     <!-- 关于页 -->
     <string name="settings_title">米兰键盘</string>
-    <string name="settings_subtitle">milaniem</string>
-    <string name="about_name_en">英文名：milaniem</string>
+    <string name="settings_subtitle">milanime</string>
+    <string name="about_name_en">英文名：milanime</string>
     <string name="about_privacy">完全离线、零权限：不申请麦克风、网络、存储等任何权限，不采集或上传任何输入数据，也不做输入行为统计。</string>
     <string name="about_behavior">全拼输入，内置常见模糊音（zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang）；按键无震动、无音效；固定简体。</string>
     <!-- 键盘右下角动作键文案 -->
