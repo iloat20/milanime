@@ -1924,10 +1924,36 @@ class ImeService : InputMethodService() {
         composeInput?.setState(preedit, words, false)
         // 快照到达后立刻按最新预编辑重算发送键可用态（修 v0.9.85 首键 16ms 计时先到导致发送键一直灰）
         updateActionEnabled()
+        scheduleSentenceRefill(preedit)
         scheduleLlmRerank(preedit, words)
     }
 
+    private var sentenceRefillRunnables: List<Runnable>? = null
+
+    /**
+     * 长句句模型是空闲后台任务：停顿后再轮询引擎快照，命中缓存则平滑更新候选；
+     * 每次按键只消费缓存，不在按键线程等待模型。轮询只读当前快照，不改输入状态。
+     */
+    private fun scheduleSentenceRefill(preedit: String) {
+        sentenceRefillRunnables?.forEach { mainHandler.removeCallbacks(it) }
+        sentenceRefillRunnables = null
+        if (preedit.length < 5 || destroyed) return
+        val seq = llmSeq
+        val delays = longArrayOf(240L, 650L, 1200L, 1900L, 2800L)
+        val runnables = delays.map {
+            Runnable {
+                if (seq != llmSeq || destroyed || !composingNow || !chineseMode || actionCommitPending) return@Runnable
+                if (currentPreedit != preedit) return@Runnable
+                refreshCandidateBar()
+            }
+        }
+        sentenceRefillRunnables = runnables
+        runnables.forEachIndexed { i, r -> mainHandler.postDelayed(r, delays[i]) }
+    }
+
     private fun clearLlmPresentation() {
+        sentenceRefillRunnables?.forEach { mainHandler.removeCallbacks(it) }
+        sentenceRefillRunnables = null
         llmSeq++
         cancelLlmDebounce()
         llmEnhancer?.cancel()

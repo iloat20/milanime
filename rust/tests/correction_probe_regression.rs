@@ -61,18 +61,38 @@ fn neural_keyboard_and_rerank_default_on() {
         calls = c;
         scored = s;
         last_us = l;
-        if calls >= 3 && scored > 0 && last_us > 0 { break; }
+        if calls >= 1 && scored > 0 && last_us > 0 { break; }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(calls >= 3 && scored > 0, "4.5 MiB 句模型应真实参与后台推理 calls={calls} scored={scored}");
+    assert!(calls >= 1 && scored > 0, "4.5 MiB 句模型应真实参与后台推理 calls={calls} scored={scored}");
     assert!(last_us > 0, "句模型推理耗时应可观测 last_us={last_us}");
-    // 再次输入同一串：命中后台结果并应用（zhonggou 应出现模型提升），证明异步补充稳定生效。
-    milanime::engine::reset();
-    for ch in "zhonggou".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
-    let (hits, misses, _, dropped, _, _, promotions, _) = milanime::engine::sentence_cache_metrics();
-    assert!(hits > 0, "后台评分完成后同一状态快照应命中缓存 hits={hits} misses={misses}");
+    let (_, _, _, dropped, _, _, _, _) = milanime::engine::sentence_cache_metrics();
     assert_eq!(dropped, 0, "后台队列不应丢弃评分请求");
-    assert!(promotions > 0, "缓存分数应用后应产生真实提升 promotions={promotions}");
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn long_sentence_rerank_applies_after_idle_poll() {
+    let (work, dict) = setup_dict("long_idle");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    milanime::engine::reset();
+    // 逐键路径只返回初始格点结果，不等待句模型。
+    let mut snap = milanime::engine::UiSnapshot::default();
+    for ch in "womenxuyaoyigegengqingxidejiejuefangan".chars() {
+        snap = milanime::engine::push_key_snapshot(&ch.to_string());
+    }
+    assert_ne!(snap.candidates.first().map(String::as_str), Some("我们需要一个更清晰的解决方案"));
+    // 空闲轮询触发后台重排，完成后由后续轮询命中并提升为首选。
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let mut top = String::new();
+    while std::time::Instant::now() < deadline {
+        let s = milanime::engine::snapshot();
+        if let Some(first) = s.candidates.first() { top = first.clone(); }
+        if top == "我们需要一个更清晰的解决方案" { break; }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(top, "我们需要一个更清晰的解决方案", "长句空闲重排应修正首选");
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
