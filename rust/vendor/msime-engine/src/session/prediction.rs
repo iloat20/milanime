@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::dictionary::pinyin::PinyinDatabase;
+use crate::dictionary::prefix_index::PrefixIndex;
 use crate::dictionary::DictRow;
 use crate::lattice::offensive::is_offensive;
 use crate::text::is_all_han;
@@ -81,8 +82,13 @@ fn prefetch_state() -> &'static PrefetchState {
     })
 }
 
+struct PrefetchDictionary {
+    connection: Option<rusqlite::Connection>,
+    index: Option<PrefixIndex>,
+}
+
 fn prefetch_worker(rx: mpsc::Receiver<PrefetchJob>) {
-    let mut connections: HashMap<PathBuf, Option<rusqlite::Connection>> = HashMap::new();
+    let mut dictionaries: HashMap<PathBuf, PrefetchDictionary> = HashMap::new();
     while let Ok(job) = rx.recv() {
         let personal_rows = job
             .personal
@@ -92,12 +98,25 @@ fn prefetch_worker(rx: mpsc::Receiver<PrefetchJob>) {
         let dict_rows = if job.pinyin.is_empty() || !is_all_han(&job.word) {
             Vec::new()
         } else {
-            let connection = connections
-                .entry(job.key.db.clone())
-                .or_insert_with(|| PinyinDatabase::open_read_only_connection(&job.key.db));
-            match connection.as_ref() {
-                Some(connection) => PinyinDatabase::query_next_words_readonly(connection, &job.word, &job.pinyin, LIMIT),
-                None => Vec::new(),
+            let dictionary = dictionaries.entry(job.key.db.clone()).or_insert_with(|| {
+                let index = PrefixIndex::load(
+                    &job.key
+                        .db
+                        .with_file_name(crate::assets::PINYIN_INDEX),
+                );
+                let connection = if index.is_some() {
+                    None
+                } else {
+                    PinyinDatabase::open_read_only_connection(&job.key.db)
+                };
+                PrefetchDictionary { connection, index }
+            });
+            if let Some(index) = dictionary.index.as_ref() {
+                PinyinDatabase::query_next_words_with_index(index, &job.word, &job.pinyin, LIMIT)
+            } else if let Some(connection) = dictionary.connection.as_ref() {
+                PinyinDatabase::query_next_words_readonly(connection, &job.word, &job.pinyin, LIMIT)
+            } else {
+                Vec::new()
             }
         };
         let predicted = Arc::new(assemble(&job.word, &job.pinyin, personal_rows, dict_rows));

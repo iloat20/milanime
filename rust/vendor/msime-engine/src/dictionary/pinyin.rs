@@ -211,6 +211,9 @@ impl PinyinDatabase {
         if !first.is_ascii_lowercase() || limit == 0 {
             return Vec::new();
         }
+        if let Some(index) = self.index() {
+            return index.initial_prefix(prefix, limit);
+        }
         let sql = initial_sql(first, sql_limit(limit));
         // The upper bound is written out here in the reference too (QQ:1083).
         let upper_bound = key_prefix_upper_bound(prefix);
@@ -305,6 +308,13 @@ impl PinyinDatabase {
                 return hit;
             }
         }
+        if let Some(index) = self.index() {
+            let result = Self::next_words_from_index(index, word, pinyin, limit);
+            if let Ok(mut cache) = self.next_word_cache.lock() {
+                cache.put(cache_key, result.clone());
+            }
+            return result;
+        }
         let prefix = longer_phrase_prefix(&segments);
         let upper = key_prefix_upper_bound(&prefix);
         let initial = segments[0].as_bytes()[0];
@@ -353,6 +363,66 @@ impl PinyinDatabase {
             cache.put(cache_key, result.clone());
         }
         result
+    }
+
+    /// 基于 IDXM 的续词候选：按前缀扫描，按后缀去重，保留 MIN(key)/MAX(weight)，
+    /// 最终按权重降序、value 升序，截断到 limit（与 SQLite 版本语义一致）。
+    fn next_words_from_index(index: &PrefixIndex, word: &str, pinyin: &str, limit: usize) -> Vec<DictRow> {
+        let segments: Vec<String> = pinyin.split('\'').map(str::to_owned).collect();
+        let prefix = longer_phrase_prefix(&segments);
+        let mut best: HashMap<String, (String, i64)> = HashMap::new();
+        for row in index.prefix_rows(&prefix) {
+            let Some(suffix) = row.value.strip_prefix(word) else {
+                continue;
+            };
+            if suffix.is_empty() || !crate::text::is_all_han(suffix) {
+                continue;
+            }
+            let key = row.key.strip_prefix(&prefix).unwrap_or_default().to_owned();
+            match best.get_mut(suffix) {
+                Some((min_key, max_weight)) => {
+                    if key < *min_key {
+                        *min_key = key;
+                    }
+                    if row.weight > *max_weight {
+                        *max_weight = row.weight;
+                    }
+                }
+                None => {
+                    best.insert(suffix.to_owned(), (key, row.weight));
+                }
+            }
+        }
+        let mut result: Vec<DictRow> = best
+            .into_iter()
+            .map(|(suffix, (key, weight))| DictRow { key, value: suffix, weight })
+            .collect();
+        result.sort_by(|left, right| {
+            right
+                .weight
+                .cmp(&left.weight)
+                .then_with(|| left.value.cmp(&right.value))
+        });
+        result.truncate(limit);
+        result
+    }
+
+    /// 后台联想预取使用 IDXM 的入口（没有连接时也可查）。
+    pub(crate) fn query_next_words_with_index(
+        index: &PrefixIndex,
+        word: &str,
+        pinyin: &str,
+        limit: usize,
+    ) -> Vec<DictRow> {
+        let segments: Vec<String> = pinyin.split('\'').map(str::to_owned).collect();
+        if !crate::text::is_all_han(word)
+            || segments.len() != word.chars().count()
+            || !has_only_complete_pinyin_segments(&segments)
+            || limit == 0
+        {
+            return Vec::new();
+        }
+        Self::next_words_from_index(index, word, pinyin, limit.min(64))
     }
 
     /// v0.9.98：给后台联想预取用的轻量只读查询（不加载 37MiB PrefixIndex、不缓存/不占 Session 连接）。
@@ -720,12 +790,17 @@ impl PinyinDatabase {
 
     /// Whether any shipped single-character table holds `han` (QQ:1017-1050).
     pub fn han_char_exists(&self, han: &str) -> bool {
-        let Some(connection) = &self.connection else {
-            return false;
-        };
         if han.is_empty() {
             return false;
         }
+        if let Some(index) = self.index() {
+            if index.contains_single_char(han) {
+                return true;
+            }
+        }
+        let Some(connection) = &self.connection else {
+            return false;
+        };
         SHIPPED_INITIALS.bytes().any(|initial| {
             let Some(table) = quanpin_table(1, initial) else {
                 return false;
@@ -741,6 +816,11 @@ impl PinyinDatabase {
 
     /// 按原键的段数选表，查询 `key` 与 `value` 的首行权重（QD:484-499）。
     pub fn find_weight(&self, key: &str, value: &str) -> Option<i64> {
+        if let Some(index) = self.index() {
+            if let Some(weight) = index.find_weight(key, value) {
+                return Some(weight);
+            }
+        }
         let connection = self.connection.as_ref()?;
         let (table, _) = word_key_table(key)?;
         // 缺表或首步失败沿用参考实现的未找到结果（QD:490-497）。
