@@ -40,4 +40,17 @@ class ReleasePackagingContractTest {
         assertFalse(ignore.lines().any { it.trim() == "app/src/main/jniLibs/" })
         assertTrue(ignore.contains("keystore.properties"))
     }
+    @Test fun lexiconIndexFingerprintAndDataVersionAreSynchronized() {
+        val idx = File(root, "app/src/main/assets/dict/msime-pinyin.idx")
+        assertTrue("IDXM 拼音索引必须存在", idx.isFile)
+        val head = idx.inputStream().use { input -> ByteArray(4).also { input.read(it) } }
+        assertTrue("索引魔数应为 IDXM", String(head, Charsets.US_ASCII) == "IDXM")
+        val installer = File(root, "app/src/main/java/com/milanime/DictInstaller.kt").readText()
+        val expectedBytes = Regex("PINYIN_INDEX_BYTES = ([0-9_]+)L").find(installer)!!.groupValues[1].replace("_", "").toLong()
+        assertTrue("PINYIN_INDEX_BYTES 与随包索引长度不一致", expectedBytes == idx.length())
+        val version = Regex("DATA_VERSION = \"([^\"]+)\"").find(installer)!!.groupValues[1]
+        val rust = File(root, "rust/src/engine.rs").readText()
+        assertTrue("Rust DICT_CONTENT_ID 必须与 DATA_VERSION 同步", rust.contains("DICT_CONTENT_ID: &str = \"dict-v${version.replace('.', '_')}\""))
+    }
+
 }
