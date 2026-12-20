@@ -4,9 +4,8 @@ package com.milanime
  * 展开候选网格布局策略（纯 Kotlin，不依赖 Android）：
  * - 首行候选（含 unfolded 平时打字第一行）位置由折叠候选槽位决定：v0.9.92 整体左移 5dp 后（20→15dp）
  *   展开态第 1 行严格复用该折叠槽位几何（top/centerY/x/宽 全部不动，展开瞬间不跳）；
- * - v0.9.92 最终对齐口径：第 2 行起以首行可见槽位的【文字左缘 x】为列锚点（anchors[c]=firstRow[c].left），
- *   后续行候选文字左缘严格等于对应列锚点，与首行各列严格水平对齐；
- *   长词保持左锚点、宽度覆盖完整文字，并自动避开它覆盖的后续列锚点，不重叠、不压右侧箭头；
+ * - v0.9.117 统一间隔口径：首行继续复用折叠槽位（槽间固定 19dp）；第 2 行起从首行左基准起等间隔流式排布，
+ *   同行相邻候选的间隔恒为 PreferenceRules.CAND_ROW_GAP_DP（19dp），放不下整词才换行，不再跳列留出大空洞；
  * - 纵向行 pitch 固定紧凑 40dp（不再按面板全高把 5 行强行拉开），面板高度按实际行数自适应并在键盘/导航栏内钳制；
  * - 首行固定不随滚动；第二行起纵向滚动；右侧收起箭头仍用折叠态同锚点。
  */
@@ -114,15 +113,11 @@ object ExpandedGridPolicy {
     }
 
     /**
-     * 展开态网格排布（v0.9.92 最终对齐口径）：
-     * - 第 1 行：原样返回 [Geom.firstRow]（折叠槽位几何：v0.9.92 左移 5dp 后的 x/top/centerY/宽，展开前后不动）；
-     * - 第 1 行：保留折叠行全部可见候选（8 个或实际可容纳数量），同一批/同一顺序/同一 x/top/centerY；
- * - 第 2 行起：列数与第 1 行一致（K=firstRow.size），以第 1 行全部 K 个槽位的【文字左缘 x】为列锚点；
- *   anchors[c] = firstRow[c].left；
-     *   候选文字左缘严格等于所选列锚点（单元格 left=锚点 x，宽=文字实际宽，绘制时在等宽单元格内居中即左缘=锚点）；
-     *   若候选文字会盖住后续列锚点，则顺延到右侧第一个不重叠的列锚点；当前行放不下则换到下一行第 1 列；
-     *   列锚点右侧不越 dividerX（固定箭头安全区），长词完整显示、不裁切、不重叠；
-     * - 所有第 2 行起行 top = restTop + (row-1)*cellH，固定紧凑 pitch。
+     * 展开态网格排布（v0.9.117 统一间隔口径）：
+     * - 第 1 行：仍原样复用折叠候选槽位（槽间本来就是固定 19dp 间距，展开瞬间首行不跳）；
+     * - 第 2 行起：改为与折叠行相同的**等间隔流式排布**——从首行文字左缘起，候选依次紧跟，
+     *   相邻候选间距恒等于 [Geom.gapPx]（19dp），放不下下一个整词才换行，不再跳到远处列锚点产生大空洞；
+     * - 长词完整显示（调用方已把显示文本截到最多 8 个字符），所有行纵向中心沿用固定 40dp pitch。
      */
     fun layoutGrid(widthsPx: FloatArray, g: Geom): GridLayout {
         val n = widthsPx.size
@@ -132,52 +127,39 @@ object ExpandedGridPolicy {
         val K = if (g.firstRow.isNotEmpty()) minOf(g.firstRow.size, n) else minOf(COLS, n)
         val firstCells = if (g.firstRow.isNotEmpty()) g.firstRow.take(K) else {
             val left = g.left
+            val gap = g.gapPx
+            val cellW = ((g.rightLimit - left - gap * (K - 1).coerceAtLeast(0)) / K.coerceAtLeast(1)).coerceAtLeast(1f)
+            var l = left
             (0 until K).map { c ->
-                val l = left + c * g.cellW
-                Cell(l, g.gridTop, l + g.cellW, g.firstRowBottom)
+                val cell = Cell(l, g.gridTop, l + cellW, g.firstRowBottom)
+                l += cellW + gap
+                cell
             }
         }
         out.addAll(firstCells)
         if (n <= K) return GridLayout(out, 1, K)
 
-        // 列锚点 x = 第 1 行对应列实际文字左缘（无参考首行时按兜底等宽网格左缘）
-        val anchors = FloatArray(K) { c ->
-            if (g.firstRow.isNotEmpty()) firstCells[c].left else g.left + c * g.cellW
-        }
+        val leftBase = if (g.firstRow.isNotEmpty()) firstCells[0].left else g.left
         val rightLimit = g.rightLimit
+        val gap = g.gapPx.coerceAtLeast(0f)
         var row = 1
-        var searchCol = 0
-        var rowFreeX = -Float.MAX_VALUE
-        var maxRow = 0
+        var cursorX = leftBase
+        var rowHasItem = false
         for (i in K until n) {
-            val w = widthsPx[i].coerceAtLeast(1f)
-            // 在当前行从 searchCol 起找第一个不压前一候选、且整词放得进右界的列锚点
-            var placedCol = -1
-            val gap = g.gapPx
-            for (c in searchCol until K) {
-                val ax = anchors[c]
-                if (ax >= rowFreeX + gap - 0.01f && ax + w <= rightLimit + 0.01f) {
-                    placedCol = c
-                    break
-                }
-            }
-            if (placedCol < 0) {
+            val w = widthsPx[i].coerceAtLeast(1f).coerceAtMost((rightLimit - leftBase).coerceAtLeast(1f))
+            // 同一行相邻候选必须先留出固定 gapPx；剩余宽度不够整个词时换到下一行左基准。
+            if (rowHasItem && cursorX + w > rightLimit + 0.01f) {
                 row += 1
-                searchCol = 0
-                rowFreeX = -Float.MAX_VALUE
-                // 新行第 1 列（极端超宽词才可能超出右界，仍以锚点左缘对齐并至少覆盖文字宽）
-                placedCol = 0
+                cursorX = leftBase
+                rowHasItem = false
             }
-            val left = anchors[placedCol]
-            val right = if (left + w <= rightLimit + 0.01f) left + w
-                else minOf(left + w, rightLimit).coerceAtLeast(left + w) // 极端情况保证完整，通常不会触发
+            val left = cursorX
             val top = g.restTop + (row - 1) * g.cellH
-            out += Cell(left, top, right, top + g.cellH)
-            if (row > maxRow) maxRow = row
-            rowFreeX = left + w
-            searchCol = placedCol + 1
+            out += Cell(left, top, left + w, top + g.cellH)
+            cursorX = left + w + gap
+            rowHasItem = true
         }
-        return GridLayout(out, maxRow + 1, K)
+        return GridLayout(out, row + 1, K)
     }
 
     fun firstRowCount(g: Geom): Int = if (g.firstRow.isEmpty()) COLS else g.firstRow.size

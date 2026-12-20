@@ -872,13 +872,15 @@ class CandidateSpacingTest {
         assertTrue(longCell.width >= w4 - 0.01f)
         for (i in 6 until gl.cells.size) {
             val cell = gl.cells[i]
-            val textLeft = cell.centerX - widths[i] / 2f
-            // 每个后续候选的文字左缘必须落在首行某个列锚点上
-            assertTrue("文字左缘应落在首行列锚点之一，实际=$textLeft anchors=${firstLefts.toList()}", firstLefts.any { kotlin.math.abs(it - textLeft) < 0.02f })
+            val prev = gl.cells[i - 1]
             assertTrue("不越右侧安全线", cell.right <= anchor.dividerX + 0.01f)
             assertTrue("不压箭头", cell.right <= anchor.chevronCx - 8f * density + 0.01f)
             assertTrue("槽宽完整覆盖文字", cell.width >= widths[i] - 0.01f)
-            if (cell.top == gl.cells[i - 1].top) assertTrue("同行不重叠", cell.left >= gl.cells[i - 1].right - 0.01f)
+            if (cell.top == prev.top) {
+                assertEquals("同行候选间距统一 19dp", gap, cell.left - prev.right, 0.02f)
+            } else {
+                assertEquals("换行后左缘统一为首行左基准", firstLefts[0], cell.left, 0.01f)
+            }
         }
         // 命中矩形 = cell 矩形，长词命中框完整覆盖文字
         assertTrue(longCell.width >= w4 - 0.01f)
