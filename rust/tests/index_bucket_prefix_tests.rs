@@ -97,3 +97,47 @@ fn dual_backend_longer_phrases_and_flat_exact_stay_consistent() {
     let idx_flat = idx.query_exact_segmentations_keyed_flat(&segmentations, 10);
     assert_eq!(idx_flat, sql_flat);
 }
+
+#[test]
+fn index_mixed_filter_sorts_all_matches_by_weight_before_limit() {
+    let rows = [
+        ("tbl_2_n", "na'hao", "拿好", 100),
+        ("tbl_2_n", "ne'hao", "哪好", 200),
+        ("tbl_2_n", "ni'hao", "你好", 900),
+        ("tbl_2_n", "nu'hao", "怒好", 800),
+        ("tbl_2_n", "na'hai", "拿还", 999),
+    ];
+    let (_sql_dir, _idx_dir, sql, idx) = open_both(&rows);
+    let input = segments(&["n", "hao"]);
+
+    let sql_rows = sql.query_single_cut_keyed(&input, 2);
+    let idx_rows = idx.query_single_cut_keyed(&input, 2);
+    assert_eq!(idx_rows, sql_rows);
+    assert_eq!(
+        idx_rows
+            .iter()
+            .map(|row| (row.value.as_str(), row.weight))
+            .collect::<Vec<_>>(),
+        [("你好", 900), ("怒好", 800)]
+    );
+
+    let top_one = idx.query_single_cut_keyed(&input, 1);
+    assert_eq!(
+        top_one
+            .iter()
+            .map(|row| row.value.as_str())
+            .collect::<Vec<_>>(),
+        ["你好"]
+    );
+
+    let all_rows = idx.query_single_cut_keyed(&input, 10);
+    assert_eq!(
+        all_rows
+            .iter()
+            .map(|row| row.value.as_str())
+            .collect::<Vec<_>>(),
+        ["你好", "怒好", "哪好", "拿好"]
+    );
+    assert!(!all_rows.iter().any(|row| row.value == "拿还"));
+    assert_eq!(all_rows, sql.query_single_cut_keyed(&input, 10));
+}
