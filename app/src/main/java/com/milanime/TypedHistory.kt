@@ -13,7 +13,20 @@ object TypedHistory {
     const val MAX_ENTRIES = 300
 
     /** 拼音归一化键：去首尾空白、转小写；保留分隔符，避免把 xian 与 xi'an 混为同一组 */
-    fun normalizeKey(preedit: String): String = preedit.trim().lowercase(Locale.ROOT)
+    fun normalizeKey(preedit: String): String {
+        // v0.9.129：快照摘要/记忆查找每键都会调用；已规范的小写预编辑直接复用原串，避免每次分配新 String。
+        val n = preedit.length
+        if (n == 0) return preedit
+        var needsNorm = false
+        for (i in 0 until n) {
+            val ch = preedit[i]
+            if (ch.isUpperCase() || ((i == 0 || i == n - 1) && ch.isWhitespace())) {
+                needsNorm = true
+                break
+            }
+        }
+        return if (needsNorm) preedit.trim().lowercase(Locale.ROOT) else preedit
+    }
 
     /** 记忆表条目上限：超出时淘汰最久未使用的键（LinkedHashMap 插入顺序重排） */
     fun rememberIn(map: MutableMap<String, String>, preedit: String, text: String): Boolean {

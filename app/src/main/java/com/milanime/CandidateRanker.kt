@@ -138,7 +138,12 @@ object CandidateRanker {
     }
 
     fun plan(preedit: String): Plan {
-        val lower = preedit.lowercase(Locale.ROOT)
+        // 组字预编辑通常已是全小写；仅遇到大写字母时才走 Locale.lowercase，省掉每键一份 lower 串。
+        var needsLower = false
+        for (ch in preedit) {
+            if (ch.isUpperCase()) { needsLower = true; break }
+        }
+        val lower = if (needsLower) preedit.lowercase(Locale.ROOT) else preedit
         var count = 0
         var seg = 0
         var ok = true
@@ -247,8 +252,9 @@ object CandidateRanker {
                 if (!dup && !needsQualityPass(words, targetSyllables)) {
                     // 来源隔离配额在快速路径也必须生效（检查并返回溢出重排）
                     if (src != null) {
-                        val quota = CandidateSources.enforceQuota(words, engineIds.copyOf(), null, src)
-                        if (quota != null) return Ranked(quota.words, quota.map ?: engineIds.copyOf(), quota.sources)
+                        // enforceQuota 只读 map；非空结果自带重排后的新 IntArray，无需每键 copyOf 整个映射。
+                        val quota = CandidateSources.enforceQuota(words, engineIds, null, src)
+                        if (quota != null) return Ranked(quota.words, quota.map ?: engineIds, quota.sources)
                     }
                     return null
                 }

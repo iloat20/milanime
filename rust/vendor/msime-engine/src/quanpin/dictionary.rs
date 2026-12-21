@@ -45,7 +45,7 @@ use crate::text::{count_han_chars, last_characters};
 use crate::time::Instant;
 use crate::types::{
     autocorrect_type, fuzzy_rule, CandidateSource, FirstPageRows, FuzzyPinyinOptions,
-    PersonalDictionaryKind, SentenceAssociationOptions, WordItem,
+    PersonalDictionaryKind, SentenceAssociationOptions, SharedString, WordItem,
 };
 use crate::user_dictionary::journal::record_user_insert;
 use crate::user_dictionary::ngram_store::PersonalNgramStore;
@@ -118,6 +118,13 @@ struct CachedFuzzyCandidates {
     rules: u32,
     segmentation: String,
     candidates: Vec<WordItem>,
+}
+
+#[derive(Clone)]
+struct CachedDirectJianpin {
+    rules: u32,
+    raw: String,
+    items: Vec<WordItem>,
 }
 
 #[derive(Clone)]
@@ -229,6 +236,8 @@ pub struct QuanpinDictionary {
     longer_row_cache: FifoCache<String, Vec<DictRow>>,
     /// v0.9.96：多字母简拼整句合成结果缓存（DP 生成，有界 64；只含合成整句，不污染普通词典页）。
     initialism_sentence_cache: FifoCache<String, Vec<WordItem>>,
+    /// v0.9.129：整串简拼直查结果缓存（含空结果；跨键复用，避免每个未完整前缀重复查库/构造词条）。
+    direct_jianpin_cache: FifoCache<u64, CachedDirectJianpin>,
     /// v0.9.95：单字母展开后的完整首字母表行（只读主词典，不随会话 commit/reset 清空；
     /// 只对 26 个首字母生效，内存上限为这些首字母的全部行，避免每次重开组字重复全表 SQL）。
     expanded_initial_cache: HashMap<String, Vec<WordItem>>,
@@ -293,6 +302,7 @@ impl QuanpinDictionary {
             segment_row_cache: FifoCache::new(ROW_CACHE_CAPACITY),
             longer_row_cache: FifoCache::new(ROW_CACHE_CAPACITY),
             initialism_sentence_cache: FifoCache::new(64),
+            direct_jianpin_cache: FifoCache::new(64),
             expanded_initial_cache: HashMap::new(),
             fuzzy_row_cache: FifoCache::new(ROW_CACHE_CAPACITY),
             row_cache_version: None,
@@ -466,78 +476,124 @@ impl QuanpinDictionary {
     /// v0.9.127：整串简拼直查词库 jp 索引。
     /// 解决两类被普通音节切分漏掉的缩写：含元音开头音节（payh/zgpa/wmyqqgy），
     /// 以及模糊声母展开（sgf 经 s→sh 对齐 jp=shgf 的神火股份等）。
-    fn direct_jianpin_items(&self, raw: &str, fuzzy: FuzzyPinyinOptions) -> Vec<WordItem> {
+    /// v0.9.129：热路径零临时容器：变体在栈上展开（最多 8 个 × 20 字节），
+    /// 直接按借用码查倒排索引，共享同一条 pinyin SharedString，并用有界缓存复用结果（含空结果）。
+    fn direct_jianpin_items(&mut self, raw: &str, fuzzy: FuzzyPinyinOptions) -> Vec<WordItem> {
         if raw.is_empty() || raw.len() > 10 || raw.contains('\'') {
             return Vec::new();
         }
-        let mut letters = String::with_capacity(raw.len());
-        for byte in raw.bytes() {
-            if !byte.is_ascii_lowercase() {
-                return Vec::new();
-            }
-            letters.push(byte as char);
+        let raw_bytes = raw.as_bytes();
+        if !(2..=10).contains(&raw_bytes.len())
+            || !raw_bytes.iter().all(|b| b.is_ascii_lowercase())
+        {
+            return Vec::new();
         }
-        let n = letters.len();
-        if !(2..=10).contains(&n) || is_complete_pinyin_input(&letters) {
+        // 只有会参与简拼直查的平翘舌规则进入缓存键；其余模糊规则不影响本结果。
+        let rules = fuzzy.rules & (fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH);
+        let mut hasher = DefaultHasher::new();
+        raw.hash(&mut hasher);
+        rules.hash(&mut hasher);
+        let hash = hasher.finish();
+        if let Some(cached) = self.direct_jianpin_cache.get_ref(&hash) {
+            if cached.rules == rules && cached.raw == raw {
+                return cached.items.clone();
+            }
+        }
+        let items = self.build_direct_jianpin_items(raw, rules);
+        self.direct_jianpin_cache.insert(
+            hash,
+            CachedDirectJianpin {
+                rules,
+                raw: raw.to_owned(),
+                items: items.clone(),
+            },
+        );
+        items
+    }
+
+    fn build_direct_jianpin_items(&self, raw: &str, rules: u32) -> Vec<WordItem> {
+        if is_complete_pinyin_input(raw) {
             return Vec::new();
         }
         const MAX_CODES: usize = 8;
-        let mut codes = vec![String::new()];
-        for byte in letters.bytes() {
-            // 只在简拼直查中展开平翘舌（z/zh、c/ch、s/sh）；单字母替换（如 f/h）
-            // 会把大量不同声母简拼混进同一批并按权重压过精确简拼（如 bff 被不符合/保护好淹没）。
-            let alternatives = match byte {
-                b'z' if fuzzy.enabled(fuzzy_rule::Z_ZH) => vec!["z".to_owned(), "zh".to_owned()],
-                b'c' if fuzzy.enabled(fuzzy_rule::C_CH) => vec!["c".to_owned(), "ch".to_owned()],
-                b's' if fuzzy.enabled(fuzzy_rule::S_SH) => vec!["s".to_owned(), "sh".to_owned()],
-                _ => vec![(byte as char).to_string()],
+        // 输入最多 10 字母，每个 z/c/s 最多多展开一个 h，变体最长 20 字节。
+        const MAX_CODE_LEN: usize = 20;
+        let mut codes = [[0u8; MAX_CODE_LEN]; MAX_CODES];
+        let mut lens = [0usize; MAX_CODES];
+        let mut count = 1usize;
+        for &byte in raw.as_bytes() {
+            let single = [byte];
+            let (a0, a1): (&[u8], &[u8]) = match byte {
+                b'z' if rules & fuzzy_rule::Z_ZH != 0 => (b"z", b"zh"),
+                b'c' if rules & fuzzy_rule::C_CH != 0 => (b"c", b"ch"),
+                b's' if rules & fuzzy_rule::S_SH != 0 => (b"s", b"sh"),
+                _ => (&single, &[]),
             };
-            let mut next = Vec::with_capacity(codes.len().saturating_mul(alternatives.len()).min(MAX_CODES));
-            'cartesian: for prefix in &codes {
-                for alternative in &alternatives {
-                    if next.len() >= MAX_CODES {
+            let alts = [a0, a1];
+            let alt_count = if a1.is_empty() { 1 } else { 2 };
+            let mut next = [[0u8; MAX_CODE_LEN]; MAX_CODES];
+            let mut next_lens = [0usize; MAX_CODES];
+            let mut next_count = 0usize;
+            'cartesian: for vi in 0..count {
+                let prefix_len = lens[vi];
+                for alt in alts.iter().take(alt_count) {
+                    if next_count >= MAX_CODES {
                         break 'cartesian;
                     }
-                    let mut code = String::with_capacity(prefix.len() + alternative.len());
-                    code.push_str(prefix);
-                    code.push_str(alternative);
-                    next.push(code);
+                    let new_len = prefix_len + alt.len();
+                    next[next_count][..prefix_len].copy_from_slice(&codes[vi][..prefix_len]);
+                    next[next_count][prefix_len..new_len].copy_from_slice(alt);
+                    next_lens[next_count] = new_len;
+                    next_count += 1;
                 }
             }
             codes = next;
+            lens = next_lens;
+            count = next_count;
         }
-        let typed_segmented = letters
-            .chars()
-            .map(|c| c.to_string())
-            .collect::<Vec<_>>()
-            .join("'");
-        let mut seen_words = HashSet::new();
-        let mut items = Vec::new();
-        for (variant_index, code) in codes.iter().enumerate() {
-            let rows = self.database.query_jianpin_codes(std::slice::from_ref(code), 24);
-            for row in rows {
-                if !seen_words.insert(row.value.clone()) {
-                    continue;
+        let typed_segmented = {
+            let mut py = String::with_capacity(raw.len().saturating_mul(2));
+            for (i, &b) in raw.as_bytes().iter().enumerate() {
+                if i > 0 {
+                    py.push('\'');
                 }
-                let pinyin = if variant_index == 0 {
+                py.push(b as char);
+            }
+            SharedString::from(py)
+        };
+        let mut items: Vec<WordItem> = Vec::new();
+        // 与原逻辑一致：某个词第一次出现但首变体音节数不匹配时，后续变体也不再收它。
+        let mut skipped_words: Vec<String> = Vec::new();
+        for vi in 0..count {
+            let Ok(code) = std::str::from_utf8(&codes[vi][..lens[vi]]) else {
+                continue;
+            };
+            let rows = self.database.query_jianpin_code_sorted(code, 24);
+            for row in rows {
+                if vi == 0 {
                     let syllables = row.key.split('\'').filter(|s| !s.is_empty()).count();
-                    if syllables != code.len() {
+                    if syllables != lens[vi] {
+                        if !items.iter().any(|it| it.word.as_str() == row.value.as_str())
+                            && !skipped_words.iter().any(|w| w == &row.value)
+                        {
+                            skipped_words.push(row.value);
+                        }
                         continue;
                     }
-                    code.chars()
-                        .map(|c| c.to_string())
-                        .collect::<Vec<_>>()
-                        .join("'")
-                } else {
-                    typed_segmented.clone()
-                };
-                items.push(WordItem::new(
-                    &pinyin,
-                    row.value,
-                    row.weight,
-                    CandidateSource::Database,
-                    row.key,
-                ));
+                }
+                if items.iter().any(|it| it.word.as_str() == row.value.as_str())
+                    || skipped_words.iter().any(|w| w == &row.value)
+                {
+                    continue;
+                }
+                items.push(WordItem {
+                    pinyin: typed_segmented.clone(),
+                    canonical_pinyin: SharedString::from(row.key),
+                    word: SharedString::from(row.value),
+                    weight: row.weight,
+                    source: CandidateSource::Database,
+                    ..WordItem::default()
+                });
             }
         }
         items.sort_by(|a, b| b.weight.cmp(&a.weight));
@@ -1187,6 +1243,7 @@ impl QuanpinDictionary {
         self.segment_row_cache.clear();
         self.longer_row_cache.clear();
         self.initialism_sentence_cache.clear();
+        self.direct_jianpin_cache.clear();
         self.fuzzy_row_cache.clear();
     }
 
@@ -2111,13 +2168,25 @@ fn merge_direct_jianpin_prefix(result: &mut Vec<WordItem>, direct: Vec<WordItem>
     if direct.is_empty() {
         return;
     }
-    let direct_words: HashSet<String> = direct.iter().map(|item| item.word.to_string()).collect();
+    if result.is_empty() {
+        *result = direct;
+        if result.len() > HOT_RESULT_LIMIT {
+            result.truncate(HOT_RESULT_LIMIT);
+        }
+        return;
+    }
     let mut merged = direct;
-    merged.extend(
-        result
-            .drain(..)
-            .filter(|item| !direct_words.contains(item.word.as_str())),
-    );
+    let old = std::mem::take(result);
+    for item in old {
+        if merged.len() >= HOT_RESULT_LIMIT {
+            break;
+        }
+        // 直查结果最多 16 条，线性按词面去重比建 HashSet<String> 更省分配。
+        if merged.iter().any(|m| m.word == item.word) {
+            continue;
+        }
+        merged.push(item);
+    }
     if merged.len() > HOT_RESULT_LIMIT {
         merged.truncate(HOT_RESULT_LIMIT);
     }

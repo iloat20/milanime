@@ -32,7 +32,9 @@ class CandidateCap40ProtocolTest {
         assertTrue(ime.contains("if (s.size < offset + 4)"))
         assertTrue(ime.contains("val start = offset + 4"))
         assertTrue(ime.contains("val sourceDigits = s[offset + 3]"))
-        assertTrue(ime.contains("rawWords.add(s[start + i])"))
+        // v0.9.129：解码改为 JNI 数组只读切片视图 + 复用来来源草稿缓冲，仍逐候选读取 s[start + i]。
+        assertTrue(ime.contains("SnapshotWords(s, start, rawCount)"))
+        assertTrue(source("src/main/java/com/milanime/SnapshotWords.kt").contains("return source[start + index]"))
         assertFalse("逐候选 substring 解析必须移除", ime.contains("substring(2)"))
         val rust = source("../rust/src/lib.rs")
         assertTrue(rust.contains("fn source_digits(snap: &engine::UiSnapshot) -> String"))

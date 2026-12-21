@@ -93,15 +93,25 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     private fun updateNativeBackdrop() {
-        val want = glassMode && expanded && candidates.isNotEmpty() &&
-            backdropRadiusPx > 0f && NativeBackdrop.isSupported()
-        if (want) {
-            val ok = NativeBackdrop.applyLiquidGlass(this, backdropRadiusPx, 1.18f)
-            backdropApplied = ok
-            if (!ok) NativeBackdrop.clear(this)
-        } else {
-            if (backdropApplied || NativeBackdrop.isSupported()) NativeBackdrop.clear(this)
-            backdropApplied = false
+        val action = BackdropPolicy.action(
+            supported = NativeBackdrop.isSupported(),
+            glassMode = glassMode,
+            expanded = expanded,
+            hasCandidates = candidates.isNotEmpty(),
+            radiusPx = backdropRadiusPx,
+            backdropApplied = backdropApplied
+        )
+        when (action) {
+            BackdropAction.APPLY -> {
+                val ok = NativeBackdrop.applyLiquidGlass(this, backdropRadiusPx, 1.18f)
+                backdropApplied = ok
+                if (!ok) NativeBackdrop.clear(this)
+            }
+            BackdropAction.CLEAR -> {
+                NativeBackdrop.clear(this)
+                backdropApplied = false
+            }
+            BackdropAction.NONE -> backdropApplied = false
         }
     }
 
@@ -259,7 +269,8 @@ class CandidateBar(context: Context) : View(context) {
             return cachedRowOffsets
         }
         val gap = PreferenceRules.CAND_ROW_GAP_DP * density
-        cachedRowOffsets = CandidateSpacing.rigidRowOffsets(widths, gap)
+        if (cachedRowOffsets.size != candidates.size) cachedRowOffsets = FloatArray(candidates.size)
+        CandidateSpacing.rigidRowOffsetsInto(widths, gap, cachedRowOffsets)
         cachedRowOffsetsSource = candidates
         cachedRowOffsetsWidth = width
         cachedRowOffsetsSlots = slotsCount
@@ -465,7 +476,7 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
-        if (backdropApplied || NativeBackdrop.isSupported()) NativeBackdrop.clear(this)
+        if (backdropApplied) NativeBackdrop.clear(this)
         backdropApplied = false
         super.onDetachedFromWindow()
         // 停止全部视图/Handler 延迟任务：光标闪烁、长按、状态收拢动效、行惯性/回弹 fling
@@ -879,9 +890,8 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     /** 折叠态：首选带高亮块，其余候选等距排在竖线左侧；右侧竖线 + 展开箭头钉在固定锚点 */
-    private fun collapsedSlots(slotsCount: Int, n: Int): List<Slot> {
-        val out = ArrayList<Slot>(n + 1)
-        if (n == 0) return out
+    private fun collapsedSlots(slotsCount: Int, n: Int, reuse: List<Slot>? = null): List<Slot> {
+        if (n == 0) return reuse?.takeIf { it.isEmpty() } ?: ArrayList(0)
         val top = candidateRowTop
         val rowHpx = rowH * density
         // 右侧展开箭头：rect.top = 候选行 top，中心 y = 候选行中心（与候选文字同一垂直中心，不被预编辑行顶上去）
@@ -896,23 +906,45 @@ class CandidateBar(context: Context) : View(context) {
         val dragging = kotlin.math.abs(rowDragShiftPx) > 0.01f
         val from = if (dragging) (rowOffset - 1).coerceAtLeast(0) else rowOffset
         val to = if (dragging) (rowOffset + n).coerceAtMost(candidates.size - 1) else (rowOffset + n - 1)
+        val chevron = candidates.size > slotsCount
+        val candidateSlots = (to - from + 1).coerceAtLeast(0)
+        val expected = candidateSlots + if (chevron) 1 else 0
+        // v0.9.129：槽位结构（模式/宽度/槽位数/可见数/箭头/偏移/拖动）不变时，原地更新 RectF，
+        // 不再每个按键 new ArrayList + N 个 Slot + N 个 RectF。
+        val mutableReuse = reuse as? ArrayList<Slot>
+        val canReuse = mutableReuse != null && mutableReuse.size == expected &&
+            (expected == 0 || (mutableReuse[0].kind == KIND_SELECT &&
+                mutableReuse[expected - 1].kind == (if (chevron) KIND_EXPAND else KIND_SELECT)))
+        val out: ArrayList<Slot> = if (canReuse) mutableReuse!! else ArrayList(expected)
+        var outIdx = 0
         for (i in from..to) {
             val w = widths[i]
             val l = CandidateSpacing.rigidSlotLeftPx(leftBasePx, offsets, i, rowOffset)
             val r = l + w
-            out += Slot(KIND_SELECT, i, RectF(l, top, r, top + rowHpx))
+            if (canReuse) {
+                out[outIdx++].rect.set(l, top, r, top + rowHpx)
+            } else {
+                out += Slot(KIND_SELECT, i, RectF(l, top, r, top + rowHpx))
+                outIdx++
+            }
         }
-        // 有隐藏候选才显示箭头与竖线；位置/宽高与候选数量、窗口偏移、字号全部无关
-        if (candidates.size > slotsCount) {
-            out += Slot(
-                KIND_EXPAND, -1,
-                RectF(anchor.chevronRectLeft, anchor.chevronRectTop,
-                    anchor.chevronRectRight, anchor.chevronRectBottom)
-            )
+        // 有隐藏候选才显示箭头与竖线；位置/宽高与候选数量/窗口偏移/字号全部无关
+        if (chevron) {
+            if (canReuse) {
+                out[outIdx].rect.set(
+                    anchor.chevronRectLeft, anchor.chevronRectTop,
+                    anchor.chevronRectRight, anchor.chevronRectBottom
+                )
+            } else {
+                out += Slot(
+                    KIND_EXPAND, -1,
+                    RectF(anchor.chevronRectLeft, anchor.chevronRectTop,
+                        anchor.chevronRectRight, anchor.chevronRectBottom)
+                )
+            }
         }
         return out
     }
-
     /** 展开态：顶部预编辑行右侧放向上收起箭头；下方 5 列 × 5 可见行网格铺满可用高度，箭头不占候选格 */
     private fun gridSlots(): List<Slot> {
         val n = candidates.size
@@ -939,12 +971,11 @@ class CandidateBar(context: Context) : View(context) {
             val n = visibleCount()
             val chevron = candidates.size > slotsCount
             val dragging = kotlin.math.abs(rowDragShiftPx) > 0.01f
-            if (cached != null && cachedSlotsWidth == width && cachedSlotMode == 0 &&
+            val geomSame = cached != null && cachedSlotsWidth == width && cachedSlotMode == 0 &&
                 cachedSlotCount == slotsCount && cachedSlotVisible == n && cachedSlotChevron == chevron &&
-                cachedSlotOffset == rowOffset && cachedSlotDragging == dragging && cachedSlotsSource === candidates) {
-                return cached
-            }
-            val built = collapsedSlots(slotsCount, n)
+                cachedSlotOffset == rowOffset && cachedSlotDragging == dragging
+            if (geomSame && cachedSlotsSource === candidates) return cached!!
+            val built = collapsedSlots(slotsCount, n, if (geomSame) cached else null)
             cachedSlots = built
             cachedSlotsSource = candidates
             cachedSlotsWidth = width
@@ -1764,8 +1795,11 @@ class CandidateBar(context: Context) : View(context) {
         }
     }
 
+    private val accessibilityManager =
+        context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+
     private fun sendVirtualAccessibilityEvent(id: Int, eventType: Int, text: CharSequence? = null) {
-        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        val manager = accessibilityManager
         if (manager?.isEnabled != true) return
         val event = AccessibilityEvent.obtain(eventType)
         event.packageName = context.packageName
@@ -1776,10 +1810,8 @@ class CandidateBar(context: Context) : View(context) {
     }
 
     private fun notifyAccessibilityChanged() {
-        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-        if (manager?.isEnabled == true && isAttachedToWindow) {
-            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-        }
+        if (accessibilityManager?.isEnabled != true || !isAttachedToWindow) return
+        sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
     }
 
     private val a11yNodeProvider = object : AccessibilityNodeProvider() {
