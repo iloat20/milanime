@@ -15,19 +15,19 @@ class LifecycleCleanupSourceTest {
         val detach = bar.substringAfter("override fun onDetachedFromWindow()").substringBefore("private fun restartCaretBlink")
         assertTrue("detach 停止光标闪烁", detach.contains("mainHandler.removeCallbacks(caretRunnable)"))
         assertTrue("detach 停止长按", detach.contains("mainHandler.removeCallbacks(longPressRunnable)"))
-        assertTrue("detach 停止 settle 动画（View 队列）", detach.contains("removeCallbacks(settleRunnable)"))
         assertTrue("detach 停止 row fling（View 队列）", detach.contains("removeCallbacks(rowFlingRunnable)"))
         assertTrue(detach.contains("rowFlingRunning = false"))
         assertTrue(detach.contains("longPressFired = false"))
         assertTrue("隐藏停止光标", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("mainHandler.removeCallbacks(caretRunnable)"))
         assertTrue("隐藏停止长按", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("mainHandler.removeCallbacks(longPressRunnable)"))
-        assertTrue("隐藏停止 settle", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("removeCallbacks(settleRunnable)"))
         assertTrue("隐藏停止 row fling", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("stopRowFling(true)"))
     }
 
     @Test fun keyboardAndServiceStopPendingWork() {
         val kd = keyboard.substringAfter("override fun onDetachedFromWindow()").substringBefore("super.onDetachedFromWindow()")
         assertTrue("键盘 detach 取消长按/连删/预览", kd.contains("cancelPendingInput()"))
+        val cancel = keyboard.substringAfter("fun cancelPendingInput()").substringBefore("override fun onDetachedFromWindow()")
+        assertTrue("取消按压时清理待合并的抬起重绘回调", cancel.contains("cancelPendingReleaseClear()"))
         val hidden = ime.substringAfter("override fun onWindowHidden()").substringBefore("super.onWindowHidden()")
         assertTrue("隐藏停止 syncGlass", hidden.contains("mainHandler.removeCallbacks(syncGlassRunnable)"))
         assertTrue("隐藏停止 autoCaps 延迟", hidden.contains("mainHandler.removeCallbacks(autoCapsRunnable)"))

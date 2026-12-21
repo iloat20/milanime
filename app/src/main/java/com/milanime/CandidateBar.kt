@@ -435,19 +435,6 @@ class CandidateBar(context: Context) : View(context) {
         }
     }
 
-    // 状态切换时的候选行归位动效：仅在空闲↔组字、组字↔联想切换时触发，不干扰逐键输入
-    private var settleStartNs = 0L
-    private var settleRunning = false
-    private val settleRunnable = object : Runnable {
-        override fun run() {
-            if (!settleRunning || !windowVisible) return
-            val ms = (System.nanoTime() - settleStartNs) / 1_000_000f
-            if (ms >= SETTLE_MS) { settleRunning = false }
-            invalidate()
-            if (settleRunning) postOnAnimation(this)
-        }
-    }
-
     // 长按候选：按住选中槽位超过 380ms 触发一次，松手不再上屏
     private var longPressFired = false
     private val longPressRunnable = Runnable {
@@ -482,9 +469,7 @@ class CandidateBar(context: Context) : View(context) {
         // 停止全部视图/Handler 延迟任务：光标闪烁、长按、状态收拢动效、行惯性/回弹 fling
         mainHandler.removeCallbacks(caretRunnable)
         mainHandler.removeCallbacks(longPressRunnable)
-        removeCallbacks(settleRunnable)
         removeCallbacks(rowFlingRunnable)
-        settleRunning = false
         rowFlingRunning = false
         rowFlingFramePosted = false
         longPressFired = false
@@ -508,8 +493,6 @@ class CandidateBar(context: Context) : View(context) {
         } else {
             mainHandler.removeCallbacks(caretRunnable)
             mainHandler.removeCallbacks(longPressRunnable)
-            settleRunning = false
-            removeCallbacks(settleRunnable)
             stopRowFling(true)
             longPressFired = false
             val hadPress = pressedKind != KIND_NONE
@@ -579,8 +562,6 @@ class CandidateBar(context: Context) : View(context) {
         }
         val wasExpanded = expanded
         val oldCount = this.candidates.size
-        val wasIdle = isIdle()
-        val wasComposing = this.preedit.isNotEmpty()
         this.preedit = preedit
         this.candidates = shown
         this.prediction = pred
@@ -613,20 +594,10 @@ class CandidateBar(context: Context) : View(context) {
         // 高度恒定（未展开时与候选数量无关），内容更新只重绘不重新布局；
         // 但若之前是展开网格，折叠回单行后必须重新布局，否则会留下整块网格高度的空白
         if (wasExpanded) requestLayout()
-        // 空闲工具栏↔候选、拼音组字结束→联想：候选行从上方 4dp 缓动归位（120ms），
-        // 同一次组字内的逐键刷新不触发，避免候选行随打字抖动。
-        val nowIdle = isIdle()
-        val composingNow = preedit.isNotEmpty()
-        if (!nowIdle && (wasIdle != nowIdle || wasComposing != composingNow || wasExpanded)) startSettle()
+        // v0.9.131：移除 120ms 候选行归位动效。它每次空闲↔组字切换都会按帧整栏重绘（120Hz 下约 14 帧），
+        // 首个字母的候选刚出现就额外拉起一串帧，与按键/候选更新抢队列；候选直接落位不影响可读性。
         notifyAccessibilityChanged()
         invalidate()
-    }
-
-    private fun startSettle() {
-        settleStartNs = System.nanoTime()
-        settleRunning = true
-        removeCallbacks(settleRunnable)
-        postOnAnimation(settleRunnable)
     }
 
     // ---------- 几何计算 ----------
@@ -1014,7 +985,8 @@ class CandidateBar(context: Context) : View(context) {
             }
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), expandedBgPaint)
         } else {
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+            // 液态玻璃下 bgPaint 全透明，面板底色由外层渐变层负责，跳过空底色整栏绘制
+            if ((bgPaint.color ushr 24) != 0) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         }
 
         // ---- 上一行：正在输入的拼音 ----
@@ -1046,21 +1018,6 @@ class CandidateBar(context: Context) : View(context) {
         if (candidates.isEmpty()) return
 
         val slots = currentSlots()
-        // 归位动效：候选行整体从 -4dp 处三次缓出落回正常位置（只影响候选行，不动拼音与光标；展开网格不参与）
-        var settleDy = 0f
-        if (!expanded && settleRunning) {
-            val t = ((System.nanoTime() - settleStartNs) / 1_000_000f / SETTLE_MS).coerceIn(0f, 1f)
-            if (t >= 1f) {
-                settleRunning = false
-            } else {
-                val inv = 1f - t
-                settleDy = -inv * inv * inv * 4f * density
-            }
-        }
-        if (settleDy != 0f) {
-            canvas.save()
-            canvas.translate(0f, settleDy)
-        }
         if (!expanded && !prediction && candidates.size > effectiveSlotCount()) {
             // 右侧竖线：固定锚点 x，落在候选行内；位置与候选数量/窗口偏移/字号无关；联想态只有收起按钮，不画线
             val rowCenter = CandidateSpacing.candidateRowCenterYPx(density)
@@ -1113,7 +1070,6 @@ class CandidateBar(context: Context) : View(context) {
         for (slot in slots) {
             if (slot.kind != KIND_SELECT) drawFixedSlot(canvas, slot)
         }
-        if (settleDy != 0f) canvas.restore()
     }
 
     /** 绘制固定层槽位（箭头 / 收起 / 工具栏），不随网格滚动 */
@@ -1150,13 +1106,13 @@ class CandidateBar(context: Context) : View(context) {
 
     /** 折叠态候选：固定字号纯文字（不画任何框），首选用亮一点的蓝色，按下给一层极淡的底 */
     private fun drawCandidate(canvas: Canvas, slot: Slot, first: Boolean, pressed: Boolean) {
+        val widths = ensureCandidateWidths()
+        val tw = widths.getOrNull(slot.index) ?: run {
+            candPaint.textSize = candTextSize * density
+            candPaint.measureText(candidates[slot.index])
+        }
         if (first && !glassMode) {
             // 黑夜模式首选：深灰圆角底块 + 蓝字（与深色候选栏一致）
-            val widths = ensureCandidateWidths()
-            val tw = widths.getOrNull(slot.index) ?: run {
-                firstPaint.textSize = candTextSize * density
-                firstPaint.measureText(candidates[slot.index])
-            }
             val cw = maxOf(tw + 10f * density, 30f * density).coerceAtMost(slot.rect.width() + 4f * density)
             val ch = minOf(32f * density, slot.rect.height())
             val cx = slot.rect.centerX()
@@ -1169,7 +1125,10 @@ class CandidateBar(context: Context) : View(context) {
             pressRect.inset(2f * density, 2f * density)
             canvas.drawRoundRect(pressRect, 6f * density, 6f * density, pressPaint)
         }
-        drawFixedText(canvas, candidates[slot.index], slot.rect, if (first) firstPaint else candPaint, candTextSize * density)
+        // v0.9.130：正常命中槽宽时不再逐候选 save/clipRect/restore；
+        // 裁剪只在极端窄屏/超长候选确实溢槽时兜底，减少 RenderThread 的裁剪状态切换与批次打断。
+        val needsClip = CandidateClipPolicy.shouldClip(tw, slot.rect.width())
+        drawFixedText(canvas, candidates[slot.index], slot.rect, if (first) firstPaint else candPaint, candTextSize * density, needsClip)
     }
 
     /** 展开网格里的一格：固定字号纯文字，不画格子底 */
@@ -1196,9 +1155,20 @@ class CandidateBar(context: Context) : View(context) {
      * 固定字号居中绘制：所有候选永远同一字号，绝不做水平压缩/缩小；
      * 槽位数已按最长候选宽度自适应，保证文字完整且大小一致。
      */
-    private fun drawFixedText(canvas: Canvas, text: String, rect: RectF, paint: Paint, fixedSize: Float) {
+    private fun drawFixedText(
+        canvas: Canvas,
+        text: String,
+        rect: RectF,
+        paint: Paint,
+        fixedSize: Float,
+        clipToSlot: Boolean = true,
+    ) {
         paint.textSize = fixedSize
         val baseline = rect.centerY() + baselineOffset(fixedSize)
+        if (!clipToSlot) {
+            canvas.drawText(text, rect.centerX(), baseline, paint)
+            return
+        }
         // 硬裁剪到本槽位矩形：极端窄屏/超长候选也绝不画过竖线与右侧按钮
         val save = canvas.save()
         canvas.clipRect(rect.left, rect.top, rect.right, rect.bottom)
@@ -1516,10 +1486,6 @@ class CandidateBar(context: Context) : View(context) {
                     }
                 }
                 toolbarDownTool = -1
-                if (settleRunning) {
-                    settleRunning = false
-                    removeCallbacks(settleRunnable)
-                }
                 // 按下任何位置：停住正在滑行的候选窗口并吸附，保证箭头/候选点击命中当前窗口
                 stopRowFling(true)
                 velocityTracker?.recycle()
@@ -1941,7 +1907,6 @@ class CandidateBar(context: Context) : View(context) {
     companion object {
         /** 一次最多展示并可选中的候选数（与 Rust 侧 MAX_CANDIDATES 对齐） */
         const val MAX_CANDIDATES = CandidateUi.MAX_CANDIDATES // v0.9.101：40（与 Rust 对齐；每键最多 40 个候选）
-        private const val SETTLE_MS = 120f
 
         /** 展开网格的列数（固定，不随候选长度切换） */
         private const val GRID_COLS = 5

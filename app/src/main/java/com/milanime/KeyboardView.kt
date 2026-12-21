@@ -314,9 +314,8 @@ class KeyboardView(context: Context) : View(context) {
     private var glassSigCaps = false
     private var glassSigAuto = false
     private var glassSigOpacity = -1f
-    private var glassSigAction = false
     private var glassSigChinese = false
-    private var glassSigLabel = ""
+    /** 动作键（发送/换行）不烘焙进玻璃层：文字和可用态每次组字开始/结束都会变，改为按脏区动态绘制，避免整键盘重烘焙 */
     /** 玻璃透明度档位 0..1（与设置里的面板透明度联动）：决定键帽白色 alpha */
     private var glassOpacity = 0.5f
     /** 深色实色底图的透明度缓存签名（0..1，随「背景不透明度」滑杆变化） */
@@ -335,6 +334,16 @@ class KeyboardView(context: Context) : View(context) {
     // 局部重绘缓冲：按下/抬起/滑键只 invalidate 涉及按键的小矩形（含放大气泡覆盖区），
     // 热路径不整键面刷新；RectF 为成员复用，触摸事件里不产生新对象。
     private val dirtyRect = RectF()
+    // v0.9.131：字母/退格抬起后先记住待清理的旧按键区域，等候选栏异步快照落到主线程时一起 invalidate；
+    // 若下一帧前快照还没到，用 postOnAnimation 兜底清高亮，最多只多等一帧，不会出现按键粘住。
+    private val pendingReleaseRect = RectF()
+    private var pendingReleaseClear = false
+    private val pendingReleaseRunnable = Runnable {
+        if (pendingReleaseClear) {
+            pendingReleaseClear = false
+            invalidatePendingRect()
+        }
+    }
     // v0.9.122：onDraw 与 Canvas.getClipBounds 求交，局部脏区时跳过无关键与静态层整图拷贝。
     private val clipBounds = Rect()
     private val layerSrcRect = Rect()
@@ -356,18 +365,71 @@ class KeyboardView(context: Context) : View(context) {
 
     /** 只刷新给定按键（含气泡）所在区域；两个键都为 null 时回退整屏刷新 */
     private fun invalidateKeyArea(a: Key?, b: Key? = null) {
+        if (a == null && b == null) {
+            cancelPendingReleaseClear()
+            invalidate()
+            return
+        }
         val r = dirtyRect
         r.set(0f, 0f, 0f, 0f)
         unionKeyArea(r, a)
         unionKeyArea(r, b)
-        if (a == null && b == null) { invalidate(); return }
         val pad = 2f * density
-        invalidate(
-            (r.left - pad).toInt().coerceAtLeast(0),
-            (r.top - pad).toInt().coerceAtLeast(0),
-            (r.right + pad).toInt().coerceAtMost(width),
-            (r.bottom + pad).toInt().coerceAtMost(height)
-        )
+        r.left = (r.left - pad).coerceAtLeast(0f)
+        r.top = (r.top - pad).coerceAtLeast(0f)
+        r.right = (r.right + pad).coerceAtMost(width.toFloat())
+        r.bottom = (r.bottom + pad).coerceAtMost(height.toFloat())
+        // 新的按键/滑动重绘会重画旧按键区域，顺手带上尚未兑现的抬起清理区域，避免残留高亮
+        if (pendingReleaseClear) {
+            pendingReleaseClear = false
+            removeCallbacks(pendingReleaseRunnable)
+            r.union(pendingReleaseRect)
+        }
+        invalidateArea(r)
+    }
+
+    private fun invalidateArea(r: RectF) {
+        if (r.right <= r.left || r.bottom <= r.top) return
+        invalidate(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+    }
+
+    /** 抬起后推迟清高亮：记录按键区域，等 NativeInputView.setState 回调；下一帧仍未等到则兜底刷新 */
+    private fun schedulePendingReleaseClear(a: Key?, b: Key?) {
+        val r = pendingReleaseRect
+        r.set(0f, 0f, 0f, 0f)
+        unionKeyArea(r, a)
+        unionKeyArea(r, b)
+        val pad = 2f * density
+        r.left = (r.left - pad).coerceAtLeast(0f)
+        r.top = (r.top - pad).coerceAtLeast(0f)
+        r.right = (r.right + pad).coerceAtMost(width.toFloat())
+        r.bottom = (r.bottom + pad).coerceAtMost(height.toFloat())
+        if (r.right <= r.left || r.bottom <= r.top) return
+        pendingReleaseClear = true
+        removeCallbacks(pendingReleaseRunnable)
+        postOnAnimation(pendingReleaseRunnable)
+    }
+
+    private fun invalidatePendingRect() {
+        val r = pendingReleaseRect
+        if (r.right > r.left && r.bottom > r.top) invalidateArea(r)
+    }
+
+    private fun cancelPendingReleaseClear() {
+        if (!pendingReleaseClear) return
+        pendingReleaseClear = false
+        removeCallbacks(pendingReleaseRunnable)
+    }
+
+    /**
+     * 候选状态已更新（NativeInputView.setState 同步调用）：若本帧还挂着上一次字母抬起的清理，
+     * 立刻 invalidate 旧按键区域，让“高亮/气泡消失”和“候选/拼音更新”落在同一帧。
+     */
+    fun onCandidateStateUpdated() {
+        if (!pendingReleaseClear) return
+        pendingReleaseClear = false
+        removeCallbacks(pendingReleaseRunnable)
+        invalidatePendingRect()
     }
 
     private val typefaceRegular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -415,26 +477,6 @@ class KeyboardView(context: Context) : View(context) {
     private var primarySlot = -1
     // 最近按下手指的当前键（绘制高亮和预览用）
     private var pressedKey: Key? = null
-    // 按键预览浮现：按下 80ms 内从 0.92 倍缓动到 1 倍并轻微上移，松手不拖尾
-    private var previewPopKey: Key? = null
-    private var previewPopStartNs = 0L
-    private val previewPopRunnable = object : Runnable {
-        override fun run() {
-            val k = previewPopKey ?: return
-            if (!previewEnabled || pressedKey !== k) return
-            val ms = (System.nanoTime() - previewPopStartNs) / 1_000_000f
-            invalidateKeyArea(k)
-            if (ms < PREVIEW_POP_MS) postOnAnimation(this)
-        }
-    }
-    private fun startPreviewPop(key: Key?) {
-        if (!previewEnabled || key == null || key.style != KeyStyle.LETTER || page == PAGE_EMOJI) return
-        if (primarySlot >= 0 && ptrConsumed[primarySlot]) return
-        previewPopKey = key
-        previewPopStartNs = System.nanoTime()
-        removeCallbacks(previewPopRunnable)
-        postOnAnimation(previewPopRunnable)
-    }
     // 抬手容错半径：在键内按下、抬起时指尖滑出边缘一点或落进键缝死区，仍算按到这个键
     private val tapSlop = 16f * density
 
@@ -549,6 +591,7 @@ class KeyboardView(context: Context) : View(context) {
         }
         primarySlot = -1
         pressedKey = null
+        cancelPendingReleaseClear()
         if (any) invalidate()
     }
 
@@ -560,10 +603,9 @@ class KeyboardView(context: Context) : View(context) {
             clearSlot(i)
         }
         primarySlot = -1
-        removeCallbacks(previewPopRunnable)
-        previewPopKey = null
         if (pressedKey != null) any = true
         pressedKey = null
+        cancelPendingReleaseClear()
         if (any) invalidate()
     }
 
@@ -683,7 +725,7 @@ class KeyboardView(context: Context) : View(context) {
         if (changed) {
             baseLayer?.let { if (!it.isRecycled) it.recycle() }
             baseLayer = null
-            invalidate()
+            invalidateActionKeys()
         }
     }
 
@@ -691,7 +733,19 @@ class KeyboardView(context: Context) : View(context) {
     fun setActionEnabled(enabled: Boolean) {
         if (actionEnabled == enabled) return
         actionEnabled = enabled
-        invalidate()
+        invalidateActionKeys()
+    }
+
+    /** 动作键状态/文字变化只刷新动作键所在小矩形；玻璃层里它不参与烘焙，无需整键盘重绘 */
+    private fun invalidateActionKeys() {
+        var any = false
+        for (k in actionKeys) {
+            if (k.rect.width() > 0f) {
+                invalidateKeyArea(k)
+                any = true
+            }
+        }
+        if (!any) invalidate()
     }
 
     // ---------- 测量与布局 ----------
@@ -782,11 +836,16 @@ class KeyboardView(context: Context) : View(context) {
         val clip = clipBounds
         canvas.getClipBounds(clip)
         if (!DrawCullingPolicy.isValidClip(clip.left, clip.top, clip.right, clip.bottom)) return
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        // 液态玻璃模式下面板底色是全透明的，跳过整块空底色绘制（少一条无意义的混合绘制指令）
+        if ((bgPaint.color ushr 24) != 0) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         if (glassMode) {
-            // 静态玻璃层已烘焙全部键（含 Shift/动作/中英键随状态变化的底色与文字），
-            // 按键帧只做 1 次底图拷贝 + 按下键的半透明反馈，不再逐帧重画动态键。
+            // 静态玻璃层已烘焙字母/Shift/中英等稳定键；动作键（发送/换行）的文字与可用态会随
+            // 组字开始/结束变化，不参与烘焙，按当前脏区动态补画，避免每次组字切换整键盘重烘焙。
             ensureGlassLayer()?.let { drawLayerClipped(canvas, it, clip) }
+            for (i in actionKeys.indices) {
+                val key = actionKeys[i]
+                if (key.rect.width() > 0f && intersectsClip(key.rect, clip)) drawKey(canvas, key, staticBake = true)
+            }
             val radius = keyGlassRadiusDp * density
             val pk = pressedKey
             if (pk != null && pk.rect.width() > 0f && intersectsClip(pk.rect, clip)) {
@@ -878,7 +937,13 @@ class KeyboardView(context: Context) : View(context) {
         return bmp
     }
 
-    /** 按下按键时的放大预览（浮在键上方的小圆角气泡，可在设置里关闭） */
+    /**
+     * 按下按键时的放大预览（浮在键上方的小圆角气泡，可在设置里关闭）。
+     * v0.9.130：按键预览直接按成品尺寸出现，不再逐帧做 80ms 缩放/位移动画——
+     * 常规点按 30~50ms 内肉眼几乎看不到那几帧缩放，却会在每次按键都额外拉起 3~6 帧
+     * 120Hz 重绘，把 RenderThread/GPU 管线顶满并抬高尾帧；改成静态气泡后按键帧只保留
+     * 「按下高亮 + 气泡」和「抬手高亮消失 + 候选更新」两帧，跟手且不再自己制造排队。
+     */
     private fun drawPressedPreview(canvas: Canvas) {
         val pk = pressedKey ?: return
         if (!previewEnabled || pk.style != KeyStyle.LETTER) return
@@ -891,39 +956,26 @@ class KeyboardView(context: Context) : View(context) {
         val cx = rect.centerX().coerceIn(w / 2f + 4f * density, width - w / 2f - 4f * density)
         var top = rect.top - h - 6f * density
         if (top < 2f * density) top = rect.top + 2f * density
-        var scale = 1f
-        if (previewPopKey === pk) {
-            val t = ((System.nanoTime() - previewPopStartNs) / 1_000_000f / PREVIEW_POP_MS).coerceIn(0f, 1f)
-            if (t < 1f) {
-                val inv = 1f - t
-                val ease = 1f - inv * inv * inv
-                scale = 0.92f + 0.08f * ease
-                top += inv * 4f * density
-            }
-        }
         previewBgPaint.color = if (glassMode) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
         previewTextPaint.color = if (glassMode) colorGlassText else 0xFFECECEC.toInt()
         previewTextPaint.textSize = keyH * 0.52f
         canvas.save()
         canvas.translate(cx, top + h / 2f)
-        canvas.scale(scale, scale)
         canvas.drawRoundRect(-w / 2f, -h / 2f, w / 2f, h / 2f, 9f * density, 9f * density, previewBgPaint)
         val baseline = -(previewTextPaint.descent() + previewTextPaint.ascent()) / 2f
         canvas.drawText(pk.label, 0f, baseline, previewTextPaint)
         canvas.restore()
     }
 
-    /** 玻璃层签名：尺寸 / 页面 / 透明度 / Shift·Caps·中英·动作键状态 变化时重新烘焙 */
+    /** 玻璃层签名：尺寸 / 页面 / 透明度 / Shift·Caps·自动大写·中英 变化时重新烘焙 */
     private fun ensureGlassLayer(): Bitmap? {
         if (width <= 0 || height <= 0) return null
         val cached = glassLayer
-        val label = actionKeys.firstOrNull()?.label ?: ""
         val same = cached != null && !cached.isRecycled &&
             glassSigW == width && glassSigH == height &&
             glassSigPage == page && glassSigOpacity == glassOpacity &&
             glassSigShift == effectiveShift && glassSigCaps == capsLocked &&
-            glassSigAuto == autoCaps && glassSigAction == actionEnabled &&
-            glassSigChinese == chineseMode && glassSigLabel == label
+            glassSigAuto == autoCaps && glassSigChinese == chineseMode
         if (same) return cached
         val bmp = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -937,8 +989,8 @@ class KeyboardView(context: Context) : View(context) {
             row.forEach { key ->
                 if (key.rect.width() > 0f) {
                     drawGlassBody(c, key)
-                    // 全部键（含 Shift / 动作 / 中英）一起烘焙，按键帧不再重画任一键帽或文字
-                    drawKey(c, key, staticBake = true)
+                    // 稳定键全部烘焙；动作键只保留投影底，前景与可用态在 onDraw 里按脏区动态补画
+                    if (key.style != KeyStyle.ACTION) drawKey(c, key, staticBake = true)
                 }
             }
         }
@@ -951,9 +1003,7 @@ class KeyboardView(context: Context) : View(context) {
         glassSigShift = effectiveShift
         glassSigCaps = capsLocked
         glassSigAuto = autoCaps
-        glassSigAction = actionEnabled
         glassSigChinese = chineseMode
-        glassSigLabel = label
         return bmp
     }
 
@@ -1288,7 +1338,6 @@ class KeyboardView(context: Context) : View(context) {
             pressedKey = key
         }
         if (key != null) scheduleKeyHold(slot, key)
-        if (slot == primarySlot) startPreviewPop(pressedKey)
         invalidateKeyArea(oldPrimary, key)
     }
 
@@ -1349,7 +1398,6 @@ class KeyboardView(context: Context) : View(context) {
                 }
                 if (slot == primarySlot) {
                     pressedKey = current
-                    startPreviewPop(current)
                 }
                 invalidateKeyArea(oldKey, current)
             } else if (current != null && current.value == KEY_SPACE && !ptrConsumed[slot] &&
@@ -1426,9 +1474,13 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
             pressedKey = if (primarySlot >= 0) ptrKeys[primarySlot] else null
-            if (pressedKey != null) startPreviewPop(pressedKey)
         }
-        invalidateKeyArea(releasedKey, oldPrimary)
+        if (toDispatch != null && KeyReleaseRedrawPolicy.shouldCoalesceWithCandidateUpdate(toDispatch.value)) {
+            // v0.9.131：字母/退格先不单独刷一帧去高亮，等异步候选快照回来一起重绘（最多延迟一帧兜底）
+            schedulePendingReleaseClear(releasedKey, oldPrimary)
+        } else {
+            invalidateKeyArea(releasedKey, oldPrimary)
+        }
         if (toDispatch != null) {
             pendingTouchDx = Float.NaN
             pendingTouchDy = Float.NaN
@@ -1681,7 +1733,6 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     companion object {
-        private const val PREVIEW_POP_MS = 80f
         const val KEY_SPACE = " "
         const val KEY_BACKSPACE = "backspace"
         const val KEY_LANG = "lang"
