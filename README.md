@@ -1,6 +1,6 @@
 # 米兰键盘（milanime）
 
-> 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` / `libmilanime_llm.so` 与交付 APK 文件名全部统一为 `milanime`。
+> 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`（小 LLM 增强 `libmilanime_llm.so` 已于 v0.9.134 移除）。
 
 本地离线、默认 8 候选、带端侧整句模型 / 神经校对 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.124` / `versionCode 165`，包名 `com.milanime`，中文名「米兰键盘」）。
 
@@ -24,7 +24,6 @@
 | 全拼输入 | 26 键全键盘 + 全部 11 组模糊音默认开启（zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang；设置页可整体开关）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
 | 候选栏 | 固定高度两行（上拼音/下候选），单字默认 **8 个**、两字词最多 6 个；**三字/四字候选固定显示 5 个且不压缩字号/文字**（设置页 4/6/8），首选高亮块 + 展开网格（最多 80 个，首行固定、下方滚动），状态切换 120ms 缓出动效 |
 | 候选重排 | `CandidateRanker`：拼音精确匹配/英文原样精确候选置顶、末尾重复字母纠错（`zhong'guoo`/`shijiee` → 中国/世界）、本地搭配前置、重复候选去重；v0.9.96 起全链路携带候选来源标签并在排序/配额层隔离；v0.9.97 按用户要求暂时移除英文混输补全/英文尾词合成（`wo'yao'meeting` 不再合成 `我要meeting`） |
-| 小 LLM 增强包（可选） | 不内置大模型权重；设置页通过系统文件选择器导入本地 GGUF 小模型（如 Qwen2.5-0.5B-Instruct Q4_K_M 约 469 MB，默认关闭）。裁剪版 llama.cpp 纯 CPU 动态库（`libmilanime_llm.so`）mmap 加载，独立 `milanime-llm` 线程；普通输入框停顿 380 ms 后对前 5 个候选批量打分（prompt 只前向一次、候选间复用 prompt KV），仅当候选超过引擎首选 0.35 平均 log-prob 裕量才改首位，否则只重排尾部；敏感输入框/英文模式/键盘隐藏时禁用，按键不等待、过期结果按序号丢弃；`onTrimMemory` 仅在真实内存压力（排除 `UI_HIDDEN`）释放模型，窗口可见后按需重载；无网络权限、不上传不记录输入内容 |
 | 拼音纠错（Seq2Seq） | 内置 `models/pinyin_seq2seq.tflite`（271 KB，动态范围 int8，约 5.3M MACs）：Encoder 自注意力 + 每字符 3 槽位的交叉注意力 Decoder，对切不成合法全拼的含噪串（如 `zhonngguo` → `zhongguo`、`nihoa` → `nihao`）在拼音层做序列转录；输出串优先与 `PinyinCorrection` 规则变体合并后交给 Rust 引擎结合词频/上下文试算，模型不可用时静默降级；TFLite 推理放到按键之外的单线程后台预计算并缓存结果，按键路径只查内存，完成后回主线程刷新候选；不联网、不记录输入内容 |
 | 本地学习 | 仅保留自学习词库（已取消个人词库）：引擎词频、next-word prediction、`LocalPredictor` 本地词对（最多 600 对）；`TypedHistory` 记录同一拼音上次上屏的字/词，下次输入自动置顶（最多 300 组，600ms 防抖落盘）；密码 / `IME_FLAG_NO_PERSONALIZED_LEARNING` 输入框关闭学习、联想、上下文与校对 |
 | 英文 / 拼音核心 | **v0.9.97：英文专项优化已按用户要求暂时移除，仅保留基础直输 / 拼音核心**。中文组字不再并入英文候选、不做英文前缀补全/纠错/上下文排序/英文校对/英文索引；`拼/英` 切换键保留时英文模式只做字母直接上屏与标点直输（候选栏为空、无纠错/自动替换）；`msime-english.db` 仅因引擎初始化强依赖随包保留但不走热路径查询。历史实现归档于 `archive/english_v0.9.96/` 可回滚 |
@@ -57,14 +56,13 @@ milanime/  （应用名：米兰键盘；英文标识 milanime；包名 com.mila
 │       │   ├── ClipboardPanel.kt / ClipboardStore.kt / LearningStorage.kt
 │       │   ├── PinyinCorrection.kt / TouchPredecoder.kt / CandidateRanker.kt / CandidateSpacing.kt / CandidateFilter.kt
 │       │   ├── ActionCommitPolicy.kt / PreferenceRules.kt / HintLocalePolicy.kt / InsetsPolicy.kt
-│       │   ├── LlmService.kt / LlmEnhancer.kt / LlmNative.kt / LlmPack.kt / LlmPendingQueue.kt / LlmRerankPolicy.kt
 │       │   ├── PinyinSeq2SeqCorrector.kt / PinyinSeq2SeqCodec.kt（英文校对/英文会话/英文索引源已归档移除）
 │       │   ├── NativeBridge.kt / DictInstaller.kt / CrashJournal.kt / Prefs.kt / SettingsActivity.kt
-│       │   ├── ImeInsetsAnimation.kt / NativeBackdrop.kt / GlassBlurWindow.kt / InlineSuggestionCompat.kt
+│       │   ├── ImeInsetsAnimation.kt / NativeBackdrop.kt / GlassBlurWindow.kt / BlurRefreshPolicy.kt / InlineSuggestionCompat.kt
 │       │   ├── LocalPredictor.kt / TypedHistory.kt / PerformanceMetrics.kt / SelectionEchoTracker.kt / TrimMemoryPolicy.kt
 │       │   ├── MilanimeApp.kt / UiConstants.kt
 │       │   └── （v0.9.84 已移除：ComposeInputView / KeyboardSkinRenderer / CandidateBarDirtyView / CandidateDiffPlanner / CandidateLayoutCache / KeyHitArea / GlassPreview / SwipeDecoder）
-│       └── res/ + jniLibs/arm64-v8a/libmilanime.so / libmilanime_llm.so
+│       └── res/ + jniLibs/arm64-v8a/libmilanime.so
 ├── rust/
 │   ├── src/lib.rs                     # JNI 导出（只做类型转换与转发）
 │   ├── src/engine.rs / rerank.rs      # msime-engine 适配层 + Rust 单元测试

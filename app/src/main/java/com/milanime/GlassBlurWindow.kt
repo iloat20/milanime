@@ -2,8 +2,10 @@ package com.milanime
 
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -26,13 +28,15 @@ import java.util.function.Consumer
  *   再开背景模糊 → 模糊只落在键盘这一块，键盘的文字和键帽仍然画在它上面的输入法主窗口里。
  * - 全部是公开 API：不需要权限、不截屏、不改系统设置。
  * - 系统关闭跨窗口模糊（省电模式等）时自动退回「清晰透明玻璃」。
+ * - 快速连打期间临时暂停实时模糊刷新（模糊半径切 0、不绘制/复用任何静态底图），
+ *   停手 [BlurRefreshPolicy.TYPING_SUSPEND_MS] 后恢复系统实时模糊。
  */
 internal class GlassBlurWindow(
     private val context: Context,
     private val parentDecor: () -> View?,
 ) {
     private var dialog: Dialog? = null
-    private var background: StaticFrostedBackdropDrawable? = null
+    private var background: GradientDrawable? = null
     private var boundToken: IBinder? = null
     private var failedToken: IBinder? = null
     private val bounds = Rect()
@@ -42,13 +46,12 @@ internal class GlassBlurWindow(
     private var cornerBottomPx = 0f
     private var visible = false
     private var disposed = false
-    private var darkTheme = false
-    private var frozenForTyping = false
+    private var suspendLiveBlur = false
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val exitTypingFreezeRunnable = Runnable {
+    private val resumeLiveBlurRunnable = Runnable {
         if (disposed) return@Runnable
-        if (frozenForTyping) {
-            frozenForTyping = false
+        if (suspendLiveBlur) {
+            suspendLiveBlur = false
             refresh()
         }
     }
@@ -56,6 +59,7 @@ internal class GlassBlurWindow(
     private val appliedBounds = Rect()
     private var hasAppliedBounds = false
     private var appliedRadius = -1
+    private var appliedCorners: FloatArray? = null
 
     private var blurAvailable = false
     private var availabilityRegistered = false
@@ -78,16 +82,14 @@ internal class GlassBlurWindow(
     val isActive: Boolean
         get() = visible && blurAvailable && dialog?.isShowing == true
 
-    fun configure(radiusPx: Int, cornerTopPx: Float, cornerBottomPx: Float, darkTheme: Boolean = false) {
+    fun configure(radiusPx: Int, cornerTopPx: Float, cornerBottomPx: Float) {
         val r = radiusPx.coerceAtLeast(0)
         val ct = cornerTopPx.coerceAtLeast(0f)
         val cb = cornerBottomPx.coerceAtLeast(0f)
-        if (this.radiusPx == r && this.cornerTopPx == ct && this.cornerBottomPx == cb &&
-            this.darkTheme == darkTheme) return
+        if (this.radiusPx == r && this.cornerTopPx == ct && this.cornerBottomPx == cb) return
         this.radiusPx = r
         this.cornerTopPx = ct
         this.cornerBottomPx = cb
-        this.darkTheme = darkTheme
         refresh()
     }
 
@@ -109,31 +111,31 @@ internal class GlassBlurWindow(
         visible = v
         if (!v) {
             failedToken = null
-            mainHandler.removeCallbacks(exitTypingFreezeRunnable)
-            frozenForTyping = false
+            mainHandler.removeCallbacks(resumeLiveBlurRunnable)
+            suspendLiveBlur = false
         }
         refresh()
     }
 
     /**
-     * 记录一次按键活动：快速连打期间将实时背景模糊切为静态磨砂底图（模糊半径 0），
-     * 停手 [StaticBackdropPolicy.TYPING_FREEZE_MS] 后自动恢复系统实时模糊。
+     * 记录一次按键活动：快速连打期间临时暂停实时背景模糊刷新（有效模糊半径切 0），
+     * 停手 [BlurRefreshPolicy.TYPING_SUSPEND_MS] 后自动恢复系统实时模糊；不缓存任何底图。
      */
     fun noteTypingActivity() {
         if (disposed || !visible || radiusPx <= 0) return
-        if (!frozenForTyping) {
-            frozenForTyping = true
+        if (!suspendLiveBlur) {
+            suspendLiveBlur = true
             refresh()
         }
-        mainHandler.removeCallbacks(exitTypingFreezeRunnable)
-        mainHandler.postDelayed(exitTypingFreezeRunnable, StaticBackdropPolicy.TYPING_FREEZE_MS)
+        mainHandler.removeCallbacks(resumeLiveBlurRunnable)
+        mainHandler.postDelayed(resumeLiveBlurRunnable, BlurRefreshPolicy.TYPING_SUSPEND_MS)
     }
 
     fun dispose() {
         disposed = true
         visible = false
-        frozenForTyping = false
-        mainHandler.removeCallbacks(exitTypingFreezeRunnable)
+        suspendLiveBlur = false
+        mainHandler.removeCallbacks(resumeLiveBlurRunnable)
         unregisterAvailability()
         removeWindow()
     }
@@ -224,7 +226,10 @@ internal class GlassBlurWindow(
         child.setCanceledOnTouchOutside(false)
         val window = child.window!!
         window.requestFeature(Window.FEATURE_NO_TITLE)
-        background = StaticFrostedBackdropDrawable()
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Color.TRANSPARENT)
+        }
         window.setBackgroundDrawable(background)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
@@ -272,12 +277,16 @@ internal class GlassBlurWindow(
         val maxCorner = minOf(rect.width(), rect.height()) / 2f
         val ct = cornerTopPx.coerceAtMost(maxCorner)
         val cb = cornerBottomPx.coerceAtMost(maxCorner)
-        val frozen = StaticBackdropPolicy.shouldFreeze(frozenForTyping, radiusPx, true)
-        val bgChanged = background?.update(frozen, darkTheme, ct, cb) == true
-        if (bgChanged) {
-            window.decorView.invalidate()
+        val prev = appliedCorners
+        val cornersChanged = prev == null || prev[0] != ct || prev[4] != cb
+        if (cornersChanged) {
+            val radii = floatArrayOf(ct, ct, ct, ct, cb, cb, cb, cb)
+            background?.cornerRadii = radii
+            window.decorView.invalidateOutline()
+            appliedCorners = radii
         }
-        val effectiveRadius = StaticBackdropPolicy.effectiveBlurRadius(radiusPx, frozen)
+        val suspended = BlurRefreshPolicy.shouldSuspendLiveBlur(suspendLiveBlur, radiusPx, true)
+        val effectiveRadius = BlurRefreshPolicy.effectiveBlurRadius(radiusPx, suspended)
         if (appliedRadius != effectiveRadius) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 window.setBackgroundBlurRadius(effectiveRadius)
@@ -293,6 +302,7 @@ internal class GlassBlurWindow(
         boundToken = null
         hasAppliedBounds = false
         appliedRadius = -1
+        appliedCorners = null
         if (previous != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 try {

@@ -290,3 +290,11 @@
 - 原生库可组装：`.gitignore` 取消忽略 `app/src/main/jniLibs/`，两个 `.so` 随仓跟踪；`libmilanime.so` 可从 `rust/` 用 `scripts/build-rust.sh` 重建，`libmilanime_llm.so` 因 v0.9.102 源码删除仍不可源码重建，已在 `THIRD_PARTY_NOTICES/llama.cpp-PREBUILT.md` 明示。
 - 隐私：新增 `SensitiveInputPolicy` 纯 Kotlin 判定 + `SensitiveInputPolicyTest`（密码 variation 与 `IME_FLAG_NO_PERSONALIZED_LEARNING` 均关闭学习/联想/上下文）。
 - 审核项核对：发送键时序已有 `ActionSendTimingTest`（记录 sink 与延迟队列）；KeyboardView 旧死代码此前已清理；“37 MB 词典冷启动解压”不准确——仅数据版本升级时由 `DictInstaller` 后台拷贝一次到 `filesDir/dict`，引擎对落盘索引 mmap，assets 压缩只影响 APK 体积与首次安装耗时，故本轮不贸然改为 `noCompress`（会把 APK 从约 36 MB 推到约 75 MB）。
+
+
+## R34 · v0.9.134（取消小 LLM、撤掉静态磨砂底图复用、连打暂停实时模糊刷新）
+- 按用户要求撤掉 v0.9.133 的 `StaticFrostedBackdropDrawable` / `StaticBackdropPolicy` 静态底图复用方案：`GlassBlurWindow` 恢复透明 `GradientDrawable` + 系统实时跨窗口模糊，不绘制、不缓存任何静态底图。
+- 新增 `BlurRefreshPolicy`：快速连打期间临时暂停实时模糊刷新（有效模糊半径切 0，避免逐键触发系统跨窗口模糊），停手 260ms 后自动恢复实时模糊；按键/选词入口继续调用 `noteTypingActivity()`。
+- 保留 v0.9.133 的候选栏局部刷新（首个变化槽位起脏区 + 拼音区单独失效 + 光标小矩形失效 + onDraw 裁剪）与 v0.9.131 的抬手重绘合并。
+- 彻底移除小 LLM 语义增强：删除 `LlmService`/`LlmEnhancer`/`LlmNative`/`LlmPack`/`LlmPendingQueue`/`LlmRerankPolicy` 与 `libmilanime_llm.so`；移除 Manifest `:llm` 服务、设置页导入/开关/状态 UI、ImeService 的加载/重排/清理逻辑；`presentationSeq` 继续负责长句空闲回填的代际失效；`TrimMemoryPolicy` 只保留 `UI_HIDDEN` 判定。
+- 验证：`testDebugUnitTest assembleRelease` 通过（339 项单测，0 失败）；隐私体检 9/9；APK 35,435,932 B（较 v0.9.133 减少约 2.1 MB），versionCode 175 / versionName 0.9.134，sha256 `8d5399650ca55ec49d62e29d7d6a741bbc1151103a366d2bdc80f687d8164963`；无真机，本轮仅完成构建与静态/单测验证。
