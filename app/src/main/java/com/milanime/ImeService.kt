@@ -2012,7 +2012,7 @@ class ImeService : InputMethodService() {
         clearRecentTouches()
         clearLlmPresentation()
         currentPreedit = ""
-        val preds = if (predictionAllowed()) localPredictions(8) else emptyList()
+        val preds = if (predictionAllowed()) localPredictions(12) else emptyList()
         if (preds.isEmpty()) {
             displayMap = null
             localWordsByDisplay = null
@@ -2142,7 +2142,7 @@ class ImeService : InputMethodService() {
         val preedit = s[offset + 1]
         currentPreedit = if (composing) preedit else ""
         val predicting = s[offset + 2] == "1" && predictionAllowed()
-        val localPreds = if (!composing && predictionAllowed()) localPredictions(8) else emptyList()
+        val localPreds = if (!composing && predictionAllowed()) localPredictions(12) else emptyList()
         if (!composing && !predicting && localPreds.isEmpty()) {
             displayMap = null
             localWordsByDisplay = null
@@ -2179,7 +2179,7 @@ class ImeService : InputMethodService() {
             val engineIds = rankEngineIds
             for (i in list.indices) engineIds[i] = baseMap?.get(i) ?: i
             val predicted = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
-                localPredictor.predict(lastCommittedToken, 8)
+                localPredictor.predict(lastCommittedToken, 12)
             } else emptyList()
             val ranked = if (plan != null) CandidateRanker.rerank(plan, preedit, list, engineIds, predicted, listSources)
                 else CandidateRanker.rerank(preedit, list, engineIds, predicted, listSources)
@@ -2196,7 +2196,15 @@ class ImeService : InputMethodService() {
                     Array(ranked.words.size) { if (ranked.map[it] < 0) ranked.words[it] else null }
                 } else null
                 var outWords = ranked.words
-                // 上下文感知拼音纠错：非合法拼音的错拼串，纠错词作为补充追加到候选尾部，不改动引擎首选
+                // 先做来源配额/硬分层，再做高置信纠错补位；否则刚提到首位的笔误纠错会被硬分层再次压回。
+                val quota = CandidateSources.enforceQuota(outWords, outMap, outLocal, outSources)
+                if (quota != null) {
+                    outWords = quota.words
+                    outMap = quota.map
+                    outLocal = quota.local
+                    outSources = quota.sources
+                }
+                // 上下文感知拼音纠错：非法错拼/高置信换位笔误的纠错词进入可见前排，其余只追加尾部。
                 val corrected = appendCorrections(preedit, correctionWordsFor(preedit), outWords, outMap, outLocal, outSources)
                 if (corrected != null) {
                     outWords = corrected.words
@@ -2211,12 +2219,6 @@ class ImeService : InputMethodService() {
                     outWords = promoted.words
                     outMap = promoted.map
                     outLocal = promoted.localWords
-                }
-                val quota = CandidateSources.enforceQuota(outWords, outMap, outLocal, outSources)
-                if (quota != null) {
-                    outWords = quota.words
-                    outMap = quota.map
-                    outLocal = quota.local
                 }
                 presentComposingCandidates(preedit, outWords, outMap, outLocal)
                 return
@@ -2237,6 +2239,13 @@ class ImeService : InputMethodService() {
             var map: IntArray? = baseMap
             var local: Array<String?>? = null
             var sources: IntArray? = listSources
+            val quota = CandidateSources.enforceQuota(words, map, local, sources)
+            if (quota != null) {
+                words = quota.words
+                map = quota.map
+                local = quota.local
+                sources = quota.sources
+            }
             val corrected = appendCorrections(preedit, correctionWordsFor(preedit), words, map, local, sources)
             if (corrected != null) {
                 words = corrected.words
@@ -2250,12 +2259,6 @@ class ImeService : InputMethodService() {
                 words = promoted.words
                 map = promoted.map
                 local = promoted.localWords
-            }
-            val quota = CandidateSources.enforceQuota(words, map, local, sources)
-            if (quota != null) {
-                words = quota.words
-                map = quota.map
-                local = quota.local
             }
             presentComposingCandidates(preedit, words, map, local)
         } else {
@@ -2354,19 +2357,19 @@ class ImeService : InputMethodService() {
         local: Array<String?>?,
         sources: IntArray?
     ): MergedDisplay? {
-        // v0.9.103 硬分层：已有精确/简拼/模糊/补全候选时，纠错只追加到纠错桶，绝不提到首位；
-        // 仅当更高优先级桶为空（精确候选不足）时才允许 probe 校验过的短纠错词补位。
-        val allowPromote = sources == null || sources.size != words.size ||
-            !CandidateSources.hasHigherPriorityThanCorrection(sources)
+        // 强精确候选（精确/简拼/行内建议）存在时纠错只追加尾部；仅有模糊/补全/前缀时可补位到前排。
+        // 合法音节相邻换位笔误（zhonggou→zhongguo）已由引擎 probe 复核，允许纠错前置，避免“中冓/中够”挡住正词。
+        val strongExact = sources != null && sources.size == words.size &&
+            CandidateSources.hasStrongExactCandidate(sources)
+        val allowPromote = !strongExact || PinyinCorrection.isRecoverableTransposition(preedit)
         val order = PinyinCorrection.correctionOrder(preedit, corr, words, allowPromote)
         val merged = PinyinCorrection.mergeCorrections(order, words, map, local) ?: return null
         val src = if (sources != null && sources.size == words.size) {
             val srcMap = HashMap<String, Int>(words.size * 2)
             for (i in words.indices) if (!srcMap.containsKey(words[i])) srcMap[words[i]] = sources[i]
-            val front = if (order.front.isEmpty()) emptySet() else order.front.toHashSet()
             IntArray(merged.words.size) { i ->
-                val w = merged.words[i]
-                if (w in front) CandidateSources.CORRECTION else (srcMap[w] ?: CandidateSources.CORRECTION)
+                // 已存在的词保留原来源；只有 probe 新合成的纠错词才标为纠错来源。
+                srcMap[merged.words[i]] ?: CandidateSources.CORRECTION
             }
         } else null
         return MergedDisplay(merged.words, merged.map, merged.local, src)
@@ -2468,7 +2471,7 @@ class ImeService : InputMethodService() {
                 }
                 // 上下文感知：上一词的本机联想预测命中纠错候选时，把它提到纠错候选最前
                 if (out.size > 1 && predict && committedToken.isNotEmpty()) {
-                    val predicted = localPredictor.predict(committedToken, 8)
+                    val predicted = localPredictor.predict(committedToken, 12)
                     if (predicted.isNotEmpty()) {
                         var hit = -1
                         for (i in out.indices) if (out[i] in predicted) { hit = i; break }

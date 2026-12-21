@@ -7,21 +7,23 @@ use crate::types::{fuzzy_rule, FuzzyPinyinOptions};
 
 pub const FUZZY_SEGMENTATION_LIMIT: usize = 64;
 
-const INITIAL_PAIRS: [(&str, &str, u32); 6] = [
+const INITIAL_PAIRS: [(&str, &str, u32); 7] = [
     ("z", "zh", fuzzy_rule::Z_ZH),
     ("c", "ch", fuzzy_rule::C_CH),
     ("s", "sh", fuzzy_rule::S_SH),
     ("n", "l", fuzzy_rule::N_L),
     ("f", "h", fuzzy_rule::F_H),
     ("r", "l", fuzzy_rule::R_L),
+    ("k", "g", fuzzy_rule::K_G),
 ];
 
-const FINAL_PAIRS: [(&str, &str, u32); 5] = [
+const FINAL_PAIRS: [(&str, &str, u32); 6] = [
     ("an", "ang", fuzzy_rule::AN_ANG),
     ("en", "eng", fuzzy_rule::EN_ENG),
     ("in", "ing", fuzzy_rule::IN_ING),
     ("ian", "iang", fuzzy_rule::IAN_IANG),
     ("uan", "uang", fuzzy_rule::UAN_UANG),
+    ("un", "ong", fuzzy_rule::UN_ONG),
 ];
 
 /// 返回已启用规则中与声母互为模糊读法的伙伴，不包含声母自身。
@@ -198,6 +200,57 @@ pub fn fuzzy_segmentations<S: AsRef<str>>(
         .collect()
 }
 
+/// 简拼/混合简拼路径的模糊变体：完整音节按声母+韵母扩展，声母缩写按模糊声母伙伴扩展。
+/// 返回的路径均已改变至少一个段，原路径不重复查询。
+pub(crate) fn fuzzy_abbreviation_paths<S: AsRef<str>>(
+    segments: &[S],
+    options: FuzzyPinyinOptions,
+    limit: usize,
+) -> Vec<Vec<String>> {
+    if options.rules == 0 || segments.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let mut paths: Vec<Vec<String>> = vec![Vec::with_capacity(segments.len())];
+    for segment in segments {
+        let segment = segment.as_ref();
+        let mut alternatives: Vec<String> = vec![segment.to_owned()];
+        if is_intact(segment) {
+            for variant in fuzzy_syllables(segment, options).as_slice() {
+                if *variant != segment && !alternatives.iter().any(|item| item == variant) {
+                    alternatives.push((*variant).to_owned());
+                }
+            }
+        } else if segment.len() == 1 || matches!(segment, "zh" | "ch" | "sh") {
+            for partner in fuzzy_initial_partners(segment, options) {
+                if !alternatives.iter().any(|item| item == partner) {
+                    alternatives.push(partner.to_owned());
+                }
+            }
+        }
+        if alternatives.len() == 1 {
+            for path in &mut paths {
+                path.push(alternatives[0].clone());
+            }
+            continue;
+        }
+        let mut next = Vec::new();
+        'beam: for path in &paths {
+            for alternative in &alternatives {
+                let mut extended = path.clone();
+                extended.push(alternative.clone());
+                next.push(extended);
+                if next.len() >= limit {
+                    break 'beam;
+                }
+            }
+        }
+        paths = next;
+    }
+    let original: Vec<&str> = segments.iter().map(AsRef::as_ref).collect();
+    paths.retain(|path| path.iter().map(String::as_str).ne(original.iter().copied()));
+    paths
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,7 +259,7 @@ mod tests {
         FuzzyPinyinOptions { rules }
     }
 
-    // test_fuzzy_pinyin.cpp:66-111: each of the eleven rules forward and reverse, and only under its own bit.
+    // test_fuzzy_pinyin.cpp:66-111: each of the thirteen rules forward and reverse, and only under its own bit.
     #[test]
     fn every_rule_expands_both_ways_under_its_own_bit_only() {
         let pairs = [
@@ -221,6 +274,8 @@ mod tests {
             ("bin", "bing"),
             ("lian", "liang"),
             ("guan", "guang"),
+            ("kai", "gai"),
+            ("dun", "dong"),
         ];
         for (bit, (a, b)) in pairs.iter().enumerate() {
             let own = rules(1 << bit);
@@ -331,7 +386,7 @@ mod tests {
         let _ = fuzzy_syllables("lian", rules(fuzzy_rule::ALL));
         for &syllable in super::super::syllables::intact_pinyin_list() {
             for mask in std::iter::once(0)
-                .chain((0..11).map(|bit| 1 << bit))
+                .chain((0..13).map(|bit| 1 << bit))
                 .chain(std::iter::once(fuzzy_rule::ALL))
             {
                 let (variants, allocations) =
@@ -500,6 +555,49 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod abbreviation_tests {
+    use super::*;
+
+    #[test]
+    fn abbreviation_paths_expand_initial_fuzzy_partners() {
+        let segments = vec!["s".to_owned(), "g".to_owned(), "f".to_owned()];
+        let paths = fuzzy_abbreviation_paths(
+            &segments,
+            FuzzyPinyinOptions { rules: fuzzy_rule::F_H | fuzzy_rule::K_G },
+            16,
+        );
+        let joined: Vec<String> = paths.iter().map(|p| p.join("'")).collect();
+        assert!(joined.contains(&"s'g'h".to_owned()), "{joined:?}");
+        assert!(joined.contains(&"s'k'f".to_owned()), "{joined:?}");
+        assert!(!joined.contains(&"s'g'f".to_owned()), "不得重复原路径");
+    }
+
+    #[test]
+    fn abbreviation_paths_cover_mixed_syllables_and_finals() {
+        let segments = vec![
+            "sen".to_owned(),
+            "huo".to_owned(),
+            "g".to_owned(),
+            "f".to_owned(),
+        ];
+        let paths = fuzzy_abbreviation_paths(
+            &segments,
+            FuzzyPinyinOptions { rules: fuzzy_rule::S_SH },
+            16,
+        );
+        assert_eq!(paths, vec![vec!["shen", "huo", "g", "f"]]);
+
+        let segments = vec!["dun".to_owned(), "g".to_owned()];
+        let paths = fuzzy_abbreviation_paths(
+            &segments,
+            FuzzyPinyinOptions { rules: fuzzy_rule::UN_ONG },
+            16,
+        );
+        assert!(paths.iter().any(|p| p[0] == "dong"));
     }
 }
 

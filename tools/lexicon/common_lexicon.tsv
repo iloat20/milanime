@@ -1017,3 +1017,23 @@ AI	ai	20000	英文缩写
 AIGC	aigc	20000	英文缩写
 ChatGPT	chatgpt	15000	英文缩写
 WiFi	wifi	15000	英文缩写
+
+# ===== 常用短语补充（自然短语搭配，支持全拼/简拼/混合简拼） =====
+不丰富	bu feng fu	20000	常用短语
+不准确	bu zhun que	12000	常用短语
+不完整	bu wan zheng	12000	常用短语
+不稳定	bu wen ding	12000	常用短语
+不确定	bu que ding	12000	常用短语
+不舒服	bu shu fu	12000	常用短语
+不容易	bu rong yi	12000	常用短语
+不一样	bu yi yang	12000	常用短语
+不重要	bu zhong yao	12000	常用短语
+不公平	bu gong ping	12000	常用短语
+不合理	bu he li	12000	常用短语
+不科学	bu ke xue	12000	常用短语
+不专业	bu zhuan ye	12000	常用短语
+不靠谱	bu kao pu	12000	常用短语
+不便宜	bu pian yi	12000	常用短语
+不简单	bu jian dan	12000	常用短语
+不复杂	bu fu za	12000	常用短语
+不乐观	bu le guan	12000	常用短语

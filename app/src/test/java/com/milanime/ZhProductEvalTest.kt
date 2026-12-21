@@ -60,9 +60,16 @@ class ZhProductEvalTest {
         }
         var curMap = map
         var curLocal = local
+        val quota = CandidateSources.enforceQuota(words, curMap, curLocal, sources)
+        if (quota != null) {
+            words = quota.words
+            curMap = quota.map
+            curLocal = quota.local
+            sources = quota.sources
+        }
         val corr = (probes[preedit] ?: emptyList()).take(4) // ImeService.scheduleCorrectionProbe 只保留前 4 个词
-        val allowPromote = sources == null || sources.size != words.size ||
-            !CandidateSources.hasHigherPriorityThanCorrection(sources)
+        val strongExact = sources != null && sources.size == words.size && CandidateSources.hasStrongExactCandidate(sources)
+        val allowPromote = !strongExact || PinyinCorrection.isRecoverableTransposition(preedit)
         val order = PinyinCorrection.correctionOrder(preedit, corr, words, allowPromote)
         val merged = PinyinCorrection.mergeCorrections(order, words, curMap, curLocal)
         if (merged != null) {
@@ -70,19 +77,13 @@ class ZhProductEvalTest {
             if (oldSrc != null && oldSrc.size == words.size) {
                 val srcMap = HashMap<String, Int>()
                 for (i in words.indices) if (!srcMap.containsKey(words[i])) srcMap[words[i]] = oldSrc[i]
-                val front = if (order.front.isEmpty()) emptySet() else order.front.toHashSet()
-                sources = IntArray(merged.words.size) { i ->
-                    val w = merged.words[i]
-                    if (w in front) CandidateSources.CORRECTION else (srcMap[w] ?: CandidateSources.CORRECTION)
-                }
+                sources = IntArray(merged.words.size) { i -> srcMap[merged.words[i]] ?: CandidateSources.CORRECTION }
             }
             words = merged.words
             curMap = merged.map
             curLocal = merged.local
         }
         // TypedHistory 无历史（remembered=""）：promote 返回 null；injectEnglishWord 产品策略恒 null。
-        val quota = CandidateSources.enforceQuota(words, curMap, curLocal, sources)
-        if (quota != null) words = quota.words
         return words
     }
 

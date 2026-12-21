@@ -854,7 +854,7 @@ impl PinyinDatabase {
     }
 
     /// QQ:840-898, the statement-cached cascade.
-    fn query_single_cut_keyed(
+    pub(crate) fn query_single_cut_keyed(
         &self,
         segments: &[String],
         limit: usize,

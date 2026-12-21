@@ -3,6 +3,7 @@ package com.milanime
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PredictionMergePolicyTest {
@@ -43,6 +44,19 @@ class PredictionMergePolicyTest {
         val merged = PredictionMergePolicy.merge(listOf("甲", "乙"), null, emptyList())
         assertNull(merged.map)
         assertEquals(listOf("甲", "乙"), merged.words)
+    }
+
+    @Test fun predictionMergeStaysWithinFortyAndKeepsLocalFirst() {
+        val engine = (1..48).map { "引擎$it" }
+        val local = (1..12).map { "本地$it" } + listOf("引擎1", "本地1")
+        val merged = PredictionMergePolicy.merge(engine, null, local)
+        assertEquals(40, merged.words.size)
+        assertEquals("本地1", merged.words.first())
+        assertEquals(merged.words.size, merged.words.toSet().size)
+        assertTrue("本地词应优先展示", merged.words.take(12).all { it.startsWith("本地") })
+        assertEquals("本地1", merged.localWords[0])
+        assertNull(merged.localWords[12])
+        assertEquals(0, merged.map!![12])
     }
 
     @Test fun predictionBackspaceDismissesOnlyInPredictionState() {

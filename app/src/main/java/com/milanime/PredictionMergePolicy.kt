@@ -15,28 +15,40 @@ object PredictionMergePolicy {
         val localWords: Array<String?>,
     )
 
-    fun merge(engineWords: List<String>, baseMap: IntArray?, localPreds: List<String>): Merged {
-        val merged = ArrayList<String>(engineWords.size + localPreds.size)
-        val mergedMap = ArrayList<Int>(engineWords.size + localPreds.size)
+    fun merge(
+        engineWords: List<String>,
+        baseMap: IntArray?,
+        localPreds: List<String>,
+        maxWords: Int = CandidateUi.MAX_CANDIDATES
+    ): Merged {
+        val cap = maxWords.coerceAtLeast(0)
+        val merged = ArrayList<String>(minOf(cap, engineWords.size + localPreds.size))
+        val mergedMap = ArrayList<Int>(minOf(cap, engineWords.size + localPreds.size))
         val mergedLocal = ArrayList<String?>()
-        for (lw in localPreds) {
-            val enginePos = engineWords.indexOf(lw)
+        val seen = HashSet<String>(engineWords.size + localPreds.size)
+        fun append(word: String, enginePos: Int): Boolean {
+            if (merged.size >= cap || !seen.add(word)) return false
+            merged.add(word)
             if (enginePos >= 0) {
-                merged.add(lw)
-                mergedMap.add(baseMap?.get(enginePos) ?: enginePos)
+                mergedMap.add(baseMap?.getOrNull(enginePos) ?: enginePos)
                 mergedLocal.add(null)
             } else {
-                merged.add(lw)
                 mergedMap.add(-1)
-                mergedLocal.add(lw)
+                mergedLocal.add(word)
             }
+            return true
         }
-        for (j in engineWords.indices) {
-            val w = engineWords[j]
-            if (w in localPreds) continue
-            merged.add(w)
-            mergedMap.add(baseMap?.get(j) ?: j)
-            mergedLocal.add(null)
+        for (lw in localPreds) {
+            if (lw.isEmpty()) continue
+            val enginePos = engineWords.indexOf(lw)
+            append(lw, enginePos)
+            if (merged.size >= cap) break
+        }
+        if (merged.size < cap) {
+            for (j in engineWords.indices) {
+                append(engineWords[j], j)
+                if (merged.size >= cap) break
+            }
         }
         var identity = mergedMap.size == merged.size
         if (identity) {

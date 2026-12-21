@@ -26,25 +26,28 @@ object PinyinEditCost {
 
     private data class FuzzyPair(val a: String, val b: String, val cost: Float)
 
-    /** 与 Rust 引擎 11 组模糊音规则对齐；多字母对按整段低代价匹配，顺序长的在前。 */
+    /** 与 Rust 引擎 13 组模糊音规则对齐；多字母对按整段低代价匹配，顺序长的在前。 */
     private val FUZZY_PAIRS = listOf(
         FuzzyPair("zh", "z", 0.3f),
         FuzzyPair("ch", "c", 0.3f),
         FuzzyPair("sh", "s", 0.3f),
         FuzzyPair("ian", "iang", 0.2f),
         FuzzyPair("uan", "uang", 0.2f),
+        FuzzyPair("un", "ong", 0.25f),
         FuzzyPair("in", "ing", 0.2f),
         FuzzyPair("en", "eng", 0.2f),
         FuzzyPair("an", "ang", 0.2f),
         FuzzyPair("n", "l", 0.3f),
         FuzzyPair("f", "h", 0.3f),
-        FuzzyPair("r", "l", 0.3f)
+        FuzzyPair("r", "l", 0.3f),
+        FuzzyPair("k", "g", 0.3f)
     )
 
     private fun singleFuzzy(a: Char, b: Char): Float {
         if ((a == 'n' && b == 'l') || (a == 'l' && b == 'n')) return 0.3f
         if ((a == 'f' && b == 'h') || (a == 'h' && b == 'f')) return 0.3f
         if ((a == 'r' && b == 'l') || (a == 'l' && b == 'r')) return 0.3f
+        if ((a == 'k' && b == 'g') || (a == 'g' && b == 'k')) return 0.3f
         return COST_SUBSTITUTE
     }
 
