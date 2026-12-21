@@ -430,10 +430,13 @@ class CandidateBar(context: Context) : View(context) {
         override fun run() {
             if (preedit.isEmpty() || !windowVisible || !isAttachedToWindow) return
             caretOn = !caretOn
-            invalidate()
+            // 只刷新光标小矩形，不再整栏重绘（避免空闲组字时周期性唤醒整栏绘制与模糊合成）
+            invalidateCaret()
             mainHandler.postDelayed(this, CARET_BLINK_MS)
         }
     }
+    /** onDraw 与 getClipBounds 求交，局部脏区时跳过无关拼音/候选槽位绘制 */
+    private val drawClip = Rect()
 
     // 长按候选：按住选中槽位超过 380ms 触发一次，松手不再上屏
     private var longPressFired = false
@@ -562,6 +565,18 @@ class CandidateBar(context: Context) : View(context) {
         }
         val wasExpanded = expanded
         val oldCount = this.candidates.size
+        val oldCandidates = this.candidates
+        val oldPreedit = this.preedit
+        val oldPrediction = this.prediction
+        val oldCachedPreeditWidth = cachedPreeditWidth
+        val oldLayoutAtOrigin = rowOffset == 0 &&
+            kotlin.math.abs(rowDragShiftPx) <= 0.01f &&
+            kotlin.math.abs(rowDragScrollPx) <= 0.01f
+        val oldIdle = isIdle()
+        val newIdle = preedit.isEmpty() && shown.isEmpty()
+        // 仅折叠态→折叠态、非联想态、非空闲→空闲切换时走局部刷新；首帧/尺寸未定/展开收起仍整栏刷新兜底
+        val canPartial = !wasExpanded && !oldPrediction && !pred && !oldIdle && !newIdle &&
+            oldLayoutAtOrigin && width > 0 && height > 0
         this.preedit = preedit
         this.candidates = shown
         this.prediction = pred
@@ -597,7 +612,58 @@ class CandidateBar(context: Context) : View(context) {
         // v0.9.131：移除 120ms 候选行归位动效。它每次空闲↔组字切换都会按帧整栏重绘（120Hz 下约 14 帧），
         // 首个字母的候选刚出现就额外拉起一串帧，与按键/候选更新抢队列；候选直接落位不影响可读性。
         notifyAccessibilityChanged()
-        invalidate()
+        if (!canPartial) {
+            invalidate()
+            return
+        }
+        // v0.9.133：只刷新拼音区与从首个变化候选起（其后槽位可能整体顺移）的候选行脏矩形。
+        // 前序候选文本一致 → 宽度与刚性偏移不变 → 首个变化槽位左缘以前的候选无需重绘。
+        val dirtyPreedit = preedit != oldPreedit || cachedPreeditWidth != oldCachedPreeditWidth
+        var firstDiff = -1
+        val common = minOf(oldCandidates.size, shown.size)
+        for (i in 0 until common) {
+            if (oldCandidates[i] != shown[i]) { firstDiff = i; break }
+        }
+        if (firstDiff < 0 && oldCandidates.size != shown.size) firstDiff = common
+        if (dirtyPreedit) invalidatePreeditArea()
+        if (firstDiff >= 0) {
+            val firstChangedLeft = if (firstDiff < shown.size) slotRect(KIND_SELECT, firstDiff)?.left else null
+            invalidateCandidateRowFrom(firstChangedLeft ?: 0f)
+        }
+    }
+
+    /** 只刷新拼音区（顶部留白 + 预编辑行，到候选行上沿为止） */
+    private fun invalidatePreeditArea() {
+        if (width <= 0 || height <= 0) return
+        val bottom = candidateRowTop.toInt().coerceAtLeast(1).coerceAtMost(height)
+        invalidate(0, 0, width, bottom)
+    }
+
+    /** 只刷新候选行从 leftPx 起的区域（含右侧竖线/箭头与底部留白，不含拼音区） */
+    private fun invalidateCandidateRowFrom(leftPx: Float) {
+        if (width <= 0 || height <= 0) return
+        val pad = 2f * density
+        val l = (leftPx - pad).toInt().coerceAtLeast(0)
+        val t = candidateRowTop.toInt().coerceAtLeast(0).coerceAtMost(height)
+        invalidate(l, t, width, height)
+    }
+
+    /** 只刷新拼音光标小矩形（约 10dp 宽），不重绘候选槽位与面板其它区域 */
+    private fun invalidateCaret() {
+        if (width <= 0 || height <= 0 || preedit.isEmpty()) return
+        preeditPaint.textSize = preTextSize * density
+        val baseline = CandidateSpacing.preeditBaselinePx(density)
+        val x = preeditLeft * density
+        val pw = if (cachedPreeditWidth >= 0f) cachedPreeditWidth else preeditPaint.measureText(preedit)
+        val caretX = (x + pw + 2f * density).coerceAtMost(width * 0.72f)
+        val caretCy = baseline - 3.3f * density
+        val half = 6f * density
+        val pad = 2f * density
+        val l = (caretX - pad).toInt().coerceAtLeast(0)
+        val t = (caretCy - half - pad).toInt().coerceAtLeast(0)
+        val r = (caretX + 1.5f * density + pad).toInt().coerceAtMost(width)
+        val b = (caretCy + half + pad).toInt().coerceAtMost(height)
+        if (r > l && b > t) invalidate(l, t, r, b)
     }
 
     // ---------- 几何计算 ----------
@@ -974,6 +1040,8 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 绘制 ----------
 
     override fun onDraw(canvas: Canvas) {
+        canvas.getClipBounds(drawClip)
+        val preeditClipBottom = candidateRowTop.toInt()
         if (expanded && candidates.isNotEmpty()) {
             // 展开网格覆盖在键盘上方：QPR2+ 用原生 Backdrop 实时模糊下方键帽，再叠半透明磨砂色；
             // 老系统或非玻璃模式回退不透明底色，保证候选文字可读。
@@ -990,7 +1058,7 @@ class CandidateBar(context: Context) : View(context) {
         }
 
         // ---- 上一行：正在输入的拼音 ----
-        if (preedit.isNotEmpty()) {
+        if (preedit.isNotEmpty() && drawClip.top < preeditClipBottom) {
             preeditPaint.textSize = preTextSize * density
             // 基线固定在 15.7dp（参考图里拼音基线在面板顶下 48px）
             // 预编辑行独立计算：基线 = 预编辑行 top + 9.4dp（小字号 11.5sp 紧贴候选行上方，与候选行坐标解耦）
@@ -1011,17 +1079,22 @@ class CandidateBar(context: Context) : View(context) {
 
         // 空闲态：候选栏里显示工具栏图标（表情 / 剪贴板 / 设置），打字开始即隐藏换成候选
         if (isIdle()) {
-            drawToolbar(canvas)
+            if (drawClip.bottom > preeditClipBottom) drawToolbar(canvas)
             return
         }
         // 没有候选时什么都不画（不画框）：候选栏高度仍固定占位，键盘不会跳动
         if (candidates.isEmpty()) return
+        // 本次脏区只落在拼音行（如光标闪烁/仅拼音变化）：候选行及右侧固定按钮无需进入绘制
+        if (drawClip.bottom <= preeditClipBottom) return
 
         val slots = currentSlots()
         if (!expanded && !prediction && candidates.size > effectiveSlotCount()) {
             // 右侧竖线：固定锚点 x，落在候选行内；位置与候选数量/窗口偏移/字号无关；联想态只有收起按钮，不画线
-            val rowCenter = CandidateSpacing.candidateRowCenterYPx(density)
-            canvas.drawLine(dividerX, rowCenter - 10f * density, dividerX, rowCenter + 10f * density, dividerPaint)
+            val lineHalf = dividerPaint.strokeWidth
+            if (drawClip.right >= dividerX - lineHalf && drawClip.left <= dividerX + lineHalf) {
+                val rowCenter = CandidateSpacing.candidateRowCenterYPx(density)
+                canvas.drawLine(dividerX, rowCenter - 10f * density, dividerX, rowCenter + 10f * density, dividerPaint)
+            }
         }
 
         // 滚动层：候选格子；展开态随 gridScrollY 上下平移；折叠态横滑时按剩余位移逐像素平移候选层
@@ -1035,6 +1108,7 @@ class CandidateBar(context: Context) : View(context) {
                 canvas.clipRect(0f, candidateRowTop, width.toFloat(), g.firstRowBottom)
                 for (slot in slots) {
                     if (slot.kind != KIND_SELECT || slot.index >= firstCount) continue
+                    if (!slotVisible(slot.rect, drawClip)) continue
                     val pressed = slot.kind == pressedKind && slot.index == pressedIndex
                     drawGridCell(canvas, slot, slot.index == 0, pressed)
                 }
@@ -1045,6 +1119,7 @@ class CandidateBar(context: Context) : View(context) {
                 canvas.translate(0f, -gridScrollY)
                 for (slot in slots) {
                     if (slot.kind != KIND_SELECT || slot.index < firstCount) continue
+                    if (!slotVisible(slot.rect, drawClip, shiftY = gridScrollY)) continue
                     val pressed = slot.kind == pressedKind && slot.index == pressedIndex
                     drawGridCell(canvas, slot, slot.index == 0, pressed)
                 }
@@ -1059,6 +1134,7 @@ class CandidateBar(context: Context) : View(context) {
                 }
                 for (slot in slots) {
                     if (slot.kind != KIND_SELECT) continue
+                    if (!slotVisible(slot.rect, drawClip, shiftX = rowShift)) continue
                     val pressed = slot.kind == pressedKind && slot.index == pressedIndex
                     drawCandidate(canvas, slot, slot.index == 0, pressed)
                 }
@@ -1068,9 +1144,14 @@ class CandidateBar(context: Context) : View(context) {
         // 固定层：展开/收起箭头、工具栏图标，不随网格滚动；画在滚动层之上，
         // 展开态「收起」下方垫一层同色底，避免滚动后的候选文字与它重叠。
         for (slot in slots) {
-            if (slot.kind != KIND_SELECT) drawFixedSlot(canvas, slot)
+            if (slot.kind != KIND_SELECT && slotVisible(slot.rect, drawClip)) drawFixedSlot(canvas, slot)
         }
     }
+
+    /** 槽位在绘制平移后是否与本次脏区相交；局部刷新时跳过脏区外候选的文字/高亮绘制 */
+    private fun slotVisible(rect: RectF, clip: Rect, shiftX: Float = 0f, shiftY: Float = 0f): Boolean =
+        rect.right - shiftX >= clip.left && rect.left - shiftX <= clip.right &&
+            rect.bottom - shiftY >= clip.top && rect.top - shiftY <= clip.bottom
 
     /** 绘制固定层槽位（箭头 / 收起 / 工具栏），不随网格滚动 */
     private fun drawFixedSlot(canvas: Canvas, slot: Slot) {
