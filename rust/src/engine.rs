@@ -15,14 +15,14 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::rerank::Reranker;
 use msime_engine::{
-    CandidateSource, Command, DictionaryAccess, FrequencyAdjustmentMode,
+    CandidateSource, Command, DictionaryAccess, FrequencyAdjustmentMode, NgramTable,
     FrequencyAdjustmentOptions, FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session,
     SessionOptions, fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask,
     reset_learned_data,
@@ -130,6 +130,11 @@ const PINYIN_SYLLABLES: &[&str] = &[
     "zhui", "zhun", "zhuo", "zi", "zong", "zou",
     "zu", "zuan", "zui", "zun", "zuo",
 ];
+
+/// 是否是完整拼音音节（供混合缩写词组组合层做形状判断；`PINYIN_SYLLABLES` 已排序）。
+pub(crate) fn is_complete_pinyin_syllable(seg: &str) -> bool {
+    PINYIN_SYLLABLES.binary_search(&seg).is_ok()
+}
 
 /// 把完整拼音编码推导为声母简拼；无法完整切分或结果不足 2 个字母时返回 None（宁缺勿错）。
 fn initials_of_key(key: &str) -> Option<String> {
@@ -324,6 +329,10 @@ struct Engine {
     snapshot_valid: bool,
     /// v0.9.98：句模型后台评分尚未返回，允许同状态的后续快照重试缓存并稳定回填（不重算词格）。
     sentence_pending: bool,
+    /// v0.9.135 混合简拼词组组合：当前快照中由组合层合成的整句（点选时直接上屏并 Cancel 组字）。
+    synth_phrases: Vec<String>,
+    /// v0.9.135 词对连贯性表（离线稀疏 bigram；资源缺失时为 None，组合排序自动退化为词频）。
+    bigram_table: Option<Arc<NgramTable>>,
     /// v0.9.96 热路径复用：当前输出快照（候选 Vec/sources/preedit 容量跨键保留），JNI/基准直接借用填充。
     snapshot_buf: UiSnapshot,
     /// v0.9.96 热路径复用：快照词面去重哈希桶（hash -> 候选下标列表，精确比较词面避免哈希碰撞误删），
@@ -728,6 +737,7 @@ pub fn init(dict_dir: &str) -> bool {
         let sentence_model_path = sentence_reranker
             .as_ref()
             .map(|_| model_path.to_string_lossy().into_owned());
+        let bigram_table = NgramTable::shared(&paths.dictionary("msime-bigram.bin"));
         *cell.borrow_mut() = Some(Engine {
             dict_dir: dict_dir.to_owned(),
             paths,
@@ -744,6 +754,8 @@ pub fn init(dict_dir: &str) -> bool {
             expanded_initial: None,
             snapshot_valid: false,
             sentence_pending: false,
+            synth_phrases: Vec::new(),
+            bigram_table,
             snapshot_buf: UiSnapshot::default(),
             seen_buckets: CandidateDedup::new(),
             usage_db_path: user_db_path,
@@ -1709,6 +1721,58 @@ fn prefer_dictionary_rows_in_correction_bucket(snap: &mut UiSnapshot, dict_rows:
     apply_permutation(&mut snap.sources[..n], &dest[..n]);
 }
 
+/// v0.9.135：把 `ni'h'b'j` 这类混合缩写切块查词并合成整句候选，插到快照最前。
+/// 仅当 preedit 同时含完整音节与至少两个缩写段时触发；纯全拼/纯简拼不进入。
+fn augment_abbrev_phrase_candidates(engine: &mut Engine) {
+    engine.synth_phrases.clear();
+    if !engine.snapshot_buf.composing
+        || engine.snapshot_buf.prediction
+        || engine.snapshot_buf.preedit.is_empty()
+    {
+        return;
+    }
+    let preedit = engine.snapshot_buf.preedit.clone();
+    if !crate::abbrev_phrase::looks_like_abbrev_phrase(&preedit) {
+        return;
+    }
+    let phrases = crate::abbrev_phrase::build_abbrev_phrases(
+        &mut engine.session,
+        &preedit,
+        engine.bigram_table.as_deref(),
+    );
+    if phrases.is_empty() {
+        return;
+    }
+    const MAX_SYNTH: usize = 10;
+    let mut inserted: Vec<String> = Vec::with_capacity(MAX_SYNTH);
+    for w in phrases {
+        if inserted.len() >= MAX_SYNTH {
+            break;
+        }
+        if engine.snapshot_buf.candidates.iter().any(|x| x == &w) {
+            continue;
+        }
+        inserted.push(w);
+    }
+    if inserted.is_empty() {
+        return;
+    }
+    let insert_n = inserted.len();
+    let keep_old = MAX_CANDIDATES.saturating_sub(insert_n);
+    let old_cands = std::mem::take(&mut engine.snapshot_buf.candidates);
+    let old_srcs = std::mem::take(&mut engine.snapshot_buf.sources);
+    let mut new_c = Vec::with_capacity(MAX_CANDIDATES);
+    new_c.extend(inserted.iter().cloned());
+    new_c.extend(old_cands.into_iter().take(keep_old));
+    let mut new_s = Vec::with_capacity(MAX_CANDIDATES);
+    new_s.resize(insert_n, CAND_SOURCE_JIANPIN);
+    new_s.extend(old_srcs.into_iter().take(keep_old));
+    engine.snapshot_buf.candidates = new_c;
+    engine.snapshot_buf.sources = new_s;
+    engine.snapshot_buf.exact_dict_leader = false;
+    engine.synth_phrases = inserted;
+}
+
 fn snapshot_of_into(engine: &mut Engine) {
     let Engine { session, snapshot_buf: out, seen_buckets, .. } = engine;
     let Some((prediction, cands)) = session.display_candidates_borrowed() else {
@@ -2001,9 +2065,15 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
         last_sentence_key,
         sentence_pending,
         context,
+        synth_phrases,
         ..
     } = engine;
     if sentence_reranker.is_none() || snap.prediction || snap.preedit.is_empty() || snap.candidates.len() < 2 {
+        *sentence_pending = false;
+        return;
+    }
+    // v0.9.135：混合缩写组合候选已带词频+词对/命名实体先验，不再让逐字小模型改写其排序。
+    if !synth_phrases.is_empty() {
         *sentence_pending = false;
         return;
     }
@@ -2145,6 +2215,7 @@ fn refresh_snapshot(engine: &mut Engine, allow_sentence_infer: bool) {
     if expand_single_letter_from_buf(engine) {
         snapshot_of_into(engine);
     }
+    augment_abbrev_phrase_candidates(engine);
     rerank_snapshot_buf(
         &mut engine.reranker,
         &mut engine.context,
@@ -2179,6 +2250,7 @@ pub fn push_key_snapshot_with<R>(key: &str, f: impl FnOnce(&UiSnapshot) -> R) ->
         if expand_single_letter_from_buf(engine) {
             snapshot_of_into(engine);
         }
+        augment_abbrev_phrase_candidates(engine);
         HOT_SNAP_US.with(|c| c.set(t_snap.elapsed().as_micros() as u64));
         let t_rerank = std::time::Instant::now();
         rerank_snapshot_buf(
@@ -2260,6 +2332,16 @@ pub fn candidates() -> Vec<String> {
     })
 }
 
+/// v0.9.135：若展示下标指向混合缩写组合层合成的整句，返回其词面；
+/// 否则 None，继续走引擎原始候选选择。只读取当前快照，不触发展开。
+fn synthetic_phrase_at(engine: &Engine, display_index: usize) -> Option<String> {
+    if engine.synth_phrases.is_empty() {
+        return None;
+    }
+    let word = engine.snapshot_buf.candidates.get(display_index)?;
+    engine.synth_phrases.iter().find(|w| *w == word).cloned()
+}
+
 /// select(index)：选中第 index 个候选，返回要上屏的文本；没有上屏内容时返回空串。
 pub fn select(index: usize) -> String {
     ENGINE.with(|c| if let Some(e) = c.borrow_mut().as_mut() { e.expanded_initial = None; });
@@ -2276,6 +2358,14 @@ pub fn select(index: usize) -> String {
         } else {
             String::new()
         };
+        if let Some(word) = synthetic_phrase_at(engine, index) {
+            engine.session.command(Command::Cancel);
+            engine.expanded_initial = None;
+            if !usage_context.is_empty() {
+                record_candidate_usage(engine, &usage_context, &word);
+            }
+            return word;
+        }
         let text = engine.session.select(index).commit.unwrap_or_default();
         if !usage_context.is_empty() && !text.is_empty() {
             record_candidate_usage(engine, &usage_context, &text);
@@ -2315,6 +2405,25 @@ pub fn select_snapshot_with<R>(index: usize, f: impl FnOnce(&str, &UiSnapshot) -
             let empty = UiSnapshot::default();
             return f("", &empty);
         };
+        // v0.9.135：混合缩写组合整句不在引擎原始候选表里，直接上屏并清空本次组字。
+        // 必须在 resolve_display_index 改写快照前处理，避免按词面反查落到别的同音/下标候选。
+        if let Some(word) = synthetic_phrase_at(engine, index) {
+            let context = if engine.learning && !engine.snapshot_buf.preedit.is_empty() {
+                normalize_usage_context(&engine.snapshot_buf.preedit).into_owned()
+            } else {
+                String::new()
+            };
+            engine.session.command(Command::Cancel);
+            engine.expanded_initial = None;
+            engine.snapshot_valid = false;
+            engine.sentence_pending = false;
+            engine.synth_phrases.clear();
+            if !context.is_empty() {
+                record_candidate_usage(engine, &context, &word);
+            }
+            refresh_snapshot(engine, true);
+            return f(&word, &engine.snapshot_buf);
+        }
         let raw_index = resolve_display_index(engine, index);
         engine.snapshot_valid = false;
         engine.sentence_pending = false;

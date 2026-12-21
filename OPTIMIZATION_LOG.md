@@ -298,3 +298,11 @@
 - 保留 v0.9.133 的候选栏局部刷新（首个变化槽位起脏区 + 拼音区单独失效 + 光标小矩形失效 + onDraw 裁剪）与 v0.9.131 的抬手重绘合并。
 - 彻底移除小 LLM 语义增强：删除 `LlmService`/`LlmEnhancer`/`LlmNative`/`LlmPack`/`LlmPendingQueue`/`LlmRerankPolicy` 与 `libmilanime_llm.so`；移除 Manifest `:llm` 服务、设置页导入/开关/状态 UI、ImeService 的加载/重排/清理逻辑；`presentationSeq` 继续负责长句空闲回填的代际失效；`TrimMemoryPolicy` 只保留 `UI_HIDDEN` 判定。
 - 验证：`testDebugUnitTest assembleRelease` 通过（339 项单测，0 失败）；隐私体检 9/9；APK 35,435,932 B（较 v0.9.133 减少约 2.1 MB），versionCode 175 / versionName 0.9.134，sha256 `8d5399650ca55ec49d62e29d7d6a741bbc1151103a366d2bdc80f687d8164963`；无真机，本轮仅完成构建与静态/单测验证。
+
+## R35 · v0.9.135（混合缩写双词组合候选：`ni'h'b'j` → 你好北京）
+- 新增 `rust/src/abbrev_phrase.rs`：当 preedit 同时含完整音节与至少两个缩写段时，在宿主快照层把输入切成左右两块，临时重放引擎查询整词并按「词频对数 + 稀疏词对 bigram（命中才加分）+ 省/地级市命名实体先验」交叉组合；`looks_like_abbrev_phrase` 先做零分配形状预判，普通全拼/纯简拼不进入。
+- 自解析混合分段：不依赖引擎撇号摆放，在撇号块内再按完整音节 / `zh/ch/sh` 二级声母 / 单字母声母切分（`nih'shj` → `ni+h+sh+j`、`ni'shh` → `ni+sh+h`），canonical 全拼与每段严格对齐（完整音节段完全相等、缩写段按音节前缀匹配），过滤模糊音与错切；每侧仅接受双字词，切分两侧字母数不足 2 直接跳过，避免 `bu'f'f` 等既有 Top1 被单字碎片抢占。
+- 快照接入：合成整句插入候补最前并标记来源 `JIANPIN`；`sentence_keyboard_rerank_buf` 在合成候选存在时跳过逐字小模型改序；`select` / `select_snapshot_with` 直接上屏合成整句并 Cancel 清空组字，不按词面反查引擎原始下标。
+- 新增 `rust/tests/abbrev_phrase_regression.rs`：`ni'h'b'j` Top1 为「你好北京」、Top12 保留「你好比较/你好毕竟」、选词直接上屏并清空组字；全拼与纯简拼不回归。全量 `cargo test --release --offline` 通过；主机端 `ni'h'b'j` 末键处理平均约 1.44 ms（首次冷态探测最大 18.69 ms）。
+- 未引入新模型/网络/权限；不改变全拼、模糊音与 40 候选上限；本轮无真机连接，仅完成主机端单测、Android 单测、交叉编译与 Release 打包验证。
+- 验证：`testDebugUnitTest assembleRelease` 通过（339 项单测，0 失败）；APK 35,450,880 B，versionCode 176 / versionName 0.9.135，sha256 `11b2afb4206f512ef931f4b31150bf9a31db6a7c8b78ac2c615c724ffe363f6e`，APK 内 `lib/arm64-v8a/libmilanime.so` 7,818,752 B 已更新；隐私体检 7/7；Release 签名证书 SHA-256 `e99ca024...` 一致。
