@@ -1,0 +1,42 @@
+//! Test-only surface for root integration tests. Compiled only with the `test-support` feature.
+
+use std::path::Path;
+
+pub use crate::dictionary::DictRow;
+use crate::dictionary::pinyin::PinyinDatabase;
+use crate::pinyin::jianpin::QuerySource;
+
+pub use crate::dictionary::fixtures::{pinyin_db, pinyin_index, PinyinRow};
+pub use crate::dictionary::prefix_index::PrefixIndex;
+
+/// Wrapper over the internal pinyin database so integration tests can exercise both backends.
+pub struct TestPinyinDatabase(PinyinDatabase);
+
+impl TestPinyinDatabase {
+    pub fn open(path: &Path) -> Self {
+        Self(PinyinDatabase::open(path))
+    }
+
+    pub fn query_single_cut_keyed(&self, segments: &[String], limit: usize) -> Vec<DictRow> {
+        self.0
+            .query_single_cut_keyed(segments, limit, QuerySource::Quanpin)
+    }
+
+    pub fn query_longer_phrases(
+        &self,
+        segments: &[String],
+        extra_syllables: usize,
+        limit: usize,
+    ) -> Vec<DictRow> {
+        self.0.query_longer_phrases(segments, extra_syllables, limit)
+    }
+
+    pub fn query_exact_segmentations_keyed_flat(
+        &self,
+        segmentations: &[Vec<String>],
+        limit: usize,
+    ) -> Vec<DictRow> {
+        self.0
+            .query_exact_segmentations_keyed_flat(segmentations, limit)
+    }
+}
