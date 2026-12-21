@@ -349,11 +349,15 @@ class KeyboardView(context: Context) : View(context) {
     private val layerSrcRect = Rect()
     private val layerDstRect = Rect()
 
+    /** 当前按键是否应显示按下放大气泡：字母键正常显示，九宫格数字页与表情页不显示。 */
+    private fun shouldShowPreview(key: Key): Boolean =
+        KeyPreviewPolicy.shouldShow(previewEnabled, key.style == KeyStyle.LETTER, key.label.isNotEmpty(), page)
+
     /** 把按键矩形（及其字母键放大气泡可能覆盖的上方区域）并入脏矩形 r */
     private fun unionKeyArea(r: RectF, key: Key?) {
         if (key == null || key.rect.width() <= 0f) return
         r.union(key.rect)
-        if (!previewEnabled || key.style != KeyStyle.LETTER || key.label.isEmpty() || page == PAGE_EMOJI) return
+        if (!shouldShowPreview(key)) return
         val keyH = key.rect.height()
         val w = maxOf(key.rect.width() * 1.12f, 48f * density)
         val h = keyH * 1.16f
@@ -946,7 +950,7 @@ class KeyboardView(context: Context) : View(context) {
      */
     private fun drawPressedPreview(canvas: Canvas) {
         val pk = pressedKey ?: return
-        if (!previewEnabled || pk.style != KeyStyle.LETTER) return
+        if (!shouldShowPreview(pk)) return
         if (primarySlot >= 0 && ptrConsumed[primarySlot]) return
         if (pk.label.isEmpty() || page == PAGE_EMOJI) return
         val rect = pk.rect
