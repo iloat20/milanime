@@ -40,11 +40,10 @@ fn jianpin_sentence_generation_and_sources_are_real_but_bounded() {
     assert!(pos.is_some(), "mtyqq Top8 应含 明天一起去，实际 Top8={:?}", m.candidates.iter().take(8).collect::<Vec<_>>());
     assert_eq!(m.sources[pos.unwrap()], milanime::engine::CAND_SOURCE_JIANPIN);
 
-    // 固定集 wmyqqgy → 我们一起去公园 进入 Top80（多候选歧义下仍不在 Top8，如实保留失败证据）
+    // 固定集 wmyqqgy → 我们一起去公园 应进入 Top8（v0.9.127 路线 1 已补充常用短语权重）
     let w = type_snapshot("wmyqqgy");
-    let wpos = w.candidates.iter().position(|w| w == "我们一起去公园");
-    assert!(wpos.is_some(), "wmyqqgy Top80 应召回 我们一起去公园");
-    assert!(wpos.unwrap() >= 8, "受词频歧义影响目前不应虚称进入 Top8");
+    let wpos = w.candidates.iter().take(8).position(|w| w == "我们一起去公园");
+    assert!(wpos.is_some(), "wmyqqgy Top8 应含 我们一起去公园，实际 Top8={:?}", w.candidates.iter().take(8).collect::<Vec<_>>());
     assert_eq!(w.sources[wpos.unwrap()], milanime::engine::CAND_SOURCE_JIANPIN);
 
     // 正常完整拼音不触发简拼整句合成；既有首选与来源标签不回归

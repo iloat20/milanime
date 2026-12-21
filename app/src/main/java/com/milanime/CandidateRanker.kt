@@ -286,13 +286,30 @@ object CandidateRanker {
                     if (segmented > 0) segmented else totalForTypo - 1
                 }
             }
-            for (i in 0 until n) {
-                val w = words[i]
-                if (isPureHan(w) && w.length == targetLen) {
-                    if (i != 0) changed = true
-                    addExisting(i)
-                    break
+            // v0.9.127：重复尾字母优先取引擎纠错来源（如 shijiee→世界、wanshanghaoo→晚上好），
+            // 不再被排序更靠前的模糊候选（四姐/网上好）抢走目标词长首槽。
+            var pick = -1
+            if (src != null) {
+                for (i in 0 until n) {
+                    val w = words[i]
+                    if (isPureHan(w) && w.length == targetLen && src[i] == CandidateSources.CORRECTION) {
+                        pick = i
+                        break
+                    }
                 }
+            }
+            if (pick < 0) {
+                for (i in 0 until n) {
+                    val w = words[i]
+                    if (isPureHan(w) && w.length == targetLen) {
+                        pick = i
+                        break
+                    }
+                }
+            }
+            if (pick >= 0) {
+                if (pick != 0) changed = true
+                addExisting(pick)
             }
         }
 

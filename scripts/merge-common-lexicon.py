@@ -35,6 +35,10 @@ LATIN_OK = re.compile(r"[A-Za-z0-9]")
 
 # 新词权重上限：低于库里顶级常用词（单字百万级、双字十万级），防止抢首选
 NEW_WEIGHT_CAP = 30_000
+# 高频专有名词（热门公司/银行）需要压过同简拼的普通高频词（如 zgdx：中国电信 vs 这个东西），
+# 仅对明确标注为「热门公司」的显式高权重词条放宽上限，普通新增词仍受 NEW_WEIGHT_CAP 约束。
+PINNED_WEIGHT_CAP = 400_000
+PINNED_CATEGORIES = {"热门公司"}
 DEFAULT_WEIGHT = 12_000
 
 
@@ -131,7 +135,8 @@ def main() -> int:
             continue
         seen.add(tag)
 
-        weight = min(max(weight, 1), NEW_WEIGHT_CAP)
+        cap = PINNED_WEIGHT_CAP if category in PINNED_CATEGORIES else NEW_WEIGHT_CAP
+        weight = min(max(weight, 1), cap)
         by_category.setdefault(category, {"added": 0, "skipped": 0})
 
         is_hanzi = bool(HANZI_RE.match(value))

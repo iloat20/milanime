@@ -837,12 +837,12 @@ Vega	vega	12000	商品衍生品
 贵州茅台	gui zhou mao tai	12000	热门公司
 宁德时代	ning de shi dai	12000	热门公司
 比亚迪	bi ya di	12000	热门公司
-中国平安	zhong guo ping an	12000	热门公司
-招商银行	zhao shang yin hang	12000	热门公司
-工商银行	gong shang yin hang	12000	热门公司
-建设银行	jian she yin hang	12000	热门公司
-农业银行	nong ye yin hang	12000	热门公司
-中国银行	zhong guo yin hang	12000	热门公司
+中国平安	zhong guo ping an	400000	热门公司
+招商银行	zhao shang yin hang	400000	热门公司
+工商银行	gong shang yin hang	400000	热门公司
+建设银行	jian she yin hang	400000	热门公司
+农业银行	nong ye yin hang	400000	热门公司
+中国银行	zhong guo yin hang	400000	热门公司
 中国石油	zhong guo shi you	12000	热门公司
 中国石化	zhong guo shi hua	12000	热门公司
 中国神华	zhong guo shen hua	12000	热门公司
@@ -867,3 +867,14 @@ Vega	vega	12000	商品衍生品
 特斯拉	te si la	12000	热门公司
 英伟达	ying wei da	12000	热门公司
 台积电	tai ji dian	12000	热门公司
+
+
+# ===== v0.9.127 简拼高频专有名词权重（路线 1，仅提升既有词条，不降权） =====
+平安银行	ping an yin hang	400000	热门公司
+中国电信	zhong guo dian xin	400000	热门公司
+中国移动	zhong guo yi dong	400000	热门公司
+中国联通	zhong guo lian tong	400000	热门公司
+邮储银行	you chu yin hang	400000	热门公司
+中信银行	zhong xin yin hang	400000	热门公司
+交通银行	jiao tong yin hang	400000	热门公司
+人民银行	ren min yin hang	400000	热门公司

@@ -69,7 +69,7 @@ class ZhProductEvalTest {
         }
         val corr = (probes[preedit] ?: emptyList()).take(4) // ImeService.scheduleCorrectionProbe 只保留前 4 个词
         val strongExact = sources != null && sources.size == words.size && CandidateSources.hasStrongExactCandidate(sources)
-        val allowPromote = !strongExact || PinyinCorrection.isRecoverableTransposition(preedit)
+        val allowPromote = !strongExact || PinyinCorrection.isRecoverableValidTypo(preedit)
         val order = PinyinCorrection.correctionOrder(preedit, corr, words, allowPromote)
         val merged = PinyinCorrection.mergeCorrections(order, words, curMap, curLocal)
         if (merged != null) {
