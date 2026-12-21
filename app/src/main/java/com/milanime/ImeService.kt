@@ -85,11 +85,34 @@ class ImeService : InputMethodService() {
     private var llmBindRunnable: Runnable? = null
     private var llmPackUsable: Boolean = false
     private var llmSeq: Long = 0L
-    private var llmDebounce: Runnable? = null
     private var llmPresentedPreedit: String = ""
     private var llmPresentedWords: List<String> = emptyList()
     private var llmPresentedMap: IntArray? = null
     private var llmPresentedLocal: Array<String?>? = null
+    /** v0.9.129：复用同一个延迟任务，只在真正触发时才组装提示词/候选列表，避免每键分配 + 取消。 */
+    private val llmDebounceTask = Runnable {
+        if (privateInput || destroyed || !llmPackUsable) return@Runnable
+        val enhancer = llmEnhancer ?: return@Runnable
+        val preedit = llmPresentedPreedit
+        val words = llmPresentedWords
+        if (preedit.isEmpty() || words.size < 2 || preedit != currentPreedit) return@Runnable
+        val seq = llmSeq
+        val context = contextHistory.toString().takeLast(48)
+        val prompt = "上文：${context.ifEmpty { "（无）" }}\n拼音：$preedit\n最合适的候选词是："
+        val candidates = words.take(LlmRerankPolicy.MAX_CANDIDATES)
+        enhancer.submit(seq, prompt, candidates)
+    }
+    /** v0.9.129：长句轮询任务复用，避免每次按键新建 5 个 Runnable/lambda。 */
+    private val sentenceRefillDelays = longArrayOf(240L, 650L, 1200L, 1900L, 2800L)
+    private var sentenceRefillSeq: Long = -1L
+    private var sentenceRefillPreedit: String = ""
+    private val sentenceRefillTasks: Array<Runnable> = Array(sentenceRefillDelays.size) {
+        Runnable {
+            if (sentenceRefillSeq != llmSeq || destroyed || !composingNow || !chineseMode || actionCommitPending) return@Runnable
+            if (sentenceRefillPreedit.isEmpty() || currentPreedit != sentenceRefillPreedit) return@Runnable
+            refreshCandidateBar()
+        }
+    }
 
     /** 防止服务销毁后回主线程继续 init */
     @Volatile
@@ -1926,32 +1949,29 @@ class ImeService : InputMethodService() {
         scheduleLlmRerank(preedit, words)
     }
 
-    private var sentenceRefillRunnables: List<Runnable>? = null
+    private fun cancelSentenceRefill() {
+        if (sentenceRefillSeq < 0L) return
+        for (i in sentenceRefillTasks.indices) mainHandler.removeCallbacks(sentenceRefillTasks[i])
+        sentenceRefillSeq = -1L
+        sentenceRefillPreedit = ""
+    }
 
     /**
      * 长句句模型是空闲后台任务：停顿后再轮询引擎快照，命中缓存则平滑更新候选；
      * 每次按键只消费缓存，不在按键线程等待模型。轮询只读当前快照，不改输入状态。
      */
     private fun scheduleSentenceRefill(preedit: String) {
-        sentenceRefillRunnables?.forEach { mainHandler.removeCallbacks(it) }
-        sentenceRefillRunnables = null
+        cancelSentenceRefill()
         if (preedit.length < 5 || destroyed) return
-        val seq = llmSeq
-        val delays = longArrayOf(240L, 650L, 1200L, 1900L, 2800L)
-        val runnables = delays.map {
-            Runnable {
-                if (seq != llmSeq || destroyed || !composingNow || !chineseMode || actionCommitPending) return@Runnable
-                if (currentPreedit != preedit) return@Runnable
-                refreshCandidateBar()
-            }
+        sentenceRefillSeq = llmSeq
+        sentenceRefillPreedit = preedit
+        for (i in sentenceRefillTasks.indices) {
+            mainHandler.postDelayed(sentenceRefillTasks[i], sentenceRefillDelays[i])
         }
-        sentenceRefillRunnables = runnables
-        runnables.forEachIndexed { i, r -> mainHandler.postDelayed(r, delays[i]) }
     }
 
     private fun clearLlmPresentation() {
-        sentenceRefillRunnables?.forEach { mainHandler.removeCallbacks(it) }
-        sentenceRefillRunnables = null
+        cancelSentenceRefill()
         llmSeq++
         cancelLlmDebounce()
         llmEnhancer?.cancel()
@@ -1962,25 +1982,15 @@ class ImeService : InputMethodService() {
     }
 
     private fun cancelLlmDebounce() {
-        llmDebounce?.let { mainHandler.removeCallbacks(it) }
-        llmDebounce = null
+        mainHandler.removeCallbacks(llmDebounceTask)
     }
 
     /** 只有普通输入框、已启用且本地包有效时才调度；敏感框/关闭时直接跳过，零网络零落盘 */
     private fun scheduleLlmRerank(preedit: String, words: List<String>) {
         if (privateInput || !chineseMode || preedit.isEmpty() || words.size < 2) return
         if (!llmPackUsable) return
-        val enhancer = llmEnhancer ?: return
-        val seq = llmSeq
-        val context = contextHistory.toString().takeLast(48)
-        val prompt = "上文：${context.ifEmpty { "（无）" }}\n拼音：$preedit\n最合适的候选词是："
-        val candidates = words.take(LlmRerankPolicy.MAX_CANDIDATES)
-        val task = Runnable {
-            if (seq != llmSeq || privateInput || destroyed) return@Runnable
-            enhancer.submit(seq, prompt, candidates)
-        }
-        llmDebounce = task
-        mainHandler.postDelayed(task, 380L)
+        if (llmEnhancer == null) return
+        mainHandler.postDelayed(llmDebounceTask, 380L)
     }
 
     /** milanime-llm 打分回到主线程：序号/拼音/敏感态任一变化即丢弃，仅重排当前展示，不改引擎与词库 */
@@ -2166,10 +2176,11 @@ class ImeService : InputMethodService() {
         // v0.9.101：JNI 直接传干净候选词面 + 单串来源标签（"012..."），不再逐候选截取前缀分配新字符串。
         val sourceDigits = s[offset + 3]
         val rawCount = (s.size - start).coerceAtLeast(0)
-        val rawWords = ArrayList<String>(rawCount)
-        val rawSources = IntArray(rawCount)
+        // v0.9.129：快照候选用只读切片视图直接引用 JNI 数组；来源草稿数组复用，避免每键两份集合分配。
+        val rawWords: List<String> = if (rawCount == 0) emptyList() else SnapshotWords(s, start, rawCount)
+        if (snapshotSourceScratch.size < rawCount) snapshotSourceScratch = IntArray(rawCount)
+        val rawSources = snapshotSourceScratch
         for (i in 0 until rawCount) {
-            rawWords.add(s[start + i])
             val d = if (i < sourceDigits.length) sourceDigits[i] - '0' else CandidateSources.EXACT
             rawSources[i] = if (d in 0..9) d else CandidateSources.EXACT
         }
@@ -2494,6 +2505,8 @@ class ImeService : InputMethodService() {
     }
     /** 热路径复用：display 下标 → 引擎候选下标，避免逐键构造 IntArray */
     private var rankEngineIds = IntArray(0)
+    /** v0.9.129：applySnapshot 解码来源标签的逐键复用缓冲（只在本次主线程调用内使用，不外传保留）。 */
+    private var snapshotSourceScratch = IntArray(64)
 
     /** 本地联想专属候选（不在引擎列表里）：display 下标 → 词；引擎候选位置为 null */
     private var localWordsByDisplay: Array<String?>? = null

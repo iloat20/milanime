@@ -22,12 +22,12 @@ object CandidateFilter {
         val n = candidates.size
         if (n == 0) return Result(candidates, null, sourceIn)
         val src = sourceIn?.takeIf { it.size == n }
-        var clean = true
+        // v0.9.129：先判定是否存在需要过滤的英文/混输候选；纯中文候选的常见路径不再为带撇号预编辑
+        // 预先 replace+lowercase 分配一份 raw 串。
+        var hasPreedit = false
         for (ch in preedit) {
-            if (ch == '\'' || ch in 'A'..'Z') { clean = false; break }
+            if (ch != '\'') { hasPreedit = true; break }
         }
-        val raw = if (clean) preedit else preedit.replace("'", "").lowercase(Locale.ROOT)
-        val hasPreedit = preedit.isNotEmpty() && raw.isNotEmpty()
         // 预扫描：是否含中文/非 ASCII 候选、是否存在纯英文候选（含原始拼音串）
         var hasHidden = false
         var hasAscii = false
@@ -43,6 +43,12 @@ object CandidateFilter {
             }
         }
         if (!hasHidden && (!hasPreedit || (!hasAscii && !hasMixed))) return Result(candidates, null, src)
+
+        var clean = true
+        for (ch in preedit) {
+            if (ch == '\'' || ch in 'A'..'Z') { clean = false; break }
+        }
+        val raw = if (clean) preedit else preedit.replace("'", "").lowercase(Locale.ROOT)
 
         // 候选过滤规则：
         // 1) 用户主动隐藏的词一律剔除；

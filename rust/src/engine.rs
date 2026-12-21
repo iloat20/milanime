@@ -1025,11 +1025,26 @@ fn classify_candidate(
         // 只有“整条输入改一个键（含重复多打）”且候选是成词（≥2 汉字）时才进纠错桶；
         // 只读了前面音节的单字/残词（如 nihkao→您、你还）仍按前缀兜底，不能挤进纠错桶冒充整词纠错。
         let word_chars = item.word.chars().count();
-        let canon_letters: String = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase()).map(char::from).collect();
-        let whole_input_correction = word_chars >= 2
+        // 栈上缓冲拼出规范字母串，避免为每个前缀候选分配 String。
+        let mut canon_buf = [0u8; 64];
+        let mut canon_len = 0usize;
+        let mut canon_fits = true;
+        for b in item.canonical_pinyin.bytes() {
+            if b.is_ascii_lowercase() {
+                if canon_len >= canon_buf.len() {
+                    canon_fits = false;
+                    break;
+                }
+                canon_buf[canon_len] = b;
+                canon_len += 1;
+            }
+        }
+        let canon_letters = std::str::from_utf8(&canon_buf[..canon_len]).unwrap_or("");
+        let whole_input_correction = canon_fits
+            && word_chars >= 2
             && (!shape.complete || shape.has_repeat)
-            && (is_repeated_extra_letter(&shape.raw, &canon_letters)
-                || within_one_edit(&shape.raw, &canon_letters));
+            && (is_repeated_extra_letter(&shape.raw, canon_letters)
+                || within_one_edit(&shape.raw, canon_letters));
         return if whole_input_correction {
             CAND_SOURCE_CORRECTION
         } else {
@@ -1050,11 +1065,25 @@ fn classify_candidate(
     // 既不是精确全拼、也不是简拼/补全/前缀。只有“成词且整条输入只差一次编辑”的读法
     // 才归纠错桶；其余只读了部分输入的音节/残词（如 nihkao 的「您」、你还）放最低前缀桶。
     let word_chars = word.chars().count();
-    let canon_letters: String = canon.map(char::from).collect();
-    if word_chars >= 2
+    let mut canon_buf = [0u8; 64];
+    let mut canon_len = 0usize;
+    let mut canon_fits = true;
+    for b in item.canonical_pinyin.bytes() {
+        if b.is_ascii_lowercase() {
+            if canon_len >= canon_buf.len() {
+                canon_fits = false;
+                break;
+            }
+            canon_buf[canon_len] = b;
+            canon_len += 1;
+        }
+    }
+    let canon_letters = std::str::from_utf8(&canon_buf[..canon_len]).unwrap_or("");
+    if canon_fits
+        && word_chars >= 2
         && !shape.pure_initial
         && (!shape.complete || shape.has_repeat)
-        && within_one_edit(&shape.raw, &canon_letters)
+        && within_one_edit(&shape.raw, canon_letters)
     {
         CAND_SOURCE_CORRECTION
     } else {
@@ -1104,31 +1133,50 @@ fn is_segment_abbreviation(pinyin: &str, canonical: &str) -> bool {
 /// 模糊声母简拼：键入字母逐个允许平翘舌展开（z→zh、c→ch、s→sh）后，
 /// 与规范全拼各音节首字母串一致。例：sgf 展开 s→sh 对齐 jp=shgf 的「神火股份」。
 fn fuzzy_initialism_matches(pinyin: &str, canonical: &str) -> bool {
-    let typed: Vec<u8> = pinyin.bytes().filter(|b| b.is_ascii_lowercase()).collect();
-    if typed.is_empty() || typed.len() > 10 {
-        return false;
-    }
-    let mut initials = Vec::with_capacity(typed.len() * 2);
-    for syllable in canonical.split('\'').filter(|s| !s.is_empty()) {
-        match syllable.bytes().next() {
-            Some(b) if b.is_ascii_lowercase() => initials.push(b),
-            _ => return false,
+    // v0.9.129：栈上数组完成匹配（最多 10 个键入字母 / 20 个规范音节首字母），
+    // 每候选零 Vec 分配；原先每个候选构造 typed/initials/reachable/next 4~5 个 Vec，
+    // 是快照阶段每键数百次分配的主因之一。
+    let mut typed = [0u8; 10];
+    let mut typed_len = 0usize;
+    for b in pinyin.bytes() {
+        if b.is_ascii_lowercase() {
+            if typed_len >= typed.len() {
+                return false;
+            }
+            typed[typed_len] = b;
+            typed_len += 1;
         }
     }
-    if initials.len() < typed.len() || initials.len() > typed.len() * 2 {
+    if typed_len == 0 {
         return false;
     }
-    let mut reachable = vec![false; initials.len() + 1];
+    let mut initials = [0u8; 20];
+    let mut initials_len = 0usize;
+    for syllable in canonical.split('\'').filter(|s| !s.is_empty()) {
+        let Some(&first) = syllable.as_bytes().first() else {
+            return false;
+        };
+        if !first.is_ascii_lowercase() || initials_len >= initials.len() {
+            return false;
+        }
+        initials[initials_len] = first;
+        initials_len += 1;
+    }
+    if initials_len < typed_len || initials_len > typed_len * 2 {
+        return false;
+    }
+    let mut reachable = [false; 21];
+    let mut next = [false; 21];
     reachable[0] = true;
-    for &b in &typed {
-        let mut next = vec![false; initials.len() + 1];
-        for (i, &hit) in reachable.iter().enumerate() {
-            if !hit {
+    for &b in &typed[..typed_len] {
+        next[..=initials_len].fill(false);
+        for i in 0..=initials_len {
+            if !reachable[i] {
                 continue;
             }
             let mut mark = |part: &[u8]| {
                 let end = i + part.len();
-                if end <= initials.len() && initials[i..end] == *part {
+                if end <= initials_len && initials[i..end] == *part {
                     next[end] = true;
                 }
             };
@@ -1148,12 +1196,12 @@ fn fuzzy_initialism_matches(pinyin: &str, canonical: &str) -> bool {
                 _ => mark(&[b]),
             }
         }
-        reachable = next;
-        if !reachable.iter().any(|&hit| hit) {
+        reachable[..=initials_len].copy_from_slice(&next[..=initials_len]);
+        if !reachable[..=initials_len].iter().any(|&hit| hit) {
             return false;
         }
     }
-    reachable[initials.len()]
+    reachable[initials_len]
 }
 
 /// v0.9.99：复用已有 String 的堆缓冲写入候选词，避免每键为 40 个候选重新分配。

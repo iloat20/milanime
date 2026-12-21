@@ -146,8 +146,17 @@ object CandidateSpacing {
         availablePx: Float,
         minGapPx: Float,
         limit: Int
+    ): Int = slotCountForWidthsRange(widthsPx, widthsPx.size, availablePx, minGapPx, limit)
+
+    /** v0.9.129：只统计前 `count` 个宽度，供联想槽位计算免去每键复制一份 head FloatArray。 */
+    fun slotCountForWidthsRange(
+        widthsPx: FloatArray,
+        count: Int,
+        availablePx: Float,
+        minGapPx: Float,
+        limit: Int
     ): Int {
-        val upper = minOf(limit, widthsPx.size).coerceAtLeast(1)
+        val upper = minOf(limit, count, widthsPx.size).coerceAtLeast(1)
         for (n in upper downTo 1) {
             var sum = 0f
             for (i in 0 until n) sum += widthsPx[i]
@@ -214,10 +223,17 @@ object CandidateSpacing {
      * 横滑时整行只做整体平移（不按窗口重排），因此任意两项间相对偏移在滑动/惯性/吸附全程不变。
      */
     fun rigidRowOffsets(widthsPx: FloatArray, gapPx: Float): FloatArray {
-        val n = widthsPx.size
-        val out = FloatArray(n)
-        for (i in 1 until n) out[i] = out[i - 1] + widthsPx[i - 1] + gapPx
+        val out = FloatArray(widthsPx.size)
+        rigidRowOffsetsInto(widthsPx, gapPx, out)
         return out
+    }
+
+    /** v0.9.129：写入已有数组，候选栏逐键复用同一份偏移缓冲，避免每键分配 FloatArray。 */
+    fun rigidRowOffsetsInto(widthsPx: FloatArray, gapPx: Float, out: FloatArray) {
+        val n = minOf(widthsPx.size, out.size)
+        if (n == 0) return
+        out[0] = 0f
+        for (i in 1 until n) out[i] = out[i - 1] + widthsPx[i - 1] + gapPx
     }
 
     /** 折叠态候选行前 [limit] 个候选的槽位几何：左基准 + 刚性偏移；展开态首行直接复用同一几何。 */
@@ -518,8 +534,7 @@ object CandidateSpacing {
     ): Int {
         if (widthsPx.isEmpty()) return 0
         val limit = minOf(maxVisible, widthsPx.size)
-        val head = FloatArray(limit) { widthsPx[it] }
-        return slotCountForWidths(head, usablePx, gapPx, limit)
+        return slotCountForWidthsRange(widthsPx, limit, usablePx, gapPx, limit)
     }
 
     fun predictionRowGeom(

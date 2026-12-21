@@ -641,6 +641,23 @@ impl PinyinDatabase {
         rows
     }
 
+    /// v0.9.129：单个简拼码的精确查询，索引热路径直接用借用的 `&str` 访问倒排表，
+    /// 不再为每个变体分配 `Vec<String>` 代码容器，并只做一次排序/去重/截断。
+    pub fn query_jianpin_code_sorted(&self, code: &str, limit: usize) -> Vec<DictRow> {
+        if code.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let Some(index) = self.index() else {
+            let codes = [code.to_owned()];
+            return self.query_jianpin_codes(&codes, limit);
+        };
+        let mut rows = index.jp_exact(code);
+        rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        deduplicate_by_value(&mut rows);
+        rows.truncate(limit);
+        rows
+    }
+
     /// 同 `query_jianpin_codes`，但只截每张首字母表（各取权重最高的 `table_limit` 行），合起来按权重排、去重之后不再截断，最多是表数乘 `table_limit` 行。出货词库里大量词的权重相同（默认的 100），合起来再截时同权重的行按表的先后取舍，排在后面的表里的词会被整批截掉；九宫格要从中找出用户用过的词，所以先拿到每张表各自的前 `table_limit` 行（#6185）。
     pub fn query_jianpin_codes_per_table(
         &self,

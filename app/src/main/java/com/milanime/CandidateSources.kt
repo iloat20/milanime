@@ -82,13 +82,43 @@ object CandidateSources {
     ): QuotaResult? {
         val n = words.size
         if (n <= 1 || sources == null || sources.size != n) return null
+        // v0.9.129：常见路径（已按来源分层且未超配额）零分配直接返回。
+        // 旧实现每次按键都新建 BooleanArray(n)+IntArray(12)，即使最终无需调整也产生两次分配。
         var primary = 0
-        for (s in sources) if (layerOf(s) <= 1) primary++
+        var corr = 0
+        var mixed = 0
+        var dynamic = 0
+        var quotaOverflow = false
+        var ordered = true
+        var prevLayer = -1
+        for (i in 0 until n) {
+            val s = sources[i]
+            val layer = layerOf(s)
+            if (layer <= 1) primary++
+            when (s) {
+                CORRECTION -> {
+                    corr++
+                    if (corr > CORRECTION_CAP) quotaOverflow = true
+                }
+                MIXED -> {
+                    mixed++
+                    if (mixed > MIXED_CAP) quotaOverflow = true
+                }
+                DYNAMIC -> {
+                    dynamic++
+                    if (dynamic > DYNAMIC_CAP) quotaOverflow = true
+                }
+            }
+            if (layer < prevLayer) ordered = false
+            prevLayer = layer
+        }
+        if (ordered && (primary == 0 || !quotaOverflow)) return null
+
         val keep = BooleanArray(n) { true }
-        if (primary > 0) {
-            var corr = 0
-            var mixed = 0
-            var dynamic = 0
+        if (primary > 0 && quotaOverflow) {
+            corr = 0
+            mixed = 0
+            dynamic = 0
             for (i in 0 until n) {
                 when (sources[i]) {
                     CORRECTION -> if (++corr > CORRECTION_CAP) keep[i] = false
@@ -101,15 +131,9 @@ object CandidateSources {
         val keyCount = 12
         val counts = IntArray(keyCount)
         fun keyAt(i: Int): Int = layerOf(sources[i]) + if (keep[i]) 0 else 8
-        var ordered = true
-        var prevKey = -1
         for (i in 0 until n) {
-            val k = keyAt(i)
-            counts[k]++
-            if (k < prevKey) ordered = false
-            prevKey = k
+            counts[keyAt(i)]++
         }
-        if (ordered) return null
         val cursor = IntArray(keyCount)
         for (k in 1 until keyCount) cursor[k] = cursor[k - 1] + counts[k - 1]
         val order = IntArray(n)
