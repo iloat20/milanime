@@ -265,6 +265,52 @@ pub fn lead_literal_abbreviation_phrases(rows: &mut [WordItem], raw: &str, kept_
     }
 }
 
+/// 带元音的混合简拼输入（如 renmb=ren'm'b、waijb=wai'j'b）被自动纠错改读时，字面读法能组成完整词条的字面整词要留在首屏：
+/// 原首位纠错行退到第 2 位；首行已是字面词时不再改动（调用点可能在精确查询与模糊合并后各调用一次，必须幂等）。
+/// 全辅音输入由 `lead_literal_abbreviation_phrases` 处理，这里不接管。
+pub fn lead_literal_mixed_abbreviation_words(
+    rows: &mut Vec<WordItem>,
+    raw: &str,
+    segment_count: usize,
+) {
+    if rows.is_empty() || segment_count < 2 {
+        return;
+    }
+    let has_vowel = raw.bytes().any(|byte| {
+        matches!(
+            byte.to_ascii_lowercase(),
+            b'a' | b'e' | b'i' | b'o' | b'u' | b'v'
+        )
+    });
+    if !has_vowel {
+        return;
+    }
+    let is_literal = |item: &WordItem| {
+        !item.sentence_association
+            && item.word.chars().count() == segment_count
+            && crate::text::is_all_han(&item.word)
+            && folded_reading_equal(&item.pinyin, raw)
+    };
+    if is_literal(&rows[0]) {
+        return;
+    }
+    if !rows.iter().any(is_literal) {
+        return;
+    }
+    let all = std::mem::take(rows);
+    let (mut literal, rest): (Vec<WordItem>, Vec<WordItem>) =
+        all.into_iter().partition(is_literal);
+    let mut rest = rest.into_iter();
+    let leading = rest.next().expect("首行非字面词已排除空行");
+    let first = literal.remove(0);
+    let mut reordered = Vec::with_capacity(1 + 1 + literal.len() + rest.len());
+    reordered.push(first);
+    reordered.push(leading);
+    reordered.extend(literal);
+    reordered.extend(rest);
+    *rows = reordered;
+}
+
 /// The promotion and union rule of `alternative_segmentation_page` (QD:888-945): `primary_full` and `alternatives` are the full-key rows of the primary and alternative segmentations; `result` is the series answer so far.
 pub fn merge_alternative_segmentations(
     result: Vec<WordItem>,

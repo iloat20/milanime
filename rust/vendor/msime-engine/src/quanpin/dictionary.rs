@@ -53,7 +53,7 @@ use crate::user_dictionary::typo_profile::PersonalTypoProfile;
 
 use super::series::{
     append_unique_words, fold_reading, has_corrected_cut, lead_literal_abbreviation_phrases,
-    mark_autocorrect_candidates, merge_alternative_rows, merge_alternative_segmentations,
+    lead_literal_mixed_abbreviation_words, mark_autocorrect_candidates, merge_alternative_rows, merge_alternative_segmentations,
     merge_series_by_coverage, merge_series_by_coverage_borrowed, resolve_series_query, series_cache_key, SeriesResolution,
     ALTERNATIVE_SEGMENTATION_CANDIDATE_LIMIT, AUTOCORRECT_CUT_KBEST, LONGER_PHRASE_EXTRA_SYLLABLES,
     LONGER_PHRASE_LIMIT, MAX_SYLLABLES_FOR_MULTIPLE_SEGMENTATIONS,
@@ -355,13 +355,26 @@ impl QuanpinDictionary {
                 merge_series_by_coverage(&mut result, rows);
                 yield_stand_in_sentence_to_fuzzy_rows(&mut result);
             }
-            if result.len() > HOT_RESULT_LIMIT { result.truncate(HOT_RESULT_LIMIT); }
-            // 按字母数重排会把多一个字母的删字纠错（shng → shang）排回字面简拼整词前面，哪怕模糊音一行也没查到；纠错在作用时把 `query_exact` 定下的先后和保座再做一遍（#9903）。
-            if has_corrected_cut(
+            let corrected_cut = has_corrected_cut(
                 raw,
                 &self.pinyin_segmentation,
                 &self.alternative_segmentations,
-            ) {
+            );
+            if corrected_cut {
+                let literal_segment_count = if normalized_segments.is_empty() {
+                    if segmentation.is_empty() {
+                        0
+                    } else {
+                        segmentation.split('\'').filter(|s| !s.is_empty()).count()
+                    }
+                } else {
+                    normalized_segments.len()
+                };
+                lead_literal_mixed_abbreviation_words(&mut result, raw, literal_segment_count);
+            }
+            if result.len() > HOT_RESULT_LIMIT { result.truncate(HOT_RESULT_LIMIT); }
+            // 按字母数重排会把多一个字母的删字纠错（shng → shang）排回字面简拼整词前面，哪怕模糊音一行也没查到；纠错在作用时把 `query_exact` 定下的先后和保座再做一遍（#9903）。
+            if corrected_cut {
                 lead_literal_abbreviation_phrases(&mut result, raw, self.abbreviation_kept_seat());
             }
         }
@@ -433,13 +446,26 @@ impl QuanpinDictionary {
                 yield_stand_in_sentence_to_fuzzy_rows(out);
             }
             tm = pd.then(std::time::Instant::now);
-            if out.len() > HOT_RESULT_LIMIT { out.truncate(HOT_RESULT_LIMIT); }
-            ts = pd.then(std::time::Instant::now);
-            if has_corrected_cut(
+            let corrected_cut = has_corrected_cut(
                 raw,
                 &self.pinyin_segmentation,
                 &self.alternative_segmentations,
-            ) {
+            );
+            if corrected_cut {
+                let literal_segment_count = if normalized_segments.is_empty() {
+                    if segmentation.is_empty() {
+                        0
+                    } else {
+                        segmentation.split('\'').filter(|s| !s.is_empty()).count()
+                    }
+                } else {
+                    normalized_segments.len()
+                };
+                lead_literal_mixed_abbreviation_words(out, raw, literal_segment_count);
+            }
+            if out.len() > HOT_RESULT_LIMIT { out.truncate(HOT_RESULT_LIMIT); }
+            ts = pd.then(std::time::Instant::now);
+            if corrected_cut {
                 lead_literal_abbreviation_phrases(out, raw, self.abbreviation_kept_seat());
             }
             tc = pd.then(std::time::Instant::now);
@@ -1450,6 +1476,7 @@ impl QuanpinDictionary {
             }
             // 全辅音输入是简拼：字面简拼读满全部按键的多字词条排到纠错读法前面，打头的纠错候选最多退到首页最后一个座位，首位永远不让给它（#9903）。
             lead_literal_abbreviation_phrases(&mut result, raw, self.abbreviation_kept_seat());
+            lead_literal_mixed_abbreviation_words(&mut result, raw, segments.len());
         } else {
             result = self.query_series(raw, primary_segmentation, &segments);
             if !alternatives.is_empty() {
