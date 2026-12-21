@@ -23,6 +23,10 @@ impl TestPinyinDatabase {
             .query_single_cut_keyed(segments, limit, QuerySource::Quanpin)
     }
 
+    pub fn query_jianpin_code_sorted(&self, code: &str, limit: usize) -> Vec<DictRow> {
+        self.0.query_jianpin_code_sorted(code, limit)
+    }
+
     pub fn query_longer_phrases(
         &self,
         segments: &[String],

@@ -1488,6 +1488,7 @@ impl QuanpinDictionary {
                     result,
                 );
             }
+            self.append_near_pinyin_full_words(raw, primary_segmentation, &segments, &mut result);
         }
         // 只保留展示上限附近的候选：宿主最多取 80 条，当前/备选/纠错都已合并排序完毕。
         if result.len() > HOT_RESULT_LIMIT {
@@ -1539,6 +1540,83 @@ impl QuanpinDictionary {
         } else {
             Some(projected)
         }
+    }
+
+    /// 三个及以上完整音节没有整词命中时，按单字母差异的合法拼音音节查整词近读音兜底
+    /// （如 zhang→chang、fu→fo、dou→du、lei→le）；只作为纠错层保留，不改主读音排序。
+    fn append_near_pinyin_full_words(
+        &mut self,
+        raw: &str,
+        primary_segmentation: &str,
+        segments: &[String],
+        result: &mut Vec<WordItem>,
+    ) {
+        if segments.len() < 3
+            || raw.contains('\'')
+            || !has_only_complete_pinyin_segments(segments)
+        {
+            return;
+        }
+        let mut variant_keys = Vec::new();
+        let mut variant = segments.to_vec();
+        for index in 0..segments.len() {
+            let original = variant[index].clone();
+            for &neighbor in near_pinyin_syllable_neighbors(&original) {
+                // 模糊音层已经负责 zh/z、sh/s、n/l 等读音，近读音兜底不重复竞争，避免抢走其更高层来源。
+                if crate::pinyin::fuzzy::is_fuzzy_variant(&original, neighbor) {
+                    continue;
+                }
+                variant[index] = neighbor.to_owned();
+                variant_keys.push(join_segments(&variant));
+            }
+            variant[index] = original;
+        }
+        if variant_keys.is_empty() {
+            return;
+        }
+        let rows_by_key = self.database.query_exact_keys_per_key(&variant_keys, 16);
+        let mut rows: Vec<DictRow> = rows_by_key.into_values().flatten().collect();
+        rows.sort_by(|left, right| {
+            right
+                .weight
+                .cmp(&left.weight)
+                .then_with(|| left.key.cmp(&right.key))
+                .then_with(|| left.value.cmp(&right.value))
+        });
+        let folded_raw = fold_reading(raw);
+        let mut seen_near = HashSet::new();
+        let mut near_items = Vec::new();
+        for row in rows {
+            if near_items.len() >= 12 {
+                break;
+            }
+            if !seen_near.insert(row.value.clone()) {
+                continue;
+            }
+            if let Some(position) = result
+                .iter()
+                .position(|item| item.word.as_str() == row.value.as_str())
+            {
+                let existing = &result[position];
+                if existing.source == CandidateSource::Database && !existing.sentence_association {
+                    continue;
+                }
+                // 整句/兜底行同词面但不读完整词典键时，用近读音整词行替换，避免重复字被首条劣质行占住。
+                result.remove(position);
+            }
+            let pinyin = row.key.clone();
+            let mut item = WordItem::new(pinyin, row.value, row.weight, CandidateSource::Database, row.key);
+            item.corrected_from = folded_raw.as_str().into();
+            near_items.push(item);
+        }
+        if near_items.is_empty() {
+            return;
+        }
+        let insert_at = result
+            .iter()
+            .take_while(|item| item.pinyin == primary_segmentation)
+            .count();
+        result.splice(insert_at..insert_at, near_items);
     }
 
     /// 完整词继续按词频合并，字面备选另外补齐前缀和整句，不能叠加一层纠错。
@@ -2220,6 +2298,68 @@ fn merge_direct_jianpin_prefix(result: &mut Vec<WordItem>, direct: Vec<WordItem>
     *result = merged;
 }
 
+/// 与给定合法音节编辑距离恰为 1 的其他合法拼音音节（惰性构建一次）。
+fn near_pinyin_syllable_neighbors(syllable: &str) -> &'static [&'static str] {
+    static NEIGHBORS: std::sync::OnceLock<HashMap<&'static str, Vec<&'static str>>> =
+        std::sync::OnceLock::new();
+    let neighbors = NEIGHBORS.get_or_init(|| {
+        let syllables = crate::pinyin::syllables::intact_pinyin_list();
+        let mut map = HashMap::with_capacity(syllables.len());
+        for &source in syllables {
+            let mut matches = Vec::new();
+            for &target in syllables {
+                if source != target && pinyin_syllables_differ_by_one_edit(source, target) {
+                    matches.push(target);
+                }
+            }
+            map.insert(source, matches);
+        }
+        map
+    });
+    neighbors
+        .get(syllable)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+fn pinyin_syllables_differ_by_one_edit(left: &str, right: &str) -> bool {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    if left.len() == right.len() {
+        let mut differences = 0usize;
+        for (&a, &b) in left.iter().zip(right) {
+            if a != b {
+                differences += 1;
+                if differences > 1 {
+                    return false;
+                }
+            }
+        }
+        return differences == 1;
+    }
+    if left.len().abs_diff(right.len()) != 1 {
+        return false;
+    }
+    let (shorter, longer) = if left.len() < right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    let (mut i, mut j, mut skipped) = (0usize, 0usize, false);
+    while i < shorter.len() && j < longer.len() {
+        if shorter[i] == longer[j] {
+            i += 1;
+            j += 1;
+        } else if skipped {
+            return false;
+        } else {
+            skipped = true;
+            j += 1;
+        }
+    }
+    true
+}
+
 /// 直接构造拥有型候选；缓存行可用惰性克隆迭代，避免完整的中间行页。
 fn matched_items(rows: impl IntoIterator<Item = DictRow>, matched_code: &str) -> Vec<WordItem> {
     rows.into_iter()
@@ -2515,7 +2655,13 @@ fn query_abbreviation_fuzzy_rows(
     for path in paths {
         rows.extend(database.query_single_cut_keyed(path, limit, QuerySource::Quanpin));
     }
-    rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+    rows.sort_by(|left, right| {
+        right
+            .weight
+            .cmp(&left.weight)
+            .then_with(|| left.key.cmp(&right.key))
+            .then_with(|| left.value.cmp(&right.value))
+    });
     let mut seen = HashSet::new();
     rows.retain(|row| seen.insert(row.value.clone()));
     rows.truncate(limit);

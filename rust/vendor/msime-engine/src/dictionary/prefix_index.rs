@@ -214,9 +214,19 @@ impl PrefixIndex {
             return Vec::new();
         }
         let mut out = self.prefix_rows(prefix);
-        out.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        self.sort_canonical(&mut out);
         out.truncate(limit);
         out
+    }
+
+    fn sort_canonical(&self, rows: &mut [DictRow]) {
+        rows.sort_by(|left, right| {
+            right
+                .weight
+                .cmp(&left.weight)
+                .then_with(|| left.key.cmp(&right.key))
+                .then_with(|| left.value.cmp(&right.value))
+        });
     }
 
     /// 与 SQLite `tbl_<音节数>_<首字母>` 分桶一致的前缀查询：
@@ -248,7 +258,13 @@ impl PrefixIndex {
             }
             out.push(self.row_dict(self.entry_row(self.exact_off, index)));
         }
-        out.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        out.sort_by(|left, right| {
+            right
+                .weight
+                .cmp(&left.weight)
+                .then_with(|| left.key.cmp(&right.key))
+                .then_with(|| left.value.cmp(&right.value))
+        });
         out.truncate(limit);
         out
     }
@@ -261,7 +277,7 @@ impl PrefixIndex {
         }
         let mut out = self.prefix_rows(prefix);
         out.retain(|row| !row.key.contains('\''));
-        out.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        self.sort_canonical(&mut out);
         out.truncate(limit);
         out
     }

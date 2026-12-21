@@ -95,3 +95,35 @@ fn lexicon_lookup_acceptance_probes() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn near_pinyin_whole_word_fallback_enters_top40_as_correction() {
+    let (work, dict) = setup_dict("near-pinyin");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    for (input, expected) in [
+        ("zhangshijian", "长时间"),
+        ("nipoer", "尼泊尔"),
+        ("hafudaxue", "哈佛大学"),
+        ("fuluolida", "佛罗里达"),
+        ("hongdoulasi", "洪都拉斯"),
+        ("fuluolidazhou", "佛罗里达州"),
+        ("sidalingelei", "斯大林格勒"),
+    ] {
+        let snap = type_keys(input);
+        let index = snap.candidates.iter().take(40).position(|word| word == expected);
+        assert!(
+            index.is_some(),
+            "{input} 的 Top40 应包含 {expected}，实际={:?}",
+            &snap.candidates.iter().take(40).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            snap.sources.get(index.unwrap()).copied(),
+            Some(milanime::engine::CAND_SOURCE_CORRECTION),
+            "{input} 的 {expected} 应来自整词近读音纠错兜底"
+        );
+    }
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}
