@@ -315,3 +315,14 @@
 - 合成层若命中原本已在旧候选表中的整句（如 `nhbj` 原表底部的你好北京），从旧列表移除后前置，避免“已存在就跳过”导致无法提升到 Top1；仍由 `synthesize_phrase_at` 直接上屏并清空组字。
 - 主机端末键处理：`nihbj` 平均 0.91 ms、`nihaobj` 1.00 ms、`beijingnh` 0.98 ms、`nhbj` 0.52 ms；全量 `cargo test --release --offline` 通过，新增回归锁定上述组合、`shenhuogf` 神火股份、`buff` 不丰富与 `mtyqq` 既有整句。
 - 验证：`testDebugUnitTest assembleRelease` 通过（339 项单测，0 失败）；APK 35,450,624 B，versionCode 177 / versionName 0.9.136，sha256 `9a76f4ccd82376f27476ab27b2cb236c0450fcba2becd5229be738d01dd92f55`，APK 内 `lib/arm64-v8a/libmilanime.so` 7,818,560 B 已更新；隐私体检 7/7；Release 签名证书 SHA-256 `e99ca024...` 一致；无真机连接，仅完成主机端单测、Android 单测与静态打包验证。
+
+## R37 · v0.9.137（拼音词库调取修复与混合简拼纠错）
+- IDXM 长词前缀查询按音节桶：`query_longer_phrases` 的 IDXM 分支不再调用跨音节 `key_prefix(prefix, limit)`，改为对 `extra in 1..=pages` 逐桶调用 `key_prefix_in_syllables(prefix, segments.len()+extra, limit)`，合并后去重、规范排序并截断，与 SQLite 按 `segments.len()+extra` 查编号表的分桶语义一致；新增 5 音节高权重行回归确保 `extra=2` 不越桶。
+- 混合简拼桶稳定排序截断：SQLite 与 IDXM 的精确、范围、简拼、批量、首字母、单字切分、混合桶及 `query_abbreviation_fuzzy_rows` 全部统一为 `weight DESC, key, value` 规范排序；`batch_sql` / `jianpin_batch_sql` 容量 96→112；同权重边界（`筏/發`、`执刑/志新` 在 `limit=1`）双后端结果一致。
+- 字面混合整词首屏保护：`lead_literal_mixed_abbreviation_words` 将字面混合整词提到普通输入首屏，同时保留原首位纠错为第 2 位并保持幂等；只认非 fuzzy 字面行。
+- 纠错硬分层与近读音兜底：root `classify_candidate` 将只消费输入字母严格前缀的模糊兜底行降为 `CAND_SOURCE_PREFIX`，修复 `nihkao` 被模糊「厉害」抢占、确保整词纠错「你好」优先；新增 `append_near_pinyin_full_words`，仅对 ≥3 个完整音节、无撇号、编辑距离 1 的合法音节查询双后端整词，过滤全部模糊音规则变体（`is_fuzzy_variant`）并标记 `corrected_from` 来源 3、插在主读音块之后前缀行之前，既补齐词典真实存在但标准音差一字母的整词（长时间/尼泊尔/哈佛大学/佛罗里达/洪都拉斯/斯大林格勒），又避免与模糊层竞争导致 `senhuogufen`「神火股份」退化。
+- 回归测试：`index_bucket_prefix_tests` 6 项、`lexicon_lookup_regression` 2 项、`mixed_literal_helper_tests` 3 项、`prefix_index_lookup_tests` 4 项及既有产品/打字质量/纠错/模糊回归；全量 `cargo test --release --offline` 18 个测试目标全部通过（0 failed）。
+- 指标实测：混合简拼 400 条 Top1 86.8%（347/400，门槛 ≥85%）、Top40 96.0%（384/400，门槛 ≥95%）；高频全拼 1626 条 Top1 97.2%（1581/1626，基线 97.1%）、Top40 99.9%（1625/1626，门槛 ≥99.8%），唯一未命中「塞巴斯蒂安」在两份词库中均不存在。双后端 mixed 对比 396 条、bench 1616 条，`missing=0`；排除 `shijian` 来源 8 的实时时钟候选后，Top40 集合与候选顺序 0 差异。
+- 主机端同机交错延迟（基线→v0.9.137）：`nihao` 平均 180.5→177.1µs（−1.9%）、P99 286→282µs（−1.4%）；`renmb` 平均 375.5→179.4µs（−52.2%）、P99 1400→290µs（−79.3%）；`waijb` 平均 295.7→134.8µs（−54.4%）、P99 1010→198µs（−80.4%）；`waib` 平均 133.0→130.2µs（−2.1%）、P99 189→181µs（−4.2%）；四组均满足平均/P99 相对基线退化 ≤10% 且 P99 ≤5ms。
+- 发布清理：构建前清除 host 测试在源码树生成的未跟踪 `app/src/main/assets/msime/user` 运行时目录，确保发布 APK 不打包重复词典或 `msime_user.db*` 学习/测试数据。
+- 验证：`testDebugUnitTest assembleRelease` 通过（339 项单测，0 失败）；APK 35,453,772 B，versionCode 178 / versionName 0.9.137，sha256 `2b412336a3b288c9e8964e8f86d73a3b234d765adfb9fcc834bbffd29eba7520`，APK 内 `lib/arm64-v8a/libmilanime.so` 7,823,000 B 已更新；隐私体检 7/7；无真机连接，仅完成主机端单测、Android 单测与静态打包验证。
