@@ -1294,7 +1294,8 @@ class ImeService : InputMethodService() {
         blur.configure(
             radiusPx = GlassSettingsPolicy.blurRadiusPx(blurDp, density).toInt(),
             cornerTopPx = 0f,
-            cornerBottomPx = 0f
+            cornerBottomPx = 0f,
+            darkTheme = darkTheme
         )
         blur.setDegradeLevel(GlassPerfBridge.level)
         blur.setBounds(bounds)
@@ -1449,6 +1450,8 @@ class ImeService : InputMethodService() {
 
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
     private fun onKey(key: String) {
+        // 快速连打期间复用静态磨砂底图，停手后恢复跨窗口实时模糊
+        glassBlurWindow?.noteTypingActivity()
         HidePolicy.onUserInteraction()
         logv { "onKey len=${key.length}" }
         clearInlineSuggestions()
@@ -1817,6 +1820,7 @@ class ImeService : InputMethodService() {
 
     /** 异步取出 select 结果与选后快照：排在此前全部已接收按键之后，结果回主线程再上屏 */
     private fun selectCandidate(displayIndex: Int) {
+        glassBlurWindow?.noteTypingActivity()
         if (!NativeBridge.isLoaded || !engineReady || selectInFlight) return
         val preeditForHistory = currentPreedit
         val session = inputSessionToken
