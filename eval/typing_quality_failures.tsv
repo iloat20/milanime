@@ -1,0 +1,81 @@
+# 米兰键盘（milanime）真实失败案例评测集（v0.9.127 起）
+# 来源：用户反馈的真实输入 + 历史评测中暴露的失败样例 + 防回归守卫样例；不含真实用户隐私数据。
+# 列：category <TAB> input(拼音) <TAB> expected(可多个用 | 分隔) <TAB> note
+# category:
+#   accuracy   全拼/长句/常用短语准确率（Top1 / Top5）
+#   jianpin    纯简拼与混合简拼命中率（Top1 / Top5）
+#   correction 错拼/漏字/换位/重复尾字母的纠错命中率（Top1 / Top5，产品路径含 probe）
+#   prediction 常用词上屏后的联想数量（公平口径：首次上屏后引擎返回的联想候选数）
+#
+# ===== 准确率：基线真实失败 =====
+accuracy	qingbangwokaiyixiachuang	请帮我开一下窗	基线失败：Top1=请帮我开议下床，正确词不在 Top40
+accuracy	womenxuyaoyigegengqingxidejiejuefangan	我们需要一个更清晰的解决方案	基线失败：Top1=我们需要一个更清晰的解决反感，正确词第 7
+accuracy	woyaodingyixiafeijipiao	我要订一下飞机票	基线失败：Top1=我要定一下飞机票，订/定同音误选
+accuracy	zhegeshoujidexingnengfeichangliuchang	这个手机的性能非常流畅	基线失败：Top1=这个收集的性能非常流畅，正确词第 5
+accuracy	womenmingtianzaoshangjiudiankaishikaihui	我们明天早上九点开始开会	基线失败：Top1=我们明天早上酒店开始开会，正确词第 2
+accuracy	wanshangyiqichigefanba	晚上一起吃个饭吧	基线失败：Top1=晚上一起吃个反把，正确词第 3
+# ===== 准确率：防回归守卫（基线通过） =====
+accuracy	jintianwanshangyoukongma	今天晚上有空吗	基线通过：常用问句
+accuracy	qingbangwochayixiazhegefapiao	请帮我查一下这个发票	基线通过：常用请求
+accuracy	zhegeyuegongzifafanglema	这个月工资发放了吗	基线通过：职场常用
+accuracy	woxiangquchaoshimaigedongxi	我想去超市买个东西	基线通过：日常口语
+accuracy	wobuzhidaogaizenmeban	我不知道该怎么办	基线通过：常用表达
+accuracy	qingtixingwoshangchuanshenfenzheng	请提醒我上传身份证	基线通过：常用提醒
+accuracy	meitianduoheshuihenjiankang	每天多喝水很健康	基线通过：健康常用
+accuracy	zhegewentibixuyaojinkuaijiejue	这个问题必须要尽快解决	基线通过：职场常用
+# ===== 简拼：基线真实失败 =====
+jianpin	sgf	神火股份	基线失败：用户真实反馈；神火股份 jp=shgf，sgf 需 s/sh 模糊简拼
+jianpin	wmyqqgy	我们一起去公园	基线失败：基线第 32，Top8 不可见
+jianpin	payh	平安银行	基线失败：元音开头音节缩写被切成 pa'y'h，整串 jp 丢失
+jianpin	zgpa	中国平安	基线失败：尾段 pa 被当音节，整串 jp 丢失
+# ===== 简拼：基线 Top5 命中但 Top1 不是目标（提升项） =====
+jianpin	zsyh	招商银行	基线第 2：之所以会 28860 > 招商银行 25769
+jianpin	jsyh	建设银行	基线第 2：结束以后 12650 > 建设银行 12000
+# ===== 简拼：防回归守卫（基线通过） =====
+jianpin	shgf	神火股份	基线通过：s/sh 模糊整词
+jianpin	bff	不丰富	基线通过：用户真实反馈
+jianpin	gldq	格力电器	基线通过：用户真实反馈
+jianpin	zgr	中国人	基线通过：三字简拼
+jianpin	zgrm	中国人民	基线通过：四字简拼
+jianpin	shdx	上海大学	基线通过：Top5 命中
+jianpin	zgdx	中国电信	基线通过：Top5 命中
+jianpin	wxzf	微信支付	基线通过：四字简拼
+jianpin	bjdx	北京大学	基线通过：院校简称
+jianpin	qhdx	清华大学	基线通过：院校简称
+jianpin	rmrb	人民日报	基线通过：机构简称
+jianpin	ycyh	邮储银行	基线通过：银行简称
+jianpin	zxyh	中信银行	基线通过：银行简称
+# ===== 纠错：真实错拼案例（产品路径含 probe 排序） =====
+correction	shijiee	世界	重复尾字母：基线首选世界额
+correction	wanshanghaoo	晚上好	重复尾字母：基线首选晚上好哦/晚上好第 27
+correction	jintiantianqizhenhaoo	今天天气真好	长句重复尾字母：基线首选今天天气真好哦
+correction	zhongguoo	中国	重复尾字母：基线首选中国哦，正确词第 2
+correction	zhonggou	中国	合法音节换位：基线首选中冓，需 probe 提升
+correction	nihoa	你好	字母颠倒：基线首选李鸿章，你好第 17
+correction	nihaoo	你好	重复尾字母：基线首选你好哦/你好第 7
+correction	xiexiee	谢谢	重复尾字母：基线首选谢谢额
+# ===== 纠错：防回归守卫（基线通过） =====
+correction	nihkao	你好	多打字母：基线通过
+correction	zhonngguo	中国	多打字母：基线通过
+correction	xiexe	谢谢	多打/颠倒：基线通过
+correction	pengyo	朋友	漏打字母：基线通过
+correction	nihaoa	你好啊	合法输入不受影响
+# ===== 联想数量：低联想量种子（按首次上屏后候选数计） =====
+prediction	duibuqi	对不起	基线联想 10
+prediction	meiguanxi	没关系	基线联想 6
+prediction	gongxi	恭喜	基线联想 6
+prediction	zaoshang	早上	基线联想 7
+prediction	qichuang	起床	基线联想 9
+prediction	shunli	顺利	基线联想 12
+prediction	qingwen	请问	基线联想 13
+prediction	zhufu	祝福	基线联想 13
+prediction	wanshang	晚上	基线联想 24
+prediction	shuijiao	睡觉	基线联想 26
+prediction	haode	好的	基线联想 28
+prediction	chifan	吃饭	基线联想 30
+prediction	suoyi	所以	基线联想 31
+# ===== 联想数量：满额守卫（基线已 40） =====
+prediction	wo	我	基线联想 40
+prediction	jintian	今天	基线联想 40
+prediction	gongzuo	工作	基线联想 40
+prediction	zhongguo	中国	基线联想 40

@@ -30,7 +30,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_0_53";
+pub const DICT_CONTENT_ID: &str = "dict-v2_0_54";
 
 /// 单次 pushKey 最多返回的候选数（v0.9.94：单字母初始查询默认只返回 24 行，
 /// 单字母/短拼音场景由 [expand_single_letter_candidates] 调用引擎宿主展开接口取回被暂存候选，
@@ -1009,7 +1009,8 @@ fn classify_candidate(
     if raw.clone().eq(canon.clone()) {
         return CAND_SOURCE_EXACT;
     }
-    let abbreviated = is_segment_abbreviation(item.pinyin.as_str(), item.canonical_pinyin.as_str());
+    let abbreviated = is_segment_abbreviation(item.pinyin.as_str(), item.canonical_pinyin.as_str())
+        || fuzzy_initialism_matches(item.pinyin.as_str(), item.canonical_pinyin.as_str());
     if raw.clone().eq(pinyin.clone()) {
         return if abbreviated {
             CAND_SOURCE_JIANPIN
@@ -1098,6 +1099,61 @@ fn is_segment_abbreviation(pinyin: &str, canonical: &str) -> bool {
         }
     }
     any_shorter
+}
+
+/// 模糊声母简拼：键入字母逐个允许平翘舌展开（z→zh、c→ch、s→sh）后，
+/// 与规范全拼各音节首字母串一致。例：sgf 展开 s→sh 对齐 jp=shgf 的「神火股份」。
+fn fuzzy_initialism_matches(pinyin: &str, canonical: &str) -> bool {
+    let typed: Vec<u8> = pinyin.bytes().filter(|b| b.is_ascii_lowercase()).collect();
+    if typed.is_empty() || typed.len() > 10 {
+        return false;
+    }
+    let mut initials = Vec::with_capacity(typed.len() * 2);
+    for syllable in canonical.split('\'').filter(|s| !s.is_empty()) {
+        match syllable.bytes().next() {
+            Some(b) if b.is_ascii_lowercase() => initials.push(b),
+            _ => return false,
+        }
+    }
+    if initials.len() < typed.len() || initials.len() > typed.len() * 2 {
+        return false;
+    }
+    let mut reachable = vec![false; initials.len() + 1];
+    reachable[0] = true;
+    for &b in &typed {
+        let mut next = vec![false; initials.len() + 1];
+        for (i, &hit) in reachable.iter().enumerate() {
+            if !hit {
+                continue;
+            }
+            let mut mark = |part: &[u8]| {
+                let end = i + part.len();
+                if end <= initials.len() && initials[i..end] == *part {
+                    next[end] = true;
+                }
+            };
+            match b {
+                b'z' => {
+                    mark(b"z");
+                    mark(b"zh");
+                }
+                b'c' => {
+                    mark(b"c");
+                    mark(b"ch");
+                }
+                b's' => {
+                    mark(b"s");
+                    mark(b"sh");
+                }
+                _ => mark(&[b]),
+            }
+        }
+        reachable = next;
+        if !reachable.iter().any(|&hit| hit) {
+            return false;
+        }
+    }
+    reachable[initials.len()]
 }
 
 /// v0.9.99：复用已有 String 的堆缓冲写入候选词，避免每键为 40 个候选重新分配。
@@ -1465,9 +1521,12 @@ fn is_full_dictionary_hit(preedit: &str, item: &msime_engine::WordItem) -> bool 
     if raw.clone().eq(canon.clone()) && raw.clone().next().is_some() {
         return true;
     }
-    // 简拼整词（如 g'l'd'q -> 格力电器）：候选读音与输入逐段缩写且每个音节都是规范音节的非空前缀。
+    // 简拼整词（如 g'l'd'q -> 格力电器、sgf 经 s→sh 模糊展开 -> 神火股份）：
+    // 候选读音与输入逐段缩写，或键入缩写可经模糊声母展开对齐规范全拼首字母串。
     let typed_py = item.pinyin.bytes().filter(|b| b.is_ascii_lowercase());
-    raw.eq(typed_py) && is_segment_abbreviation(&item.pinyin, &item.canonical_pinyin)
+    raw.eq(typed_py)
+        && (is_segment_abbreviation(&item.pinyin, &item.canonical_pinyin)
+            || fuzzy_initialism_matches(&item.pinyin, &item.canonical_pinyin))
 }
 
 /// 把完整词库命中稳定前置到同层候选前，保持其余候选相对顺序不变。
@@ -2262,6 +2321,28 @@ pub fn remove_candidate_snapshot(index: usize) -> (bool, UiSnapshot) {
     remove_candidate_snapshot_with(index, |handled, snap| (handled, snap.clone()))
 }
 
+/// 相邻字母颠倒（如 nihoa→nihao、zhonggou→zhongguo）：长度相同且仅有一对相邻字符互换。
+fn is_adjacent_transposition(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut first = None;
+    let mut second = None;
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            if first.is_none() {
+                first = Some(i);
+            } else if second.is_none() {
+                second = Some(i);
+            } else {
+                return false;
+            }
+        }
+    }
+    matches!((first, second), (Some(i), Some(j)) if j == i + 1 && a[i] == b[j] && a[j] == b[i])
+}
+
 /// 上下文感知拼音纠错探测（供 Kotlin PinyinCorrection 调用）：
 /// 当前输入是引擎自身无法纠正的非法拼音时，Kotlin 生成若干候选纠错串（含触点预解码偏好），
 /// 这里在当前会话里临时试算每个纠错串：取各候选串的首选词频权重最高者，返回其前几条候选，
@@ -2310,9 +2391,19 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
                 None
             }
         };
+        let orig_segments = preedit.split('\'').filter(|s| !s.is_empty()).count();
+        // 本身切不成合法拼音的输入（如 nihoa/xiexe/nihkao）没有可守住的正确原读法：
+        // 探测结果只需与当前整词候选不弱且同一目标词，就允许后续提升。
+        let invalid_input = !msime_engine::is_complete_pinyin_input(&original);
+        let orig_top_han: Option<String> = snap
+            .candidates
+            .iter()
+            .find(|c| is_han_word(&c.word))
+            .map(|c| c.word.to_string());
         let mut best_variant = String::new();
         let mut best_words: Vec<String> = Vec::new();
         let mut best_score = i64::MIN;
+        let mut best_top_is_dictionary = false;
         for variant in variants.split_whitespace().take(8) {
             if variant.len() < 2 || variant.len() > 24 || variant == original {
                 continue;
@@ -2325,8 +2416,18 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
                 engine.session.character(b, false);
             }
             let probe = engine.session.display_snapshot();
+            let probe_segments = probe.preedit.split('\'').filter(|s| !s.is_empty()).count();
+            // 以变体自身的音节数为目标词长，但仅当它与原预编辑分段数一致时采用；
+            // 避免删除类变体（nih'kao→niao 只剩 1 段）拿高频单字「你」压过正确整词，
+            // 同时覆盖 ni'hoa→nihao 这类正确词字数与原首选（3 字误召回）不同的情况。
             let target_len = if collapsed_original == Some(variant) {
-                expected_len.saturating_sub(1).max(1)
+                if probe_segments > 0 {
+                    probe_segments
+                } else {
+                    expected_len.saturating_sub(1).max(1)
+                }
+            } else if probe_segments > 0 && probe_segments == orig_segments {
+                probe_segments
             } else {
                 expected_len
             };
@@ -2338,9 +2439,20 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
                 continue;
             };
             let score = top.weight;
+            // 非法输入若原引擎已有首选整词，除非某变体词频明显≥3倍，否则只接受与原首选相同的目标词；
+            // 避免 xie'x'e 这种已被纠正成「谢谢」的输入被「写的」这类更高频错词抢走。
+            if invalid_input
+                && collapsed_original != Some(variant)
+                && orig_top_han.as_deref().is_some_and(|w| w != top.word.as_str())
+                && score < orig_score.saturating_mul(3)
+            {
+                continue;
+            }
             if score > best_score {
                 best_score = score;
                 best_variant = variant.to_owned();
+                best_top_is_dictionary = top.source == CandidateSource::Database
+                    && !top.sentence_association;
                 best_words = probe
                     .candidates
                     .iter()
@@ -2363,6 +2475,13 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
         let clearly_better = orig_score == i64::MIN
             || (orig_score >= 0 && best_score >= orig_score.saturating_mul(3))
             || (collapsed_variant && orig_score >= 0 && best_score.saturating_mul(2) >= orig_score)
+            || (collapsed_variant && best_top_is_dictionary && best_score > 0)
+            || (invalid_input && best_top_is_dictionary && best_score > orig_score && best_score > 0)
+            || (invalid_input
+                && best_top_is_dictionary
+                && best_score == orig_score
+                && best_score > 0
+                && is_adjacent_transposition(&original, &best_variant))
             || (orig_score < 0 && best_score > orig_score);
         if best_words.is_empty() || !clearly_better {
             return Vec::new();

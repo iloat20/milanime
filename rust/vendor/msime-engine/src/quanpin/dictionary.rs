@@ -44,8 +44,8 @@ use crate::pinyin::syllables::{
 use crate::text::{count_han_chars, last_characters};
 use crate::time::Instant;
 use crate::types::{
-    autocorrect_type, CandidateSource, FirstPageRows, FuzzyPinyinOptions, PersonalDictionaryKind,
-    SentenceAssociationOptions, WordItem,
+    autocorrect_type, fuzzy_rule, CandidateSource, FirstPageRows, FuzzyPinyinOptions,
+    PersonalDictionaryKind, SentenceAssociationOptions, WordItem,
 };
 use crate::user_dictionary::journal::record_user_insert;
 use crate::user_dictionary::ngram_store::PersonalNgramStore;
@@ -355,6 +355,10 @@ impl QuanpinDictionary {
                 lead_literal_abbreviation_phrases(&mut result, raw, self.abbreviation_kept_seat());
             }
         }
+        // v0.9.127：整串简拼直查（兼容元音开头缩写 payh/zgpa 与模糊声母展开 sgf→shgf），
+        // 整词命中按权重前置，避免被切分后的前缀候选遮住。
+        let direct_jianpin = self.direct_jianpin_items(raw, fuzzy);
+        merge_direct_jianpin_prefix(&mut result, direct_jianpin);
         // Marking runs after every change, including the fuzzy merge, so every row the caller sees carries its mark.
         mark_autocorrect_candidates(
             &mut result,
@@ -430,6 +434,8 @@ impl QuanpinDictionary {
             }
             tc = pd.then(std::time::Instant::now);
         }
+        let direct_jianpin = self.direct_jianpin_items(raw, fuzzy);
+        merge_direct_jianpin_prefix(out, direct_jianpin);
         mark_autocorrect_candidates(
             out,
             raw,
@@ -455,6 +461,88 @@ impl QuanpinDictionary {
             eprintln!("dict_profile exact={}us fuzzy={}us merge={}us stand={}us corr={}us mark={}us init={}us len={}",
                 (t1-t0).as_micros(), (tf-t1).as_micros(), (tm-tf).as_micros(), (ts-tm).as_micros(), (tc-ts).as_micros(), (t2-tc).as_micros(), (t3-t2).as_micros(), out.len());
         }
+    }
+
+    /// v0.9.127：整串简拼直查词库 jp 索引。
+    /// 解决两类被普通音节切分漏掉的缩写：含元音开头音节（payh/zgpa/wmyqqgy），
+    /// 以及模糊声母展开（sgf 经 s→sh 对齐 jp=shgf 的神火股份等）。
+    fn direct_jianpin_items(&self, raw: &str, fuzzy: FuzzyPinyinOptions) -> Vec<WordItem> {
+        if raw.is_empty() || raw.len() > 10 || raw.contains('\'') {
+            return Vec::new();
+        }
+        let mut letters = String::with_capacity(raw.len());
+        for byte in raw.bytes() {
+            if !byte.is_ascii_lowercase() {
+                return Vec::new();
+            }
+            letters.push(byte as char);
+        }
+        let n = letters.len();
+        if !(2..=10).contains(&n) || is_complete_pinyin_input(&letters) {
+            return Vec::new();
+        }
+        const MAX_CODES: usize = 8;
+        let mut codes = vec![String::new()];
+        for byte in letters.bytes() {
+            // 只在简拼直查中展开平翘舌（z/zh、c/ch、s/sh）；单字母替换（如 f/h）
+            // 会把大量不同声母简拼混进同一批并按权重压过精确简拼（如 bff 被不符合/保护好淹没）。
+            let alternatives = match byte {
+                b'z' if fuzzy.enabled(fuzzy_rule::Z_ZH) => vec!["z".to_owned(), "zh".to_owned()],
+                b'c' if fuzzy.enabled(fuzzy_rule::C_CH) => vec!["c".to_owned(), "ch".to_owned()],
+                b's' if fuzzy.enabled(fuzzy_rule::S_SH) => vec!["s".to_owned(), "sh".to_owned()],
+                _ => vec![(byte as char).to_string()],
+            };
+            let mut next = Vec::with_capacity(codes.len().saturating_mul(alternatives.len()).min(MAX_CODES));
+            'cartesian: for prefix in &codes {
+                for alternative in &alternatives {
+                    if next.len() >= MAX_CODES {
+                        break 'cartesian;
+                    }
+                    let mut code = String::with_capacity(prefix.len() + alternative.len());
+                    code.push_str(prefix);
+                    code.push_str(alternative);
+                    next.push(code);
+                }
+            }
+            codes = next;
+        }
+        let typed_segmented = letters
+            .chars()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join("'");
+        let mut seen_words = HashSet::new();
+        let mut items = Vec::new();
+        for (variant_index, code) in codes.iter().enumerate() {
+            let rows = self.database.query_jianpin_codes(std::slice::from_ref(code), 24);
+            for row in rows {
+                if !seen_words.insert(row.value.clone()) {
+                    continue;
+                }
+                let pinyin = if variant_index == 0 {
+                    let syllables = row.key.split('\'').filter(|s| !s.is_empty()).count();
+                    if syllables != code.len() {
+                        continue;
+                    }
+                    code.chars()
+                        .map(|c| c.to_string())
+                        .collect::<Vec<_>>()
+                        .join("'")
+                } else {
+                    typed_segmented.clone()
+                };
+                items.push(WordItem::new(
+                    &pinyin,
+                    row.value,
+                    row.weight,
+                    CandidateSource::Database,
+                    row.key,
+                ));
+            }
+        }
+        items.sort_by(|a, b| b.weight.cmp(&a.weight));
+        items.truncate(16);
+        items
     }
 
     /// v0.9.96：多字母简拼整句合成（通用词库 DP，不硬编码词/不改标签）。
@@ -2016,6 +2104,24 @@ fn project_cached_resolution_with<T>(
         },
     );
     (hash, project(Cow::Owned(resolution)))
+}
+
+/// v0.9.127：整串简拼直查结果前置合并，并把旧结果中的同词副本移除，保持新读法/来源唯一。
+fn merge_direct_jianpin_prefix(result: &mut Vec<WordItem>, direct: Vec<WordItem>) {
+    if direct.is_empty() {
+        return;
+    }
+    let direct_words: HashSet<String> = direct.iter().map(|item| item.word.to_string()).collect();
+    let mut merged = direct;
+    merged.extend(
+        result
+            .drain(..)
+            .filter(|item| !direct_words.contains(item.word.as_str())),
+    );
+    if merged.len() > HOT_RESULT_LIMIT {
+        merged.truncate(HOT_RESULT_LIMIT);
+    }
+    *result = merged;
 }
 
 /// 直接构造拥有型候选；缓存行可用惰性克隆迭代，避免完整的中间行页。

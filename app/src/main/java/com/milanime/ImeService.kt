@@ -2361,7 +2361,7 @@ class ImeService : InputMethodService() {
         // 合法音节相邻换位笔误（zhonggou→zhongguo）已由引擎 probe 复核，允许纠错前置，避免“中冓/中够”挡住正词。
         val strongExact = sources != null && sources.size == words.size &&
             CandidateSources.hasStrongExactCandidate(sources)
-        val allowPromote = !strongExact || PinyinCorrection.isRecoverableTransposition(preedit)
+        val allowPromote = !strongExact || PinyinCorrection.isRecoverableValidTypo(preedit)
         val order = PinyinCorrection.correctionOrder(preedit, corr, words, allowPromote)
         val merged = PinyinCorrection.mergeCorrections(order, words, map, local) ?: return null
         val src = if (sources != null && sources.size == words.size) {

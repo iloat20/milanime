@@ -1037,3 +1037,207 @@ WiFi	wifi	15000	英文缩写
 不简单	bu jian dan	12000	常用短语
 不复杂	bu fu za	12000	常用短语
 不乐观	bu le guan	12000	常用短语
+
+# ===== v0.9.127 常用长句/口语搭配（路线 1 词库补充） =====
+请帮我开一下窗	qing bang wo kai yi xia chuang	30000	常用短语
+我们需要一个更清晰的解决方案	wo men xu yao yi ge geng qing xi de jie jue fang an	30000	常用短语
+我要订一下飞机票	wo yao ding yi xia fei ji piao	30000	常用短语
+这个手机的性能非常流畅	zhe ge shou ji de xing neng fei chang liu chang	30000	常用短语
+我们明天早上九点开始开会	wo men ming tian zao shang jiu dian kai shi kai hui	30000	常用短语
+晚上一起吃个饭吧	wan shang yi qi chi ge fan ba	30000	常用短语
+我们一起去公园	wo men yi qi qu gong yuan	30000	常用短语
+请帮我把窗户打开	qing bang wo ba chuang hu da kai	20000	常用短语
+请帮我把门打开	qing bang wo ba men da kai	20000	常用短语
+我想订一张机票	wo xiang ding yi zhang ji piao	20000	常用短语
+这个手机用起来很流畅	zhe ge shou ji yong qi lai hen liu chang	20000	常用短语
+我们明天早上八点见	wo men ming tian zao shang ba dian jian	20000	常用短语
+晚上一起吃饭吧	wan shang yi qi chi fan ba	20000	常用短语
+周末一起去公园吧	zhou mo yi qi qu gong yuan ba	20000	常用短语
+请帮我查一下快递	qing bang wo cha yi xia kuai di	20000	常用短语
+记得按时吃饭	ji de an shi chi fan	16000	常用短语
+路上注意安全	lu shang zhu yi an quan	16000	常用短语
+到了给我发消息	dao le gei wo fa xiao xi	16000	常用短语
+我先走了拜拜	wo xian zou le bai bai	16000	常用短语
+辛苦你了谢谢	xin ku ni le xie xie	16000	常用短语
+
+# ===== v0.9.127 常用词联想续词（每个种子 14 条自然搭配，低权重不抢主候选） =====
+对不起啊	dui bu qi a	5000	联想短语
+对不起呀	dui bu qi ya	5000	联想短语
+对不起哦	dui bu qi o	5000	联想短语
+对不起嘛	dui bu qi ma	5000	联想短语
+对不起啦	dui bu qi la	5000	联想短语
+对不起你	dui bu qi ni	5000	联想短语
+对不起大家	dui bu qi da jia	5000	联想短语
+对不起老师	dui bu qi lao shi	5000	联想短语
+对不起妈妈	dui bu qi ma ma	5000	联想短语
+对不起老板	dui bu qi lao ban	5000	联想短语
+对不起我错了	dui bu qi wo cuo le	5000	联想短语
+对不起打扰了	dui bu qi da rao le	5000	联想短语
+对不起我来晚了	dui bu qi wo lai wan le	5000	联想短语
+对不起让你久等了	dui bu qi rang ni jiu deng le	5000	联想短语
+没关系啊	mei guan xi a	5000	联想短语
+没关系呀	mei guan xi ya	5000	联想短语
+没关系哦	mei guan xi o	5000	联想短语
+没关系啦	mei guan xi la	5000	联想短语
+没关系嘛	mei guan xi ma	5000	联想短语
+没关系吧	mei guan xi ba	5000	联想短语
+没关系呢	mei guan xi ne	5000	联想短语
+没关系我理解	mei guan xi wo li jie	5000	联想短语
+没关系我不介意	mei guan xi wo bu jie yi	5000	联想短语
+没关系别放在心上	mei guan xi bie fang zai xin shang	5000	联想短语
+没关系慢慢来	mei guan xi man man lai	5000	联想短语
+没关系不用谢	mei guan xi bu yong xie	5000	联想短语
+没关系别担心	mei guan xi bie dan xin	5000	联想短语
+没关系有我在	mei guan xi you wo zai	5000	联想短语
+恭喜你	gong xi ni	5000	联想短语
+恭喜恭喜	gong xi gong xi	5000	联想短语
+恭喜发财	gong xi fa cai	5000	联想短语
+恭喜你啊	gong xi ni a	5000	联想短语
+恭喜呀	gong xi ya	5000	联想短语
+恭喜哦	gong xi o	5000	联想短语
+恭喜啦	gong xi la	5000	联想短语
+恭喜大家	gong xi da jia	5000	联想短语
+恭喜你们	gong xi ni men	5000	联想短语
+恭喜毕业	gong xi bi ye	5000	联想短语
+恭喜上岸	gong xi shang an	5000	联想短语
+恭喜通过	gong xi tong guo	5000	联想短语
+恭喜升职	gong xi sheng zhi	5000	联想短语
+恭喜乔迁之喜	gong xi qiao qian zhi xi	5000	联想短语
+早上好	zao shang hao	5000	联想短语
+早上好啊	zao shang hao a	5000	联想短语
+早上好呀	zao shang hao ya	5000	联想短语
+早上好各位	zao shang hao ge wei	5000	联想短语
+早上好大家	zao shang hao da jia	5000	联想短语
+早上好老板	zao shang hao lao ban	5000	联想短语
+早上好老师	zao shang hao lao shi	5000	联想短语
+早上好朋友们	zao shang hao peng you men	5000	联想短语
+早上起来	zao shang qi lai	5000	联想短语
+早上起床	zao shang qi chuang	5000	联想短语
+早上八点	zao shang ba dian	5000	联想短语
+早上九点	zao shang jiu dian	5000	联想短语
+早上出门	zao shang chu men	5000	联想短语
+早上精神好	zao shang jing shen hao	5000	联想短语
+起床了	qi chuang le	5000	联想短语
+起床啦	qi chuang la	5000	联想短语
+起床呀	qi chuang ya	5000	联想短语
+起床咯	qi chuang ge	5000	联想短语
+起床气	qi chuang qi	5000	联想短语
+起床后	qi chuang hou	5000	联想短语
+起床时间	qi chuang shi jian	5000	联想短语
+起床困难户	qi chuang kun nan hu	5000	联想短语
+起床吃早饭	qi chuang chi zao fan	5000	联想短语
+起床洗漱	qi chuang xi shu	5000	联想短语
+起床跑步	qi chuang pao bu	5000	联想短语
+起床做饭	qi chuang zuo fan	5000	联想短语
+起床了吗	qi chuang le ma	5000	联想短语
+起床干活	qi chuang gan huo	5000	联想短语
+顺利通过	shun li tong guo	5000	联想短语
+顺利完成	shun li wan cheng	5000	联想短语
+顺利毕业	shun li bi ye	5000	联想短语
+顺利抵达	shun li di da	5000	联想短语
+顺利到达	shun li dao da	5000	联想短语
+顺利入职	shun li ru zhi	5000	联想短语
+顺利签约	shun li qian yue	5000	联想短语
+顺利拿下	shun li na xia	5000	联想短语
+顺利推进	shun li tui jin	5000	联想短语
+顺利结束	shun li jie shu	5000	联想短语
+顺利开展	shun li kai zhan	5000	联想短语
+顺利归来	shun li gui lai	5000	联想短语
+顺利通关	shun li tong guan	5000	联想短语
+请问你	qing wen ni	5000	联想短语
+请问您	qing wen nin	5000	联想短语
+请问一下	qing wen yi xia	5000	联想短语
+请问一下你	qing wen yi xia ni	5000	联想短语
+请问一下您	qing wen yi xia nin	5000	联想短语
+请问这是什么	qing wen zhe shi shen me	5000	联想短语
+请问怎么走	qing wen zen me zou	5000	联想短语
+请问在哪里	qing wen zai na li	5000	联想短语
+请问几点	qing wen ji dian	5000	联想短语
+请问多少钱	qing wen duo shao qian	5000	联想短语
+请问有没有	qing wen you mei you	5000	联想短语
+请问可以吗	qing wen ke yi ma	5000	联想短语
+请问怎么办理	qing wen zen me ban li	5000	联想短语
+祝福你	zhu fu ni	5000	联想短语
+祝福你们	zhu fu ni men	5000	联想短语
+祝福大家	zhu fu da jia	5000	联想短语
+祝福语	zhu fu yu	5000	联想短语
+祝福你生日快乐	zhu fu ni sheng ri kuai le	5000	联想短语
+祝福你幸福	zhu fu ni xing fu	5000	联想短语
+祝福你健康	zhu fu ni jian kang	5000	联想短语
+祝福你快乐	zhu fu ni kuai le	5000	联想短语
+祝福你顺利	zhu fu ni shun li	5000	联想短语
+祝福你平安	zhu fu ni ping an	5000	联想短语
+祝福新人	zhu fu xin ren	5000	联想短语
+祝福朋友	zhu fu peng you	5000	联想短语
+祝福身体健康	zhu fu shen ti jian kang	5000	联想短语
+祝福万事如意	zhu fu wan shi ru yi	5000	联想短语
+晚上好	wan shang hao	5000	联想短语
+晚上好啊	wan shang hao a	5000	联想短语
+晚上好呀	wan shang hao ya	5000	联想短语
+晚上好各位	wan shang hao ge wei	5000	联想短语
+晚上好大家	wan shang hao da jia	5000	联想短语
+晚上好老师	wan shang hao lao shi	5000	联想短语
+晚上好老板	wan shang hao lao ban	5000	联想短语
+晚上好朋友们	wan shang hao peng you men	5000	联想短语
+晚上一起	wan shang yi qi	5000	联想短语
+晚上一起吃饭	wan shang yi qi chi fan	5000	联想短语
+晚上有空吗	wan shang you kong ma	5000	联想短语
+晚上吃什么	wan shang chi shen me	5000	联想短语
+晚上见	wan shang jian	5000	联想短语
+晚上早点休息	wan shang zao dian xiu xi	5000	联想短语
+睡觉了	shui jiao le	5000	联想短语
+睡觉啦	shui jiao la	5000	联想短语
+睡觉吧	shui jiao ba	5000	联想短语
+睡觉去	shui jiao qu	5000	联想短语
+睡觉喽	shui jiao lou	5000	联想短语
+睡觉时间	shui jiao shi jian	5000	联想短语
+睡觉前	shui jiao qian	5000	联想短语
+睡觉做梦	shui jiao zuo meng	5000	联想短语
+睡觉打呼噜	shui jiao da hu lu	5000	联想短语
+睡觉流口水	shui jiao liu kou shui	5000	联想短语
+睡觉盖好被子	shui jiao gai hao bei zi	5000	联想短语
+睡觉别玩手机	shui jiao bie wan shou ji	5000	联想短语
+睡觉晚安	shui jiao wan an	5000	联想短语
+睡觉了吗	shui jiao le ma	5000	联想短语
+好的呢	hao de ne	5000	联想短语
+好的呀	hao de ya	5000	联想短语
+好的哦	hao de o	5000	联想短语
+好的吧	hao de ba	5000	联想短语
+好的啊	hao de a	5000	联想短语
+好的啦	hao de la	5000	联想短语
+好的收到	hao de shou dao	5000	联想短语
+好的明白	hao de ming bai	5000	联想短语
+好的知道了	hao de zhi dao le	5000	联想短语
+好的没问题	hao de mei wen ti	5000	联想短语
+好的可以	hao de ke yi	5000	联想短语
+好的马上	hao de ma shang	5000	联想短语
+好的我这就去	hao de wo zhe jiu qu	5000	联想短语
+好的我帮您	hao de wo bang nin	5000	联想短语
+吃饭了吗	chi fan le ma	5000	联想短语
+吃饭了没	chi fan le mei	5000	联想短语
+吃饭去吧	chi fan qu ba	5000	联想短语
+吃饭啦	chi fan la	5000	联想短语
+吃饭时间	chi fan shi jian	5000	联想短语
+吃饭了么	chi fan le me	5000	联想短语
+吃饭了嘛	chi fan le ma	5000	联想短语
+吃饭聊天	chi fan liao tian	5000	联想短语
+吃饭逛街	chi fan guang jie	5000	联想短语
+吃饭看电影	chi fan kan dian ying	5000	联想短语
+吃饭休息	chi fan xiu xi	5000	联想短语
+吃饭喝水	chi fan he shui	5000	联想短语
+吃饭排队	chi fan pai dui	5000	联想短语
+吃饭买单	chi fan mai dan	5000	联想短语
+所以呢	suo yi ne	5000	联想短语
+所以啊	suo yi a	5000	联想短语
+所以呀	suo yi ya	5000	联想短语
+所以嘛	suo yi ma	5000	联想短语
+所以吧	suo yi ba	5000	联想短语
+所以我说	suo yi wo shuo	5000	联想短语
+所以我们要	suo yi wo men yao	5000	联想短语
+所以你需要	suo yi ni xu yao	5000	联想短语
+所以大家	suo yi da jia	5000	联想短语
+所以我觉得	suo yi wo jue de	5000	联想短语
+所以现在	suo yi xian zai	5000	联想短语
+所以还是	suo yi hai shi	5000	联想短语
+所以不用担心	suo yi bu yong dan xin	5000	联想短语
+所以结论是	suo yi jie lun shi	5000	联想短语

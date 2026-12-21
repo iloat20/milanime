@@ -1,0 +1,18 @@
+# input	expected	committed	candidate_index	prediction_count	prediction_flag
+duibuqi	对不起	对不起	0	10	true
+meiguanxi	没关系	没关系	0	6	true
+gongxi	恭喜	恭喜	0	6	true
+zaoshang	早上	早上	0	7	true
+qichuang	起床	起床	0	9	true
+shunli	顺利	顺利	0	12	true
+qingwen	请问	请问	0	13	true
+zhufu	祝福	祝福	0	13	true
+wanshang	晚上	晚上	0	24	true
+shuijiao	睡觉	睡觉	0	26	true
+haode	好的	好的	0	28	true
+chifan	吃饭	吃饭	0	30	true
+suoyi	所以	所以	0	31	true
+wo	我	我	0	40	true
+jintian	今天	今天	0	40	true
+gongzuo	工作	工作	0	40	true
+zhongguo	中国	中国	0	40	true
