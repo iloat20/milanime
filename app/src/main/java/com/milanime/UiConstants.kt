@@ -8,6 +8,7 @@ internal object KeyboardUi {
     const val PAGE_LETTERS = 0
     const val PAGE_NUM = 1
     const val PAGE_SYMBOL = 2
+    const val PAGE_EMOJI = 3
 
     const val KEY_SPACE = " "
     const val KEY_BACKSPACE = "backspace"

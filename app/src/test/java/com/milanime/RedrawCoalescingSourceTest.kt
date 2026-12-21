@@ -29,4 +29,10 @@ class RedrawCoalescingSourceTest {
         assertFalse("动作键文字不参与玻璃层签名", keyboard.contains("glassSigLabel"))
         assertTrue("动作键按脏区动态补画", keyboard.contains("if (key.style != KeyStyle.ACTION) drawKey(c, key, staticBake = true)"))
     }
+
+    @Test fun numericKeypadPressDoesNotDrawOrReservePreviewBubble() {
+        assertTrue("气泡显示条件统一走 KeyPreviewPolicy", keyboard.contains("KeyPreviewPolicy.shouldShow("))
+        assertFalse("数字页不再走旧的字母样式直判气泡", keyboard.contains("pk.style != KeyStyle.LETTER"))
+        assertFalse("脏区不再为数字页预留气泡上方区域", keyboard.contains("key.style != KeyStyle.LETTER || key.label.isEmpty() || page == PAGE_EMOJI"))
+    }
 }
