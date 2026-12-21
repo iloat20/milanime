@@ -17,7 +17,7 @@ const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::IN_ING
     | fuzzy_rule::IAN_IANG
     | fuzzy_rule::UAN_UANG
-    | fuzzy_rule::K_G | fuzzy_rule::UN_ONG;
+    | fuzzy_rule::UN_ONG;
 
 const CASES: &[(&str, &str)] = &[
     ("nihao", "你好"),

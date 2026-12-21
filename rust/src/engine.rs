@@ -42,7 +42,7 @@ const MAX_CANDIDATES: usize = 40;
 const CANDIDATE_POOL_LIMIT: usize = 96;
 
 /// 全拼模糊音规则（msime-engine 的 fuzzy_rule 位掩码，值由引擎定义、不可自造）：
-/// 默认 13 组全开：zh/z、ch/c、sh/s、n/l、f/h、r/l、k/g、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong。
+/// 默认 12 组全开：zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong。
 /// 与 Prefs/设置页说明保持一致；环境变量 MILANIME_NO_EXTENDED_FUZZY=1 仅供评测 A/B 去掉 f/h、r/l。
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::C_CH
@@ -55,7 +55,6 @@ const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::IN_ING
     | fuzzy_rule::IAN_IANG
     | fuzzy_rule::UAN_UANG
-    | fuzzy_rule::K_G
     | fuzzy_rule::UN_ONG;
 
 /// 全拼音节表（无声调，用于把用户短语的「完整拼音编码」推导出声母简拼，例如 woshiceshi → wscs）。
@@ -198,7 +197,7 @@ pub const CAND_SOURCE_PREFIX: u8 = 9;
 
 /// v0.9.125 分层：精确/简拼/模糊/行内建议同属主层 → 补全 → 纠错 → 混输/联想/动态/前缀。
 /// 模糊不再整体排在精确之后：供应商已按词频把模糊与精确竞争（单音节按词频合并、
-/// 多音节整词优先于替补整句），若这里再把模糊整体后置会让 s/sh、k/g、un/ong 实际不可见。
+/// 多音节整词优先于替补整句），若这里再把模糊整体后置会让 s/sh、un/ong 等实际不可见。
 #[inline]
 fn candidate_layer(source: u8) -> u8 {
     match source {
@@ -2800,8 +2799,8 @@ mod tests {
         let expected = fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH | fuzzy_rule::N_L
             | fuzzy_rule::F_H | fuzzy_rule::R_L | fuzzy_rule::AN_ANG | fuzzy_rule::EN_ENG
             | fuzzy_rule::IN_ING | fuzzy_rule::IAN_IANG | fuzzy_rule::UAN_UANG
-            | fuzzy_rule::K_G | fuzzy_rule::UN_ONG;
-        assert_eq!(FUZZY_RULES, expected, "默认必须精确包含 13 组模糊音（含 f/h、r/l、k/g、un/ong）");
+            | fuzzy_rule::UN_ONG;
+        assert_eq!(FUZZY_RULES, expected, "默认必须精确包含 12 组模糊音（含 f/h、r/l、un/ong，不含 k/g）");
         assert_eq!(FUZZY_RULES, fuzzy_rule::ALL);
         assert!(FUZZY_ENABLED.with(|c| c.get()));
         assert!(set_fuzzy_enabled(false));

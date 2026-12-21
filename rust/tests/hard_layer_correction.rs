@@ -83,9 +83,9 @@ fn exact_candidates_stay_first_across_clean_and_noisy_inputs() {
     assert_non_decreasing(&si, "si");
     assert_eq!(si.candidates.first().map(String::as_str), Some("是"), "si 模糊首选应为是: {:?}", si.candidates.iter().take(8).collect::<Vec<_>>());
     assert!(si.candidates.iter().take(10).any(|w| w == "时"), "si 应召回时");
-    // k/g、un/ong 单音节同样可见。
+    // un/ong 单音节同样可见；k/g 不再模糊。
     let kai = type_snapshot("kai");
-    assert!(kai.candidates.iter().take(10).any(|w| w == "该" || w == "改"), "kai 应召回该/改: {:?}", kai.candidates.iter().take(10).collect::<Vec<_>>());
+    assert!(!kai.candidates.iter().take(40).any(|w| w == "该" || w == "改"), "kai 不应召回该/改: {:?}", kai.candidates.iter().take(12).collect::<Vec<_>>());
     let dun = type_snapshot("dun");
     assert!(dun.candidates.iter().take(5).any(|w| w == "东" || w == "动"), "dun 应召回东/动: {:?}", dun.candidates.iter().take(8).collect::<Vec<_>>());
     // 非法错拼：原 vendor 纠错整句（如“您靠”）不得排在精确/简拼/补全之前。

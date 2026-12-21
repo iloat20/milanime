@@ -47,9 +47,9 @@ object PinyinCorrection {
         "eng" to "en", "ing" to "in", "ong" to "un"
     )
 
-    /** 单字母模糊音：n/l、f/h、r/l、k/g（双向） */
+    /** 单字母模糊音：n/l、f/h、r/l（双向） */
     private val FUZZY_SINGLE: List<Pair<String, String>> = listOf(
-        "n" to "l", "f" to "h", "r" to "l", "k" to "g"
+        "n" to "l", "f" to "h", "r" to "l"
     )
 
     /** 模糊音替换代价：属于发音相近的低代价纠错 */

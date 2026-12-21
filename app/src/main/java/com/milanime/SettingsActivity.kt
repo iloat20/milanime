@@ -428,7 +428,7 @@ class SettingsActivity : Activity() {
             topMargin = dp(6)
         })
         val fuzzySw = Switch(this).apply {
-            text = "模糊音全部开启（zh/z、ch/c、sh/s、n/l、f/h、r/l、k/g、un/ong 等）"
+            text = "模糊音全部开启（zh/z、ch/c、sh/s、n/l、f/h、r/l、un/ong 等）"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             isChecked = Prefs.fuzzyPinyinEnabled(this@SettingsActivity)
             setOnCheckedChangeListener { _, checked ->
@@ -438,7 +438,7 @@ class SettingsActivity : Activity() {
         root.addView(fuzzySw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(6)
         })
-        root.addView(hintText("开启后全部 13 组模糊音在完整拼音、简拼、混合简拼中生效（如 zongguo→中国、senhuogf→神火股份、k/g、un/ong、前后鼻音等）；关闭后严格按所打拼音匹配。返回键盘后生效。"))
+        root.addView(hintText("开启后全部 12 组模糊音在完整拼音、简拼、混合简拼中生效（如 zongguo→中国、senhuogf→神火股份、un/ong、前后鼻音等）；关闭后严格按所打拼音匹配。返回键盘后生效。"))
         val neuralSw = Switch(this).apply {
             text = this@SettingsActivity.getString(R.string.settings_neural_rerank)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
