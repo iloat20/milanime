@@ -1,8 +1,8 @@
 //! SQLite access to the working dictionaries: the pinyin tables of `msime-pinyin.db` (quanpin.md §9), `msime-english.db` with its glosses and the custom translations sidecar (schemes-lang.md §4, data-formats.md §5, §10, §11), and the reading lookup `hanzi_to_pinyin` the import path uses. Every statement goes through `prepare_cached`; weights are `i64`.
 
 pub mod english;
-#[cfg(test)]
-mod fixtures;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod fixtures;
 pub mod hanzi;
 pub mod pinyin;
 pub mod prefix_index;

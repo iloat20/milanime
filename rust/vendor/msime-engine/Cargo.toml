@@ -151,5 +151,9 @@ features = ["fs"]
 [target."cfg(windows)".dependencies.winapi-util]
 version = "0.1.11"
 
+[features]
+# 仅供集成测试访问内部查询/fixture 入口；产品构建不启用。
+test-support = []
+
 [lints.rust]
 unsafe_code = "deny"

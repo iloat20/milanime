@@ -13,6 +13,9 @@
 
 pub mod access;
 pub mod assets;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod test_support;
 #[doc(hidden)]
 pub mod backend;
 mod cache;

@@ -895,7 +895,7 @@ impl PinyinDatabase {
             }
             let pattern = build_key_like_pattern(segments);
             let prefix = &pattern[..pattern.len() - 1];
-            let rows = index.key_prefix(prefix, limit);
+            let rows = index.key_prefix_in_syllables(prefix, segments.len(), limit);
             if !rows.is_empty() {
                 return rows;
             }

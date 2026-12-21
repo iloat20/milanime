@@ -463,6 +463,7 @@ dependencies = [
  "jni",
  "msime-engine",
  "rusqlite",
+ "tempfile",
 ]
 
 [[package]]

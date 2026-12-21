@@ -219,6 +219,40 @@ impl PrefixIndex {
         out
     }
 
+    /// 与 SQLite `tbl_<音节数>_<首字母>` 分桶一致的前缀查询：
+    /// 1..=MAXIMUM_NUMBERED_SYLLABLES 精确匹配音节数；更大音节数走溢出桶（>= syllable_count）。
+    pub fn key_prefix_in_syllables(
+        &self,
+        prefix: &str,
+        syllable_count: usize,
+        limit: usize,
+    ) -> Vec<DictRow> {
+        if prefix.is_empty() || syllable_count == 0 || limit == 0 {
+            return Vec::new();
+        }
+        let upper = prefix_upper_bound(prefix);
+        let lo = self.lower_bound(self.exact_off, self.exact_count, self.key_base, prefix.as_bytes());
+        let hi = self.lower_bound(self.exact_off, self.exact_count, self.key_base, upper.as_bytes());
+        let overflow = syllable_count > crate::format::MAXIMUM_NUMBERED_SYLLABLES;
+        let mut out = Vec::new();
+        for index in lo..hi {
+            let key = self.sort_key_bytes(self.exact_off, index, self.key_base);
+            let syllables = key.iter().filter(|&&byte| byte == b'\'').count() + 1;
+            let matches = if overflow {
+                syllables >= syllable_count
+            } else {
+                syllables == syllable_count
+            };
+            if !matches {
+                continue;
+            }
+            out.push(self.row_dict(self.entry_row(self.exact_off, index)));
+        }
+        out.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        out.truncate(limit);
+        out
+    }
+
     /// 首字母/单音节前缀展开：相当于 SQL `tbl_1_<首字母>` 上按 key 范围、weight 降序。
     /// 索引里无分隔符的键就是单字表（构建脚本按音节数分表，单字表键不含 `'`）。
     pub fn initial_prefix(&self, prefix: &str, limit: usize) -> Vec<DictRow> {

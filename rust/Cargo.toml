@@ -18,6 +18,11 @@ msime-engine = "=0.2.0"
 # 与引擎共用同一份 bundled SQLite（0.40），用于学习库容量维护（P1 D8）
 rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
 
+[dev-dependencies]
+# 集成测试需要启用 vendor 的 test-support feature；普通 release 构建不启用。
+msime-engine = { version = "=0.2.0", features = ["test-support"] }
+tempfile = "3"
+
 [profile.release]
 # 体积优先：本工程第一目标是“小巧”
 opt-level = "z"
