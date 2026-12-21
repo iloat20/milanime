@@ -77,6 +77,7 @@ fn dual_backend_longer_phrases_and_flat_exact_stay_consistent() {
         ("tbl_2_p", "ping'guo", "苹果", 10),
         ("tbl_3_p", "ping'guo'ji", "苹果机", 9),
         ("tbl_4_p", "ping'guo'ji'qi", "苹果机气", 8),
+        ("tbl_5_p", "ping'guo'ji'qi'ta", "苹果机气他", 100),
     ];
     let (_sql_dir, _idx_dir, sql, idx) = open_both(&rows);
     let input = segments(&["ping", "guo"]);
@@ -140,4 +141,36 @@ fn index_mixed_filter_sorts_all_matches_by_weight_before_limit() {
     );
     assert!(!all_rows.iter().any(|row| row.value == "拿还"));
     assert_eq!(all_rows, sql.query_single_cut_keyed(&input, 10));
+}
+
+#[test]
+fn dual_backend_range_prefix_tie_break_matches_at_limit_boundary() {
+    let rows = [
+        ("tbl_1_f", "fa", "筏", 100),
+        ("tbl_1_f", "fa", "發", 100),
+    ];
+    let (_sql_dir, _idx_dir, sql, idx) = open_both(&rows);
+    let input = segments(&["f"]);
+
+    let sql_rows = sql.query_single_cut_keyed(&input, 1);
+    let idx_rows = idx.query_single_cut_keyed(&input, 1);
+
+    assert_eq!(sql_rows.len(), 1);
+    assert_eq!(idx_rows, sql_rows);
+    assert_eq!(idx_rows[0].value, "發");
+}
+#[test]
+fn dual_backend_jianpin_tie_break_matches_at_limit_boundary() {
+    let rows = [
+        ("tbl_2_z", "zhi'xing", "执刑", 221),
+        ("tbl_2_z", "zhi'xin", "志新", 221),
+    ];
+    let (_sql_dir, _idx_dir, sql, idx) = open_both(&rows);
+
+    let sql_rows = sql.query_jianpin_code_sorted("zx", 1);
+    let idx_rows = idx.query_jianpin_code_sorted("zx", 1);
+
+    assert_eq!(sql_rows.len(), 1);
+    assert_eq!(idx_rows, sql_rows);
+    assert_eq!(idx_rows[0].value, "志新");
 }

@@ -198,7 +198,7 @@ impl PinyinDatabase {
         let mut rows = self.query_single_cut_keyed(segments, limit, source);
         deduplicate_by_value(&mut rows);
         // The C++ used std::sort, which leaves ties unspecified; quanpin.md §5.2 fixes them to SQLite's row order with a stable sort.
-        rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        sort_rows_canonical(&mut rows);
         rows.truncate(limit);
         rows
     }
@@ -236,19 +236,32 @@ impl PinyinDatabase {
         }
         // Keys separate syllables with `'`, so the trailing `'` admits only whole-syllable continuations: ping'guo' reaches ping'guo'ji and nothing spelled differently.
         let prefix = longer_phrase_prefix(segments);
+        // 超过编号上限都落到同一个溢出桶，循环和容量预算只计不同表。
+        let pages =
+            extra_syllables.min(MAXIMUM_NUMBERED_SYLLABLES.saturating_sub(segments.len()) + 1);
         if let Some(index) = self.index() {
-            let mut rows = index.key_prefix(&prefix, limit);
+            let mut rows = Vec::new();
+            for extra in 1..=pages {
+                rows.extend(index.key_prefix_in_syllables(
+                    &prefix,
+                    segments.len() + extra,
+                    limit,
+                ));
+            }
             deduplicate_by_value(&mut rows);
-            rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+            rows.sort_by(|left, right| {
+                right
+                    .weight
+                    .cmp(&left.weight)
+                    .then_with(|| left.key.cmp(&right.key))
+                    .then_with(|| left.value.cmp(&right.value))
+            });
             rows.truncate(limit);
             return rows;
         }
         if self.connection.is_none() {
             return Vec::new();
         }
-        // 超过编号上限都落到同一个溢出桶，循环和容量预算只计不同表。
-        let pages =
-            extra_syllables.min(MAXIMUM_NUMBERED_SYLLABLES.saturating_sub(segments.len()) + 1);
         let upper_bound = key_prefix_upper_bound(&prefix);
         let initial = segments[0].as_bytes()[0];
         let mut rows = Vec::new();
@@ -285,7 +298,13 @@ impl PinyinDatabase {
             rows.extend(page);
         }
         deduplicate_by_value(&mut rows);
-        rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        rows.sort_by(|left, right| {
+            right
+                .weight
+                .cmp(&left.weight)
+                .then_with(|| left.key.cmp(&right.key))
+                .then_with(|| left.value.cmp(&right.value))
+        });
         rows.truncate(limit);
         rows
     }
@@ -550,7 +569,7 @@ impl PinyinDatabase {
             }
             rows.extend(page);
         }
-        rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        sort_rows_canonical(&mut rows);
         rows
     }
 
@@ -652,7 +671,7 @@ impl PinyinDatabase {
             return self.query_jianpin_codes(&codes, limit);
         };
         let mut rows = index.jp_exact(code);
-        rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        sort_rows_canonical(&mut rows);
         deduplicate_by_value(&mut rows);
         rows.truncate(limit);
         rows
@@ -673,7 +692,7 @@ impl PinyinDatabase {
             for code in codes {
                 rows.extend(index.jp_exact(code));
             }
-            rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+            sort_rows_canonical(&mut rows);
             deduplicate_by_value(&mut rows);
             return rows;
         }
@@ -724,7 +743,7 @@ impl PinyinDatabase {
                 rows.extend(overflow);
             }
         }
-        rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        sort_rows_canonical(&mut rows);
         deduplicate_by_value(&mut rows);
         rows
     }
@@ -758,7 +777,7 @@ impl PinyinDatabase {
         }
         // 唯一跨度没有分组与去重需求，直接接管 SQL 页，避免复制同一份行存储。
         let mut rows = self.batch_rows(&table, &[key.as_str()], span_limit);
-        rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        sort_rows_canonical(&mut rows);
         rows
     }
 
@@ -801,7 +820,7 @@ impl PinyinDatabase {
             }
         }
         let mut rows = self.batch_rows(&table, &keys, span_limit);
-        rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+        sort_rows_canonical(&mut rows);
         rows
     }
 
@@ -907,7 +926,7 @@ impl PinyinDatabase {
                     .collect();
                 if !rows.is_empty() {
                     // 稳定排序：权重相同保持 jp 桶原始顺序；先过滤完再截断，避免字母序提前 break 漏掉高频行。
-                    rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+                    sort_rows_canonical(&mut rows);
                     rows.truncate(limit);
                     return rows;
                 }
@@ -985,7 +1004,7 @@ impl PinyinDatabase {
             for key in keys {
                 out.extend(index.exact(key.as_ref()));
             }
-            out.sort_by_key(|row| std::cmp::Reverse(row.weight));
+            sort_rows_canonical(&mut out);
             out.truncate(limit);
             return out;
         }
@@ -1101,10 +1120,20 @@ fn select_rows_sql(table: &str, condition: &str, limit: i64) -> String {
     sql
 }
 
+fn sort_rows_canonical(rows: &mut [DictRow]) {
+    rows.sort_by(|left, right| {
+        right
+            .weight
+            .cmp(&left.weight)
+            .then_with(|| left.key.cmp(&right.key))
+            .then_with(|| left.value.cmp(&right.value))
+    });
+}
+
 fn exact_sql(table: &str, limit: i64) -> String {
     select_rows_sql(
         table,
-        "\" WHERE \"key\" = ? ORDER BY \"weight\" DESC LIMIT ",
+        "\" WHERE \"key\" = ? ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT ",
         limit,
     )
 }
@@ -1112,7 +1141,7 @@ fn exact_sql(table: &str, limit: i64) -> String {
 fn range_sql(table: &str, limit: i64) -> String {
     select_rows_sql(
         table,
-        "\" WHERE \"key\" >= ? AND \"key\" < ? ORDER BY \"weight\" DESC LIMIT ",
+        "\" WHERE \"key\" >= ? AND \"key\" < ? ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT ",
         limit,
     )
 }
@@ -1135,7 +1164,7 @@ fn batch_sql(table: &str, key_count: usize, limit: i64) -> String {
         table
             .len()
             .saturating_add(key_count.saturating_mul(2))
-            .saturating_add(96)
+            .saturating_add(112)
             .saturating_add(limit_len(limit)),
     );
     sql.push_str(SELECT_ROWS);
@@ -1147,7 +1176,7 @@ fn batch_sql(table: &str, key_count: usize, limit: i64) -> String {
         }
         sql.push('?');
     }
-    sql.push_str(") ORDER BY \"weight\" DESC LIMIT ");
+    sql.push_str(") ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT ");
     push_limit(&mut sql, limit);
     sql
 }
@@ -1158,7 +1187,7 @@ fn jianpin_batch_sql(table: &str, code_count: usize, limit: i64) -> String {
         table
             .len()
             .saturating_add(code_count.saturating_mul(2))
-            .saturating_add(96)
+            .saturating_add(112)
             .saturating_add(limit_len(limit)),
     );
     sql.push_str(SELECT_ROWS);
@@ -1170,7 +1199,7 @@ fn jianpin_batch_sql(table: &str, code_count: usize, limit: i64) -> String {
         }
         sql.push('?');
     }
-    sql.push_str(") ORDER BY \"weight\" DESC LIMIT ");
+    sql.push_str(") ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT ");
     push_limit(&mut sql, limit);
     sql
 }
@@ -1178,7 +1207,7 @@ fn jianpin_batch_sql(table: &str, code_count: usize, limit: i64) -> String {
 fn jianpin_sql(table: &str, limit: i64) -> String {
     select_rows_sql(
         table,
-        "\" WHERE \"jp\" = ? ORDER BY \"weight\" DESC LIMIT ",
+        "\" WHERE \"jp\" = ? ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT ",
         limit,
     )
 }
@@ -1214,7 +1243,7 @@ fn insert_word_sql(table: &str) -> String {
 }
 
 fn initial_sql(first: u8, limit: i64) -> String {
-    const SUFFIX: &str = "\" WHERE \"key\" >= ?1 AND \"key\" < ?2 ORDER BY \"weight\" DESC LIMIT ";
+    const SUFFIX: &str = "\" WHERE \"key\" >= ?1 AND \"key\" < ?2 ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT ";
     let mut sql = String::with_capacity(
         SELECT_ROWS.len() + "tbl_1_".len() + 1 + SUFFIX.len() + limit_len(limit),
     );
@@ -1453,7 +1482,7 @@ mod tests {
     fn batch_sql_writes_placeholders_without_intermediate_vectors() {
         assert_eq!(
             batch_sql("tbl_2_n", 3, 32),
-            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_n\" WHERE \"key\" IN (?,?,?) ORDER BY \"weight\" DESC LIMIT 32"
+            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_n\" WHERE \"key\" IN (?,?,?) ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT 32"
         );
     }
 
@@ -1471,7 +1500,7 @@ mod tests {
         let sql = exact_sql("tbl_2_n", 2147483647);
         assert_eq!(
             sql,
-            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_n\" WHERE \"key\" = ? ORDER BY \"weight\" DESC LIMIT 2147483647"
+            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_n\" WHERE \"key\" = ? ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT 2147483647"
         );
         assert_eq!(sql.capacity(), sql.len());
     }
@@ -1481,7 +1510,7 @@ mod tests {
         let sql = range_sql("tbl_2_n", 32);
         assert_eq!(
             sql,
-            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_n\" WHERE \"key\" >= ? AND \"key\" < ? ORDER BY \"weight\" DESC LIMIT 32"
+            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_n\" WHERE \"key\" >= ? AND \"key\" < ? ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT 32"
         );
         assert_eq!(sql.capacity(), sql.len());
     }
@@ -1491,7 +1520,7 @@ mod tests {
         let sql = jianpin_sql("tbl_2_n", 128);
         assert_eq!(
             sql,
-            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_n\" WHERE \"jp\" = ? ORDER BY \"weight\" DESC LIMIT 128"
+            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_n\" WHERE \"jp\" = ? ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT 128"
         );
         assert_eq!(sql.capacity(), sql.len());
     }
@@ -1528,7 +1557,7 @@ mod tests {
         let sql = initial_sql(b'n', 24);
         assert_eq!(
             sql,
-            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_1_n\" WHERE \"key\" >= ?1 AND \"key\" < ?2 ORDER BY \"weight\" DESC LIMIT 24"
+            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_1_n\" WHERE \"key\" >= ?1 AND \"key\" < ?2 ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT 24"
         );
         assert_eq!(sql.capacity(), sql.len());
     }
@@ -1696,7 +1725,7 @@ mod tests {
     fn jianpin_batch_sql_lists_one_placeholder_per_code() {
         assert_eq!(
             jianpin_batch_sql("tbl_2_m", 3, 64),
-            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_m\" WHERE \"jp\" IN (?,?,?) ORDER BY \"weight\" DESC LIMIT 64"
+            "SELECT \"key\", \"value\", \"weight\" FROM \"tbl_2_m\" WHERE \"jp\" IN (?,?,?) ORDER BY \"weight\" DESC, \"key\", \"value\" LIMIT 64"
         );
     }
 

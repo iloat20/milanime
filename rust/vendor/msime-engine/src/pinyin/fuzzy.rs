@@ -84,6 +84,17 @@ impl<'a> FuzzySyllables<'a> {
     }
 }
 
+/// 两个完整音节是否只差一条模糊音规则（如 sen/shen、lan/nan）。
+pub(crate) fn is_fuzzy_variant(syllable: &str, other: &str) -> bool {
+    syllable != other
+        && is_intact(syllable)
+        && is_intact(other)
+        && fuzzy_syllables(syllable, FuzzyPinyinOptions { rules: fuzzy_rule::ALL })
+            .as_slice()
+            .iter()
+            .any(|&variant| variant == other)
+}
+
 /// 原音节在首位，随后按规则保留合法且不同的变体；输入与静态音节均只借用（FZ:10-68）。
 fn fuzzy_syllables(syllable: &str, options: FuzzyPinyinOptions) -> FuzzySyllables<'_> {
     let mut result = FuzzySyllables {
