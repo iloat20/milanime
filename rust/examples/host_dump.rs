@@ -18,7 +18,7 @@ const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::IN_ING
     | fuzzy_rule::IAN_IANG
     | fuzzy_rule::UAN_UANG
-    | fuzzy_rule::K_G | fuzzy_rule::UN_ONG;
+    | fuzzy_rule::UN_ONG;
 
 /// 这些常用字用于校验单字覆盖是否进入快照。
 const CHECK_CHARS: &[&str] = &["挤", "及", "即", "既", "计", "急", "积", "几", "暨", "季", "集", "机"];

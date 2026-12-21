@@ -7,14 +7,13 @@ use crate::types::{fuzzy_rule, FuzzyPinyinOptions};
 
 pub const FUZZY_SEGMENTATION_LIMIT: usize = 64;
 
-const INITIAL_PAIRS: [(&str, &str, u32); 7] = [
+const INITIAL_PAIRS: [(&str, &str, u32); 6] = [
     ("z", "zh", fuzzy_rule::Z_ZH),
     ("c", "ch", fuzzy_rule::C_CH),
     ("s", "sh", fuzzy_rule::S_SH),
     ("n", "l", fuzzy_rule::N_L),
     ("f", "h", fuzzy_rule::F_H),
     ("r", "l", fuzzy_rule::R_L),
-    ("k", "g", fuzzy_rule::K_G),
 ];
 
 const FINAL_PAIRS: [(&str, &str, u32); 6] = [
@@ -567,12 +566,11 @@ mod abbreviation_tests {
         let segments = vec!["s".to_owned(), "g".to_owned(), "f".to_owned()];
         let paths = fuzzy_abbreviation_paths(
             &segments,
-            FuzzyPinyinOptions { rules: fuzzy_rule::F_H | fuzzy_rule::K_G },
+            FuzzyPinyinOptions { rules: fuzzy_rule::F_H },
             16,
         );
         let joined: Vec<String> = paths.iter().map(|p| p.join("'")).collect();
         assert!(joined.contains(&"s'g'h".to_owned()), "{joined:?}");
-        assert!(joined.contains(&"s'k'f".to_owned()), "{joined:?}");
         assert!(!joined.contains(&"s'g'f".to_owned()), "不得重复原路径");
     }
 

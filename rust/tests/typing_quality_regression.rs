@@ -1,4 +1,4 @@
-//! v0.9.125 打字质量回归：常用短语/公司、大小写归一、13 组模糊音覆盖简拼/混合简拼。
+//! v0.9.126 打字质量回归：常用短语/公司、大小写归一、12 组模糊音覆盖简拼/混合简拼（不做 k/g）。
 use std::path::{Path, PathBuf};
 
 fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
@@ -61,15 +61,21 @@ fn common_phrase_and_company_are_directly_typed() {
 }
 
 #[test]
-fn all_thirteen_fuzzy_rules_cover_abbreviation_and_mixed_paths() {
+fn twelve_fuzzy_rules_cover_abbreviation_and_mixed_paths_without_kg() {
     let (work, dict) = setup_dict("fuzzy");
     assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
-    // k/g：输入 kai 可经模糊命中 gai 声母高频字（该/改/盖）
+    // k/g 不做模糊：kai 不应召回 gai 声母的「该/改/盖」，gai 不应召回 kai 声母的「开/凯」
     let kai = type_snapshot("kai");
     assert!(
-        kai.candidates.iter().take(40).any(|w| w == "该" || w == "改" || w == "盖"),
-        "kai 应经 k/g 模糊命中 gai 声母候选: {:?}",
+        !kai.candidates.iter().any(|w| w == "该" || w == "改" || w == "盖"),
+        "kai 不得因 k/g 模糊召回 gai 声母候选: {:?}",
         kai.candidates.iter().take(12).collect::<Vec<_>>()
+    );
+    let gai = type_snapshot("gai");
+    assert!(
+        !gai.candidates.iter().any(|w| w == "开" || w == "凯"),
+        "gai 不得因 k/g 模糊召回 kai 声母候选: {:?}",
+        gai.candidates.iter().take(12).collect::<Vec<_>>()
     );
     // un/ong：输入 dun 可经模糊命中 dong 声母候选「东/动」
     let dun = type_snapshot("dun");

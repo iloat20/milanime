@@ -90,9 +90,9 @@ class HardLayerCorrectionV0103Test {
         assertTrue(nasal <= 0.2f + 0.0001f)
         val nl = PinyinEditCost.distance("n" + "ihao", "lihao")
         assertEquals(0.3f, nl, 0.0001f)
-        // 新增 13 组规则：k/g 与 un/ong 均走低代价模糊替换
-        assertEquals(0.3f, PinyinEditCost.distance("k" + "ai", "gai"), 0.0001f)
+        // v0.9.126：un/ong 走低代价模糊替换，k/g 不做模糊（按普通替换高价）
         assertTrue(PinyinEditCost.distance("dun", "dong") <= 0.25f + 0.0001f)
+        assertTrue(PinyinEditCost.distance("kai", "gai") >= 1.0f)
         // 规则逐类开关：删除/换位关闭后同一对串的代价明显升高
         val delOn = PinyinEditCost.distance("nihkao", "nihao", PinyinEditCost.RULE_ALL)
         val delOff = PinyinEditCost.distance("nihkao", "nihao", PinyinEditCost.RULE_ALL xor PinyinEditCost.RULE_DELETION)
