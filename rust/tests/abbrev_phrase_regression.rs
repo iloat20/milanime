@@ -64,6 +64,42 @@ fn mixed_abbreviation_phrase_combines_and_commits() {
     assert!(!after.composing, "选后应清空组字，实际 preedit={:?}", after.preedit);
     assert!(after.preedit.is_empty());
 
+    // 完整词 + 缩写词：nihaobj → 你好北京；bei'jing'n'h → 北京你好。
+    let mixed = type_keys("nihaobj");
+    assert_eq!(
+        mixed.candidates.first().map(String::as_str),
+        Some("你好北京"),
+        "nihaobj 首选应为 你好北京，实际前 8={:?}",
+        mixed.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+    let (mixed_commit, mixed_after) = milanime::engine::select_snapshot(0);
+    assert_eq!(mixed_commit, "你好北京");
+    assert!(!mixed_after.composing);
+    let full_first = type_keys("beijingnh");
+    assert_eq!(
+        full_first.candidates.first().map(String::as_str),
+        Some("北京你好"),
+        "beijingnh 首选应为 北京你好，实际前 8={:?}",
+        full_first.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+
+    // 4 段纯声母简拼：两词各两字且含地名时也能正确提升（nhbj → 你好北京），
+    // 原本 vendor 已正确组合的 zgrm（中国人民）不被高频误切改写。
+    let pure = type_keys("nhbj");
+    assert_eq!(
+        pure.candidates.first().map(String::as_str),
+        Some("你好北京"),
+        "nhbj 首选应为 你好北京，实际前 8={:?}",
+        pure.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+    let zgrm = type_keys("zgrm");
+    assert_eq!(
+        zgrm.candidates.first().map(String::as_str),
+        Some("中国人民"),
+        "zgrm 首选应保持 中国人民，实际前 8={:?}",
+        zgrm.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+
     // 全拼与纯简拼既有路径不回归
     let full = type_keys("ni'hao'bei'jing");
     assert_eq!(full.candidates.first().map(String::as_str), Some("你好北京"));
