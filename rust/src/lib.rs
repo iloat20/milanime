@@ -8,7 +8,9 @@
 //! - shutdown：对应 msime_engine::shutdown()，在 ImeService.onDestroy 时调用；
 //! - candidates / preedit：阶段 6 新增的只读快照接口，用于 select 后刷新候选栏与显示正在输入的拼音。
 
+pub mod abbrev_phrase;
 pub mod engine;
+pub mod place_names;
 pub mod rerank;
 
 use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};

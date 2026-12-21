@@ -1,0 +1,79 @@
+//! v0.9.135 回归：混合简拼/全拼词组组合（ni'h'b'j → Top1 你好北京）与上屏映射。
+use std::path::{Path, PathBuf};
+
+fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
+    let work = std::env::temp_dir().join(format!("milanime-abbrev-{}-{}", tag, std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    let dict = work.join("dict");
+    std::fs::create_dir_all(&dict).unwrap();
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".db")
+            || name.ends_with(".idx")
+            || name.ends_with(".bin")
+            || name.ends_with(".safetensors")
+        {
+            std::fs::copy(entry.path(), dict.join(&name)).unwrap();
+        }
+    }
+    (work, dict)
+}
+
+fn type_keys(text: &str) -> milanime::engine::UiSnapshot {
+    milanime::engine::reset();
+    let mut snap = milanime::engine::UiSnapshot::default();
+    for ch in text.chars() {
+        if ch == '\'' {
+            continue;
+        }
+        snap = milanime::engine::push_key_snapshot(&ch.to_string());
+    }
+    snap
+}
+
+#[test]
+fn mixed_abbreviation_phrase_combines_and_commits() {
+    let (work, dict) = setup_dict("main");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    let snap = type_keys("ni'h'b'j");
+    assert_eq!(snap.preedit, "ni'h'b'j");
+    assert!(snap.composing);
+    assert!(snap.candidates.len() <= 40);
+    assert_eq!(snap.candidates.len(), snap.sources.len());
+    assert_eq!(
+        snap.candidates.first().map(String::as_str),
+        Some("你好北京"),
+        "ni'h'b'j 首选应为 你好北京，实际前 12={:?}",
+        snap.candidates.iter().take(12).collect::<Vec<_>>()
+    );
+    assert_eq!(snap.sources[0], milanime::engine::CAND_SOURCE_JIANPIN);
+    // 其他两词组合仍可见，便于用户改选
+    let top12 = snap.candidates.iter().take(12).collect::<Vec<_>>();
+    assert!(top12.iter().any(|w| w.as_str() == "你好比较"), "应同时保留 你好比较 候选：{top12:?}");
+    assert!(top12.iter().any(|w| w.as_str() == "你好毕竟"), "应同时保留 你好毕竟 候选：{top12:?}");
+
+    // 点选合成首选必须直接上屏整句并清掉组字，不能错选到引擎原始下标候选
+    let (text, after) = milanime::engine::select_snapshot(0);
+    assert_eq!(text, "你好北京");
+    assert!(!after.composing, "选后应清空组字，实际 preedit={:?}", after.preedit);
+    assert!(after.preedit.is_empty());
+
+    // 全拼与纯简拼既有路径不回归
+    let full = type_keys("ni'hao'bei'jing");
+    assert_eq!(full.candidates.first().map(String::as_str), Some("你好北京"));
+    let jp = type_keys("mtyqq");
+    assert!(
+        jp.candidates.iter().take(8).any(|w| w == "明天一起去"),
+        "mtyqq Top8 应仍含 明天一起去，实际={:?}",
+        jp.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}

@@ -1,0 +1,351 @@
+//! 混合简拼/全拼词组组合候选（v0.9.135）。
+//!
+//! 当用户输入类似 `ni'h'b'j`（全拼 + 多个声母）时，引擎的常规切开与整句路径
+//! 无法把 `b'j` 段展开成正确全拼，快照里只剩截断前缀候选（如「你还不」）。
+//! 这里只在命中「两侧都含非完整音节」的多段输入时触发：
+//! 1. 把输入按 2..=3 段的左右两块切成少量候选分组；
+//! 2. 逐块在现有 Session 中临时 Cancel + 重放查询词典候选（只保留简拼与 canonical
+//!    全拼首字母严格一致的整词，避免模糊音污染），查询结束后恢复原组字；
+//! 3. 交叉组合左右整词为整句，用词频对数 + 稀疏词对 bigram（命中才加分）+
+//!    省/地级市命名实体小先验排序。
+//!
+//! 全部复用现有离线词库与 bigram 表，不新增模型或网络调用；仅在多段混合缩写时
+//! 才发生少量（通常 2~4 次）轻量探测，不进入全拼/普通输入的逐键热路径。
+
+use msime_engine::{Command, NgramTable, Session};
+
+use crate::place_names::PLACE_NAMES;
+
+/// 单侧最多取多少条词参与交叉组合；`b'j` 的「北京」排第 4，取 8 可稳定覆盖。
+const SIDE_LIMIT: usize = 8;
+/// 最多返回多少条组合短语给快照层。
+const COMBO_LIMIT: usize = 12;
+/// 稀疏 bigram 分数权重（与引擎整句解码的 bigram_weight 同量级）。
+const BIGRAM_WEIGHT: f64 = 2.0;
+/// 省/地级市短名在组合候选中的命名实体先验加分（约 2 nat，可覆盖常见功能词
+/// 与地名之间的词频差，例如「你好北京」与「你好比较」）。
+const PLACE_BONUS: f64 = 2.0;
+
+#[derive(Clone)]
+struct SpanWord {
+    word: String,
+    weight: i64,
+}
+
+const MAX_SEGMENTS: usize = 6;
+const MAX_LETTERS: usize = 12;
+
+/// 把引擎 preedit 的每个撇号块进一步拆成「完整音节 / 声母」序列，写入起止区间。
+///
+/// 引擎自身并不总会把连续声母逐个用撇号分开：例如 `nihshj` 的 preedit 可能是
+/// `nih'shj`。这里在每个撇号块内先贪心取最长完整音节（`nih` → `ni`+`h`），
+/// 再按 `zh/ch/sh` 双字母声母或单字母声母切分（`shj` → `sh`+`j`），
+/// 从而让混合缩写识别不依赖引擎的撇号摆放。
+fn tokenize_preedit(
+    preedit: &str,
+    starts: &mut [usize; MAX_SEGMENTS],
+    ends: &mut [usize; MAX_SEGMENTS],
+) -> Option<usize> {
+    let bytes = preedit.as_bytes();
+    if bytes.is_empty() {
+        return Some(0);
+    }
+    let mut count = 0usize;
+    let mut letters = 0usize;
+    let mut chunk_start = 0usize;
+    let mut i = 0usize;
+    while i <= bytes.len() {
+        let at_end = i == bytes.len();
+        if !at_end && bytes[i] != b'\'' {
+            if !bytes[i].is_ascii_lowercase() {
+                return None;
+            }
+            i += 1;
+            continue;
+        }
+        // 处理 [chunk_start, i) 这个不带撇号的字母块。
+        let chunk_end = i;
+        let mut pos = chunk_start;
+        while pos < chunk_end {
+            if count >= MAX_SEGMENTS || letters >= MAX_LETTERS {
+                return None;
+            }
+            let remain = chunk_end - pos;
+            let mut matched = 0usize;
+            for len in (1..=remain.min(6)).rev() {
+                if crate::engine::is_complete_pinyin_syllable(&preedit[pos..pos + len]) {
+                    matched = len;
+                    break;
+                }
+            }
+            if matched == 0 {
+                if remain >= 2 && matches!(&preedit[pos..pos + 2], "zh" | "ch" | "sh") {
+                    matched = 2;
+                } else {
+                    matched = 1;
+                }
+            }
+            starts[count] = pos;
+            ends[count] = pos + matched;
+            count += 1;
+            letters += matched;
+            if letters > MAX_LETTERS {
+                return None;
+            }
+            pos += matched;
+        }
+        chunk_start = i + 1;
+        if at_end {
+            break;
+        }
+        i += 1;
+    }
+    Some(count)
+}
+
+fn is_abbrev_at(preedit: &str, starts: &[usize; MAX_SEGMENTS], ends: &[usize; MAX_SEGMENTS], idx: usize) -> bool {
+    !crate::engine::is_complete_pinyin_syllable(&preedit[starts[idx]..ends[idx]])
+}
+
+/// 快速形状预判：preedit 是否可能触发混合缩写组合。
+/// 只做定长栈扫描，不分配；普通全拼（所有分段都是完整音节）直接返回 false。
+pub(crate) fn looks_like_abbrev_phrase(preedit: &str) -> bool {
+    if preedit.is_empty() || preedit.len() > 24 {
+        return false;
+    }
+    let mut starts = [0usize; MAX_SEGMENTS];
+    let mut ends = [0usize; MAX_SEGMENTS];
+    let Some(count) = tokenize_preedit(preedit, &mut starts, &mut ends) else {
+        return false;
+    };
+    let mut letters = 0usize;
+    let mut abbrev_segments = 0usize;
+    for s in 0..count {
+        letters += ends[s] - starts[s];
+        if is_abbrev_at(preedit, &starts, &ends, s) {
+            abbrev_segments += 1;
+        }
+    }
+    // 只接管「混合输入」：至少一个完整音节 + 至少两个缩写段。
+    // 纯声母简拼（如 mtyqq）继续交给 vendor 自带的整句 DP，避免双重合成互相抢位。
+    if count < 2 || letters < 2 || letters > MAX_LETTERS || abbrev_segments < 2 || abbrev_segments >= count {
+        return false;
+    }
+    // 至少存在一个切分点：左右各 1..=3 段，且左右都含非完整音节段。
+    for k in 1..count {
+        if k > 3 || count - k > 3 {
+            continue;
+        }
+        let left_abbrev = (0..k).any(|s| is_abbrev_at(preedit, &starts, &ends, s));
+        let right_abbrev = (k..count).any(|s| is_abbrev_at(preedit, &starts, &ends, s));
+        if left_abbrev && right_abbrev {
+            return true;
+        }
+    }
+    false
+}
+
+/// 查询一个连续分段区间（如 `ni'h` 或 `b'j`）的整词候选。
+/// 调用方负责最终恢复原组字。
+fn query_span(session: &mut Session, segs: &[&str]) -> Vec<SpanWord> {
+    let letters: String = segs.concat();
+    session.command(Command::Cancel);
+    for b in letters.bytes() {
+        session.character(b, false);
+    }
+    let mut out: Vec<SpanWord> = Vec::with_capacity(SIDE_LIMIT);
+    if let Some((_prediction, cands)) = session.display_candidates_borrowed() {
+        for item in cands.iter().take(24) {
+            let word = item.word.as_str();
+            if word.is_empty()
+                || !word.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+            {
+                continue;
+            }
+            let canonical = item.canonical_pinyin.as_str();
+            if canonical.is_empty() || !canonical_matches_segments(canonical, segs) {
+                continue;
+            }
+            if out.iter().any(|w| w.word == word) {
+                continue;
+            }
+            out.push(SpanWord { word: word.to_owned(), weight: item.weight.max(1) });
+            if out.len() >= SIDE_LIMIT {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// canonical 全拼与输入分段逐段对齐：
+/// - 完整音节段（如 `ni`）要求 canonical 对应音节完全相同；
+/// - 缩写段（如 `h` / `b` / `zh`）要求 canonical 对应音节以该串开头；
+/// - 音节数必须等于分段数。这样 `ni'h` 只接受 `ni'hao` 类词、`b'j` 只接受
+///   b+j 起音的词，不接受模糊音/错切召回。
+fn canonical_matches_segments(canonical: &str, segs: &[&str]) -> bool {
+    let mut it = canonical.split('\'').filter(|s| !s.is_empty());
+    for seg in segs {
+        let Some(syl) = it.next() else {
+            return false;
+        };
+        let ok = if crate::engine::is_complete_pinyin_syllable(seg) {
+            syl == *seg
+        } else {
+            syl.starts_with(seg)
+        };
+        if !ok {
+            return false;
+        }
+    }
+    it.next().is_none()
+}
+
+fn is_place_name(word: &str) -> bool {
+    PLACE_NAMES.binary_search(&word).is_ok()
+}
+
+/// 为混合缩写 preedit 生成组合整句候选（已按分数降序）。
+/// 无论成功与否都会恢复原组字；不修改学习数据。
+pub(crate) fn build_abbrev_phrases(
+    session: &mut Session,
+    preedit: &str,
+    bigram: Option<&NgramTable>,
+) -> Vec<String> {
+    if !looks_like_abbrev_phrase(preedit) {
+        return Vec::new();
+    }
+    let mut starts = [0usize; MAX_SEGMENTS];
+    let mut ends = [0usize; MAX_SEGMENTS];
+    let Some(count) = tokenize_preedit(preedit, &mut starts, &mut ends) else {
+        return Vec::new();
+    };
+    let segs: Vec<&str> = (0..count).map(|i| &preedit[starts[i]..ends[i]]).collect();
+    let original_letters: String = segs.concat();
+    if original_letters.len() < 2 || original_letters.len() > 12 {
+        return Vec::new();
+    }
+    // (word, score)
+    let mut combos: Vec<(String, f64)> = Vec::new();
+    for k in 1..segs.len() {
+        let left = &segs[..k];
+        let right = &segs[k..];
+        if left.len() > 3 || right.len() > 3 {
+            continue;
+        }
+        let left_abbrev = left.iter().any(|s| !crate::engine::is_complete_pinyin_syllable(s));
+        let right_abbrev = right.iter().any(|s| !crate::engine::is_complete_pinyin_syllable(s));
+        if !left_abbrev || !right_abbrev {
+            continue;
+        }
+        // 每侧至少要有 2 个拼音字母才可能命中双字词；像 `ni'h'b'j` 的 3+1 切分
+        // 右侧 `j` 只能出单字，直接跳过，少一次 Cancel/重放探测，保住末键时延。
+        let left_letters: usize = left.iter().map(|s| s.len()).sum();
+        let right_letters: usize = right.iter().map(|s| s.len()).sum();
+        if left_letters < 2 || right_letters < 2 {
+            continue;
+        }
+        let left_words = query_span(session, left);
+        if left_words.is_empty() {
+            continue;
+        }
+        let right_words = query_span(session, right);
+        if right_words.is_empty() {
+            continue;
+        }
+        for l in &left_words {
+            // 只做「词组 + 词组」组合；排除 `bu'f'f` 这类原本已由引擎正确处理的
+            // 单字 + 单字碎片（如「部分分」），避免合成层抢走既有 Top1。
+            if l.word.chars().count() < 2 {
+                continue;
+            }
+            let lw = (l.weight.max(1) as f64).ln();
+            for r in &right_words {
+                if r.word.chars().count() < 2 {
+                    continue;
+                }
+                let word = format!("{}{}", l.word, r.word);
+                let chars = word.chars().count();
+                if chars < 2 || chars > 6 {
+                    continue;
+                }
+                let mut score = lw + (r.weight.max(1) as f64).ln();
+                if let Some(table) = bigram {
+                    let b = table.bigram(&l.word, &r.word) as f64;
+                    if b > 0.0 {
+                        score += BIGRAM_WEIGHT * b;
+                    }
+                }
+                if is_place_name(&l.word) || is_place_name(&r.word) {
+                    score += PLACE_BONUS;
+                }
+                if let Some(slot) = combos.iter_mut().find(|(w, _)| w == &word) {
+                    if score > slot.1 {
+                        slot.1 = score;
+                    }
+                } else {
+                    combos.push((word, score));
+                }
+            }
+        }
+    }
+    // 恢复原组字状态（与原 probe_corrections 一致：Cancel 后按原字母重放）。
+    session.command(Command::Cancel);
+    for b in original_letters.bytes() {
+        session.character(b, false);
+    }
+    if combos.is_empty() {
+        return Vec::new();
+    }
+    combos.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            // 同分时短词优先，其次按字典序稳定输出。
+            .then_with(|| a.0.chars().count().cmp(&b.0.chars().count()))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    combos.into_iter().take(COMBO_LIMIT).map(|(w, _)| w).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shape_predicate_matches_mixed_abbreviations_only() {
+        assert!(looks_like_abbrev_phrase("ni'h'b'j"));
+        assert!(looks_like_abbrev_phrase("ni'h'b"));
+        // 引擎把连续声母并成一块（nih'shj / ni'shh）时也要能识别。
+        assert!(looks_like_abbrev_phrase("nih'shj"));
+        assert!(looks_like_abbrev_phrase("ni'shh"));
+        assert!(looks_like_abbrev_phrase("ni'h'zh'g"));
+        // 纯声母简拼留给 vendor 整句 DP
+        assert!(!looks_like_abbrev_phrase("m't'y'q'q"));
+        assert!(!looks_like_abbrev_phrase("n'h'b'j"));
+        assert!(!looks_like_abbrev_phrase("n'h"));
+        // 全拼与单一缩写段不进组合层
+        assert!(!looks_like_abbrev_phrase("ni'hao'bei'jing"));
+        assert!(!looks_like_abbrev_phrase("ni'h"));
+        assert!(!looks_like_abbrev_phrase("nihao"));
+        assert!(!looks_like_abbrev_phrase(""));
+    }
+
+    #[test]
+    fn canonical_initials_filter_rejects_fuzzy_and_wrong_length() {
+        assert!(canonical_matches_segments("bei'jing", &["b", "j"]));
+        assert!(canonical_matches_segments("ni'hao", &["ni", "h"]));
+        assert!(!canonical_matches_segments("li'he'biao", &["ni", "h", "b", "j"]));
+        assert!(!canonical_matches_segments("bi'jiao", &["b", "j", "x"]));
+        assert!(!canonical_matches_segments("bi'jiao", &["ni", "h"]));
+        assert!(!canonical_matches_segments("", &["b", "j"]));
+    }
+
+    #[test]
+    fn place_names_table_is_sorted_for_binary_search() {
+        assert!(PLACE_NAMES.binary_search(&"北京").is_ok());
+        assert!(PLACE_NAMES.binary_search(&"赣州").is_ok());
+        let mut sorted = PLACE_NAMES.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(PLACE_NAMES, sorted.as_slice());
+    }
+}

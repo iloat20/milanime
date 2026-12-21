@@ -69,6 +69,7 @@ pub use logging::{set_log_sink, LogSink};
 // 按需下载的 `.gram` 语法模型由宿主侧资源包管理，删除包时需要释放
 // `GramDb::shared` 缓存的内存映射，经这个窄出口暴露给 host-api。
 pub use lattice::octagram;
+pub use lattice::ngram::NgramTable;
 pub use lattice::neural::{preload_sentence_model, sentence_model_load_micros, sentence_model_loaded, shared_sentence_model};
 pub use chinese_ime_lm::Reranker as SentenceReranker;
 
