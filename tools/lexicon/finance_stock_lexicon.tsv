@@ -487,6 +487,97 @@ ROIC	roic	15000	公司财报
 分拆上市	fen chai shang shi	15000	公司财报
 整体上市	zheng ti shang shi	15000	公司财报
 
+# ===== 常用公司/金融实体（精选常用，非全量 A 股） =====
+神火股份	shen huo gu fen	20000	常用公司
+紫金矿业	zi jin kuang ye	15000	常用公司
+北方稀土	bei fang xi tu	15000	常用公司
+洛阳钼业	luo yang mu ye	15000	常用公司
+赣锋锂业	gan feng li ye	15000	常用公司
+天齐锂业	tian qi li ye	15000	常用公司
+中国稀土	zhong guo xi tu	15000	常用公司
+包钢股份	bao gang gu fen	15000	常用公司
+三一重工	san yi zhong gong	15000	常用公司
+恒瑞医药	heng rui yi yao	15000	常用公司
+药明康德	yao ming kang de	15000	常用公司
+迈瑞医疗	mai rui yi liao	15000	常用公司
+爱尔眼科	ai er yan ke	15000	常用公司
+海康威视	hai kang wei shi	15000	常用公司
+立讯精密	li xun jing mi	15000	常用公司
+工业富联	gong ye fu lian	15000	常用公司
+中际旭创	zhong ji xu chuang	15000	常用公司
+新易盛	xin yi sheng	15000	常用公司
+寒武纪	han wu ji	12000	常用公司
+中科曙光	zhong ke shu guang	15000	常用公司
+浪潮信息	lang chao xin xi	15000	常用公司
+兆易创新	zhao yi chuang xin	15000	常用公司
+韦尔股份	wei er gu fen	15000	常用公司
+北方华创	bei fang hua chuang	15000	常用公司
+中微公司	zhong wei gong si	15000	常用公司
+澜起科技	lan qi ke ji	15000	常用公司
+海光信息	hai guang xin xi	15000	常用公司
+科大讯飞	ke da xun fei	15000	常用公司
+金山办公	jin shan ban gong	15000	常用公司
+用友网络	yong you wang luo	15000	常用公司
+恒生电子	heng sheng dian zi	15000	常用公司
+东方财富	dong fang cai fu	15000	常用公司
+同花顺	tong hua shun	12000	常用公司
+中信证券	zhong xin zheng quan	15000	常用公司
+华泰证券	hua tai zheng quan	15000	常用公司
+国泰君安	guo tai jun an	15000	常用公司
+中国银河	zhong guo yin he	15000	常用公司
+招商证券	zhao shang zheng quan	15000	常用公司
+广发证券	guang fa zheng quan	15000	常用公司
+海通证券	hai tong zheng quan	15000	常用公司
+万华化学	wan hua hua xue	15000	常用公司
+盐湖股份	yan hu gu fen	15000	常用公司
+天赐材料	tian ci cai liao	15000	常用公司
+恩捷股份	en jie gu fen	15000	常用公司
+亿纬锂能	yi wei li neng	15000	常用公司
+国轩高科	guo xuan gao ke	15000	常用公司
+阳光电源	yang guang dian yuan	15000	常用公司
+通威股份	tong wei gu fen	15000	常用公司
+晶澳科技	jing ao ke ji	15000	常用公司
+天合光能	tian he guang neng	15000	常用公司
+福耀玻璃	fu yao bo li	12000	常用公司
+长城汽车	chang cheng qi che	15000	常用公司
+长安汽车	chang an qi che	15000	常用公司
+上汽集团	shang qi ji tuan	15000	常用公司
+广汽集团	guang qi ji tuan	15000	常用公司
+赛力斯	sai li si	12000	常用公司
+江淮汽车	jiang huai qi che	15000	常用公司
+中国中免	zhong guo zhong mian	15000	常用公司
+伊利股份	yi li gu fen	15000	常用公司
+海天味业	hai tian wei ye	15000	常用公司
+牧原股份	mu yuan gu fen	15000	常用公司
+温氏股份	wen shi gu fen	15000	常用公司
+顺丰控股	shun feng kong gu	15000	常用公司
+三花智控	san hua zhi kong	15000	常用公司
+拓普集团	tuo pu ji tuan	15000	常用公司
+汇川技术	hui chuan ji shu	15000	常用公司
+中航沈飞	zhong hang shen fei	15000	常用公司
+航发动力	hang fa dong li	15000	常用公司
+中国船舶	zhong guo chuan bo	15000	常用公司
+紫光国微	zi guang guo wei	15000	常用公司
+士兰微	shi lan wei	12000	常用公司
+圣邦股份	sheng bang gu fen	15000	常用公司
+长电科技	chang dian ke ji	15000	常用公司
+华天科技	hua tian ke ji	15000	常用公司
+沪电股份	hu dian gu fen	15000	常用公司
+生益科技	sheng yi ke ji	15000	常用公司
+鹏鼎控股	peng ding kong gu	15000	常用公司
+歌尔股份	ge er gu fen	15000	常用公司
+蓝思科技	lan si ke ji	15000	常用公司
+传音控股	chuan yin kong gu	15000	常用公司
+德赛西威	de sai xi wei	15000	常用公司
+亿联网络	yi lian wang luo	15000	常用公司
+片仔癀	pian zai huang	12000	常用公司
+云南白药	yun nan bai yao	15000	常用公司
+长春高新	chang chun gao xin	15000	常用公司
+智飞生物	zhi fei sheng wu	15000	常用公司
+复星医药	fu xing yi yao	15000	常用公司
+同仁堂	tong ren tang	12000	常用公司
+东阿阿胶	dong e e jiao	12000	常用公司
+
 # ===== 基金理财 =====
 公募基金	gong mu ji jin	15000	基金理财
 私募基金	si mu ji jin	15000	基金理财

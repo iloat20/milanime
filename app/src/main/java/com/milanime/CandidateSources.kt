@@ -4,9 +4,10 @@ package com.milanime
  * v0.9.96：候选来源标签与配额隔离。
  * Rust 快照每个候选以 `\u0001<来源数字><词面>` 编码，经 JNI 原样送到 Kotlin；
  * 来源：0 精确全拼 / 1 简拼 / 2 模糊 / 3 纠错 / 4 混输 / 5 联想 / 6 动态（整句合成/快捷短语/个人/兜底）/ 7 补全 / 8 行内上下文建议 / 9 前缀候选。
- * v0.9.103 硬分层：精确+简拼+行内建议（0/1/8）→ 模糊+补全（2/7）→ 纠错（3）→ 辅助（4/5/6/9）。
- * 分桶只做稳定排序，桶内保持词频/上下文/累计频率；配额溢出项仍稳定移到尾部。
- * 纠错/模糊/补全永远不能压过精确候选；map/local 同步重排。
+ * v0.9.125：模糊音不再整体排在精确之后，而是与精确/简拼同属主层，按引擎词频竞争
+ * （单音节按词频合并，多音节整词模糊优先于替补整句），确保 s/sh、k/g、un/ong 等真正可见。
+ * 分层：精确+简拼+模糊+行内建议（0/1/2/8）→ 补全（7）→ 纠错（3）→ 辅助（4/5/6/9）；补全仍后置但不再挡住模糊。
+ * map/local 同步重排。
  */
 object CandidateSources {
     const val EXACT = 0
@@ -43,10 +44,10 @@ object CandidateSources {
         val sources: IntArray
     )
 
-    /** 硬分层桶号：精确/简拼 0，模糊/补全 1，纠错 2，其余辅助 3。 */
+    /** 优先级桶号：精确/简拼/模糊 0，补全 1，纠错 2，其余辅助 3。 */
     fun layerOf(source: Int): Int = when (source) {
-        EXACT, JIANPIN, INLINE -> 0
-        FUZZY, COMPLETION -> 1
+        EXACT, JIANPIN, FUZZY, INLINE -> 0
+        COMPLETION -> 1
         CORRECTION -> 2
         else -> 3
     }
@@ -58,9 +59,18 @@ object CandidateSources {
         return false
     }
 
+    /** 是否存在强精确候选（精确/简拼/行内建议；模糊属于软召回，不算强精确）。仅模糊/补全/前缀存在时允许纠错补位到前排。 */
+    fun hasStrongExactCandidate(sources: IntArray?): Boolean {
+        if (sources == null) return false
+        for (s in sources) {
+            if (s == EXACT || s == JIANPIN || s == INLINE) return true
+        }
+        return false
+    }
+
     /**
      * 稳定硬分层 + 来源配额：
-     * 1. 先按 精确/简拼 → 模糊/补全 → 纠错 → 辅助 分桶，桶内保持原有相对次序；
+     * 1. 先按 精确/简拼/模糊 → 补全 → 纠错 → 辅助 分桶，桶内保持原有相对次序；
      * 2. 存在正常候选时，纠错/混输/动态超过配额的部分稳定移到全表尾部（不丢候选）；
      * 3. 返回 null 表示无需调整。
      */

@@ -30,7 +30,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_0_52";
+pub const DICT_CONTENT_ID: &str = "dict-v2_0_53";
 
 /// 单次 pushKey 最多返回的候选数（v0.9.94：单字母初始查询默认只返回 24 行，
 /// 单字母/短拼音场景由 [expand_single_letter_candidates] 调用引擎宿主展开接口取回被暂存候选，
@@ -42,7 +42,7 @@ const MAX_CANDIDATES: usize = 40;
 const CANDIDATE_POOL_LIMIT: usize = 96;
 
 /// 全拼模糊音规则（msime-engine 的 fuzzy_rule 位掩码，值由引擎定义、不可自造）：
-/// 默认 11 组全开：zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang。
+/// 默认 13 组全开：zh/z、ch/c、sh/s、n/l、f/h、r/l、k/g、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong。
 /// 与 Prefs/设置页说明保持一致；环境变量 MILANIME_NO_EXTENDED_FUZZY=1 仅供评测 A/B 去掉 f/h、r/l。
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::C_CH
@@ -54,7 +54,9 @@ const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::EN_ENG
     | fuzzy_rule::IN_ING
     | fuzzy_rule::IAN_IANG
-    | fuzzy_rule::UAN_UANG;
+    | fuzzy_rule::UAN_UANG
+    | fuzzy_rule::K_G
+    | fuzzy_rule::UN_ONG;
 
 /// 全拼音节表（无声调，用于把用户短语的「完整拼音编码」推导出声母简拼，例如 woshiceshi → wscs）。
 /// 贪心最长匹配：zhangsan → zhang+san → zs；xian 会按单音节 xian → x（不虚构额外切分）。
@@ -194,13 +196,14 @@ pub const CAND_SOURCE_COMPLETION: u8 = 7;
 pub const CAND_SOURCE_INLINE: u8 = 8;
 pub const CAND_SOURCE_PREFIX: u8 = 9;
 
-/// v0.9.103 硬分层：精确/简拼 → 模糊/补全 → 纠错 → 混输/联想/动态。
-/// 最终展示顺序按桶稳定排列，桶内仍保留词频/上下文/累计频率的原有排序。
+/// v0.9.125 分层：精确/简拼/模糊/行内建议同属主层 → 补全 → 纠错 → 混输/联想/动态/前缀。
+/// 模糊不再整体排在精确之后：供应商已按词频把模糊与精确竞争（单音节按词频合并、
+/// 多音节整词优先于替补整句），若这里再把模糊整体后置会让 s/sh、k/g、un/ong 实际不可见。
 #[inline]
 fn candidate_layer(source: u8) -> u8 {
     match source {
-        CAND_SOURCE_EXACT | CAND_SOURCE_JIANPIN | CAND_SOURCE_INLINE => 0,
-        CAND_SOURCE_FUZZY | CAND_SOURCE_COMPLETION => 1,
+        CAND_SOURCE_EXACT | CAND_SOURCE_JIANPIN | CAND_SOURCE_FUZZY | CAND_SOURCE_INLINE => 0,
+        CAND_SOURCE_COMPLETION => 1,
         CAND_SOURCE_CORRECTION => 2,
         _ => 3,
         // 前缀（9）及混输/联想/动态同属最低辅助桶；精确/模糊/纠错不足时才展示。
@@ -798,11 +801,11 @@ fn apply_key(engine: &mut Engine, key: &str) {
         }
         " " => {}
         _ => {
-            // 只接受单个小写 ASCII 字母
+            // 接受单个 ASCII 字母，统一按小写进入组字（物理键盘/大写输入不再被丢弃）。
             let mut chars = key.chars();
             if let (Some(c), None) = (chars.next(), chars.next()) {
-                if c.is_ascii_lowercase() {
-                    engine.session.character(c as u8, false);
+                if c.is_ascii_alphabetic() {
+                    engine.session.character(c.to_ascii_lowercase() as u8, false);
                 }
             }
         }
@@ -932,6 +935,11 @@ fn classify_candidate(
         return CAND_SOURCE_PREDICTION;
     }
     if item.fuzzy {
+        // 单字母展开（如 s）时引擎会把首字母词标为 fuzzy；它们只能留在后层，
+        // 否则会挤掉展开出的单字（s 的前 40 应全部是单字）。
+        if preedit.len() == 1 {
+            return CAND_SOURCE_COMPLETION;
+        }
         return CAND_SOURCE_FUZZY;
     }
     if !item.corrected_from.is_empty() {
@@ -2098,8 +2106,8 @@ pub fn push_sequence_snapshot_with<R>(keys: &str, f: impl FnOnce(&UiSnapshot) ->
         engine.snapshot_valid = false;
         engine.sentence_pending = false;
         for b in keys.bytes() {
-            if b.is_ascii_lowercase() {
-                engine.session.character(b, false);
+            if b.is_ascii_alphabetic() {
+                engine.session.character(b.to_ascii_lowercase(), false);
             }
         }
         refresh_snapshot(engine, true);
@@ -2791,8 +2799,10 @@ mod tests {
     fn fuzzy_rules_cover_all_expected_pairs_and_switch_threads_preference() {
         let expected = fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH | fuzzy_rule::N_L
             | fuzzy_rule::F_H | fuzzy_rule::R_L | fuzzy_rule::AN_ANG | fuzzy_rule::EN_ENG
-            | fuzzy_rule::IN_ING | fuzzy_rule::IAN_IANG | fuzzy_rule::UAN_UANG;
-        assert_eq!(FUZZY_RULES, expected, "默认必须精确包含 11 组模糊音（含 f/h、r/l），不得静默增减");
+            | fuzzy_rule::IN_ING | fuzzy_rule::IAN_IANG | fuzzy_rule::UAN_UANG
+            | fuzzy_rule::K_G | fuzzy_rule::UN_ONG;
+        assert_eq!(FUZZY_RULES, expected, "默认必须精确包含 13 组模糊音（含 f/h、r/l、k/g、un/ong）");
+        assert_eq!(FUZZY_RULES, fuzzy_rule::ALL);
         assert!(FUZZY_ENABLED.with(|c| c.get()));
         assert!(set_fuzzy_enabled(false));
         assert!(!FUZZY_ENABLED.with(|c| c.get()));

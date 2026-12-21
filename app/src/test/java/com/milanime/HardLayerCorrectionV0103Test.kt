@@ -18,7 +18,7 @@ class HardLayerCorrectionV0103Test {
         }
         assertEquals(0, CandidateSources.layerOf(CandidateSources.EXACT))
         assertEquals(0, CandidateSources.layerOf(CandidateSources.JIANPIN))
-        assertEquals(1, CandidateSources.layerOf(CandidateSources.FUZZY))
+        assertEquals(0, CandidateSources.layerOf(CandidateSources.FUZZY))
         assertEquals(1, CandidateSources.layerOf(CandidateSources.COMPLETION))
         assertEquals(2, CandidateSources.layerOf(CandidateSources.CORRECTION))
         assertEquals(3, CandidateSources.layerOf(CandidateSources.DYNAMIC))
@@ -28,7 +28,7 @@ class HardLayerCorrectionV0103Test {
         assertFalse(CandidateSources.hasHigherPriorityThanCorrection(intArrayOf(CandidateSources.CORRECTION, CandidateSources.DYNAMIC)))
     }
 
-    @Test fun enforceQuotaHardLayersExactThenToleranceThenCorrectionThenAux() {
+    @Test fun enforceQuotaKeepsFuzzyWithPrimaryThenCompletionThenCorrectionThenAux() {
         val words = listOf("纠错A", "动态A", "模糊A", "补全A", "精确A", "纠错B", "动态B", "模糊B", "精确B", "补全B")
         val src = intArrayOf(
             CandidateSources.CORRECTION, CandidateSources.DYNAMIC, CandidateSources.FUZZY, CandidateSources.COMPLETION,
@@ -39,7 +39,7 @@ class HardLayerCorrectionV0103Test {
         val q = CandidateSources.enforceQuota(words, map, null, src)
         assertNotNull(q)
         val out = q!!
-        assertEquals(listOf("精确A", "精确B", "模糊A", "补全A", "模糊B", "补全B", "纠错A", "纠错B", "动态A", "动态B"), out.words)
+        assertEquals(listOf("模糊A", "精确A", "模糊B", "精确B", "补全A", "补全B", "纠错A", "纠错B", "动态A", "动态B"), out.words)
         // map 与来源必须跟随词面，不因分层错位
         for (i in out.words.indices) {
             val old = words.indexOf(out.words[i])
@@ -56,7 +56,7 @@ class HardLayerCorrectionV0103Test {
     @Test fun correctionCandidateCannotBePromotedOverExactCandidate() {
         val existing = listOf("中冓", "中够", "中")
         val corr = listOf("中国", "种过")
-        // 已有精确/补全/简拼/模糊候选时，纠错只追加尾部，不得替换或前移
+        // allowPromote=false 时纠错只追加尾部，不得替换或前移
         val blocked = PinyinCorrection.correctionOrder("zhong'gou", corr, existing, allowPromote = false)
         assertTrue(blocked.front.isEmpty())
         assertEquals(listOf("中国", "种过"), blocked.tail)
@@ -71,6 +71,12 @@ class HardLayerCorrectionV0103Test {
         assertTrue(CandidateSources.hasHigherPriorityThanCorrection(sources))
         val onlyLow = intArrayOf(CandidateSources.CORRECTION, CandidateSources.DYNAMIC)
         assertFalse(CandidateSources.hasHigherPriorityThanCorrection(onlyLow))
+        // v0.9.125：只有模糊/补全/前缀存在时允许纠错补位；强精确（精确/简拼）需要换位笔误豁免。
+        assertFalse(CandidateSources.hasStrongExactCandidate(intArrayOf(CandidateSources.FUZZY, CandidateSources.PREFIX)))
+        assertTrue(CandidateSources.hasStrongExactCandidate(intArrayOf(CandidateSources.EXACT)))
+        assertTrue(PinyinCorrection.isRecoverableTransposition("zhong'gou"))
+        assertFalse(PinyinCorrection.isRecoverableTransposition("zhong'guo'o"))
+        assertTrue(PinyinCorrection.isRecoverableValidTypo("zhong'guo'o"))
     }
 
     @Test fun weightedEditCostRanksFuzzyLowerThanGenericSubstitutionAndRespectsRuleMasks() {
@@ -84,6 +90,9 @@ class HardLayerCorrectionV0103Test {
         assertTrue(nasal <= 0.2f + 0.0001f)
         val nl = PinyinEditCost.distance("n" + "ihao", "lihao")
         assertEquals(0.3f, nl, 0.0001f)
+        // 新增 13 组规则：k/g 与 un/ong 均走低代价模糊替换
+        assertEquals(0.3f, PinyinEditCost.distance("k" + "ai", "gai"), 0.0001f)
+        assertTrue(PinyinEditCost.distance("dun", "dong") <= 0.25f + 0.0001f)
         // 规则逐类开关：删除/换位关闭后同一对串的代价明显升高
         val delOn = PinyinEditCost.distance("nihkao", "nihao", PinyinEditCost.RULE_ALL)
         val delOff = PinyinEditCost.distance("nihkao", "nihao", PinyinEditCost.RULE_ALL xor PinyinEditCost.RULE_DELETION)

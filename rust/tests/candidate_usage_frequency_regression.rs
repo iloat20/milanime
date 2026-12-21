@@ -173,25 +173,21 @@ fn phrase_fuzzy_and_jianpin_usage_ranking_persist_and_reset_clears_all() {
     let learned_nihao = candidates_for("nihao");
     assert_eq!(learned_nihao.candidates[0], phrase, "词组累计选择后应稳定置前");
 
-    // 2) 模糊音（z/zh 模糊串 zongguo）：v0.9.103 硬分层下，累计次数只能在模糊桶内提前，
-    //    精确候选永远保持首位；桶内首选模糊词应升到该桶第一。
+    // 2) 模糊音（z/zh 模糊串 zongguo）：v0.9.125 模糊与精确同层竞争，累计次数可把用户选过的词提到首位。
     let base_fuzzy = candidates_for("zongguo");
     assert!(base_fuzzy.candidates.len() >= 2, "模糊音串应有至少 2 个候选: {:?}", base_fuzzy.candidates);
-    let exact_leader = base_fuzzy.candidates[0].clone();
+    assert_eq!(base_fuzzy.candidates[0], "中国", "zongguo 首选应为模糊整词中国");
+    assert_eq!(base_fuzzy.sources[0], milanime::engine::CAND_SOURCE_FUZZY);
     let fuzzy_word = base_fuzzy.candidates[1].clone();
-    assert_ne!(fuzzy_word, exact_leader);
     let first_fuzzy_pos = |snap: &milanime::engine::UiSnapshot| {
         snap.sources.iter().position(|&s| s == milanime::engine::CAND_SOURCE_FUZZY)
     };
-    let fuzzy_pos = first_fuzzy_pos(&base_fuzzy).expect("zongguo 应有模糊来源候选");
-    assert_eq!(base_fuzzy.candidates[fuzzy_pos], fuzzy_word, "测试目标应为原始模糊桶第一");
+    assert!(first_fuzzy_pos(&base_fuzzy).is_some(), "zongguo 应有模糊来源候选");
     for _ in 0..2 {
         assert_eq!(pick_word("zongguo", &fuzzy_word), fuzzy_word);
     }
     let learned_fuzzy = candidates_for("zongguo");
-    assert_eq!(learned_fuzzy.candidates[0], exact_leader, "累计频率不得让模糊候选压过精确候选");
-    let learned_fuzzy_pos = first_fuzzy_pos(&learned_fuzzy).expect("模糊候选仍应存在");
-    assert_eq!(learned_fuzzy.candidates[learned_fuzzy_pos], fuzzy_word, "模糊桶内应按累计次数排序");
+    assert_eq!(learned_fuzzy.candidates[0], fuzzy_word, "同层内累计频率应把选过的模糊候选提到首位");
 
     // 3) 声母简拼（zg）：选一个非首选汉字词
     let base_jianpin = candidates_for("zg");
@@ -208,9 +204,7 @@ fn phrase_fuzzy_and_jianpin_usage_ranking_persist_and_reset_clears_all() {
     assert!(milanime::engine::init(dict_dir), "engine re-init failed");
     assert_eq!(candidates_for("nihao").candidates[0], phrase, "重启后词组累计排序保持");
     let restarted_fuzzy = candidates_for("zongguo");
-    assert_eq!(restarted_fuzzy.candidates[0], exact_leader, "重启后精确候选仍保持首位");
-    let restarted_fuzzy_pos = first_fuzzy_pos(&restarted_fuzzy).expect("重启后模糊候选仍应存在");
-    assert_eq!(restarted_fuzzy.candidates[restarted_fuzzy_pos], fuzzy_word, "重启后模糊桶内累计排序保持");
+    assert_eq!(restarted_fuzzy.candidates[0], fuzzy_word, "重启后模糊同层累计排序保持");
     assert_eq!(candidates_for("zg").candidates[0], jianpin_word, "重启后简拼累计排序保持");
 
     // 重置学习数据清空全部累计计数，恢复原始顺序

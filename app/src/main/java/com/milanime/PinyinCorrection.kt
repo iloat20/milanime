@@ -43,12 +43,13 @@ object PinyinCorrection {
     /** 多字母模糊音 / 前后鼻音对：双向尝试替换，长串在前避免被单字母规则抢先 */
     private val FUZZY_MULTI: List<Pair<String, String>> = listOf(
         "zh" to "z", "ch" to "c", "sh" to "s",
-        "an" to "ang", "en" to "eng", "in" to "ing", "uan" to "uang"
+        "iang" to "ian", "uang" to "uan", "ang" to "an",
+        "eng" to "en", "ing" to "in", "ong" to "un"
     )
 
-    /** 单字母模糊音：n/l、f/h、r/l（双向） */
+    /** 单字母模糊音：n/l、f/h、r/l、k/g（双向） */
     private val FUZZY_SINGLE: List<Pair<String, String>> = listOf(
-        "n" to "l", "f" to "h", "r" to "l"
+        "n" to "l", "f" to "h", "r" to "l", "k" to "g"
     )
 
     /** 模糊音替换代价：属于发音相近的低代价纠错 */
@@ -90,19 +91,18 @@ object PinyinCorrection {
      * 短词（<6 且非重复尾字母）与声母简拼不在此列，避免误伤正常输入。
      */
     fun isRecoverableValidTypo(preedit: String): Boolean {
-        val lower = preedit.lowercase(Locale.ROOT)
-        val rawSb = StringBuilder(lower.length)
-        for (ch in lower) {
-            when {
-                ch in 'a'..'z' -> rawSb.append(ch)
-                ch == '\'' -> Unit
-                else -> return false
-            }
-        }
-        val raw = rawSb.toString()
+        val raw = normalizedRaw(preedit) ?: return false
         if (raw.length < 4 || !isValid(raw)) return false
         if (raw[raw.length - 1] == raw[raw.length - 2] && isValid(raw.dropLast(1))) return true
-        if (raw.length < 6) return false
+        return isRecoverableTransposition(preedit)
+    }
+
+    /** 合法音节相邻换位（≥6 字母、换位后音节数不变，如 zhonggou→zhongguo）——高置信笔误，可覆盖普通精确候选。 */
+    fun isRecoverableTransposition(preedit: String): Boolean {
+        val raw = normalizedRaw(preedit) ?: return false
+        if (raw.length < 6 || !isValid(raw)) return false
+        // 末尾重复字母（zhongguoo）保留原始整句首选，不按换位笔误强推
+        if (raw[raw.length - 1] == raw[raw.length - 2] && isValid(raw.dropLast(1))) return false
         val rawSyllables = CandidateRanker.segmentCount(raw)
         for (i in 0 until raw.length - 1) {
             if (raw[i] == raw[i + 1]) continue
@@ -111,6 +111,19 @@ object PinyinCorrection {
             if (isValid(swapped) && CandidateRanker.segmentCount(swapped) == rawSyllables) return true
         }
         return false
+    }
+
+    private fun normalizedRaw(preedit: String): String? {
+        val lower = preedit.lowercase(Locale.ROOT)
+        val rawSb = StringBuilder(lower.length)
+        for (ch in lower) {
+            when {
+                ch in 'a'..'z' -> rawSb.append(ch)
+                ch == '\'' -> Unit
+                else -> return null
+            }
+        }
+        return rawSb.toString()
     }
 
     /** 纠错候选合并顺序：仅当精确桶为空/允许补位且 probe 通过时才把前 2 条纠错词提到前面，其余未出现词追加尾部。 */

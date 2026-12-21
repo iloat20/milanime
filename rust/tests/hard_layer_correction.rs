@@ -22,8 +22,10 @@ fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
 
 fn layers(snap: &milanime::engine::UiSnapshot) -> Vec<u8> {
     snap.sources.iter().map(|&s| match s {
-        milanime::engine::CAND_SOURCE_EXACT | milanime::engine::CAND_SOURCE_JIANPIN => 0,
-        milanime::engine::CAND_SOURCE_FUZZY | milanime::engine::CAND_SOURCE_COMPLETION => 1,
+        milanime::engine::CAND_SOURCE_EXACT
+            | milanime::engine::CAND_SOURCE_JIANPIN
+            | milanime::engine::CAND_SOURCE_FUZZY => 0,
+        milanime::engine::CAND_SOURCE_COMPLETION => 1,
         milanime::engine::CAND_SOURCE_CORRECTION => 2,
         _ => 3,
     }).collect()
@@ -71,10 +73,21 @@ fn exact_candidates_stay_first_across_clean_and_noisy_inputs() {
     if let Some(pos) = dup.candidates.iter().position(|w| w == "中国") {
         assert!(layers(&dup)[pos] >= 1, "中国 是补全/纠错读法，不得进入精确桶");
     }
-    // 模糊音串：精确桶在前，模糊桶在后。
+    // 模糊音串：模糊整词与精确同层按词频竞争，zongguo 的「中国」应压过低质替补整句。
     let fuzzy = type_snapshot("zongguo");
     assert_non_decreasing(&fuzzy, "zongguo");
-    assert!(fuzzy.sources.iter().any(|&s| s == milanime::engine::CAND_SOURCE_FUZZY), "zongguo 应保留模糊音召回");
+    assert_eq!(fuzzy.candidates.first().map(String::as_str), Some("中国"), "zongguo 模糊首选应为中国: {:?}", fuzzy.candidates.iter().take(8).collect::<Vec<_>>());
+    assert_eq!(fuzzy.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_FUZZY));
+    // 单音节 s/sh：si 应召回「是/时」等 sh 高频字并与精确字按词频混合。
+    let si = type_snapshot("si");
+    assert_non_decreasing(&si, "si");
+    assert_eq!(si.candidates.first().map(String::as_str), Some("是"), "si 模糊首选应为是: {:?}", si.candidates.iter().take(8).collect::<Vec<_>>());
+    assert!(si.candidates.iter().take(10).any(|w| w == "时"), "si 应召回时");
+    // k/g、un/ong 单音节同样可见。
+    let kai = type_snapshot("kai");
+    assert!(kai.candidates.iter().take(10).any(|w| w == "该" || w == "改"), "kai 应召回该/改: {:?}", kai.candidates.iter().take(10).collect::<Vec<_>>());
+    let dun = type_snapshot("dun");
+    assert!(dun.candidates.iter().take(5).any(|w| w == "东" || w == "动"), "dun 应召回东/动: {:?}", dun.candidates.iter().take(8).collect::<Vec<_>>());
     // 非法错拼：原 vendor 纠错整句（如“您靠”）不得排在精确/简拼/补全之前。
     let typo = type_snapshot("nihkao");
     assert_non_decreasing(&typo, "nihkao");

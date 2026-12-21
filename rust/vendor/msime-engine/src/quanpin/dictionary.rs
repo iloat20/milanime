@@ -28,7 +28,9 @@ use crate::lattice::neural::{
 use crate::lattice::personal::{PersonalNgram, PersonalTransition};
 use crate::lattice::{SentencePath, TypoEdgeSource};
 use crate::paths::RuntimePaths;
-use crate::pinyin::fuzzy::{fuzzy_segmentations, FUZZY_SEGMENTATION_LIMIT};
+use crate::pinyin::fuzzy::{
+    fuzzy_abbreviation_paths, fuzzy_segmentations, FUZZY_SEGMENTATION_LIMIT,
+};
 use crate::pinyin::graph::{
     build_syllable_graph, enumerate_complete_segmentations, SYLLABLE_GRAPH_PATH_LIMIT,
 };
@@ -334,9 +336,15 @@ impl QuanpinDictionary {
                 let _scope = crate::hot::Scope::new(crate::hot::FUZZY);
                 self.fuzzy_candidates(typed.as_ref(), fuzzy)
             };
-            // 同词的字面前缀不能遮住覆盖更多输入的模糊整词。
-            merge_series_by_coverage(&mut result, rows);
-            yield_stand_in_sentence_to_fuzzy_rows(&mut result);
+            // 单音节输入（如 si / kai / dun）的精确单字可能多达上百条，按词频把模糊同音字
+            // 与精确候选合并竞争（是/时、该/改、东/动等才不会被 96 条截断或全部挤到精确单字之后）。
+            // 多音节仍按覆盖度合并，再由 yield_stand_in 让整词模糊候选压过替补整句。
+            if !segmentation.contains('\'') && segmentation.len() >= 2 {
+                merge_single_syllable_fuzzy_by_weight(&mut result, rows);
+            } else {
+                merge_series_by_coverage(&mut result, rows);
+                yield_stand_in_sentence_to_fuzzy_rows(&mut result);
+            }
             if result.len() > HOT_RESULT_LIMIT { result.truncate(HOT_RESULT_LIMIT); }
             // 按字母数重排会把多一个字母的删字纠错（shng → shang）排回字面简拼整词前面，哪怕模糊音一行也没查到；纠错在作用时把 `query_exact` 定下的先后和保座再做一遍（#9903）。
             if has_corrected_cut(
@@ -404,9 +412,13 @@ impl QuanpinDictionary {
                 self.fuzzy_candidates_arc(typed.as_ref(), fuzzy)
             };
             tf = pd.then(std::time::Instant::now);
-            merge_series_by_coverage_borrowed(out, rows.as_slice());
+            if !segmentation.contains('\'') && segmentation.len() >= 2 {
+                merge_single_syllable_fuzzy_by_weight_borrowed(out, rows.as_slice());
+            } else {
+                merge_series_by_coverage_borrowed(out, rows.as_slice());
+                yield_stand_in_sentence_to_fuzzy_rows(out);
+            }
             tm = pd.then(std::time::Instant::now);
-            yield_stand_in_sentence_to_fuzzy_rows(out);
             if out.len() > HOT_RESULT_LIMIT { out.truncate(HOT_RESULT_LIMIT); }
             ts = pd.then(std::time::Instant::now);
             if has_corrected_cut(
@@ -715,8 +727,12 @@ impl QuanpinDictionary {
         } else {
             row_limit.max(INITIAL_CANDIDATE_LIMIT)
         };
-        let is_limited_initial =
-            |item: &WordItem| item.source == CandidateSource::Database && item.pinyin == code;
+        let is_limited_initial = |item: &WordItem| {
+            item.source == CandidateSource::Database
+                && item.pinyin == code
+                && !item.fuzzy
+                && item.corrected_from.is_empty()
+        };
         let limited_count = candidates
             .iter()
             .filter(|item| is_limited_initial(item))
@@ -852,19 +868,35 @@ impl QuanpinDictionary {
             let limit = FUZZY_SEGMENTATION_LIMIT.min(budget);
             // 路径照样算出来（纯计算，不查库），预算照旧按路径数扣；只有查库这一步走缓存。
             let paths = fuzzy_segmentations(prefix, options, limit);
-            if paths.is_empty() {
+            if !paths.is_empty() {
+                budget -= paths.len();
+                append_cached_fuzzy_rows(
+                    &self.database,
+                    &mut self.fuzzy_row_cache,
+                    &paths,
+                    options.rules,
+                    limit,
+                    typed,
+                    &mut result,
+                );
+            }
+            let abbreviation_limit = limit.min(budget);
+            if abbreviation_limit == 0 {
                 continue;
             }
-            budget -= paths.len();
-            append_cached_fuzzy_rows(
-                &self.database,
-                &mut self.fuzzy_row_cache,
-                &paths,
-                options.rules,
-                limit,
-                typed,
-                &mut result,
-            );
+            let abbreviation_paths = fuzzy_abbreviation_paths(prefix, options, abbreviation_limit);
+            if !abbreviation_paths.is_empty() {
+                budget -= abbreviation_paths.len();
+                append_cached_abbreviation_rows(
+                    &self.database,
+                    &mut self.fuzzy_row_cache,
+                    &abbreviation_paths,
+                    options.rules,
+                    abbreviation_limit,
+                    typed,
+                    &mut result,
+                );
+            }
         }
         if result.len() > HOT_RESULT_LIMIT {
             result.truncate(HOT_RESULT_LIMIT);
@@ -2271,6 +2303,54 @@ fn append_cached_fuzzy_rows<'a>(
     append_fuzzy_items(rows.into_iter(), typed, result);
 }
 
+/// 简拼/混合简拼模糊结果走完整级联（精确→前缀→混合→纯简拼），只接受改变过段的路径。
+fn query_abbreviation_fuzzy_rows(
+    database: &PinyinDatabase,
+    paths: &[Vec<String>],
+    limit: usize,
+) -> Vec<DictRow> {
+    let mut rows = Vec::new();
+    for path in paths {
+        rows.extend(database.query_single_cut_keyed(path, limit, QuerySource::Quanpin));
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+    let mut seen = HashSet::new();
+    rows.retain(|row| seen.insert(row.value.clone()));
+    rows.truncate(limit);
+    rows
+}
+
+/// 简拼模糊缓存用带后缀的缓存键，避免与同读法的全拼模糊缓存碰撞。
+fn append_cached_abbreviation_rows<'a>(
+    database: &PinyinDatabase,
+    cache: &mut FifoCache<u64, CachedFuzzyRows>,
+    paths: &[Vec<String>],
+    rules: u32,
+    limit: usize,
+    typed: &'a str,
+    result: &mut Vec<WordItem>,
+) {
+    let cache_tag = format!("{typed}\0abbr");
+    let hash = fuzzy_row_cache_hash(rules, limit, &cache_tag);
+    if let Some(cached) = cache.get_ref(&hash) {
+        if fuzzy_row_cache_key_matches(cached, rules, limit, &cache_tag) {
+            append_fuzzy_items(cached.rows.iter().cloned(), Cow::Borrowed(typed), result);
+            return;
+        }
+    }
+    let rows = query_abbreviation_fuzzy_rows(database, paths, limit);
+    cache.insert(
+        hash,
+        CachedFuzzyRows {
+            rules,
+            limit,
+            typed: cache_tag,
+            rows: rows.clone(),
+        },
+    );
+    append_fuzzy_items(rows.into_iter(), Cow::Borrowed(typed), result);
+}
+
 /// 取得首行才拥有匹配码，已有拥有值直接接管；其余行复制同一读法。
 fn append_fuzzy_items(
     mut rows: impl ExactSizeIterator<Item = DictRow>,
@@ -2453,6 +2533,40 @@ fn is_literal_segmentation(raw: &str, segments: &[String]) -> bool {
             .iter()
             .flat_map(|segment| segment.bytes())
             .eq(raw.bytes())
+}
+
+/// 单音节全拼的模糊同音字与精确同音字按词频合并（稳定排序，同权重精确在前），
+/// 再按词面去重；避免精确单字数量很多时模糊候选被 96 条热上限整体截掉。
+fn dedup_word_rows(rows: &mut Vec<WordItem>) {
+    let mut write = 0usize;
+    for read in 0..rows.len() {
+        if rows[..write].iter().any(|kept| kept.word == rows[read].word) {
+            continue;
+        }
+        if write != read {
+            rows.swap(write, read);
+        }
+        write += 1;
+    }
+    rows.truncate(write);
+}
+
+fn merge_single_syllable_fuzzy_by_weight(result: &mut Vec<WordItem>, supplemental: Vec<WordItem>) {
+    if supplemental.is_empty() {
+        return;
+    }
+    result.extend(supplemental);
+    result.sort_by(|a, b| b.weight.cmp(&a.weight));
+    dedup_word_rows(result);
+}
+
+fn merge_single_syllable_fuzzy_by_weight_borrowed(result: &mut Vec<WordItem>, supplemental: &[WordItem]) {
+    if supplemental.is_empty() {
+        return;
+    }
+    result.extend_from_slice(supplemental);
+    result.sort_by(|a, b| b.weight.cmp(&a.weight));
+    dedup_word_rows(result);
 }
 
 /// Letters of a row's matched code, what the fuzzy merge sorts by.
