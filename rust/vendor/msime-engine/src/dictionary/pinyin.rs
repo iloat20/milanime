@@ -900,20 +900,15 @@ impl PinyinDatabase {
                 return rows;
             }
             if needs_mixed_jianpin_query(segments, source) {
-                let mut rows = Vec::new();
-                for row in index.jp_exact(&jp) {
-                    if rows.len() >= limit {
-                        break;
-                    }
-                    if !matches_mixed_segments(&row.key, segments, source) {
-                        continue;
-                    }
-                    if rows.capacity() == 0 {
-                        rows.reserve_exact(limit.min(128));
-                    }
-                    rows.push(row);
-                }
+                let mut rows: Vec<DictRow> = index
+                    .jp_exact(&jp)
+                    .into_iter()
+                    .filter(|row| matches_mixed_segments(&row.key, segments, source))
+                    .collect();
                 if !rows.is_empty() {
+                    // 稳定排序：权重相同保持 jp 桶原始顺序；先过滤完再截断，避免字母序提前 break 漏掉高频行。
+                    rows.sort_by_key(|row| std::cmp::Reverse(row.weight));
+                    rows.truncate(limit);
                     return rows;
                 }
             }
