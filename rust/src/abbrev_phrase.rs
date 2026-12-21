@@ -1,4 +1,4 @@
-//! 混合简拼/全拼词组组合候选（v0.9.135）。
+//! 混合简拼/全拼词组组合候选（v0.9.136）。
 //!
 //! 当用户输入类似 `ni'h'b'j`（全拼 + 多个声母）时，引擎的常规切开与整句路径
 //! 无法把 `b'j` 段展开成正确全拼，快照里只剩截断前缀候选（如「你还不」）。
@@ -18,6 +18,9 @@ use crate::place_names::PLACE_NAMES;
 
 /// 单侧最多取多少条词参与交叉组合；`b'j` 的「北京」排第 4，取 8 可稳定覆盖。
 const SIDE_LIMIT: usize = 8;
+/// 参与组合的单侧词最低词频权重：过滤词典里的负权/低频同音词（如 `senhuo` 的「森或」-1572），
+/// 避免与高频词交叉出「森或官方」这类低质组合盖过原有模糊音首选。
+const MIN_COMPONENT_WEIGHT: i64 = 1_000;
 /// 最多返回多少条组合短语给快照层。
 const COMBO_LIMIT: usize = 12;
 /// 稀疏 bigram 分数权重（与引擎整句解码的 bigram_weight 同量级）。
@@ -126,9 +129,13 @@ pub(crate) fn looks_like_abbrev_phrase(preedit: &str) -> bool {
             abbrev_segments += 1;
         }
     }
-    // 只接管「混合输入」：至少一个完整音节 + 至少两个缩写段。
-    // 纯声母简拼（如 mtyqq）继续交给 vendor 自带的整句 DP，避免双重合成互相抢位。
-    if count < 2 || letters < 2 || letters > MAX_LETTERS || abbrev_segments < 2 || abbrev_segments >= count {
+    // 至少两个缩写段；混合输入（至少一个完整音节）全部接管。
+    if count < 2 || letters < 2 || letters > MAX_LETTERS || abbrev_segments < 2 {
+        return false;
+    }
+    // 纯声母简拼只接管 4 段（两个双字母半边，如 nhbj / zhgrm / zgrm），
+    // 更长整句（mtyqq、wmyqqgy 等）继续交给 vendor 的整句 DP，避免双重合成抢位。
+    if abbrev_segments == count && count != 4 {
         return false;
     }
     // 至少存在一个切分点：左右各 1..=3 段，且左右都含非完整音节段。
@@ -166,10 +173,13 @@ fn query_span(session: &mut Session, segs: &[&str]) -> Vec<SpanWord> {
             if canonical.is_empty() || !canonical_matches_segments(canonical, segs) {
                 continue;
             }
+            if item.weight < MIN_COMPONENT_WEIGHT {
+                continue;
+            }
             if out.iter().any(|w| w.word == word) {
                 continue;
             }
-            out.push(SpanWord { word: word.to_owned(), weight: item.weight.max(1) });
+            out.push(SpanWord { word: word.to_owned(), weight: item.weight });
             if out.len() >= SIDE_LIMIT {
                 break;
             }
@@ -225,6 +235,24 @@ pub(crate) fn build_abbrev_phrases(
     if original_letters.len() < 2 || original_letters.len() > 12 {
         return Vec::new();
     }
+    // 纯声母 4 段输入（无完整音节）只在组合中含省/地级市名时接管，
+    // 避免把已由 vendor 正确组合的 `zgrm -> 中国人民` 改写为高频误切「这个人们」。
+    let pure_initial = !segs.iter().any(|s| crate::engine::is_complete_pinyin_syllable(s));
+    // 混合输入中，供应商当前 Top1 若已与全部输入分段逐段对齐（如 `shenhuogf` → 神火股份），
+    // 说明引擎/自定义词库已正确组合，合成层不得用高频通用词（神火官方）覆盖它；
+    // 纯声母 4 段（如 nhbj）仍允许地名词组覆盖 vendor 的误切「拈花把酒」。
+    if !pure_initial {
+        if let Some((_pred, cands)) = session.display_candidates_borrowed() {
+            if let Some(first) = cands.first() {
+                if !first.word.is_empty()
+                    && !first.canonical_pinyin.is_empty()
+                    && canonical_matches_segments(first.canonical_pinyin.as_str(), &segs)
+                {
+                    return Vec::new();
+                }
+            }
+        }
+    }
     // (word, score)
     let mut combos: Vec<(String, f64)> = Vec::new();
     for k in 1..segs.len() {
@@ -233,11 +261,8 @@ pub(crate) fn build_abbrev_phrases(
         if left.len() > 3 || right.len() > 3 {
             continue;
         }
-        let left_abbrev = left.iter().any(|s| !crate::engine::is_complete_pinyin_syllable(s));
-        let right_abbrev = right.iter().any(|s| !crate::engine::is_complete_pinyin_syllable(s));
-        if !left_abbrev || !right_abbrev {
-            continue;
-        }
+        // 允许「完整词 + 缩写词」（如 ni'hao'b'j → 你好北京、bei'jing'n'h → 北京你好），
+        // 不再要求两侧都必须含缩写段；单字切分仍会在下方按每侧 ≥2 字母/双字词过滤。
         // 每侧至少要有 2 个拼音字母才可能命中双字词；像 `ni'h'b'j` 的 3+1 切分
         // 右侧 `j` 只能出单字，直接跳过，少一次 Cancel/重放探测，保住末键时延。
         let left_letters: usize = left.iter().map(|s| s.len()).sum();
@@ -276,7 +301,11 @@ pub(crate) fn build_abbrev_phrases(
                         score += BIGRAM_WEIGHT * b;
                     }
                 }
-                if is_place_name(&l.word) || is_place_name(&r.word) {
+                let place_hit = is_place_name(&l.word) || is_place_name(&r.word);
+                if pure_initial && !place_hit {
+                    continue;
+                }
+                if place_hit {
                     score += PLACE_BONUS;
                 }
                 if let Some(slot) = combos.iter_mut().find(|(w, _)| w == &word) {
@@ -319,9 +348,12 @@ mod tests {
         assert!(looks_like_abbrev_phrase("nih'shj"));
         assert!(looks_like_abbrev_phrase("ni'shh"));
         assert!(looks_like_abbrev_phrase("ni'h'zh'g"));
-        // 纯声母简拼留给 vendor 整句 DP
+        // 4 段纯声母简拼可以安全接管（两词各两字），如你好北京 / 中国人民。
+        assert!(looks_like_abbrev_phrase("n'h'b'j"));
+        assert!(looks_like_abbrev_phrase("zh'g'r'm"));
+        // 3 段或 5 段以上纯声母简拼留给 vendor 整句 DP。
         assert!(!looks_like_abbrev_phrase("m't'y'q'q"));
-        assert!(!looks_like_abbrev_phrase("n'h'b'j"));
+        assert!(!looks_like_abbrev_phrase("n'h'b"));
         assert!(!looks_like_abbrev_phrase("n'h"));
         // 全拼与单一缩写段不进组合层
         assert!(!looks_like_abbrev_phrase("ni'hao'bei'jing"));

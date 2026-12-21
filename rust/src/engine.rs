@@ -1749,24 +1749,33 @@ fn augment_abbrev_phrase_candidates(engine: &mut Engine) {
         if inserted.len() >= MAX_SYNTH {
             break;
         }
-        if engine.snapshot_buf.candidates.iter().any(|x| x == &w) {
-            continue;
-        }
         inserted.push(w);
     }
     if inserted.is_empty() {
         return;
     }
     let insert_n = inserted.len();
-    let keep_old = MAX_CANDIDATES.saturating_sub(insert_n);
     let old_cands = std::mem::take(&mut engine.snapshot_buf.candidates);
     let old_srcs = std::mem::take(&mut engine.snapshot_buf.sources);
     let mut new_c = Vec::with_capacity(MAX_CANDIDATES);
-    new_c.extend(inserted.iter().cloned());
-    new_c.extend(old_cands.into_iter().take(keep_old));
     let mut new_s = Vec::with_capacity(MAX_CANDIDATES);
+    new_c.extend(inserted.iter().cloned());
     new_s.resize(insert_n, CAND_SOURCE_JIANPIN);
-    new_s.extend(old_srcs.into_iter().take(keep_old));
+    let mut old_added = 0usize;
+    for (word, src) in old_cands.into_iter().zip(old_srcs.into_iter()) {
+        if new_c.len() >= MAX_CANDIDATES {
+            break;
+        }
+        // 合成层已重排到前排的词从旧列表移除，避免重复；否则原候选若已是
+        // 「你好北京」却排在别处，会因“已存在”跳过而挤不进 Top1。
+        if inserted.iter().any(|x| x == &word) {
+            continue;
+        }
+        new_c.push(word);
+        new_s.push(src);
+        old_added += 1;
+        let _ = old_added;
+    }
     engine.snapshot_buf.candidates = new_c;
     engine.snapshot_buf.sources = new_s;
     engine.snapshot_buf.exact_dict_leader = false;

@@ -306,3 +306,12 @@
 - 新增 `rust/tests/abbrev_phrase_regression.rs`：`ni'h'b'j` Top1 为「你好北京」、Top12 保留「你好比较/你好毕竟」、选词直接上屏并清空组字；全拼与纯简拼不回归。全量 `cargo test --release --offline` 通过；主机端 `ni'h'b'j` 末键处理平均约 1.44 ms（首次冷态探测最大 18.69 ms）。
 - 未引入新模型/网络/权限；不改变全拼、模糊音与 40 候选上限；本轮无真机连接，仅完成主机端单测、Android 单测、交叉编译与 Release 打包验证。
 - 验证：`testDebugUnitTest assembleRelease` 通过（339 项单测，0 失败）；APK 35,450,880 B，versionCode 176 / versionName 0.9.135，sha256 `11b2afb4206f512ef931f4b31150bf9a31db6a7c8b78ac2c615c724ffe363f6e`，APK 内 `lib/arm64-v8a/libmilanime.so` 7,818,752 B 已更新；隐私体检 7/7；Release 签名证书 SHA-256 `e99ca024...` 一致。
+
+## R36 · v0.9.136（词组组合扩展：完整词+缩写词、4 段纯声母、已有首选与低频词保护）
+- `ni'h'b'j` → 你好北京 之外，补齐最常见两类两词组合：
+  - 完整词 + 缩写词：`ni'hao'b'j` / `nihaobj` → 你好北京，`bei'jing'n'h` / `beijingnh` → 北京你好；
+  - 4 段纯声母（两词各两字，且组合含省/地级市名）：`nhbj` → 你好北京；`zgrm` / `zhgrm` 的原有正确首选「中国人民」保持不被误切覆盖。
+- 合成层质量保护：单侧词频权重低于 `1_000` 的同音/负权词不参与组合（避免 `senhuo` 的「森或」-1572 交叉出低质整句）；混合输入若供应商当前 Top1 已与全部输入分段逐段对齐（如 `shenhuogf` → 神火股份），不再用高频通用词覆盖。
+- 合成层若命中原本已在旧候选表中的整句（如 `nhbj` 原表底部的你好北京），从旧列表移除后前置，避免“已存在就跳过”导致无法提升到 Top1；仍由 `synthesize_phrase_at` 直接上屏并清空组字。
+- 主机端末键处理：`nihbj` 平均 0.91 ms、`nihaobj` 1.00 ms、`beijingnh` 0.98 ms、`nhbj` 0.52 ms；全量 `cargo test --release --offline` 通过，新增回归锁定上述组合、`shenhuogf` 神火股份、`buff` 不丰富与 `mtyqq` 既有整句。
+- 验证：`testDebugUnitTest assembleRelease` 通过（339 项单测，0 失败）；APK 35,450,624 B，versionCode 177 / versionName 0.9.136，sha256 `9a76f4ccd82376f27476ab27b2cb236c0450fcba2becd5229be738d01dd92f55`，APK 内 `lib/arm64-v8a/libmilanime.so` 7,818,560 B 已更新；隐私体检 7/7；Release 签名证书 SHA-256 `e99ca024...` 一致；无真机连接，仅完成主机端单测、Android 单测与静态打包验证。
