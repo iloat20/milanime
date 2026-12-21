@@ -83,14 +83,21 @@ object TypedHistory {
     /**
      * 把 remembered 提到候选首位：
      * - 仍在列表里：移动到首位并同步 engine 下标映射；
+     * - 若 remembered 属于补全/纠错/辅助来源，而列表里已有精确/简拼/模糊主层候选，
+     *   则不越级置顶（避免曾选过的长补全词如 你还可以 永久压住 你好）；
      * - 不在列表里：补成合成候选（map=-1），保证下次仍能显示在第一位；
      * - 已在首位或无候选时返回 null，表示无需调整。
      */
-    fun promote(remembered: String, words: List<String>, map: IntArray?): Promoted? {
+    fun promote(remembered: String, words: List<String>, map: IntArray?, sources: IntArray? = null): Promoted? {
         if (remembered.isEmpty() || words.isEmpty()) return null
         val idx = words.indexOf(remembered)
         if (idx == 0) return null
         val n = words.size
+        if (idx > 0 && sources != null && sources.size == n && CandidateSources.layerOf(sources[idx]) > 0) {
+            for (s in sources) {
+                if (CandidateSources.layerOf(s) == 0) return null
+            }
+        }
         val oldIds = IntArray(n) { map?.getOrNull(it) ?: it }
         val newWords: List<String>
         val newIds: IntArray

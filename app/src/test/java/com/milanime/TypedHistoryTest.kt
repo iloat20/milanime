@@ -75,4 +75,27 @@ class TypedHistoryTest {
         assertEquals("一坡测", promoted.words.first())
         assertEquals(listOf("一坡测", "IPO", "一坡", "水平"), promoted.words)
     }
+
+    @Test fun rememberedCompletionDoesNotOverridePrimaryCandidates() {
+        // ni'h：曾选过的补全长词「你还可以」不得压住主层简拼候选「你好/你会/你还/你和」
+        val words = listOf("你好", "你会", "你还", "你和", "你还可以")
+        val sources = intArrayOf(
+            CandidateSources.JIANPIN, CandidateSources.JIANPIN, CandidateSources.JIANPIN,
+            CandidateSources.JIANPIN, CandidateSources.COMPLETION
+        )
+        assertNull(
+            "补全来源的已上屏词不应越过主层候选置顶",
+            TypedHistory.promote("你还可以", words, null, sources)
+        )
+        // 用户主动选中的主层词（如 你和）仍可置顶
+        val promoted = TypedHistory.promote("你和", words, null, sources)!!
+        assertEquals("你和", promoted.words.first())
+        // 列表里只有补全候选时，记忆补全词仍可正常置顶
+        val completionOnly = listOf("你还可以吧", "你还可以呀")
+        val onlySources = intArrayOf(CandidateSources.COMPLETION, CandidateSources.COMPLETION)
+        assertEquals(
+            "你还可以呀",
+            TypedHistory.promote("你还可以呀", completionOnly, null, onlySources)!!.words.first()
+        )
+    }
 }

@@ -2095,14 +2095,19 @@ class ImeService : InputMethodService() {
     }
 
     /** 同拼音再次输入时取上次上屏文本并提到候选最前；无记录/已隐藏/敏感输入时返回 null */
-    private fun promoteRemembered(preedit: String, words: List<String>, map: IntArray?): TypedHistory.Promoted? {
+    private fun promoteRemembered(
+        preedit: String,
+        words: List<String>,
+        map: IntArray?,
+        sources: IntArray? = null
+    ): TypedHistory.Promoted? {
         if (preedit.isEmpty() || !typedHistoryAllowed()) return null
         // 精确键未命中时再按去掉音节撇号的键兜底（同一拼音串不同分段/是否带 ' 都能命中）
         val remembered = typedHistoryStore.lookup(preedit)
             ?: preedit.takeIf { it.indexOf('\'') >= 0 }?.let { typedHistoryStore.lookup(it.replace("'", "")) }
             ?: return null
         if (!TypedHistory.isPromotable(preedit, remembered, hiddenWords)) return null
-        return TypedHistory.promote(remembered, words, map)
+        return TypedHistory.promote(remembered, words, map, sources)
     }
 
     /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, 候选...]）并推给候选栏 */
@@ -2213,7 +2218,7 @@ class ImeService : InputMethodService() {
                     outSources = corrected.sources
                 }
                 // 已上屏记忆最后提升，保证压过英文自动置顶等合成候选，永远显示在第一位
-                val promoted = promoteRemembered(preedit, outWords, outMap)
+                val promoted = promoteRemembered(preedit, outWords, outMap, outSources)
                 if (promoted != null) {
                     outSources = remapSources(promoted.words, outWords, outSources)
                     outWords = promoted.words
@@ -2253,7 +2258,7 @@ class ImeService : InputMethodService() {
                 local = corrected.localWords
                 sources = corrected.sources
             }
-            val promoted = promoteRemembered(preedit, words, map)
+            val promoted = promoteRemembered(preedit, words, map, sources)
             if (promoted != null) {
                 sources = remapSources(promoted.words, words, sources)
                 words = promoted.words
