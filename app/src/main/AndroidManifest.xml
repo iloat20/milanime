@@ -39,12 +39,6 @@
                 android:resource="@xml/method" />
         </service>
 
-        <!-- 小 LLM 独立推理进程：崩溃/回收只影响 :llm，不拖垮输入法主进程 -->
-        <service
-            android:name=".LlmService"
-            android:exported="false"
-            android:process=":llm" />
-
         <!-- 设置页 / 唯一应用入口。必须挂桌面图标：ColorOS 等 ROM 的「键盘与输入法」页不一定显示
              输入法自身的设置齿轮，缺少 LAUNCHER 入口会让用户完全无法进入设置、也无法确认是否已启用。 -->
         <activity

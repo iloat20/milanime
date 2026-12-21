@@ -35,12 +35,12 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 174
-        versionName = "0.9.133"
+        versionCode = 175
+        versionName = "0.9.134"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
-        // v0.9.102：原生库全部以预编译 .so 随 jniLibs 打包（libmilanime_llm.so 源码树已删除，
-        // 构建不再调用 CMake，APK 内原生库与 v0.9.101 逐字节一致）；ndkVersion 仅用于 AGP strip 调试符号。
+        // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；
+        // 构建不调用 CMake，ndkVersion 仅用于 AGP strip 调试符号。
         ndk {
             abiFilters += "arm64-v8a"
         }

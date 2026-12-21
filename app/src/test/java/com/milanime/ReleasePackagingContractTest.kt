@@ -29,10 +29,12 @@ class ReleasePackagingContractTest {
     }
 
     @Test fun nativeLibrariesAndLicenseAreTrackedArtifacts() {
-        for (name in listOf("libmilanime.so", "libmilanime_llm.so")) {
-            val f = File(root, "app/src/main/jniLibs/arm64-v8a/$name")
-            assertTrue("$name 必须随仓存在以支持 GitHub checkout 组装", f.isFile && f.length() > 1_000_000)
-        }
+        val lib = File(root, "app/src/main/jniLibs/arm64-v8a/libmilanime.so")
+        assertTrue("libmilanime.so 必须随仓存在以支持 GitHub checkout 组装", lib.isFile && lib.length() > 1_000_000)
+        val llmLib = File(root, "app/src/main/jniLibs/arm64-v8a/libmilanime_llm.so")
+        assertFalse("小 LLM 已移除，不再打包 libmilanime_llm.so", llmLib.exists())
+        val manifest = File(root, "app/src/main/AndroidManifest.xml").readText()
+        assertFalse("小 LLM 已移除，Manifest 不应再声明 LlmService", manifest.contains("LlmService") || manifest.contains(":llm"))
         val license = File(root, "LICENSE")
         assertTrue(license.isFile)
         assertTrue(license.readText().contains("GNU GENERAL PUBLIC LICENSE"))

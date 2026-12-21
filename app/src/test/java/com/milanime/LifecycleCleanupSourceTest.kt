@@ -33,18 +33,19 @@ class LifecycleCleanupSourceTest {
         assertTrue("隐藏停止 autoCaps 延迟", hidden.contains("mainHandler.removeCallbacks(autoCapsRunnable)"))
         assertTrue("隐藏停止 actionState 延迟", hidden.contains("mainHandler.removeCallbacks(actionStateRunnable)"))
         assertTrue("隐藏取消键盘按压任务", hidden.contains("inputView?.cancelPendingInput()"))
-        assertTrue("隐藏停止异步联想/重排", hidden.contains("clearLlmPresentation()"))
+        assertTrue("隐藏停止异步展示代际/长句回填", hidden.contains("clearPresentation()"))
         val destroy = ime.substringAfter("override fun onDestroy()").substringBefore("super.onDestroy()")
         assertTrue("销毁解绑剪贴板监听", destroy.contains("unregisterClipboardListener()"))
         assertTrue("销毁清理全部 Handler 消息", destroy.contains("mainHandler.removeCallbacksAndMessages(null)"))
         assertTrue("销毁停纠错线程", destroy.contains("correctionWorker.shutdownNow()"))
-        assertTrue("销毁停 LLM 增强进程", destroy.contains("llmEnhancer?.shutdown()"))
+        assertTrue("销毁清空展示代际", destroy.contains("clearPresentation()"))
+        assertFalse("小 LLM 已移除", ime.contains("LlmEnhancer") || ime.contains("syncLlmPack"))
         assertTrue("销毁有界等待 native shutdown", destroy.contains("CountDownLatch") && destroy.contains("done.await(400"))
         assertFalse("销毁不得主线程 FutureTask.get", destroy.contains("FutureTask(") || destroy.contains("task.get("))
     }
 
     @Test fun heavyModelsRemainLazyAndClipboardListenerUnregisters() {
-        // TFLite 纠错仅按需懒加载（不在 warm 无条件预热）；LLM 不在 onCreate 常驻
+        // TFLite 纠错仅按需懒加载（不在 warm 无条件预热）；旧小 LLM 增强已彻底移除
         val warm = ime.substringAfter("private fun warmAuxiliaryDecoders()").substringBefore("private fun drainPendingEngineKeys")
         assertFalse("warm 不得无条件预热 TFLite", warm.contains("PinyinSeq2SeqCorrector.get("))
         assertFalse("warm 不得预热旧 NeuralProofreader", warm.contains("NeuralProofreader.get("))
