@@ -951,6 +951,16 @@ fn classify_candidate(
         if preedit.len() == 1 {
             return CAND_SOURCE_COMPLETION;
         }
+        // 模糊前缀兜底只消费了输入字母的严格前缀（如 nihkao 的 ni'h → 厉害）：
+        // 它没有读完整条输入，不能占主层压过整词纠错；降到最低前缀桶保留兜底。
+        let raw_letters = preedit.bytes().filter(|b| b.is_ascii_lowercase());
+        let pinyin_letters = item.pinyin.bytes().filter(|b| b.is_ascii_lowercase());
+        if pinyin_letters.clone().next().is_some()
+            && !raw_letters.clone().eq(pinyin_letters.clone())
+            && letters_starts_with(raw_letters, pinyin_letters)
+        {
+            return CAND_SOURCE_PREFIX;
+        }
         return CAND_SOURCE_FUZZY;
     }
     if !item.corrected_from.is_empty() {
