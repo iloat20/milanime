@@ -287,6 +287,7 @@ pub fn lead_literal_mixed_abbreviation_words(
     }
     let is_literal = |item: &WordItem| {
         !item.sentence_association
+            && !item.fuzzy
             && item.word.chars().count() == segment_count
             && crate::text::is_all_han(&item.word)
             && folded_reading_equal(&item.pinyin, raw)

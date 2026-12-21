@@ -121,3 +121,13 @@ fn mixed_literal_guard_is_idempotent_and_skips_other_shapes() {
         assert_eq!(words(&case), before, "raw={raw}, segments={segment_count}");
     }
 }
+
+#[test]
+fn mixed_literal_guard_skips_fuzzy_rows_whose_display_reading_matches_raw() {
+    let mut fuzzy = item("nih'kao", "厉害", 800, "li'hai");
+    fuzzy.fuzzy = true;
+    let mut rows = vec![item("ni'hao", "你好", 900, "ni'hao"), fuzzy];
+
+    lead_literal_mixed_abbreviation_words(&mut rows, "nihkao", 2);
+    assert_eq!(words(&rows), ["你好", "厉害"]);
+}
