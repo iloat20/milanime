@@ -273,3 +273,28 @@ fn private_mode_keeps_learned_ranking_and_composition_but_mutes_new_writes() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn hidden_words_sync_filters_rust_snapshot_and_restores_order() {
+    let (work, dict) = setup_dict("hidden");
+    let dict_dir = dict.to_str().unwrap();
+    assert!(milanime::engine::init(dict_dir), "engine init failed");
+
+    let base = candidates_for("ni");
+    assert!(base.candidates.len() >= 3);
+    let victim = base.candidates[0].clone();
+
+    // 隐藏词集合同步到 Rust 候选策略层后，当前快照重新生成并剔除该词，其余顺序不变。
+    milanime::engine::set_hidden_words(vec![victim.clone()]);
+    let filtered = candidates_for("ni");
+    assert!(!filtered.candidates.contains(&victim), "隐藏词不得出现在 Rust 快照");
+    assert_eq!(filtered.candidates, base.candidates[1..].to_vec(), "隐藏后其余候选顺序应保持不变");
+
+    // 清空隐藏词集合并重新取快照，原候选与顺序恢复。
+    milanime::engine::set_hidden_words(Vec::new());
+    let restored = candidates_for("ni");
+    assert_eq!(restored.candidates, base.candidates, "清空隐藏词后应恢复完整候选顺序");
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
