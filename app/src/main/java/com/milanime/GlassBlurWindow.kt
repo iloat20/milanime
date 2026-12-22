@@ -7,9 +7,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -28,8 +26,7 @@ import java.util.function.Consumer
  *   再开背景模糊 → 模糊只落在键盘这一块，键盘的文字和键帽仍然画在它上面的输入法主窗口里。
  * - 全部是公开 API：不需要权限、不截屏、不改系统设置。
  * - 系统关闭跨窗口模糊（省电模式等）时自动退回「清晰透明玻璃」。
- * - 快速连打期间临时暂停实时模糊刷新（模糊半径切 0、不绘制/复用任何静态底图），
- *   停手 [BlurRefreshPolicy.TYPING_SUSPEND_MS] 后恢复系统实时模糊。
+ * - 打字期间保持配置的实时模糊半径不变，避免背景在清晰/模糊之间跳变。
  */
 internal class GlassBlurWindow(
     private val context: Context,
@@ -46,15 +43,6 @@ internal class GlassBlurWindow(
     private var cornerBottomPx = 0f
     private var visible = false
     private var disposed = false
-    private var suspendLiveBlur = false
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val resumeLiveBlurRunnable = Runnable {
-        if (disposed) return@Runnable
-        if (suspendLiveBlur) {
-            suspendLiveBlur = false
-            refresh()
-        }
-    }
 
     private val appliedBounds = Rect()
     private var hasAppliedBounds = false
@@ -111,31 +99,13 @@ internal class GlassBlurWindow(
         visible = v
         if (!v) {
             failedToken = null
-            mainHandler.removeCallbacks(resumeLiveBlurRunnable)
-            suspendLiveBlur = false
         }
         refresh()
-    }
-
-    /**
-     * 记录一次按键活动：快速连打期间临时暂停实时背景模糊刷新（有效模糊半径切 0），
-     * 停手 [BlurRefreshPolicy.TYPING_SUSPEND_MS] 后自动恢复系统实时模糊；不缓存任何底图。
-     */
-    fun noteTypingActivity() {
-        if (disposed || !visible || radiusPx <= 0) return
-        if (!suspendLiveBlur) {
-            suspendLiveBlur = true
-            refresh()
-        }
-        mainHandler.removeCallbacks(resumeLiveBlurRunnable)
-        mainHandler.postDelayed(resumeLiveBlurRunnable, BlurRefreshPolicy.TYPING_SUSPEND_MS)
     }
 
     fun dispose() {
         disposed = true
         visible = false
-        suspendLiveBlur = false
-        mainHandler.removeCallbacks(resumeLiveBlurRunnable)
         unregisterAvailability()
         removeWindow()
     }
@@ -285,13 +255,11 @@ internal class GlassBlurWindow(
             window.decorView.invalidateOutline()
             appliedCorners = radii
         }
-        val suspended = BlurRefreshPolicy.shouldSuspendLiveBlur(suspendLiveBlur, radiusPx, true)
-        val effectiveRadius = BlurRefreshPolicy.effectiveBlurRadius(radiusPx, suspended)
-        if (appliedRadius != effectiveRadius) {
+        if (appliedRadius != radiusPx) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                window.setBackgroundBlurRadius(effectiveRadius)
+                window.setBackgroundBlurRadius(radiusPx)
             }
-            appliedRadius = effectiveRadius
+            appliedRadius = radiusPx
         }
     }
 

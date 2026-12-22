@@ -21,12 +21,10 @@ class TypingSmoothnessV09134SourceTest {
         assertTrue("脏区外候选槽位跳过绘制", bar.contains("slotVisible(slot.rect, drawClip"))
     }
 
-    @Test fun fastTypingThrottlesLiveBlurWithoutStaticBackdropReuse() {
-        assertTrue("按键入口记录连打活动", ime.contains("glassBlurWindow?.noteTypingActivity()"))
-        assertTrue("选词入口同样暂停实时模糊刷新", ime.contains("private fun selectCandidate(displayIndex: Int) {\n        glassBlurWindow?.noteTypingActivity()"))
-        assertTrue("连打期间有效模糊半径为 0", blurWindow.contains("BlurRefreshPolicy.effectiveBlurRadius(radiusPx, suspended)"))
-        assertTrue("停手后自动恢复实时模糊", blurWindow.contains("resumeLiveBlurRunnable"))
-        assertTrue("恢复后直接设置系统实时模糊半径", blurWindow.contains("window.setBackgroundBlurRadius(effectiveRadius)"))
+    @Test fun typingKeepsKeyboardBackgroundBlurConstant() {
+        assertFalse("打字不应切换背景模糊", ime.contains("noteTypingActivity"))
+        assertFalse("不应按连打状态暂停模糊", blurWindow.contains("suspendLiveBlur") || blurWindow.contains("BlurRefreshPolicy"))
+        assertTrue("毛玻璃窗口始终使用配置的实时模糊半径", blurWindow.contains("window.setBackgroundBlurRadius(radiusPx)"))
         assertFalse("不再依赖静态磨砂底图绘制类", blurWindow.contains("StaticFrostedBackdropDrawable"))
         assertFalse("不再复用静态底图策略", blurWindow.contains("StaticBackdropPolicy"))
         assertFalse("静态底图源码应已删除", File("src/main/java/com/milanime/StaticFrostedBackdropDrawable.kt").exists())
