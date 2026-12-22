@@ -19,6 +19,11 @@ class RedrawCoalescingSourceTest {
         assertTrue("取消按压时清理兜底回调", keyboard.contains("cancelPendingReleaseClear()"))
     }
 
+    @Test fun functionKeysDoNotHighlightActiveState() {
+        assertFalse("功能键激活态不再加亮", keyboard.contains("KeyHighlightPolicy.isActive("))
+        assertTrue("激活态高亮开关关闭", keyboard.contains("val softActive = false"))
+    }
+
     @Test fun nonEssentialTypingAnimationsStayRemoved() {
         assertFalse("候选行不再有逐帧归位动效", bar.contains("settleRunnable") || bar.contains("startSettle"))
         assertFalse("按键预览不再有逐帧弹出动画", keyboard.contains("previewPopRunnable") || keyboard.contains("startPreviewPop"))
