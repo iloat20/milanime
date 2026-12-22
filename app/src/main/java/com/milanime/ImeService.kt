@@ -1132,7 +1132,7 @@ class ImeService : InputMethodService() {
 
     /**
      * 面板底色：深浅色 + 不透明度滑杆 + 模糊可用性统一由 [GlassSettingsPolicy] 计算。
-     * - 深色：#222223 半透明，模糊不可用/降级时压到可读底线，保证白字清晰；
+     * - 深色：#060606 半透明，模糊不可用/降级时压到可读底线，保证白字清晰；
      * - 浅色：#E2E3E8 面板基色，按不透明度映射。
      */
     private fun panelColor(): Int {
@@ -1148,7 +1148,7 @@ class ImeService : InputMethodService() {
     /**
      * 面板背景：
      * - 真毛玻璃生效（glassBlurActive）→ 上圆角的磨砂玻璃板（半透明黑渐变，透出糊掉的背景）；
-     * - 毛玻璃不可用 → 与参考输入法截图完全一致的实色 #050505 方底（无圆角、无渐变、无发丝线）。
+     * - 毛玻璃不可用 → 与参考输入法截图完全一致的实色 #060606 方底（无圆角、无渐变、无发丝线）。
      */
     private fun panelDrawable(): GradientDrawable {
         // 液态玻璃为默认外观：面板保持完全透明感的极淡白色水光（不再用会发灰的冷蓝底板），
@@ -1199,7 +1199,7 @@ class ImeService : InputMethodService() {
         clipboardPanel?.setDarkMode(darkTheme)
     }
 
-    /** 面板顶部发丝线颜色：只有磨砂玻璃板才画；实色 #050505 时与参考截图一样没有线 */
+    /** 面板顶部发丝线颜色：只有磨砂玻璃板才画；实色 #060606 时与参考截图一样没有线 */
     private fun hairColor(): Int = 0x00000000
 
     /**
@@ -2735,7 +2735,7 @@ class ImeService : InputMethodService() {
         const val ACTION_GLASS_PREFS_CHANGED = "com.milanime.ACTION_GLASS_PREFS_CHANGED"
 
         /** 不透明面板底色 */
-        private val COLOR_PANEL_SOLID = 0xFF050505.toInt()
+        private val COLOR_PANEL_SOLID = 0xFF060606.toInt()
 
         /** 透明玻璃（模糊生效时）：面板只压一层很淡的暗 */
         private val COLOR_PANEL_CLEAR = 0x33000000
