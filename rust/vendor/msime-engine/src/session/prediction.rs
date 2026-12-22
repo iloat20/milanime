@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::dictionary::nextword::NextWordIndex;
 use crate::dictionary::pinyin::PinyinDatabase;
 use crate::dictionary::prefix_index::PrefixIndex;
 use crate::dictionary::DictRow;
@@ -85,6 +86,7 @@ fn prefetch_state() -> &'static PrefetchState {
 struct PrefetchDictionary {
     connection: Option<rusqlite::Connection>,
     index: Option<PrefixIndex>,
+    next_word_index: Option<NextWordIndex>,
 }
 
 fn prefetch_worker(rx: mpsc::Receiver<PrefetchJob>) {
@@ -104,17 +106,32 @@ fn prefetch_worker(rx: mpsc::Receiver<PrefetchJob>) {
                         .db
                         .with_file_name(crate::assets::PINYIN_INDEX),
                 );
+                let next_word_index = NextWordIndex::load(
+                    &job.key.db.with_file_name(crate::assets::NEXT_WORD_INDEX),
+                );
                 let connection = if index.is_some() {
                     None
                 } else {
                     PinyinDatabase::open_read_only_connection(&job.key.db)
                 };
-                PrefetchDictionary { connection, index }
+                PrefetchDictionary { connection, index, next_word_index }
             });
             if let Some(index) = dictionary.index.as_ref() {
-                PinyinDatabase::query_next_words_with_index(index, &job.word, &job.pinyin, LIMIT)
+                PinyinDatabase::query_next_words_with_index(
+                    index,
+                    dictionary.next_word_index.as_ref(),
+                    &job.word,
+                    &job.pinyin,
+                    LIMIT,
+                )
             } else if let Some(connection) = dictionary.connection.as_ref() {
-                PinyinDatabase::query_next_words_readonly(connection, &job.word, &job.pinyin, LIMIT)
+                PinyinDatabase::query_next_words_readonly(
+                    connection,
+                    dictionary.next_word_index.as_ref(),
+                    &job.word,
+                    &job.pinyin,
+                    LIMIT,
+                )
             } else {
                 Vec::new()
             }
@@ -180,6 +197,9 @@ fn assemble(word: &str, pinyin: &str, personal_rows: Vec<(String, u64)>, dict_ro
         if !is_all_han(&next) {
             continue;
         }
+        if next.chars().count() == 1 && count < 2 {
+            continue;
+        }
         push_row(
             &mut out.rows,
             &mut out.seeds,
@@ -199,6 +219,20 @@ fn assemble(word: &str, pinyin: &str, personal_rows: Vec<(String, u64)>, dict_ro
         push_row(&mut out.rows, &mut out.seeds, &row.value, &row.key, row.weight, seed_word, seed_pinyin);
     }
     out
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn assemble_words_for_test(
+    word: &str,
+    pinyin: &str,
+    personal_rows: Vec<(String, u64)>,
+    dict_rows: Vec<DictRow>,
+) -> Vec<String> {
+    assemble(word, pinyin, personal_rows, dict_rows)
+        .rows
+        .into_iter()
+        .map(|row| row.word.to_string())
+        .collect()
 }
 
 pub(super) struct Prediction {
@@ -352,3 +386,4 @@ impl Prediction {
         PREFETCH_DONE.load(Ordering::Relaxed)
     }
 }
+

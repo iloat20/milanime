@@ -8,6 +8,7 @@ use std::time::Duration;
 use rusqlite::{params_from_iter, Connection, OpenFlags, Row};
 
 use super::{column_i64, column_text, sql_limit, DictRow};
+use super::nextword::{suffix_allowed, NextWordIndex};
 use super::prefix_index::PrefixIndex;
 use crate::error::{EngineError, Result};
 use crate::format::{
@@ -94,6 +95,8 @@ pub struct PinyinDatabase {
     data_version: Option<i64>,
     /// 只读前缀索引；`None` 表示回退既有 SQLite 查询路径。
     index: Option<PrefixIndex>,
+    /// 完整下一词搭配索引；缺失时回退词典续词并按残片规则过滤。
+    next_word_index: Option<NextWordIndex>,
     /// 上屏联想续词缓存（word+pinyin+limit -> rows），LRU 上限 64 条。
     next_word_cache: Mutex<NextWordCache>,
 }
@@ -102,10 +105,12 @@ impl PinyinDatabase {
     /// READWRITE without CREATE, busy timeout 250 ms (QD:239-246). A missing file leaves the database closed and every query empty.
     pub fn open(path: &Path) -> Self {
         let index = PrefixIndex::load(&path.with_file_name(crate::assets::PINYIN_INDEX));
+        let next_word_index = NextWordIndex::load(&path.with_file_name(crate::assets::NEXT_WORD_INDEX));
         let mut database = Self {
             connection: open_connection(path),
             data_version: None,
             index,
+            next_word_index,
             next_word_cache: Mutex::new(NextWordCache::new()),
         };
         // The reference constructor records the version, so the first poll after opening already compares (QD:268).
@@ -327,6 +332,18 @@ impl PinyinDatabase {
                 return hit;
             }
         }
+        let word_chars = word.chars().count();
+        if word_chars >= 2 {
+            if let Some(next_index) = self.next_word_index.as_ref() {
+                let result = next_index.lookup(word, limit);
+                if !result.is_empty() {
+                    if let Ok(mut cache) = self.next_word_cache.lock() {
+                        cache.put(cache_key, result.clone());
+                    }
+                    return result;
+                }
+            }
+        }
         if let Some(index) = self.index() {
             let result = Self::next_words_from_index(index, word, pinyin, limit);
             if let Ok(mut cache) = self.next_word_cache.lock() {
@@ -337,6 +354,7 @@ impl PinyinDatabase {
         let prefix = longer_phrase_prefix(&segments);
         let upper = key_prefix_upper_bound(&prefix);
         let initial = segments[0].as_bytes()[0];
+        let fetch_limit = limit.saturating_mul(8).max(64);
         let mut result = Vec::new();
         // 编号表之后只有一个溢出桶；同一词面有多条读音时在 LIMIT 前去重，避免吞掉后面的建议。
         for size in segments.len() + 1..=MAXIMUM_NUMBERED_SYLLABLES.max(segments.len()) + 1 {
@@ -353,16 +371,16 @@ impl PinyinDatabase {
                 rusqlite::params![
                     prefix,
                     upper,
-                    word.chars().count() as i64,
+                    word_chars as i64,
                     word,
-                    limit as i64
+                    fetch_limit as i64
                 ],
-                Some(limit),
+                Some(fetch_limit),
             ) {
                 let Some(suffix) = row.value.strip_prefix(word) else {
                     continue;
                 };
-                if !crate::text::is_all_han(suffix) {
+                if !crate::text::is_all_han(suffix) || !suffix_allowed(word_chars, suffix) {
                     continue;
                 }
                 row.value = suffix.to_owned();
@@ -389,12 +407,13 @@ impl PinyinDatabase {
     fn next_words_from_index(index: &PrefixIndex, word: &str, pinyin: &str, limit: usize) -> Vec<DictRow> {
         let segments: Vec<String> = pinyin.split('\'').map(str::to_owned).collect();
         let prefix = longer_phrase_prefix(&segments);
+        let word_chars = word.chars().count();
         let mut best: HashMap<String, (String, i64)> = HashMap::new();
         for row in index.prefix_rows(&prefix) {
             let Some(suffix) = row.value.strip_prefix(word) else {
                 continue;
             };
-            if suffix.is_empty() || !crate::text::is_all_han(suffix) {
+            if suffix.is_empty() || !crate::text::is_all_han(suffix) || !suffix_allowed(word_chars, suffix) {
                 continue;
             }
             let key = row.key.strip_prefix(&prefix).unwrap_or_default().to_owned();
@@ -429,24 +448,7 @@ impl PinyinDatabase {
     /// 后台联想预取使用 IDXM 的入口（没有连接时也可查）。
     pub(crate) fn query_next_words_with_index(
         index: &PrefixIndex,
-        word: &str,
-        pinyin: &str,
-        limit: usize,
-    ) -> Vec<DictRow> {
-        let segments: Vec<String> = pinyin.split('\'').map(str::to_owned).collect();
-        if !crate::text::is_all_han(word)
-            || segments.len() != word.chars().count()
-            || !has_only_complete_pinyin_segments(&segments)
-            || limit == 0
-        {
-            return Vec::new();
-        }
-        Self::next_words_from_index(index, word, pinyin, limit.min(64))
-    }
-
-    /// v0.9.98：给后台联想预取用的轻量只读查询（不加载 37MiB PrefixIndex、不缓存/不占 Session 连接）。
-    pub(crate) fn query_next_words_readonly(
-        connection: &Connection,
+        next_word_index: Option<&NextWordIndex>,
         word: &str,
         pinyin: &str,
         limit: usize,
@@ -460,9 +462,47 @@ impl PinyinDatabase {
             return Vec::new();
         }
         let limit = limit.min(64);
+        if word.chars().count() >= 2 {
+            if let Some(next_index) = next_word_index {
+                let result = next_index.lookup(word, limit);
+                if !result.is_empty() {
+                    return result;
+                }
+            }
+        }
+        Self::next_words_from_index(index, word, pinyin, limit)
+    }
+
+    /// v0.9.98：给后台联想预取用的轻量只读查询（不加载 37MiB PrefixIndex、不缓存/不占 Session 连接）。
+    pub(crate) fn query_next_words_readonly(
+        connection: &Connection,
+        next_word_index: Option<&NextWordIndex>,
+        word: &str,
+        pinyin: &str,
+        limit: usize,
+    ) -> Vec<DictRow> {
+        let segments: Vec<String> = pinyin.split('\'').map(str::to_owned).collect();
+        if !crate::text::is_all_han(word)
+            || segments.len() != word.chars().count()
+            || !has_only_complete_pinyin_segments(&segments)
+            || limit == 0
+        {
+            return Vec::new();
+        }
+        let limit = limit.min(64);
+        let word_chars = word.chars().count();
+        if word_chars >= 2 {
+            if let Some(next_index) = next_word_index {
+                let result = next_index.lookup(word, limit);
+                if !result.is_empty() {
+                    return result;
+                }
+            }
+        }
         let prefix = longer_phrase_prefix(&segments);
         let upper = key_prefix_upper_bound(&prefix);
         let initial = segments[0].as_bytes()[0];
+        let fetch_limit = limit.saturating_mul(8).max(64);
         let mut result = Vec::new();
         for size in segments.len() + 1..=MAXIMUM_NUMBERED_SYLLABLES.max(segments.len()) + 1 {
             let Some(table) = quanpin_table(size, initial) else {
@@ -479,9 +519,9 @@ impl PinyinDatabase {
             let Ok(mut rows) = statement.query(rusqlite::params![
                 prefix,
                 upper,
-                word.chars().count() as i64,
+                word_chars as i64,
                 word,
-                limit as i64
+                fetch_limit as i64
             ]) else {
                 continue;
             };
@@ -492,7 +532,7 @@ impl PinyinDatabase {
                 let Some(suffix) = item.value.strip_prefix(word) else {
                     continue;
                 };
-                if !crate::text::is_all_han(suffix) {
+                if !crate::text::is_all_han(suffix) || !suffix_allowed(word_chars, suffix) {
                     continue;
                 }
                 item.value = suffix.to_owned();
