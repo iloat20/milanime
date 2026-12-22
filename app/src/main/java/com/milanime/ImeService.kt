@@ -1965,16 +1965,19 @@ class ImeService : InputMethodService() {
 
     private var predictionRefill1: Runnable? = null
     private var predictionRefill2: Runnable? = null
+    private var predictionRefill3: Runnable? = null
 
     /** v0.9.122：切输入框/离开输入框/窗口隐藏时立即取消尚未执行的联想回填，避免为旧会话后台唤醒。 */
     private fun cancelPredictionRefill() {
         predictionRefill1?.let { mainHandler.removeCallbacks(it) }
         predictionRefill2?.let { mainHandler.removeCallbacks(it) }
+        predictionRefill3?.let { mainHandler.removeCallbacks(it) }
         predictionRefill1 = null
         predictionRefill2 = null
+        predictionRefill3 = null
     }
 
-    /** v0.9.98：异步联想就绪后回填候选栏（32ms/96ms 两次；同快照摘要命中时自动跳过，不闪不跳位）。 */
+    /** v0.9.138：异步联想就绪后回填候选栏（32ms/96ms/240ms 三次；同快照摘要命中时自动跳过，不闪不跳位）。 */
     private fun schedulePredictionRefill() {
         if (!NativeBridge.isLoaded || !engineReady) return
         val token = inputSessionToken
@@ -1985,10 +1988,15 @@ class ImeService : InputMethodService() {
         val r2 = Runnable {
             if (!destroyed && token == inputSessionToken && !composingNow && chineseMode) refreshCandidateBar()
         }
+        val r3 = Runnable {
+            if (!destroyed && token == inputSessionToken && !composingNow && chineseMode) refreshCandidateBar()
+        }
         predictionRefill1 = r1
         predictionRefill2 = r2
+        predictionRefill3 = r3
         mainHandler.postDelayed(r1, 32L)
         mainHandler.postDelayed(r2, 96L)
+        mainHandler.postDelayed(r3, 240L)
     }
 
     /** 同拼音再次输入时取上次上屏文本并提到候选最前；无记录/已隐藏/敏感输入时返回 null */
@@ -2045,6 +2053,9 @@ class ImeService : InputMethodService() {
         currentPreedit = if (composing) preedit else ""
         val predicting = s[offset + 2] == "1" && predictionAllowed()
         val localPreds = if (!composing && predictionAllowed()) localPredictions(12) else emptyList()
+        if (PredictionHygienePolicy.shouldScheduleRefill(composing, predictionAllowed(), predicting)) {
+            schedulePredictionRefill()
+        }
         if (!composing && !predicting && localPreds.isEmpty()) {
             displayMap = null
             localWordsByDisplay = null
@@ -2052,8 +2063,6 @@ class ImeService : InputMethodService() {
             clearPresentation()
             bar.setState("", emptyList())
             updateActionEnabled()
-            // v0.9.98：异步联想后台预取完成前先显示空态；随后两次轻量轮询在结果就绪时回填（不阻塞选词）。
-            schedulePredictionRefill()
             return
         }
         // 组字态：只过滤用户主动隐藏的词，不再按音节数硬删合理长词/短语；

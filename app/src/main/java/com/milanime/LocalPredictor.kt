@@ -99,6 +99,7 @@ class LocalPredictor(context: Context) {
         val entries = inner.entries.sortedByDescending { it.value }
         val out = ArrayList<String>(minOf(limit, entries.size))
         for (e in entries) {
+            if (!PredictionHygienePolicy.displayable(prev, e.key, e.value)) continue
             if (e.key != prev) out.add(e.key)
             if (out.size >= limit) break
         }
