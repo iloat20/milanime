@@ -28,6 +28,8 @@ use crate::pinyin::syllables::{
 };
 
 pub const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
+/// 整串输入已完全消费且精确同音词不足一页时，补充末音节前缀扩展的同音节词（da'yu → da'yue/da'yuan），上限 96 行。
+const SPARSE_EXACT_PREFIX_SIBLING_LIMIT: usize = 96;
 /// Weight of a word the user or learning inserts (QD:1243).
 pub const INSERTED_WEIGHT: i64 = 10_000;
 
@@ -177,6 +179,31 @@ impl PinyinDatabase {
         let connection = self.connection.as_ref()?;
         let mut statement = connection.prepare_cached("PRAGMA data_version").ok()?;
         statement.query_row((), |row| row.get::<_, i64>(0)).ok()
+    }
+
+    /// 整串输入已完全消费且精确同音词不足一页时，返回末音节前缀扩展的同音节词（如 da'yu → da'yue/da'yuan/da'yun），
+    /// 用于补足二字节词候选；只走 `.qj` 索引、按同音节数限制，且排除精确键自身的行。
+    pub fn query_prefix_sibling_rows(&self, segments: &[String]) -> Vec<DictRow> {
+        if self.connection.is_none()
+            || segments.len() < 2
+            || !has_only_complete_pinyin_segments(segments)
+        {
+            return Vec::new();
+        }
+        let Some(index) = self.index() else {
+            return Vec::new();
+        };
+        let pattern = build_key_like_pattern(segments);
+        let prefix = &pattern[..pattern.len().saturating_sub(1)];
+        let exact_key = join_segments(segments);
+        let mut extras = index.key_prefix_in_syllables(
+            prefix,
+            segments.len(),
+            SPARSE_EXACT_PREFIX_SIBLING_LIMIT,
+        );
+        extras.retain(|row| row.key != exact_key);
+        sort_rows_canonical(&mut extras);
+        extras
     }
 
     /// Runs the cascade for `n` and `ni` once so the first keystroke does not pay for statement preparation (QQ:1052-1065).

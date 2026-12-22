@@ -128,27 +128,34 @@ fn mixed_complete_syllable_plus_trailing_initial_keeps_common_completions_only()
     let (work, dict) = setup_dict("mixed-trailing-initial");
     assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
 
-    // da'g：整音节 da + 末声母 g，应给「大概/大哥/打工…」，不得混入整串简拼召回的
-    // 「档案馆/大阿哥/档案柜」以及词库尾部低频词（大公/打狗/大瓜/搭盖…），保留单字兜底。
+    // da'g：整音节 da + 末声母 g，应给「大概/大哥/打工…」并补足同音节二字节词（最多 24 个，按词频取），
+    // 不得混入整串简拼召回的三音节错误词「档案馆/大阿哥/档案柜」，词库尾部超低频词仍被丢弃，并保留单字兜底。
     let dag = type_snapshot("dag");
     assert_eq!(dag.candidates.first().map(String::as_str), Some("大概"), "dag 首选应为 大概: {:?}", dag.candidates.iter().take(8).collect::<Vec<_>>());
     for top in ["大概", "大哥", "打工", "大纲"] {
         assert!(dag.candidates.iter().take(6).any(|w| w == top), "dag 前排应含 {top}: {:?}", dag.candidates.iter().take(8).collect::<Vec<_>>());
     }
-    for bad in ["档案馆", "大阿哥", "档案柜", "打糕", "大公", "大官", "打狗", "大瓜", "搭盖", "大观", "大罐", "打钩"] {
-        assert!(!dag.candidates.iter().any(|w| w == bad), "dag 不应出现低频/音节数不符候选 {bad}: {:?}", dag.candidates);
+    for bad in ["档案馆", "大阿哥", "档案柜", "打糕", "大官", "大瓜", "搭盖", "大观", "大罐", "打钩"] {
+        assert!(!dag.candidates.iter().any(|w| w == bad), "dag 不应出现音节数不符/尾部候选 {bad}: {:?}", dag.candidates);
     }
+    for good in ["大公", "打滚", "大锅", "大狗", "搭个"] {
+        assert!(dag.candidates.iter().any(|w| w == good), "dag 二字节词配额应保留常用词 {good}: {:?}", dag.candidates);
+    }
+    let dag_two = dag.candidates.iter().filter(|w| w.chars().count() == 2).count();
+    assert!((20..=24).contains(&dag_two), "dag 两字词数量应在配额内，实际 {dag_two}: {:?}", dag.candidates);
     assert!(dag.candidates.iter().any(|w| w == "打"), "dag 应保留首选单字兜底");
 
     // an'x：不得再出现「安宁县/埃内西」这类三音节整串简拼词，也不得混入 暗匣/鞍形/安溪/谙晓 等低频词。
     let anx = type_snapshot("anx");
     assert_eq!(anx.candidates.first().map(String::as_str), Some("安心"), "anx 首选应为 安心: {:?}", anx.candidates.iter().take(8).collect::<Vec<_>>());
     for top in ["安心", "按下", "按需", "安息", "安详"] {
-        assert!(anx.candidates.iter().take(5).any(|w| w == top), "anx 前排应含 {top}: {:?}", anx.candidates.iter().take(8).collect::<Vec<_>>());
+        assert!(anx.candidates.iter().take(8).any(|w| w == top), "anx 前排应含 {top}: {:?}", anx.candidates.iter().take(8).collect::<Vec<_>>());
     }
-    for bad in ["安宁县", "埃内西", "暗星", "暗香", "暗匣", "鞍形", "安溪", "岸西", "谙晓", "安姓", "岸线", "安歇"] {
-        assert!(!anx.candidates.iter().any(|w| w == bad), "anx 不应出现音节数不符/低频候选 {bad}: {:?}", anx.candidates);
+    for bad in ["安宁县", "埃内西", "暗匣", "鞍形", "安溪", "岸西", "谙晓", "安姓", "岸线", "安歇"] {
+        assert!(!anx.candidates.iter().any(|w| w == bad), "anx 不应出现音节数不符/尾部候选 {bad}: {:?}", anx.candidates);
     }
+    let anx_two = anx.candidates.iter().filter(|w| w.chars().count() == 2).count();
+    assert!(anx_two >= 12, "anx 应保留足量两字词，实际 {anx_two}: {:?}", anx.candidates);
     assert!(anx.candidates.iter().any(|w| w == "按"), "anx 应保留首选单字兜底");
 
     // 其他音节同样生效：sh'g 不得出现「烧火棍/山海关/谁还敢」，ni'h 不得出现低频生僻词。
@@ -160,8 +167,8 @@ fn mixed_complete_syllable_plus_trailing_initial_keeps_common_completions_only()
 
     let nih = type_snapshot("nih");
     assert_eq!(nih.candidates.first().map(String::as_str), Some("你好"), "nih 首选应为 你好: {:?}", nih.candidates.iter().take(8).collect::<Vec<_>>());
-    for bad in ["泥蚶", "霓凰", "溺海", "倪鸿", "拟好"] {
-        assert!(!nih.candidates.iter().any(|w| w == bad), "nih 不应出现低频候选 {bad}: {:?}", nih.candidates);
+    for bad in ["泥蚶", "霓凰", "溺海", "倪鸿"] {
+        assert!(!nih.candidates.iter().any(|w| w == bad), "nih 不应出现尾部低频候选 {bad}: {:?}", nih.candidates);
     }
 
     // 纯简拼/整串缩写不回归：zgr、sgf、payh 仍走整串简拼直查。
@@ -171,6 +178,41 @@ fn mixed_complete_syllable_plus_trailing_initial_keeps_common_completions_only()
     assert_eq!(sgf.candidates.first().map(String::as_str), Some("神火股份"), "sgf 首选应为 神火股份: {:?}", sgf.candidates.iter().take(6).collect::<Vec<_>>());
     let payh = type_snapshot("payh");
     assert_eq!(payh.candidates.first().map(String::as_str), Some("平安银行"), "payh 首选应为 平安银行: {:?}", payh.candidates.iter().take(6).collect::<Vec<_>>());
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
+
+#[test]
+fn two_char_word_coverage_expands_for_mixed_initial_and_sparse_exact_keys() {
+    let (work, dict) = setup_dict("two-char-coverage");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // bei'j（完整音节 + 末声母）：精确同音词不足一页时，按词频补足同音节二字节词到 24 个，再落到单字。
+    let beij = type_snapshot("bei'j");
+    let bei_two: Vec<&String> = beij.candidates.iter().filter(|w| w.chars().count() == 2).collect();
+    assert!(bei_two.len() >= 20, "bei'j 应至少给出 20 个两字词，实际 {}: {:?}", bei_two.len(), beij.candidates);
+    assert_eq!(beij.candidates.first().map(String::as_str), Some("北京"));
+    for good in ["北京", "被叫", "杯具", "被禁", "背景", "北极", "北境", "悲剧", "北交", "被拒"] {
+        assert!(bei_two.iter().any(|w| w.as_str() == good), "bei'j 两字词应含 {good}: {:?}", beij.candidates);
+    }
+
+    // da'yu：精确同音键只有 10 个词条，补充末音节前缀扩展的同音节词（da'yue/da'yuan/da'yun…）后应有 28 个两字词。
+    let dayu = type_snapshot("da'yu");
+    let yu_two: Vec<&String> = dayu.candidates.iter().filter(|w| w.chars().count() == 2).collect();
+    assert!(yu_two.len() >= 24, "da'yu 应至少给出 24 个两字词，实际 {}: {:?}", yu_two.len(), dayu.candidates);
+    assert_eq!(dayu.candidates.first().map(String::as_str), Some("大于"));
+    for exact in ["大于", "大雨", "大鱼", "大禹", "打鱼", "大宇", "大狱", "打渔", "大渔", "大峪"] {
+        assert!(yu_two.iter().any(|w| w.as_str() == exact), "da'yu 精确同音词应含 {exact}: {:?}", dayu.candidates);
+    }
+    for sibling in ["大约", "大院", "大元", "打晕", "大月", "大运", "大悦", "打援"] {
+        assert!(yu_two.iter().any(|w| w.as_str() == sibling), "da'yu 前缀补全两字词应含 {sibling}: {:?}", dayu.candidates);
+    }
+    assert!(dayu.candidates.iter().any(|w| w == "大于等于"), "da'yu 仍应保留常用长词 大于等于: {:?}", dayu.candidates);
+    // 精确同音词必须排在补全词和单字之前（分层不回归）。
+    let first_sibling = dayu.candidates.iter().position(|w| w == "大约").unwrap();
+    let first_single = dayu.candidates.iter().position(|w| w == "大").unwrap();
+    assert!(first_sibling > 9 && first_sibling < first_single, "补全两字词应位于精确词之后、单字之前: {:?}", dayu.candidates);
 
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
