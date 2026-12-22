@@ -127,3 +127,12 @@ python3 scripts/audit-dict-coverage.py --check # 退出码 0
 - 未修改 `rust/`、`app/src/main/java/`、`app/build.gradle.kts`、APK；未重建 `msime-pinyin.idx`。
 - 未删除既有词条；未下调任何既有条目权重；新词权重上限 20000，不抢占既有首选。
 - 写入幂等：重复 `--fix` 不产生重复条目、不改变既有权重；仅在有实际写入时 VACUUM/ANALYZE。
+
+## v0.9.139 词库质量重建结果
+
+- 完整库由不可变基线 `tools/lexicon/sources/base-2.0.55.db.gz` + 3 个项目 TSV 经 `tools/build_clean_lexicon.py` 生成。
+- 总词条：581,970 → **492,360**；单字 50,155 → **3,726**（不同汉字 41,500 → **3,500**）。
+- 含繁体 5,427 → **0**；繁简重复组 3,283 → **0**；非基本区/扩充区 23,227/7,022 → **0/0**。
+- 评测集 `eval/lexicon_quality_v1.tsv`：Top1 94.4% → **96.0%**，Top5/Top8 99.3% → **100.0%**，noise@8 0.2% → **0.0%**。
+- 运行时资产：`msime-pinyin.idx` 32,357,489 B，`msime-pinyin.db` 2,310,144 B，`msime-nextword.bin` 4,167,966 B（88,322 条 / 29,269 前词）。
+- 验证：`python3 -m unittest tools/test_quality_gates.py` 3/3 通过；连续两次重建哈希一致。
