@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "base": {
+    "path": "tools/lexicon/sources/base-2.0.55.db.gz",
+    "sha256": "c128491d7b40894e49f960ede87a62cc2f64d4b7df21260b49593e51e8d4e83c",
+    "license": "MPL-2.0 / GPL-3.0 / CC-BY-SA-4.0（沿用项目既有词典来源）"
+  },
+  "tsv_sources": [
+    {
+      "id": "common",
+      "path": "tools/lexicon/common_lexicon.tsv",
+      "license": "project"
+    },
+    {
+      "id": "finance",
+      "path": "tools/lexicon/finance_stock_lexicon.tsv",
+      "license": "project"
+    },
+    {
+      "id": "supplement_v2",
+      "path": "tools/lexicon/supplement_common_v2.tsv",
+      "license": "project"
+    }
+  ],
+  "wordfreq_lang": "zh"
+}
