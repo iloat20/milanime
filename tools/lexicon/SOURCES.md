@@ -13,7 +13,7 @@
 | `common_words_benchmark.tsv` | 常用双/三/五字词基准（按词频排序） | 30000 词 | `wordfreq` Python 包中文高频词表（MIT / Apache-2.0）<https://pypi.org/project/wordfreq/>；取纯汉字、2–5 字、词频前 3 万 |
 | `idioms_benchmark.tsv` | 四字成语基准（按 wordfreq 词频排序） | 29502 条 | `pwxcoo/chinese-xinhua` <https://github.com/pwxcoo/chinese-xinhua>（开源词典整理，仅作覆盖核对清单，不批量回写其词条） |
 | `supplement_common.tsv` | 实际补入词典的人工核对词条 | 48 条 | 本项目整理：从上述基准缺失项中排除繁体/异体/同义词变体、音译人名碎片、数量短语碎片后保留的真实常见词与成语 |
-| `msime-pinyin.full.db.gz` | 完整 SQLite 词库构建源（不进 APK；运行时由 `msime-pinyin.idx` + 最小 schema 壳承载） | 13,258,935 B（解压 30,801,920 B，407,858 条，v0.9.147 由白霜拼音 `base-rime-frost-e69c8d9.db.gz` 基线 + 3 个项目 TSV 经 `build_clean_lexicon.py` 清洗重建） | 基线来自 `gaboolic/rime-frost`（GPL-3.0，提交 `e69c8d9`），项目 TSV 为原创；见 `app/src/main/assets/dict/licenses/rime-frost-NOTICE.md` 与 `GPL-3.0.txt`；用 `gunzip -c tools/lexicon/msime-pinyin.full.db.gz > /tmp/msime-pinyin.full.db` 解出后可运行 `tools/build_pinyin_index.py` 重建 `.idx`，或运行 `tools/build_runtime_shell_db.py` 重建壳库 |
+| `msime-pinyin.full.db.gz` | 完整 SQLite 词库构建源（不进 APK；运行时由 `msime-pinyin.qj` + 最小 schema 壳承载） | 13,258,935 B（解压 30,801,920 B，407,858 条，v0.9.147 由白霜拼音 `base-rime-frost-e69c8d9.db.gz` 基线 + 3 个项目 TSV 经 `build_clean_lexicon.py` 清洗重建） | 基线来自 `gaboolic/rime-frost`（GPL-3.0，提交 `e69c8d9`），项目 TSV 为原创；见 `app/src/main/assets/dict/licenses/rime-frost-NOTICE.md` 与 `GPL-3.0.txt`；用 `gunzip -c tools/lexicon/msime-pinyin.full.db.gz > /tmp/msime-pinyin.full.db` 解出后可运行 `scripts/rebuild-lexicon.sh` 重建 `.qj` 与壳库，或运行 `tools/build_qj_index.py` 将 IDXM 中间产物转成 `.qj` |
 | `raw/` | 原始下载件（HTML / tgz / json），供复现核对 | — | 见各子文件；`raw/togscc/package/` 为 togscc 解压件 |
 
 ## 复现方式

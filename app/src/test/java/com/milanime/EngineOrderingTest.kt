@@ -54,12 +54,12 @@ class EngineOrderingTest {
         val installer = File("src/main/java/com/milanime/DictInstaller.kt").readText()
         val engine = File("../rust/src/engine.rs").readText()
         val gradle = File("../app/build.gradle.kts").readText()
-        val idx = File("src/main/assets/dict/msime-pinyin.idx")
-        assertTrue(installer.contains("DATA_VERSION = \"2.2.0\""))
-        assertTrue(installer.contains("PINYIN_INDEX_BYTES = 27_540_311L"))
-        assertTrue(engine.contains("DICT_CONTENT_ID: &str = \"dict-v2_2_0\""))
+        val idx = File("src/main/assets/dict/msime-pinyin.qj")
+        assertTrue(installer.contains("DATA_VERSION = \"2.3.0\""))
+        assertTrue(installer.contains("PINYIN_INDEX_BYTES = 18_908_032L"))
+        assertTrue(engine.contains("DICT_CONTENT_ID: &str = \"dict-v2_3_0\""))
         assertTrue(gradle.contains("versionCode = 188"))
         assertTrue(gradle.contains("versionName = \"0.9.147\""))
-        assertTrue("索引实际字节与常量一致", idx.length() == 27_540_311L)
+        assertTrue("索引实际字节与常量一致", idx.length() == 18_908_032L)
     }
 }

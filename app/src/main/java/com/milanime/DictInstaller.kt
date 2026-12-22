@@ -26,7 +26,7 @@ object DictInstaller {
     private const val TAG = "milanime"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.2.0"
+    const val DATA_VERSION = "2.3.0"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
@@ -43,24 +43,24 @@ object DictInstaller {
     private const val MARKER_NAME = ".ready"
 
     /**
-     * 拼音索引（msime-pinyin.idx）的格式与体积指纹：IDXM v1（37,682,461 B，只读 mmap）。
+     * 拼音词典（msime-pinyin.qj）的格式与体积指纹：青简 `.qj` Dictionary v1（18,908,056 B，零拷贝 mmap）。
      * isInstalled 会核对长度与魔数，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
      * 旧代次索引副本或实验格式索引）时跳过重装——旧 Rust 读端与新索引不匹配会导致单键候选为空。
      * 换索引资产时必须同步更新 [DATA_VERSION] 与本常量。
      */
-    private const val PINYIN_INDEX_FILE = "msime-pinyin.idx"
-    private const val PINYIN_INDEX_BYTES = 27_540_311L
-    private const val PINYIN_INDEX_MAGIC = "IDXM"
+    private const val PINYIN_INDEX_FILE = "msime-pinyin.qj"
+    private const val PINYIN_INDEX_BYTES = 18_908_032L
+    private const val PINYIN_INDEX_MAGIC = "QINGJIAN"
 
     /**
      * 运行时必须的文件（引擎要求 msime-pinyin.db 与 msime-english.db 必须在场）。
-     * msime-pinyin.db 只是最小 schema 壳（约 2.3 MB），内置词条全部由 msime-pinyin.idx（IDXM v1 只读 mmap 前缀索引）提供。
+     * msime-pinyin.db 只是最小 schema 壳（约 2.3 MB），内置词条全部由 msime-pinyin.qj（青简 .qj Dictionary v1 只读 mmap 词典）提供。
      * msime-bigram.bin / msime-trigram.bin 是整句词格打分的本地语言模型（各约 12 MB），
      * 二者同时在场时整句排序与 msime 引擎一致，完全离线运行。
      */
     private val RUNTIME_FILES = listOf(
         "msime-pinyin.db",
-        "msime-pinyin.idx",
+        "msime-pinyin.qj",
         "msime-english.db",
         "msime-scowl_Copyright.txt",
         "msime-bigram.bin",
@@ -94,7 +94,7 @@ object DictInstaller {
         return isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE))
     }
 
-    /** 拼音索引指纹校验：长度必须等于随包资产长度，且前 4 字节为 IDXM 魔数（只读 4 字节，开销可忽略）。 */
+    /** 拼音词典指纹校验：长度必须等于随包资产长度，且前 8 字节为 QINGJIAN 魔数（只读 8 字节，开销可忽略）。 */
     private fun isPinyinIndexValid(index: File): Boolean {
         if (index.length() != PINYIN_INDEX_BYTES) return false
         return try {

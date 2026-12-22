@@ -21,9 +21,10 @@ use crate::wubi::provider::ensure_reverse_indexes;
 pub const MAX_CONTENT_ID_LENGTH: usize = 128;
 
 /// Tables the lattice reads through `RuntimePaths::dictionary`. They are built from one generation's vocabulary, so they live beside it, and a resource set without them simply leaves the decoder without them (RP:56-59).
-const GENERATION_COPIES: [&str; 4] = [
+const GENERATION_COPIES: [&str; 5] = [
     assets::BIGRAM_TABLE,
     assets::TRIGRAM_TABLE,
+    assets::PINYIN_QJ,
     assets::PINYIN_INDEX,
     assets::NEXT_WORD_INDEX,
 ];
