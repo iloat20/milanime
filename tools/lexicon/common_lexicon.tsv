@@ -1241,3 +1241,12 @@ WiFi	wifi	15000	英文缩写
 所以还是	suo yi hai shi	5000	联想短语
 所以不用担心	suo yi bu yong dan xin	5000	联想短语
 所以结论是	suo yi jie lun shi	5000	联想短语
+# ===== 白霜拼音回归保护词（日常/地名/常用短语） =====
+你好	ni hao	12000	日常问候
+公园	gong yuan	12000	日常地点
+津贴表	jin tie biao	6000	日常常用
+公路大桥	gong lu da qiao	6000	地名
+高利贷	gao li dai	8000	常用词
+回来了	hui lai le	10000	常用短语
+安息	an xi	1000	常用词
+安详	an xiang	1000	常用词

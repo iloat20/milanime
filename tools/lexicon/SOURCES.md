@@ -13,7 +13,7 @@
 | `common_words_benchmark.tsv` | 常用双/三/五字词基准（按词频排序） | 30000 词 | `wordfreq` Python 包中文高频词表（MIT / Apache-2.0）<https://pypi.org/project/wordfreq/>；取纯汉字、2–5 字、词频前 3 万 |
 | `idioms_benchmark.tsv` | 四字成语基准（按 wordfreq 词频排序） | 29502 条 | `pwxcoo/chinese-xinhua` <https://github.com/pwxcoo/chinese-xinhua>（开源词典整理，仅作覆盖核对清单，不批量回写其词条） |
 | `supplement_common.tsv` | 实际补入词典的人工核对词条 | 48 条 | 本项目整理：从上述基准缺失项中排除繁体/异体/同义词变体、音译人名碎片、数量短语碎片后保留的真实常见词与成语 |
-| `msime-pinyin.full.db.gz` | 完整 SQLite 词库构建源（不进 APK；运行时由 `msime-pinyin.idx` + 最小 schema 壳承载） | 15.7 MB（解压 43.7 MB，533,377 条，v0.9.146 由 base-2.1.21 基线 + 3 个项目 TSV 经 build_clean_lexicon.py 清洗重建） | 与 `msime-pinyin.db` 相同的 rime-ice / rime-wanxiang 等来源与许可，见 `app/src/main/assets/dict/licenses/`；用 `gunzip -c tools/lexicon/msime-pinyin.full.db.gz > /tmp/msime-pinyin.full.db` 解出后可运行 `tools/build_pinyin_index.py` 重建 `.idx`，或运行 `tools/build_runtime_shell_db.py` 重建壳库 |
+| `msime-pinyin.full.db.gz` | 完整 SQLite 词库构建源（不进 APK；运行时由 `msime-pinyin.idx` + 最小 schema 壳承载） | 13,258,935 B（解压 30,801,920 B，407,858 条，v0.9.147 由白霜拼音 `base-rime-frost-e69c8d9.db.gz` 基线 + 3 个项目 TSV 经 `build_clean_lexicon.py` 清洗重建） | 基线来自 `gaboolic/rime-frost`（GPL-3.0，提交 `e69c8d9`），项目 TSV 为原创；见 `app/src/main/assets/dict/licenses/rime-frost-NOTICE.md` 与 `GPL-3.0.txt`；用 `gunzip -c tools/lexicon/msime-pinyin.full.db.gz > /tmp/msime-pinyin.full.db` 解出后可运行 `tools/build_pinyin_index.py` 重建 `.idx`，或运行 `tools/build_runtime_shell_db.py` 重建壳库 |
 | `raw/` | 原始下载件（HTML / tgz / json），供复现核对 | — | 见各子文件；`raw/togscc/package/` 为 togscc 解压件 |
 
 ## 复现方式
@@ -52,8 +52,18 @@ bash scripts/rebuild-lexicon.sh              # 合并原创词表并重建 full.
 - 复现：`bash scripts/rebuild-lexicon.sh`（只读基线源，不原地吞并）。
 - v0.9.139 最终产物：`msime-pinyin.idx` 35,169,537 B；壳库 2,310,144 B；NWX1 4,027,886 B / 84,410 条；full.db.gz 16,394,118 B；质量报告 `QUALITY_REPORT.md` 与覆盖率报告 `COVERAGE_REPORT.md`。
 
-## v0.9.146 词库升级（DATA_VERSION 2.1.22）
+## v0.9.146 词库升级（DATA_VERSION 2.1.22，历史；v0.9.147 已切换白霜拼音）
 
 - 上游基线升级至 `metasequoiaime/msime-dictionary` 标签 `dict-v2.1.21`（源数据提交 `3e20ff03c88643a71a8e8fb70c79a82bd44236f3`，发布资产 `msime-pinyin.db` sha256 `917c0c31ca7027cfbbd5fdf4638b00f8ec74fe1f95db00926f7f4be6ec72e637`）。
 - 升级基线 `tools/lexicon/sources/base-2.1.21.db.gz`（sha256 `ac5668f70ac83ecb22f1252b716e14435c6df051982c9877cf62fe9504e100b1`）由 v2.0.56 清洗库冻结词条/权重 + 上游 `dict-v2.1.21` 中新增且 weight≥500 的高置信词条合并而成；上游新增的 30 余万条 weight 100–499 的 pinyin-next 专名/长句与 weight≤9 碎片不并入，避免污染通用输入候选，`隔离地点`/`冠履颠倒`/`谢谢欸` 等低权词已剔除。
 - 重建产物：full.db.gz 16,423,498 B（533,377 条，`data_revision=2.1.22`）、IDXM 35,236,893 B、壳库 2,310,144 B、NWX1 4,046,850 B（84,823 条）；质量门禁 Top1 95% / Top5 100% / Top8 100% / noise@8 0%，繁体 0 / 一字表外单字 0 / 扩展区 0。
+
+## v0.9.147 词库切换白霜拼音（DATA_VERSION 2.2.0）
+
+- 上游：`gaboolic/rime-frost` 提交 `e69c8d9994ddc378d63a3f6e60e9122e9f29da9b`（2026-12-22，master，Merge PR #503 dict-2026-12-22），许可 GNU GPL v3.0；来源与使用/排除文件详见 `app/src/main/assets/dict/licenses/rime-frost-NOTICE.md`。
+- 不可变基线 `tools/lexicon/sources/base-rime-frost-e69c8d9.db.gz`（705,273 条，sha256 `769e86097aea71b8260270e6babf5c33740b525790bef364cd8c8a595b5185ae`）由 `tools/build_rime_frost_base.py` 确定性生成：核心表 8105/base/ext/others + 21 个领域细胞词库仅取 weight>0；排除 `corrections`、`composite`、`luna` 与上游默认未启用的 41448/GB18030-2022/tencent；按 import 顺序去重；附带 `tools/lexicon/quick_parases.tsv` 8 条快捷短语。
+- 权重校准：`CORE_MIN=100,000`；`PROJECT_WEIGHT_SCALE=3`，项目 TSV 权重×3 后与既有基础权重取较大值并封顶（无基础权重的新词保底进入核心层）；基础库多字 `weight<10` 的约 28 万条低频长尾裁剪（rime-frost 原始 weight=0/1–9 多为短语碎片与生僻名），避免低权整词抢占纠错/补全并控制 IDXM 体积；为产品关键回归词在项目 TSV 补入或校准「你好/公园/津贴表/公路大桥/回来了/高利贷/安息/安详」等条目，并在 `nextword_collocations.tsv` 补齐「会议认为/制度/服务/系统」搭配。
+- 引擎尺度适配：`MIN_SINGLE_SYLLABLE_RESPLIT_WEIGHT` 30,000→1,000（保留「西安/提案」，过滤「里昂」等低频重切）、`MIN_MIXED_INITIAL_COMPLETION_WEIGHT` 10,000→600（保留「外部/外包/外表/外边/外币、安心/按下/按需/安息/安详」等常用补全，排除「大公/档案馆」类低频/错音节词）、新增 `MIN_FULL_DICTIONARY_HIT_WEIGHT=1,000` 防止极低权整词抢先（如「谢新恩」）；纯声母 4 段组合层在已有高权整词或「3 字词+虚词」时让位（`g'l'd'q→格力电器/公路大桥`、`g'l'd'd→高利贷的`），已存在的 vendor 虚词补全可提到首屏。
+- 重建产物：full.db.gz 13,258,935 B / 407,858 条（`data_revision=2.2.0`；单字 3,726、多字 404,132）；IDXM 27,540,311 B（verify checked=2000 mismatches=0）；壳库 2,338,816 B；NWX1 2,103,304 B（42,993 条 / 16,619 前词，`MIN_SCORE=50`）；质量门禁 Top1 95.6% / Top5 100% / Top8 100% / noise@8 0%，繁体 0 / 繁简重复 0 / 扩展区 0 / 一级表外单字 0。
+- 覆盖审计：一级字 3500/3500（100%）；2/3/4/5 字词覆盖 23,328/23,727（98.3%）、4,147/4,217（98.3%）、1,909/1,930（98.9%）、123/126（97.6%）；成语 6,523/29,502（22.1%，裁剪 weight<10 长尾后的有意取舍）；核心抽查全部命中。
+

@@ -1,5 +1,13 @@
 # 拼音词典覆盖审计与补全报告（milanime / msime-pinyin.db）
 
+## 最新审计（v0.9.147 / DATA_VERSION 2.2.0，白霜拼音 rime-frost e69c8d9）
+
+- 基线：`tools/lexicon/sources/base-rime-frost-e69c8d9.db.gz`（sha256 `769e86097aea71b8260270e6babf5c33740b525790bef364cd8c8a595b5185ae`），由 `tools/build_rime_frost_base.py` 生成；清洗并裁剪多字 weight<10 长尾后 full.db 407,858 条（单字 3,726 / 3,500 字，多字 404,132）。
+- 质量：审计繁体 0、繁简重复组 0、一级表外单字 0、非基本区 0、扩展区 0、weight_zero 0；质量评测 Top1 95.6% / Top5 100% / Top8 100% / noise@8 0%。
+- 资产：`msime-pinyin.full.db.gz` 13,258,935 B；`msime-pinyin.idx` 27,540,311 B（verify checked=2000 mismatches=0）；`msime-pinyin.db` 2,338,816 B；`msime-nextword.bin` 2,103,304 B（42,993 条 / 16,619 前词）。
+- 覆盖率：一级字 3500/3500（100.00%）；常用词 2/3/4/5 字 23,328/23,727（98.3%）、4,147/4,217（98.3%）、1,909/1,930（98.9%）、123/126（97.6%）；成语 6,523/29,502（22.1%）；核心抽查全部命中。
+
+
 ## 最新审计（v0.9.139 / 2026-12-22）
 
 审计脚本：`python3 scripts/audit-dict-coverage.py --db /tmp/quality_audit/final_clean.db`

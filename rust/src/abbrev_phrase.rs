@@ -12,7 +12,7 @@
 //! 全部复用现有离线词库与 bigram 表，不新增模型或网络调用；仅在多段混合缩写时
 //! 才发生少量（通常 2~4 次）轻量探测，不进入全拼/普通输入的逐键热路径。
 
-use msime_engine::{Command, NgramTable, Session};
+use msime_engine::{CandidateSource, Command, NgramTable, Session};
 
 use crate::place_names::PLACE_NAMES;
 
@@ -28,6 +28,9 @@ const BIGRAM_WEIGHT: f64 = 2.0;
 /// 省/地级市短名在组合候选中的命名实体先验加分（约 2 nat，可覆盖常见功能词
 /// 与地名之间的词频差，例如「你好北京」与「你好比较」）。
 const PLACE_BONUS: f64 = 2.0;
+/// 词库整词词频达到该阈值时，纯声母输入已由词库完整命中（如 g'l'd'q→格力电器），
+/// 缩写组合层不再用「地名+高频词」合成候选覆盖它。
+const MIN_FULL_WORD_OVERRIDE_WEIGHT: i64 = 1_000;
 
 #[derive(Clone)]
 struct SpanWord {
@@ -240,9 +243,10 @@ pub(crate) fn build_abbrev_phrases(
     let pure_initial = !segs.iter().any(|s| crate::engine::is_complete_pinyin_syllable(s));
     // 混合输入中，供应商当前 Top1 若已与全部输入分段逐段对齐（如 `shenhuogf` → 神火股份），
     // 说明引擎/自定义词库已正确组合，合成层不得用高频通用词（神火官方）覆盖它；
-    // 纯声母 4 段（如 nhbj）仍允许地名词组覆盖 vendor 的误切「拈花把酒」。
-    if !pure_initial {
-        if let Some((_pred, cands)) = session.display_candidates_borrowed() {
+    // 纯声母 4 段（如 nhbj）仍允许词库薄弱时由地名词组覆盖低权误切「拈花把酒」，
+    // 但已有高权完整词库整词（如 g'l'd'q → 格力电器）时不得被「桂林地球」类组合抢占。
+    if let Some((_pred, cands)) = session.display_candidates_borrowed() {
+        if !pure_initial {
             if let Some(first) = cands.first() {
                 if !first.word.is_empty()
                     && !first.canonical_pinyin.is_empty()
@@ -251,6 +255,21 @@ pub(crate) fn build_abbrev_phrases(
                     return Vec::new();
                 }
             }
+        } else if cands.iter().take(48).any(|item| {
+            matches!(item.source, CandidateSource::Database)
+                && !item.sentence_association
+                && !item.fuzzy
+                && item.corrected_from.is_empty()
+                && item.weight >= MIN_FULL_WORD_OVERRIDE_WEIGHT
+                && ((item.word.chars().count() == segs.len()
+                        && canonical_matches_segments(item.canonical_pinyin.as_str(), &segs))
+                    // 4 段纯声母末尾是单字母虚词（如 g'l'd'd → 高利贷+的）时，
+                    // 已有高权 3 字词覆盖前三段，就保留 vendor 的虚词补全，不再塞地名词组。
+                    || (segs.len() == 4
+                        && item.word.chars().count() == 3
+                        && canonical_matches_segments(item.canonical_pinyin.as_str(), &segs[..3])))
+        }) {
+            return Vec::new();
         }
     }
     // (word, score)

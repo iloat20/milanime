@@ -35,10 +35,10 @@ fn single_initial_letters_expand_to_full_host_cap_and_keep_prefix_order() {
     assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
 
     for (letter, old_top, cap) in [
-        ("d", vec!["的", "得", "地", "对", "但", "等", "都", "到"], 40),
-        ("s", vec!["是", "上", "说", "所", "随", "数", "书", "三"], 40),
-        ("n", vec!["你", "年", "呢", "能", "那", "念", "哪", "内"], 40),
-        ("a", vec!["啊", "按", "安", "哎", "案", "暗", "俺", "唉"], 34),
+        ("d", vec!["的", "对", "但", "等", "都", "到", "多", "当"], 40),
+        ("s", vec!["是", "上", "时", "说", "所", "岁", "书", "三"], 40),
+        ("n", vec!["年", "你", "呢", "能", "那", "拿", "内", "您"], 40),
+        ("a", vec!["啊", "按", "爱", "哎", "唉", "阿", "安", "俺"], 34),
     ] {
         let snap = type_snapshot(letter);
         assert_eq!(snap.preedit, letter);

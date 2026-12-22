@@ -215,8 +215,10 @@ def verify(db_path: str, idx_path: str, sample: int) -> dict:
     val_blob = _slice(raw, sec["val_blob"])
     jp_blob = _slice(raw, sec["jp_blob"])
 
+    # 切片只拷贝一次；若放在列表推导里每次重复复制 7 MB 数组会退化为 O(n²)。
+    exact_arr = _slice(raw, sec["exact_arr"])
     exact = [
-        ENTRY_STRUCT.unpack_from(_slice(raw, sec["exact_arr"]), i * ENTRY_STRUCT.size)
+        ENTRY_STRUCT.unpack_from(exact_arr, i * ENTRY_STRUCT.size)
         for i in range(idx["n_exact"])
     ]
     rows_arr = _slice(raw, sec["rows_arr"])

@@ -30,7 +30,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_1_22";
+pub const DICT_CONTENT_ID: &str = "dict-v2_2_0";
 
 /// 单次 pushKey 最多返回的候选数（v0.9.94：单字母初始查询默认只返回 24 行，
 /// 单字母/短拼音场景由 [expand_single_letter_candidates] 调用引擎宿主展开接口取回被暂存候选，
@@ -40,10 +40,12 @@ const MAX_CANDIDATES: usize = 40;
 
 /// 完整单音节输入下，词典把单音节重新切分为双音节得到的词组（如 liang → li'ang 里昂）
 /// 只有达到该词频阈值才保留（如 xi'an 西安 203559、ti'an 提案 32062），低频重切词过滤。
-const MIN_SINGLE_SYLLABLE_RESPLIT_WEIGHT: i64 = 30_000;
+const MIN_SINGLE_SYLLABLE_RESPLIT_WEIGHT: i64 = 1_000;
 /// 混合输入「完整音节 + 末尾声母前缀」（如 da'g / an'x / sh'g）的词频下限：
 /// 只保留常用整词补全，过滤词库尾部生僻/拼凑搭配，避免展开候选全是低频词。
-const MIN_MIXED_INITIAL_COMPLETION_WEIGHT: i64 = 10_000;
+const MIN_MIXED_INITIAL_COMPLETION_WEIGHT: i64 = 600;
+/// 极低权词条不能作为「完整词典命中」抢占纠错/补全首屏（rime-frost 尾部存在 weight<100 的短语碎片）。
+const MIN_FULL_DICTIONARY_HIT_WEIGHT: i64 = 1_000;
 /// v0.9.103：硬分层前先收集 vendor 热路径上限（96）内的候选，稳定分桶后再截到 40；
 /// 避免纠错/模糊行在 vendor 输出中靠前时把精确候选挤出展示池。
 const CANDIDATE_POOL_LIMIT: usize = 96;
@@ -1626,6 +1628,7 @@ fn is_full_dictionary_hit(preedit: &str, item: &msime_engine::WordItem) -> bool 
         || item.fuzzy
         || !item.corrected_from.is_empty()
         || item.word.chars().count() < 2
+        || item.weight < MIN_FULL_DICTIONARY_HIT_WEIGHT
     {
         return false;
     }
@@ -2031,8 +2034,16 @@ fn snapshot_of_into(engine: &mut Engine) {
     // 已有完整匹配输入的词库简拼整词（如 w's'm -> 为什么）时不再合成“我是吗”；仅在没有全输入整词时补全。
     if !dict_leader {
         for syn in synth_front.iter().rev() {
-            if out.candidates.iter().any(|w| w == syn) {
-                continue;
+            // 供应商候选池里已存在的“词+虚词”补全（如 g'l'd'd 的高利贷的）也要提到首屏，
+            // 不能因去重直接跳过而留在低频同音组合之后。
+            if let Some(pos) = out.candidates.iter().position(|w| w == syn) {
+                if pos == 0 {
+                    continue;
+                }
+                out.candidates.remove(pos);
+                if pos < out.sources.len() {
+                    out.sources.remove(pos);
+                }
             }
             out.candidates.insert(0, syn.clone());
             out.sources.insert(0, CAND_SOURCE_JIANPIN);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 从不可变基线源与可审计 TSV 词表幂等重建米兰键盘离线词典：
-#   sources/base-2.1.21.db.gz + 项目 TSV → 清洗/词频校准 → msime-pinyin.full.db.gz
+#   sources/base-rime-frost-e69c8d9.db.gz（白霜拼音） + 项目 TSV → 清洗/词频校准 → msime-pinyin.full.db.gz
 #     → tools/lexicon/msime-pinyin.full.db.gz（完整 SQLite 源）
 #     → app/src/main/assets/dict/msime-pinyin.idx（IDXM v1 只读 mmap 索引）
 #     → app/src/main/assets/dict/msime-pinyin.db（最小 schema 壳）
@@ -26,7 +26,7 @@ python3 tools/build_clean_lexicon.py \
   --syllables tools/lexicon/syllables_413.txt \
   --overrides tools/lexicon/polyphone_overrides.tsv \
   --out-db "$FULL" \
-  --revision 2.1.22
+  --revision 2.2.0
 gzip -9 -n -c "$FULL" > "$SRC_GZ.tmp"
 mv "$SRC_GZ.tmp" "$SRC_GZ"
 python3 tools/build_pinyin_index.py "$FULL" "$IDX" --verify-sample 2000
