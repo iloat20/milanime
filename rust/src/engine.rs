@@ -1821,6 +1821,9 @@ fn snapshot_of_into(engine: &mut Engine) {
             if word.is_empty() {
                 continue;
             }
+            if item.sentence_association && crate::candidate_hygiene::has_rare_han(word) {
+                continue;
+            }
             let (ah, bh) = hash_bytes_pair(word.as_bytes(), 0xcbf29ce484222325, 0x243f6a8885a308d3);
             let h = ah ^ bh.rotate_left(29) ^ (word.len() as u64).wrapping_mul(0x9e3779b97f4a7c15);
             let (slot, duplicate) = seen_buckets.find(h, word, &out.candidates[..out_count]);
@@ -1903,6 +1906,9 @@ fn snapshot_of_into(engine: &mut Engine) {
             }
         }
         if word.is_empty() {
+            continue;
+        }
+        if item.sentence_association && crate::candidate_hygiene::has_rare_han(word) {
             continue;
         }
         let (ah, bh) = hash_bytes_pair(word.as_bytes(), 0xcbf29ce484222325, 0x243f6a8885a308d3);

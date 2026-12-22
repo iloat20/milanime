@@ -9,6 +9,7 @@
 //! - candidates / preedit：阶段 6 新增的只读快照接口，用于 select 后刷新候选栏与显示正在输入的拼音。
 
 pub mod abbrev_phrase;
+pub(crate) mod candidate_hygiene;
 pub mod engine;
 pub mod place_names;
 pub mod rerank;

@@ -22,6 +22,7 @@ FULL="$TMP/full.db"
 gunzip -c "$SRC_GZ" > "$FULL"
 python3 scripts/merge-common-lexicon.py --db "$FULL" --en-db "$EN_DB" --tsv tools/lexicon/common_lexicon.tsv
 python3 scripts/merge-common-lexicon.py --db "$FULL" --en-db "$EN_DB" --tsv tools/lexicon/finance_stock_lexicon.tsv
+python3 scripts/merge-common-lexicon.py --db "$FULL" --en-db "$EN_DB" --tsv tools/lexicon/supplement_common_v2.tsv
 gzip -9 -n -c "$FULL" > "$SRC_GZ.tmp"
 mv "$SRC_GZ.tmp" "$SRC_GZ"
 python3 tools/build_pinyin_index.py "$FULL" "$IDX" --verify-sample 2000
