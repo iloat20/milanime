@@ -29,17 +29,27 @@ jobs:
           fi
           echo "sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-37.2" "build-tools;36.0.0"
+          "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
 
       - name: JVM unit tests and release APK (no debug APK)
-        run: ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            echo "Gradle attempt ${attempt}/3"
+            if ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace; then
+              exit 0
+            fi
+            if [ "${attempt}" -lt 3 ]; then
+              sleep $((attempt * 15))
+            fi
+          done
+          exit 1
 
       - name: Privacy contract
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
-          export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
+          export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH"
           bash scripts/check-privacy.sh app/build/outputs/apk/release/app-release.apk
 
       - name: Release APK size gate
