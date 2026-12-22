@@ -367,6 +367,8 @@ thread_local! {
     // v0.9.96：按用户明确要求恢复默认开启（Prefs/设置页开关保留，可手动关闭）。
     static NEURAL_ENABLED: Cell<bool> = const { Cell::new(true) };
     static FUZZY_ENABLED: Cell<bool> = const { Cell::new(true) };
+    /// 宿主同步的「不再推荐」隐藏词集合；过滤策略已从 Kotlin 候选层迁入 Rust。
+    static HIDDEN_WORDS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// 最近一次按键同步路径的分段耗时（微秒）：送引擎组字 / 取展示快照 / 本地重排层。
     /// 供主机基准拆分热点，不暴露输入内容。
     static HOT_CHAR_US: Cell<u64> = const { Cell::new(0) };
@@ -2345,11 +2347,27 @@ fn refresh_snapshot(engine: &mut Engine, allow_sentence_infer: bool) {
     // apply_usage_order 的比较器先按硬分层桶号排序，因此它返回后桶序已保证单调；
     // 无需在末尾重复做一次全量分层（此前每次收尾都多跑一遍 40 候选分桶）。
     apply_usage_order(engine);
+    finalize_snapshot_buf(engine);
     engine.snapshot_valid = true;
 }
 
 /// pushKeySnapshot(key)：推入按键并一次性返回组成状态 + 预编辑串 + 是否联想 + 候选列表。
 /// 生产路径（JNI）使用 with 版本直接借用 engine 内部复用的快照缓冲，避免每键分配/克隆。
+/// v0.9.148：Rust 引擎侧候选卫生过滤（原 Kotlin CandidateFilter 迁入）。
+/// 在静态/神经/句模型重排与累计词频排序之后执行，保持其余候选相对顺序不变。
+fn finalize_snapshot_buf(engine: &mut Engine) {
+    let Engine { snapshot_buf: snap, .. } = engine;
+    HIDDEN_WORDS.with(|hidden| {
+        let hidden = hidden.borrow();
+        crate::candidate_policy::filter_in_place(
+            snap.preedit.as_str(),
+            &mut snap.candidates,
+            &mut snap.sources,
+            &hidden,
+        );
+    });
+}
+
 pub fn push_key_snapshot_with<R>(key: &str, f: impl FnOnce(&UiSnapshot) -> R) -> R {
     ENGINE.with(|cell| {
         let mut borrow = cell.borrow_mut();
@@ -2380,6 +2398,7 @@ pub fn push_key_snapshot_with<R>(key: &str, f: impl FnOnce(&UiSnapshot) -> R) ->
         );
         sentence_keyboard_rerank_buf(engine, false);
         apply_usage_order(engine);
+        finalize_snapshot_buf(engine);
         engine.snapshot_valid = true;
         HOT_RERANK_US.with(|c| c.set(t_rerank.elapsed().as_micros() as u64));
         f(&engine.snapshot_buf)
@@ -2801,6 +2820,29 @@ pub fn is_prediction() -> bool {
         Some(engine) => engine.session.display_snapshot().prediction,
         None => false,
     })
+}
+
+/// setHiddenWords(words)：同步用户的「不再推荐」隐藏词集合（v0.9.148 迁入 Rust 候选策略层）。
+/// 集合变化时作废当前展示快照，保证下次刷新重新生成候选并应用新的过滤规则。
+pub fn set_hidden_words(words: Vec<String>) {
+    let next: HashSet<String> = words.into_iter().filter(|w| !w.is_empty()).collect();
+    let changed = HIDDEN_WORDS.with(|cell| {
+        let mut cur = cell.borrow_mut();
+        if *cur == next {
+            false
+        } else {
+            *cur = next;
+            true
+        }
+    });
+    if changed {
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.snapshot_valid = false;
+                engine.sentence_pending = false;
+            }
+        });
+    }
 }
 
 /// setPredictionAllowed(allowed)：临时开关联想（英文模式关掉，切回中文再打开）。

@@ -2059,25 +2059,23 @@ class ImeService : InputMethodService() {
             updateActionEnabled()
             return
         }
-        // 组字态：只过滤用户主动隐藏的词，不再按音节数硬删合理长词/短语；
-        // 中英混输、重复尾字母纠错与搭配提升统一交给 CandidateRanker 排序。
+        // v0.9.148：候选过滤已迁入 Rust 引擎快照尾声（隐藏词、纯英文/伪混输卫生），
+        // Kotlin 不再调用 CandidateFilter；组字态排序仍由 CandidateRanker/纠错/记忆策略处理。
         val plan = if (composing) CandidateRanker.plan(preedit) else null
         val start = offset + 4
         // v0.9.101：JNI 直接传干净候选词面 + 单串来源标签（"012..."），不再逐候选截取前缀分配新字符串。
         val sourceDigits = s[offset + 3]
         val rawCount = (s.size - start).coerceAtLeast(0)
         // v0.9.129：快照候选用只读切片视图直接引用 JNI 数组；来源草稿数组复用，避免每键两份集合分配。
-        val rawWords: List<String> = if (rawCount == 0) emptyList() else SnapshotWords(s, start, rawCount)
+        val list: List<String> = if (rawCount == 0) emptyList() else SnapshotWords(s, start, rawCount)
+        val baseMap: IntArray? = null
         if (snapshotSourceScratch.size < rawCount) snapshotSourceScratch = IntArray(rawCount)
         val rawSources = snapshotSourceScratch
         for (i in 0 until rawCount) {
             val d = if (i < sourceDigits.length) sourceDigits[i] - '0' else CandidateSources.EXACT
             rawSources[i] = if (d in 0..9) d else CandidateSources.EXACT
         }
-        val filtered = CandidateFilter.filter(rawWords, hiddenWords, if (composing) preedit else "", rawSources)
-        val list = filtered.words
-        val baseMap = filtered.baseMap
-        var listSources: IntArray? = filtered.sources
+        var listSources: IntArray? = rawSources
         // 组字态候选重排：整词英文置顶、中英混输补全、笔误纠错提升、本机上下文搭配提升
         if (composing && list.isNotEmpty()) {
             // 复用逐键草稿数组：CandidateRanker 只读取前 list.size 个引擎下标，避免每键分配 IntArray
@@ -2434,6 +2432,7 @@ class ImeService : InputMethodService() {
             val sp = Prefs.prefs(this)
             hiddenWordsVer = sp.getInt("hidden_words_ver", 0)
             hiddenWords.clear()
+            syncHiddenWordsToEngine()
         } catch (_: Throwable) {}
     }
 
@@ -2441,8 +2440,19 @@ class ImeService : InputMethodService() {
     private fun syncHiddenWordsIfChanged() {
         try {
             val ver = Prefs.prefs(this).getInt("hidden_words_ver", 0)
-            if (ver != hiddenWordsVer) loadHiddenWords()
+            if (ver != hiddenWordsVer) loadHiddenWords() else syncHiddenWordsToEngine()
         } catch (_: Throwable) {}
+    }
+
+    /** v0.9.148：隐藏词过滤已迁入 Rust；引擎就绪时把当前集合同步给 native 策略层 */
+    private fun syncHiddenWordsToEngine() {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        val words = hiddenWords.toTypedArray()
+        enginePost {
+            try { NativeBridge.setHiddenWords(words) } catch (t: Throwable) {
+                Log.w(TAG, "同步隐藏词集合失败", t)
+            }
+        }
     }
 
     /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
