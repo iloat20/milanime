@@ -116,6 +116,77 @@ pub struct QjIndex {
     single_char_values: OnceLock<HashSet<String>>,
 }
 
+/// 统一音节模式：把精确同音、前缀同音节、末音节兄弟扩展、音节续接、首字母展开收口到同一查询入口。
+/// `.qj` 是零拷贝 mmap + 音节区间索引；该模式直接映射为「键前缀 + 音节数约束 + 排除键 + 条数上限」。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyllableCountFilter {
+    /// 键的音节数恰好等于 n（超过编号上限时按 >= n 处理，与旧索引一致）。
+    Exactly(usize),
+    /// 键的音节数至少为 n（用于多音节续接）。
+    AtLeast(usize),
+    /// 键必须只有一个音节（单键/首字母展开）。
+    SingleSyllable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyllablePattern {
+    /// 以 `'` 或空格分隔的音节键前缀（可包含未完整音节的前缀，如 `da'yu` 或 `ping'guo'`）。
+    pub prefix: String,
+    pub filter: SyllableCountFilter,
+    pub exclude_keys: Vec<String>,
+    pub limit: usize,
+}
+
+impl SyllablePattern {
+    pub fn exact_syllables(prefix: impl Into<String>, syllable_count: usize, limit: usize) -> Self {
+        Self {
+            prefix: prefix.into(),
+            filter: SyllableCountFilter::Exactly(syllable_count),
+            exclude_keys: Vec::new(),
+            limit,
+        }
+    }
+
+    /// 末音节兄弟扩展（如 da'yu → da'yue/da'yuan）：限制同音节数并排除精确键自身。
+    pub fn sibling_extension(
+        prefix: impl Into<String>,
+        syllable_count: usize,
+        exclude_key: impl Into<String>,
+        limit: usize,
+    ) -> Self {
+        Self {
+            prefix: prefix.into(),
+            filter: SyllableCountFilter::Exactly(syllable_count),
+            exclude_keys: vec![exclude_key.into()],
+            limit,
+        }
+    }
+
+    /// 完整音节续接（如 ping'guo' 追加 extra 个音节）。
+    pub fn continued_syllables(
+        prefix: impl Into<String>,
+        syllable_count: usize,
+        limit: usize,
+    ) -> Self {
+        Self {
+            prefix: prefix.into(),
+            filter: SyllableCountFilter::AtLeast(syllable_count),
+            exclude_keys: Vec::new(),
+            limit,
+        }
+    }
+
+    /// 单音节首字母展开。
+    pub fn initial(prefix: impl Into<String>, limit: usize) -> Self {
+        Self {
+            prefix: prefix.into(),
+            filter: SyllableCountFilter::SingleSyllable,
+            exclude_keys: Vec::new(),
+            limit,
+        }
+    }
+}
+
 impl QjIndex {
     /// mmap 并校验 `.qj` 词库容器；任何一步失败返回 `None`，由调用方回退 IDXM / SQLite。
     #[allow(unsafe_code)]
@@ -389,44 +460,56 @@ impl QjIndex {
         space_key.iter().filter(|&&b| b == b' ').count() + 1
     }
 
-    /// 与旧 `key_prefix_in_syllables` 同语义：按音节数过滤前缀范围内的键，再按词频规范排序截断。
-    pub fn key_prefix_in_syllables(&self, prefix: &str, syllable_count: usize, limit: usize) -> Vec<DictRow> {
-        if prefix.is_empty() || syllable_count == 0 || limit == 0 {
+    /// 统一模式查询：所有 `.qj` 音节形态查询的唯一入口（精确同音/前缀同音节/兄弟扩展/续接/首字母）。
+    pub fn query_pattern(&self, pattern: &SyllablePattern) -> Vec<DictRow> {
+        if pattern.prefix.is_empty()
+            || pattern.limit == 0
+            || matches!(pattern.filter, SyllableCountFilter::Exactly(0) | SyllableCountFilter::AtLeast(0))
+            || matches!(pattern.filter, SyllableCountFilter::SingleSyllable)
+                && pattern.prefix.is_empty()
+        {
             return Vec::new();
         }
-        let probe = Self::space_probe(prefix);
+        let probe = Self::space_probe(&pattern.prefix);
         let range = self.prefix_range(probe.as_ref(), 0..self.key_count);
-        let overflow = syllable_count > crate::format::MAXIMUM_NUMBERED_SYLLABLES;
         let mut out = Vec::new();
+        let mut scratch = Vec::new();
         for entry in range {
-            let count = Self::syllable_count(self.entry_key_bytes(entry));
-            let matches = if overflow { count >= syllable_count } else { count == syllable_count };
-            if matches {
-                self.emit_row(entry, &mut out);
+            let key_bytes = self.entry_key_bytes(entry);
+            let count = Self::syllable_count(key_bytes);
+            let matches = match pattern.filter {
+                SyllableCountFilter::Exactly(n) => {
+                    if n > crate::format::MAXIMUM_NUMBERED_SYLLABLES { count >= n } else { count == n }
+                }
+                SyllableCountFilter::AtLeast(n) => count >= n,
+                SyllableCountFilter::SingleSyllable => !key_bytes.contains(&b' '),
+            };
+            if !matches {
+                continue;
             }
+            if !pattern.exclude_keys.is_empty() {
+                let key = Self::key_to_apostrophe(self.entry_key(entry));
+                if pattern.exclude_keys.iter().any(|excluded| excluded == key.as_str()) {
+                    continue;
+                }
+            }
+            scratch.clear();
+            self.emit_row(entry, &mut scratch);
+            out.append(&mut scratch);
         }
         Self::sort_canonical(&mut out);
-        out.truncate(limit);
+        out.truncate(pattern.limit);
         out
+    }
+
+    /// 与旧 `key_prefix_in_syllables` 同语义：按音节数过滤前缀范围内的键，再按词频规范排序截断。
+    pub fn key_prefix_in_syllables(&self, prefix: &str, syllable_count: usize, limit: usize) -> Vec<DictRow> {
+        self.query_pattern(&SyllablePattern::exact_syllables(prefix, syllable_count, limit))
     }
 
     /// 单字/首字母展开：键不含空格（单音节）且在 prefix 范围内。
     pub fn initial_prefix(&self, prefix: &str, limit: usize) -> Vec<DictRow> {
-        if prefix.is_empty() || limit == 0 {
-            return Vec::new();
-        }
-        let probe = Self::space_probe(prefix);
-        let range = self.prefix_range(probe.as_ref(), 0..self.key_count);
-        let mut out = Vec::new();
-        for entry in range {
-            if self.entry_key_bytes(entry).contains(&b' ') {
-                continue;
-            }
-            self.emit_row(entry, &mut out);
-        }
-        Self::sort_canonical(&mut out);
-        out.truncate(limit);
-        out
+        self.query_pattern(&SyllablePattern::initial(prefix, limit))
     }
 
     fn single_char_values(&self) -> &HashSet<String> {

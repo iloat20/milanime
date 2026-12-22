@@ -291,3 +291,52 @@ fn probe_gate_skips_clean_pinyin_and_short_inputs() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn auto_probe_generates_variants_in_rust() {
+    let _guard = lock_engine();
+    let (work, dict) = setup_dict("autoprobe");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    milanime::engine::reset();
+    for ch in "nihkao".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    let out = milanime::engine::probe_auto_correction("");
+    assert_eq!(out.first().map(String::as_str), Some("nihao"), "Rust 变体生成应找到 nihao，实际={out:?}");
+    assert!(out.iter().skip(1).any(|w| w == "你好"), "应返回「你好」，实际={out:?}");
+    // 模型提示以空格分隔串传入时仍与本地生成变体合并去重。
+    let out2 = milanime::engine::probe_auto_correction("nihao");
+    assert_eq!(out2.first().map(String::as_str), Some("nihao"), "模型提示参与后仍应选 nihao，实际={out2:?}");
+    milanime::engine::reset();
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn poll_rescoring_debounces_and_stops_when_idle() {
+    let _guard = lock_engine();
+    let (work, dict) = setup_dict("pollrescore");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    milanime::engine::reset();
+    assert_eq!(milanime::engine::poll_rescoring(), -1, "空闲时轮询应立即停止");
+    let mut status = -1;
+    for input in ["woyaoyigepingguohejuzi", "wobuzhidaonizaishuoshenme", "jintiantianqihenbucuowomenquwanba"] {
+        milanime::engine::reset();
+        for ch in input.chars() {
+            let _ = milanime::engine::push_key_snapshot(&ch.to_string());
+        }
+        status = milanime::engine::poll_rescoring();
+        if status == 0 { break; }
+    }
+    assert_eq!(status, 0, "长句待重排时按键后 80ms 防抖内应返回继续轮询");
+    std::thread::sleep(std::time::Duration::from_millis(95));
+    status = milanime::engine::poll_rescoring();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while status == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        status = milanime::engine::poll_rescoring();
+    }
+    assert_eq!(status, 1, "防抖后后台句模型完成应返回 1 并应用候选");
+    assert_eq!(milanime::engine::poll_rescoring(), -1, "应用完成后再次轮询应停止");
+    milanime::engine::reset();
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}

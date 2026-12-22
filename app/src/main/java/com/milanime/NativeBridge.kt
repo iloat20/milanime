@@ -70,6 +70,17 @@ object NativeBridge {
      */
     external fun probeCorrections(variants: String): Array<String>
 
+    /**
+     * v0.9.151：纠错变体生成与加权编辑代价模型迁入 Rust 后的一体化探测入口。
+     * 传入离线 Seq2Seq 模型提示串（可为空），由 Rust 生成一处编辑变体、按代价排序并试算。
+     */
+    external fun probeAutoCorrection(modelHint: String): Array<String>
+
+    /**
+     * v0.9.151：整句异步重排空闲轮询：0=继续 20ms 轮询，1=已更新候选，-1=空闲/超时停止。
+     */
+    external fun pollRescoring(): Int
+
     /** 清空组合状态 */
     external fun reset()
 
