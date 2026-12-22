@@ -1082,7 +1082,10 @@ class KeyboardView(context: Context) : View(context) {
         val keyH = rect.height()
 
         when {
-            key.icon == Icon.SHIFT -> drawShiftIcon(canvas, rect, fg, keyH)
+            key.icon == Icon.SHIFT -> drawShiftIcon(
+                canvas, rect, fg, keyH,
+                filled = effectiveShift || capsLocked
+            )
             key.icon == Icon.BACKSPACE -> drawBackspaceIcon(canvas, rect, fg, keyH)
             key.value == KEY_LANG -> drawLangKey(canvas, rect, keyH)
             key.style == KeyStyle.ACTION -> drawLabel(canvas, rect, key.label, fg, keyH)
@@ -1151,8 +1154,8 @@ class KeyboardView(context: Context) : View(context) {
         )
     }
 
-    /** Shift 图标：描边的向上箭头（参考图线宽约 1.6dp） */
-    private fun drawShiftIcon(canvas: Canvas, rect: RectF, color: Int, keyH: Float) {
+    /** Shift 图标：未激活为描边向上箭头，大写生效（Shift/Caps/句首自动大写）时为实心箭头。 */
+    private fun drawShiftIcon(canvas: Canvas, rect: RectF, color: Int, keyH: Float, filled: Boolean = false) {
         val cx = rect.centerX()
         val cy = rect.centerY()
         val s = keyH
@@ -1170,9 +1173,14 @@ class KeyboardView(context: Context) : View(context) {
         iconPath.lineTo(cx + stem, shoulder)
         iconPath.lineTo(cx + head, shoulder)
         iconPath.close()
-        iconStrokePaint.color = color
-        iconStrokePaint.strokeWidth = 1.6f * density
-        canvas.drawPath(iconPath, iconStrokePaint)
+        if (filled) {
+            iconFillPaint.color = color
+            canvas.drawPath(iconPath, iconFillPaint)
+        } else {
+            iconStrokePaint.color = color
+            iconStrokePaint.strokeWidth = 1.6f * density
+            canvas.drawPath(iconPath, iconStrokePaint)
+        }
     }
 
     /** 退格图标：描边的左向标签形状 + 内部叉（参考图线宽约 1.6dp） */
