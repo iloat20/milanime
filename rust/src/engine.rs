@@ -44,6 +44,11 @@ const MIN_SINGLE_SYLLABLE_RESPLIT_WEIGHT: i64 = 1_000;
 /// 混合输入「完整音节 + 末尾声母前缀」（如 da'g / an'x / sh'g）的词频下限：
 /// 只保留常用整词补全，过滤词库尾部生僻/拼凑搭配，避免展开候选全是低频词。
 const MIN_MIXED_INITIAL_COMPLETION_WEIGHT: i64 = 600;
+/// 混合输入「完整音节 + 末尾声母前缀」的二字节词配额：高频词优先，
+/// 超过配额的二字节词仍可按 600 词频兜底，低频尾部不再铺满候选；最长保留 24 个二字节词，
+/// 余下位置留给单字兜底（总候选上限 40）。
+const MIN_MIXED_INITIAL_TWO_CHAR_WEIGHT: i64 = 50;
+const MIXED_INITIAL_TWO_CHAR_QUOTA: usize = 24;
 /// 极低权词条不能作为「完整词典命中」抢占纠错/补全首屏（rime-frost 尾部存在 weight<100 的短语碎片）。
 const MIN_FULL_DICTIONARY_HIT_WEIGHT: i64 = 1_000;
 /// v0.9.103：硬分层前先收集 vendor 热路径上限（96）内的候选，稳定分桶后再截到 40；
@@ -993,6 +998,24 @@ fn within_one_edit(raw: &str, read: &str) -> bool {
     }
 }
 
+/// 末音节是完整音节被更长音节扩展（如 da'yu → da'yue）：属于前缀补全而非简拼缩写。
+fn is_terminal_syllable_extension(pinyin: &str, canonical: &str) -> bool {
+    let short: Vec<&str> = pinyin.split('\'').filter(|s| !s.is_empty()).collect();
+    let full: Vec<&str> = canonical.split('\'').filter(|s| !s.is_empty()).collect();
+    if short.len() < 2 || short.len() != full.len() {
+        return false;
+    }
+    if short[..short.len() - 1] != full[..full.len() - 1] {
+        return false;
+    }
+    let s = short[short.len() - 1];
+    let f = full[full.len() - 1];
+    s.len() >= 2
+        && f.len() > s.len()
+        && f.starts_with(s)
+        && msime_engine::is_complete_pinyin_input(s)
+}
+
 fn classify_candidate(
     preedit: &str,
     shape: &InputShape,
@@ -1092,7 +1115,11 @@ fn classify_candidate(
     let abbreviated = is_segment_abbreviation(item.pinyin.as_str(), item.canonical_pinyin.as_str())
         || fuzzy_initialism_matches(item.pinyin.as_str(), item.canonical_pinyin.as_str());
     if raw.clone().eq(pinyin.clone()) {
-        return if abbreviated {
+        return if is_terminal_syllable_extension(item.pinyin.as_str(), item.canonical_pinyin.as_str()) {
+            // 末音节完整但被更长音节扩展（da'yu → 大约 da'yue）：是同拼写前缀补全，
+            // 放补全桶排在精确同音词之后，不能冒充简拼挤到精确词前面。
+            CAND_SOURCE_COMPLETION
+        } else if abbreviated {
             CAND_SOURCE_JIANPIN
         } else {
             // 输入全部读完、候选是更长词（如 ni'hao → 你好像）：作为补全桶，排在精确之后。
@@ -1933,6 +1960,7 @@ fn snapshot_of_into(engine: &mut Engine) {
     seen_buckets.clear();
     let shape = InputShape::from_preedit(preedit);
     let mixed_trailing_initial = mixed_trailing_initial_segments(preedit);
+    let mut mixed_initial_two_char_kept = 0usize;
     // 完整单音节且未显式隔音：若同时存在 canonical 无撇号、与 raw 完全相等的单字，
     // 则 li'ang 这类重切词组只是同拼写下的低频歧义，不应压过常用单字。
     let single_syllable_complete = !preedit.contains('\'')
@@ -1997,9 +2025,26 @@ fn snapshot_of_into(engine: &mut Engine) {
                     .split('\'')
                     .filter(|seg| !seg.is_empty())
                     .count();
-                if canonical_segments != input_segments
-                    || item.weight < MIN_MIXED_INITIAL_COMPLETION_WEIGHT
-                {
+                if canonical_segments != input_segments {
+                    continue;
+                }
+                let word_chars = word.chars().count();
+                let pure_han_word = word
+                    .chars()
+                    .all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+                if pure_han_word && word_chars == input_segments {
+                    // 完整音节 + 末声母：同一音节数的二字节词是主力候选，按词频取前 24 个，
+                    // 不再用 600 高门槛把它们砍到只剩几个；超配额的低频尾部仍按 600 兜底。
+                    if item.weight < MIN_MIXED_INITIAL_TWO_CHAR_WEIGHT {
+                        continue;
+                    }
+                    if mixed_initial_two_char_kept >= MIXED_INITIAL_TWO_CHAR_QUOTA
+                        && item.weight < MIN_MIXED_INITIAL_COMPLETION_WEIGHT
+                    {
+                        continue;
+                    }
+                    mixed_initial_two_char_kept += 1;
+                } else if item.weight < MIN_MIXED_INITIAL_COMPLETION_WEIGHT {
                     continue;
                 }
             }

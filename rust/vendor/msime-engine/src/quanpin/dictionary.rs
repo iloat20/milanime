@@ -90,6 +90,7 @@ pub const SENTENCE_DECODE_CACHE_CAPACITY: usize = 512;
 /// `RowCacheBatch` 一段读事务最长持续的时间。词典的忙等待上限 `BUSY_TIMEOUT` 是 250 ms，这一段要远小于它，别的连接提交时才不会因为一次长刷新等到超时。
 const ROW_CACHE_BATCH_SPAN: Duration = Duration::from_millis(20);
 /// A single-letter query returns at most this many rows until `expand_initial_candidates`.
+const SPARSE_EXACT_PREFIX_SIBLING_THRESHOLD: usize = 12;
 pub const INITIAL_CANDIDATE_LIMIT: usize = 24;
 pub const SPARSE_FALLBACK_THRESHOLD: usize = 8;
 /// Twice the series cache's capacity: more keys than that cannot all still be cached.
@@ -1784,6 +1785,27 @@ impl QuanpinDictionary {
                     .iter()
                     .filter(|item| item.canonical_pinyin == partial_segmentation)
                     .count();
+                // 精确同音词过少且输入已被该切分完整消费（如 da'yu）时，补入末音节扩展的同音节词
+                // （da'yue/da'yuan/da'yun 的 2 字词），作为补全候选排在精确同音词之后；
+                // 前缀切分（zhong'gu 从 zhongguo 截短而来）不触发，避免把无关拼音补进来。
+                let raw_letters = raw.bytes().filter(|b| b.is_ascii_lowercase()).count();
+                let consumed_letters: usize = partial.iter().map(String::len).sum();
+                if raw_letters == consumed_letters
+                    && exact_rows < SPARSE_EXACT_PREFIX_SIBLING_THRESHOLD
+                    && partial.len() >= 2
+                    && has_only_complete_pinyin_segments(partial)
+                {
+                    let extras = self.database.query_prefix_sibling_rows(partial);
+                    if !extras.is_empty() {
+                        let mut seen: std::collections::HashSet<String> =
+                            rows.iter().map(|item| item.word.to_string()).collect();
+                        for item in matched_items(extras, partial_segmentation) {
+                            if seen.insert(item.word.to_string()) {
+                                rows.push(item);
+                            }
+                        }
+                    }
+                }
                 let longer = self.longer_phrase_candidates(partial_segmentation, partial);
                 if !longer.is_empty() {
                     if exact_rows < self.first_page_rows.get() {
