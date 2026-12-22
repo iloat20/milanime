@@ -43,3 +43,10 @@ bash scripts/rebuild-lexicon.sh              # 合并原创词表并重建 full.
   一个多/日起…）。
 - `idioms_benchmark.tsv` 中大量生僻/书面成语未回写：与原词典「四字及以上仅保留
   权重 ≥500」的裁剪策略一致，仅在基准中统计覆盖率。
+
+## v0.9.139 词源与锁文件
+
+- 新增不可变基线 `tools/lexicon/sources/base-2.0.55.db.gz`（由 v0.9.138 的 `msime-pinyin.full.db.gz` 固定，sha256 `c128491d7b40894e49f960ede87a62cc2f64d4b7df21260b49593e51e8d4e83c`）。
+- 新增 `tools/lexicon/sources.lock.json` 登记基线 sha256、3 个活跃项目 TSV（common / finance / supplement_v2）及 wordfreq 语言；重建前强制校验 sha256。
+- 新增 `tools/lexicon/stoplist.tsv`（数量碎片、3+ 同字重复）、`tools/lexicon/syllables_413.txt`、`tools/lexicon/polyphone_overrides.tsv`；`eval/lexicon_quality_v1.tsv` 为质量评测集。
+- 复现：`bash scripts/rebuild-lexicon.sh`（只读基线源，不原地吞并）。
