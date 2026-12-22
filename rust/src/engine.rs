@@ -621,8 +621,9 @@ pub fn init(dict_dir: &str) -> bool {
     // 不参与任何候选排序或学习语义。
     let diag = |name: &str| std::env::var(name).map(|v| v == "1").unwrap_or(false);
     let mut options = SessionOptions::new(paths.clone());
-    // 学习开关：普通输入框开（个人词频/联想 ngram），密码等敏感输入框临时关
-    options.learning = learning;
+    // 学习读取始终开启：排序/个人模型不随输入框类型变化。
+    // 学习写入由运行期 set_learning_writes_enabled 单独静音（私有输入只吞写入，不重建会话、不改排序）。
+    options.learning = true;
     let mut fuzzy_rules = if FUZZY_ENABLED.with(|c| c.get()) { FUZZY_RULES } else { 0 };
     if diag("MILANIME_NO_EXTENDED_FUZZY") {
         fuzzy_rules &= !(fuzzy_rule::F_H | fuzzy_rule::R_L);
@@ -708,6 +709,8 @@ pub fn init(dict_dir: &str) -> bool {
     let Ok(mut session) = Session::new(options) else {
         return false;
     };
+    // 私有输入框启动/恢复时保持学习读取，仅静音写入；不重建会话、不清当前组字。
+    session.set_learning_writes_enabled(learning);
     // v0.9.98：在引擎初始化（非按键/选词热路径）预热个人 ngram 连接与 next_words 只读连接。
     session.prewarm_personal_context();
     // v0.9.99：冷启动准备——首个按键的词典/前缀/SQLite 语句冷启动约 11–13ms、8MB 分配；
@@ -1544,7 +1547,7 @@ fn record_candidate_usage(engine: &mut Engine, context: &str, word: &str) {
 /// v0.9.101 累计频率排序：在原有静态/神经/句模型重排完成后，按「选择次数降序」稳定排序；
 /// 次数相同保持原有相对顺序；最后仍只保留前 MAX_CANDIDATES(40) 个。
 fn apply_usage_order(engine: &mut Engine) {
-    if !engine.learning || !engine.usage_any_learned {
+    if !engine.usage_any_learned {
         return;
     }
     let n = engine.snapshot_buf.candidates.len();
@@ -2811,38 +2814,22 @@ pub fn set_prediction_allowed(allowed: bool) {
     });
 }
 
-/// setLearningEnabled(enabled)：临时开关学习（敏感输入框关闭，普通输入框恢复）。
-/// 引擎的 learning 只在建会话时读取，所以开关变化时重建会话，并自动恢复自定义短语表。
-/// 返回最终是否已处于目标状态。
+/// setLearningEnabled(enabled)：临时开关学习写入（敏感输入框静音，普通输入框恢复）。
+/// 私有输入语义与青简一致：写入吞掉、读取照常、排序不变；只在当前会话切换写入标记，
+/// 不重建会话、不清组字、不改变已学候选顺序。返回最终是否处于目标状态。
 pub fn set_learning_enabled(enabled: bool) -> bool {
-    let current = ENGINE.with(|cell| cell.borrow().as_ref().map(|e| e.learning));
-    let Some(current) = current else {
-        // 引擎尚未 init：记下偏好，下次 init 生效
-        LEARNING_ENABLED.with(|c| c.set(enabled));
-        return true;
-    };
-    if current == enabled {
-        return true;
-    }
-    let taken = ENGINE.with(|cell| cell.borrow_mut().take());
-    let Some(mut engine) = taken else {
-        return false;
-    };
-    let dict_dir = engine.dict_dir.clone();
-    let phrases = std::mem::take(&mut engine.phrases);
-    // 先 drop 会话与租约，再按新开关重建
-    drop(engine);
     LEARNING_ENABLED.with(|c| c.set(enabled));
-    let ok = init(&dict_dir);
-    if ok {
-        restore_phrases(&phrases);
-        ENGINE.with(|cell| {
-            if let Some(engine) = cell.borrow_mut().as_mut() {
-                engine.phrases = phrases;
-            }
-        });
-    }
-    ok
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            // 引擎尚未 init：记下偏好，下次 init 应用
+            return true;
+        };
+        engine.learning = enabled;
+        engine.session.set_learning_writes_enabled(enabled);
+        // 排序无需重算：读取/排序路径不依赖本开关，只影响后续上屏是否写回学习。
+        true
+    })
 }
 
 /// setNeuralRerankEnabled(enabled)：开关本地神经整句重排（默认开启；需重建会话，保留个人短语表）。

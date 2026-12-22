@@ -354,7 +354,10 @@ type Path = Vec<String>;
 
 pub struct NineKeySession {
     paths: RuntimePaths,
+    /// 是否允许读取个人模型做排序；私有输入静音写入时仍保持 true。
     learning: bool,
+    /// 是否允许把本次选择写回学习日志；私有输入时置 false。
+    learning_writes_enabled: bool,
     frequency: FrequencyAdjustmentOptions,
     fuzzy: FuzzyPinyinOptions,
     english_options: EnglishInputOptions,
@@ -475,6 +478,11 @@ fn choice_kind(choice: &str) -> Choice {
 }
 
 impl NineKeySession {
+    /// 静音/恢复学习写入，不改变个人模型的读取与排序（私有输入语义）。
+    pub(crate) fn set_learning_writes_enabled(&mut self, enabled: bool) {
+        self.learning_writes_enabled = enabled;
+    }
+
     /// English options are fixed here; the reference never updated them afterwards. `pinyin` 是会话的 `enabled_schemes` 是否含全拼：九宫格拼的是全拼音节，不含全拼时只给英文行，也不打开拼音词库。
     pub fn new(
         paths: &RuntimePaths,
@@ -488,6 +496,7 @@ impl NineKeySession {
         Self {
             paths: paths.clone(),
             learning,
+            learning_writes_enabled: learning,
             frequency,
             fuzzy,
             english_options: english,
@@ -869,7 +878,7 @@ impl NineKeySession {
         let selected_pinyin_length = selected.pinyin.len();
         let selected_word = selected.word.clone();
         let selected_is_initials = is_initials_row(selected);
-        let selected_canonical_pinyin = if self.learning
+        let selected_canonical_pinyin = if self.learning_writes_enabled
             && (selected_source.is_dictionary() || selected_source.is_sentence_learning())
         {
             selected.canonical_pinyin.to_string()
@@ -879,7 +888,7 @@ impl NineKeySession {
         // 用过的简拼行在九键里的位置只由个人上下文模型里的计数决定（`boost_used_initials`）。这一行会记进模型时不再调全局词频：两边都挪的话一次选词挪两次，全局权重还会连带改掉 26 键里这个词的位置（#6185）。
         let recorded_initials =
             self.records_personal_use(selected_source, &selected_word) && selected_is_initials;
-        let mut diagnostic = if self.learning
+        let mut diagnostic = if self.learning_writes_enabled
             && self.frequency.mode != FrequencyAdjustmentMode::Disabled
             && index != 0
             && selected_fixed_position == 0
@@ -891,7 +900,7 @@ impl NineKeySession {
             None
         };
         // 最近选中的候选要在下一次相同数字输入中直接显示在首位。选定读法后，首候选也是显式选择，另外记到未锁定的上下文；不把单字写进个人模型，也不改主词库权重。
-        if self.learning
+        if self.learning_writes_enabled
             && selected_source.is_dictionary()
             && !selected_canonical_pinyin.is_empty()
             && !selected_is_initials
@@ -923,7 +932,7 @@ impl NineKeySession {
             }
         }
         self.consume(selected_pinyin_length);
-        if self.learning {
+        if self.learning_writes_enabled {
             let (learned, stored) =
                 self.learn_selection(selected_source, &selected_canonical_pinyin, &selected_word);
             diagnostic = diagnostic.or(learned);
@@ -1033,7 +1042,7 @@ impl NineKeySession {
 
     /// 选中的词库词会不会被 `record_personal_use` 记进个人上下文模型：学习和个人上下文都开着，选的是两个字以上的纯汉字词。
     fn records_personal_use(&self, selected_source: CandidateSource, selected_word: &str) -> bool {
-        self.learning
+        self.learning_writes_enabled
             && self.personal_context
             && selected_source.is_dictionary()
             && is_personal_word(selected_word)

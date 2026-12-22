@@ -83,7 +83,10 @@ pub(super) struct InputSession {
     pub helpcode_fallback_resources: Option<PathBuf>,
     pub chinese_punctuation_enabled: bool,
     pub punctuation_lock: i32,
+    /// 会话是否启用学习能力（读取个人模型/上下文重排）；私有输入只静音写入时仍保持 true。
     pub learning_enabled: bool,
+    /// 是否允许把本次选择/造词写回学习日志；私有输入时置 false，读取与排序不变。
+    pub learning_writes_enabled: bool,
     /// 回车上屏英文拼写时是否学进英文词库（`SessionOptions::learn_english_on_enter`）。
     pub learn_english_on_enter: bool,
     pub personal_context_enabled: bool,
@@ -201,6 +204,7 @@ impl InputSession {
             chinese_punctuation_enabled: true,
             punctuation_lock: 0,
             learning_enabled: true,
+            learning_writes_enabled: true,
             learn_english_on_enter: options.learn_english_on_enter,
             personal_context_enabled: true,
             punctuation: PunctuationPolicy::default(),
@@ -315,6 +319,7 @@ impl InputSession {
         session.punctuation.set_marks(options.punctuation_marks);
         session.punctuation_lock = options.punctuation_lock;
         session.learning_enabled = options.learning;
+        session.learning_writes_enabled = options.learning;
         session
             .engine
             .set_sentence_alternatives(options.sentence_alternatives);

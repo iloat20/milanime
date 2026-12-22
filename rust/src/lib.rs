@@ -98,7 +98,7 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setPredictionAllowed<'loca
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// setLearningEnabled(enabled: Boolean) -> Boolean：临时开关学习（敏感输入框关闭，普通输入框恢复）
+/// setLearningEnabled(enabled: Boolean) -> Boolean：临时静音/恢复学习写入（私有输入不重建会话、排序不变）
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_setLearningEnabled<'local>(
     mut unowned_env: EnvUnowned<'local>,

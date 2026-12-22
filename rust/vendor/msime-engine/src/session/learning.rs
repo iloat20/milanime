@@ -94,7 +94,7 @@ impl InputSession {
     /// input_session.cpp:1274-1319; `index` is in ranking order.
     pub(super) fn learn_candidate(&mut self, index: usize) -> Option<String> {
         // 五笔的临时拼音反查只是查编码：选中的拼音词不调词频、不记整句，免得一次查询改了拼音的排序。
-        if !self.learning_enabled || self.engine.wubi_pinyin_lookup_active() {
+        if !self.learning_writes_enabled || self.engine.wubi_pinyin_lookup_active() {
             return None;
         }
         let quick_phrase = self.learn_quick_phrase_order(index);
@@ -500,7 +500,7 @@ impl InputSession {
 
     /// 双拼：带触点的输入有落点支持的纠错可选（`touch_supported` 的整句纠错行，或带 `corrected_from` 的词库行），用户却按原样上屏，记一次抑制，之后同一串输入不再纠（`apply_autocorrect_suppression`）。沉到表尾、落点不支持的纠错行用户多半没看到，不算。
     fn learn_rejected_shuangpin_correction(&self) -> Option<String> {
-        if !self.learning_enabled || !self.has_composition() {
+        if !self.learning_writes_enabled || !self.has_composition() {
             return None;
         }
         let profile = self.shuangpin_touch_learning()?;
@@ -526,7 +526,7 @@ impl InputSession {
         if self.scheme() == SchemeType::Shuangpin {
             return self.learn_rejected_shuangpin_correction();
         }
-        if !self.learning_enabled
+        if !self.learning_writes_enabled
             || !self.scheme().supports_autocorrect()
             || self.local_mode != LocalInputMode::None
             || self.dedicated_english
@@ -645,6 +645,12 @@ impl InputSession {
             self.chain.reset();
             return None;
         };
+        // 私有输入静音写入：不把本次选择写进个人上下文/转移模型，并断开上下文链，
+        // 避免静音期间的选择影响后续按键的上下文状态；个人模型的读取与排序仍照常。
+        if !self.learning_writes_enabled {
+            self.chain.reset();
+            return None;
+        }
         if !self.personal_context_applies() || learned_sentence_word {
             self.chain.reset();
             return None;
