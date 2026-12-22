@@ -1042,12 +1042,9 @@ class KeyboardView(context: Context) : View(context) {
         val rect = key.rect
         if (rect.width() <= 0f) return
         val radius = (if (glassMode) keyGlassRadiusDp else keyRadiusDp) * density
-        // v0.9.85：统一柔和高亮——Shift / Caps Lock / 数字·符号页 / 英中语言切换激活态
-        // 一律用半透明蓝灰 tint + 细描边 + 亮冷白前景，不再用纯白实底（深色键盘上太突兀、图标还看不清）。
-        val pageKeyActive = KeyHighlightPolicy.isActive(
-            key.value, effectiveShift, capsLocked, page, chineseMode
-        )
-        val softActive = pageKeyActive
+        // v0.9.152 真机反馈「不要加亮」：Shift / Caps / 数字·符号页 / 语言键等激活态
+        // 不再加蓝色底、描边或亮色前景，所有键帽保持统一中性外观。
+        val softActive = false
 
         if (glassMode) {
             // 静态烘焙时 Shift / 动作键按当前状态绘制底色；实时绘制（非烘焙）时也会覆盖刷新
