@@ -25,6 +25,16 @@ class Ios27KeyboardPaletteTest {
         assertEquals(0xFF007AFF.toInt(), KeyboardPalette.SYSTEM_ACTION_BLUE)
     }
 
+    @Test fun pressedKeyKeepsBaseFillWithoutGrayPressTint() {
+        val keyboard = File("src/main/java/com/milanime/KeyboardView.kt").readText()
+        assertTrue("按键按下不得叠灰色按下态 overlay", !keyboard.contains("LIGHT_KEY_PRESSED"))
+        assertTrue("按键按下不得切到灰色键帽", !keyboard.contains("DARK_KEY_PRESSED"))
+        assertTrue("按下不得叠半透明灰黑罩层", !keyboard.contains("0x24000000"))
+        assertTrue("按下不得叠白色 pressPaint", !keyboard.contains("pressPaint"))
+        assertTrue("按下不得叠激活态按压提亮", !keyboard.contains("ACTIVE_PRESS_OVERLAY"))
+        assertTrue("按下不得重画键帽叠暗", !keyboard.contains("drawKey(canvas, pk)"))
+    }
+
     @Test fun panelAndKeyboardSurfacesUseMeasuredPalette() {
         assertEquals(KeyboardPalette.DARK_PLATTER and 0xFFFFFF, GlassSettingsPolicy.DARK_BASE_RGB)
         assertEquals(KeyboardPalette.LIGHT_PLATTER and 0xFFFFFF, GlassSettingsPolicy.LIGHT_BASE_RGB)
@@ -33,9 +43,7 @@ class Ios27KeyboardPaletteTest {
         val service = File("src/main/java/com/milanime/ImeService.kt").readText()
         assertTrue(keyboard.contains("KeyboardPalette.DARK_PLATTER"))
         assertTrue(keyboard.contains("KeyboardPalette.DARK_KEY_FILL"))
-        assertTrue(keyboard.contains("KeyboardPalette.DARK_KEY_PRESSED"))
         assertTrue(keyboard.contains("KeyboardPalette.SYSTEM_ACTION_BLUE"))
-        assertTrue(keyboard.contains("KeyboardPalette.LIGHT_KEY_PRESSED"))
         assertTrue(bar.contains("KeyboardPalette.DARK_CANDIDATE_TEXT"))
         assertTrue(bar.contains("KeyboardPalette.DARK_DIVIDER"))
         assertTrue(bar.contains("KeyboardPalette.LIGHT_CANDIDATE_TEXT"))
