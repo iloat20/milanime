@@ -22,6 +22,8 @@ class RedrawCoalescingSourceTest {
     @Test fun functionKeysDoNotHighlightActiveState() {
         assertFalse("功能键激活态不再加亮", keyboard.contains("KeyHighlightPolicy.isActive("))
         assertTrue("激活态高亮开关关闭", keyboard.contains("val softActive = false"))
+        assertTrue("大写生效时 Shift 箭头改实心", keyboard.contains("filled = effectiveShift || capsLocked"))
+        assertTrue("实心箭头走填充绘制", keyboard.contains("canvas.drawPath(iconPath, iconFillPaint)"))
     }
 
     @Test fun nonEssentialTypingAnimationsStayRemoved() {
