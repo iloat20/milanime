@@ -322,9 +322,10 @@ class SettingsActivity : Activity() {
         sliderRow("背景不透明度：%d", 0, 100, Prefs.bgOpacity(this), "%") { v ->
             Prefs.setBgOpacity(this, v); notifyGlassChanged()
         }
-        sliderRow("高斯模糊强度：%d", 0, GlassSettingsPolicy.MAX_BLUR_DP, Prefs.blurDp(this), " dp") { v ->
-            Prefs.setBlurDp(this, v); notifyGlassChanged()
+        sliderRow("高斯模糊强度：%d", 0, GlassSettingsPolicy.MAX_BLUR_PX, Prefs.blurPx(this), " px") { v ->
+            Prefs.setBlurPx(this, v); notifyGlassChanged()
         }
+        root.addView(hintText("模糊半径按像素计，最高 150 px（Android 建议磨砂玻璃约 80 px，超过 150 px 会显著增加 GPU 开销）。"))
 
         val cornerSw = Switch(this).apply {
             text = "开启键盘圆角"

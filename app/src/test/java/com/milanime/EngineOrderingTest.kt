@@ -58,8 +58,8 @@ class EngineOrderingTest {
         assertTrue(installer.contains("DATA_VERSION = \"2.0.56\""))
         assertTrue(installer.contains("PINYIN_INDEX_BYTES = 35_169_537L"))
         assertTrue(engine.contains("DICT_CONTENT_ID: &str = \"dict-v2_0_56\""))
-        assertTrue(gradle.contains("versionCode = 181"))
-        assertTrue(gradle.contains("versionName = \"0.9.140\""))
+        assertTrue(gradle.contains("versionCode = 182"))
+        assertTrue(gradle.contains("versionName = \"0.9.141\""))
         assertTrue("索引实际字节与常量一致", idx.length() == 35_169_537L)
     }
 }

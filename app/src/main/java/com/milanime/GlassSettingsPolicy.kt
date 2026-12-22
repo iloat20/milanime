@@ -1,5 +1,7 @@
 package com.milanime
 
+import kotlin.math.roundToInt
+
 /**
  * 玻璃外观纯策略：根据深/浅色、背景不透明度、模糊强度与模糊可用性，计算面板底色与透明度、
  * 是否启用背后毛玻璃。不依赖 Android 类，便于 JVM 单测。
@@ -9,7 +11,7 @@ package com.milanime
  *   模糊不可用/被降级时，把不透明度压到可读底线（[MIN_DARK_OPACITY_PERCENT]），保证白字清晰；
  *   模糊可用时允许全透，背后是已经糊过的暗底。
  * - 浅色模式：沿用 v0.9.84 行为（不透明度直接映射 0~255，基色不变），不做回归。
- * - 模糊是否启用只看 blurDp > 0 且系统/降级策略允许；与深浅色、玻璃外观开关解耦。
+ * - 模糊是否启用只看 blurPx > 0 且系统/降级策略允许；与深浅色、玻璃外观开关解耦。
  */
 internal object GlassSettingsPolicy {
     /** 深色面板基色 #050505（RGB） */
@@ -35,11 +37,11 @@ internal object GlassSettingsPolicy {
     fun panelStyle(
         isDark: Boolean,
         opacityPercent: Int,
-        blurDp: Int,
+        blurPx: Int,
         blurAvailable: Boolean,
     ): PanelStyle {
         val opacity = opacityPercent.coerceIn(0, 100)
-        val useBlur = blurDp > 0 && blurAvailable
+        val useBlur = blurPx > 0 && blurAvailable
         return if (isDark) {
             // 模糊不可用/降级 → 压到可读底线；模糊可用 → 允许用户调全透
             val effective = if (useBlur) opacity else opacity.coerceAtLeast(MIN_DARK_OPACITY_PERCENT)
@@ -62,8 +64,22 @@ internal object GlassSettingsPolicy {
     fun glassTopAlpha(opacityPercent: Int): Int = (opacityPercent.coerceIn(0, 100) * 255 / 100)
     fun glassBottomAlpha(opacityPercent: Int): Int = (opacityPercent.coerceIn(0, 100) * 225 / 100)
 
-    /** 模糊半径像素：0 档严格为 0（不再被下限顶成 8dp），上限与滑杆 0–60dp 一致，不提前在 32dp 饱和。 */
-    const val MAX_BLUR_DP = 60
-    fun blurRadiusPx(blurDp: Int, density: Float): Float =
-        blurDp.coerceIn(0, MAX_BLUR_DP) * density
+    /**
+     * 模糊半径直接按像素计，封顶 150px：
+     * Android 建议背景模糊约 80px 可得到良好磨砂效果，并明确提示 >150px 会显著增加 GPU 开销。
+     * 0 严格为 0（关闭模糊），滑杆范围 0–150px。
+     */
+    const val MAX_BLUR_PX = 150
+
+    /** 旧版按 dp 落盘的上限/默认值，仅用于旧设置迁移到像素。 */
+    const val LEGACY_MAX_BLUR_DP = 60
+    const val LEGACY_DEFAULT_BLUR_DP = 44
+
+    fun blurRadiusPx(blurPx: Int): Float =
+        blurPx.coerceIn(0, MAX_BLUR_PX).toFloat()
+
+    /** 旧版 dp 设置换算为像素，并统一按 150px 封顶。 */
+    fun legacyDpToBlurPx(legacyDp: Int, density: Float): Int =
+        (legacyDp.coerceIn(0, LEGACY_MAX_BLUR_DP) * density.coerceAtLeast(0f))
+            .roundToInt().coerceIn(0, MAX_BLUR_PX)
 }
