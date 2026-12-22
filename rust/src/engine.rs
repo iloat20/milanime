@@ -369,6 +369,8 @@ thread_local! {
     static FUZZY_ENABLED: Cell<bool> = const { Cell::new(true) };
     /// 宿主同步的「不再推荐」隐藏词集合；过滤策略已从 Kotlin 候选层迁入 Rust。
     static HIDDEN_WORDS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// 宿主同步的本机上下文预测候选（LocalPredictor 的上一词→下一词排序提示），供 Rust CandidateRanker 使用。
+    static CONTEXT_PREDICTIONS: RefCell<Vec<String>> = RefCell::new(Vec::new());
     /// 最近一次按键同步路径的分段耗时（微秒）：送引擎组字 / 取展示快照 / 本地重排层。
     /// 供主机基准拆分热点，不暴露输入内容。
     static HOT_CHAR_US: Cell<u64> = const { Cell::new(0) };
@@ -2366,6 +2368,19 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
             &hidden,
         );
     });
+    // 组字态：Ranker + 来源配额已从 Kotlin 迁入 Rust；顺序与旧产品管线
+    // `filter → ranker+quota → 纠错合并 → 记忆提升` 保持一致。
+    if snap.composing && !snap.candidates.is_empty() {
+        CONTEXT_PREDICTIONS.with(|cell| {
+            let predicted = cell.borrow();
+            crate::candidate_ranker::rerank_in_place(
+                snap.preedit.as_str(),
+                &mut snap.candidates,
+                &mut snap.sources,
+                &predicted,
+            );
+        });
+    }
 }
 
 pub fn push_key_snapshot_with<R>(key: &str, f: impl FnOnce(&UiSnapshot) -> R) -> R {
@@ -2820,6 +2835,28 @@ pub fn is_prediction() -> bool {
         Some(engine) => engine.session.display_snapshot().prediction,
         None => false,
     })
+}
+
+/// setContextPredictions(words)：同步本机上下文预测候选（LocalPredictor 输出），供 Rust CandidateRanker 排序。
+pub fn set_context_predictions(words: Vec<String>) {
+    let next: Vec<String> = words.into_iter().filter(|w| !w.is_empty()).collect();
+    let changed = CONTEXT_PREDICTIONS.with(|cell| {
+        let mut cur = cell.borrow_mut();
+        if *cur == next {
+            false
+        } else {
+            *cur = next;
+            true
+        }
+    });
+    if changed {
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.snapshot_valid = false;
+                engine.sentence_pending = false;
+            }
+        });
+    }
 }
 
 /// setHiddenWords(words)：同步用户的「不再推荐」隐藏词集合（v0.9.148 迁入 Rust 候选策略层）。

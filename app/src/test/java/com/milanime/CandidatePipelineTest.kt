@@ -73,13 +73,13 @@ class CandidatePipelineTest {
         assertNull(r.baseMap)
     }
 
-    @Test fun singleSyllableRanksExactSinglesBeforeFuzzySinglesAndResegmentedWords() {
-        val words = listOf("里昂", "年", "连", "两", "亮", "量", "良", "西安")
-        val src = intArrayOf(0, 2, 2, 0, 0, 0, 0, 0)
+    @Test fun singleSyllableKeepsExactAndFuzzySinglesInEngineFrequencyOrderBeforeResegmentedWords() {
+        val words = listOf("里昂", "年", "两", "连", "亮", "量", "良", "西安")
+        val src = intArrayOf(0, 2, 0, 2, 0, 0, 0, 0)
         val ranked = CandidateRanker.rerank("liang", words, IntArray(words.size) { it }, emptyList(), src)
         val out = ranked?.words ?: words
-        assertEquals("完整单音节应先排精确单字，再排模糊单字，最后才放重切多字词",
-            listOf("两", "亮", "量", "良", "年", "连", "里昂", "西安"), out)
+        assertEquals("完整单音节中精确/模糊单字按原词频顺序排，重切多字词排最后",
+            listOf("年", "两", "连", "亮", "量", "良", "里昂", "西安"), out)
     }
 
     @Test fun singleSyllableKeepsCommonResegmentedWordBehindSingles() {

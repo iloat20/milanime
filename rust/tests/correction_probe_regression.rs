@@ -238,7 +238,15 @@ fn correction_visibility_and_hard_layers_v0119() {
     for pre in ["zhongguoo", "shijiee", "wanshanghaoo", "xiexe", "nihkao"] {
         let snap = push_word(pre);
         let mut prev = 0u8;
+        let mut corrections = 0usize;
         for &src in &snap.sources {
+            if src == milanime::engine::CAND_SOURCE_CORRECTION {
+                corrections += 1;
+                // v0.9.148：CandidateSources 配额逻辑把超过 4 条的纠错溢出项稳定附到全表尾部（不丢候选）
+                if corrections > 4 {
+                    continue;
+                }
+            }
             let l = source_layer(src);
             assert!(l >= prev, "{pre} 候选来源层逆序: {src} (layer {l}) after layer {prev}; sources={:?}", snap.sources);
             prev = l;

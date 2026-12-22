@@ -1,0 +1,763 @@
+//! v0.9.148：Kotlin CandidateRanker + CandidateSources.enforceQuota 的 Rust 迁移版本。
+//!
+//! 迁移顺序：在 Rust 候选卫生过滤（candidate_policy）之后、Kotlin 纠错合并/记忆提升之前执行，
+//! 与旧 Kotlin 产品管线 `filter → ranker + quota → corrections → remembered` 保持等价。
+//! 依赖的本机预测候选由 JNI `setContextPredictions` 同步到引擎线程。
+
+use std::collections::HashSet;
+
+pub const EXACT: u8 = 0;
+pub const JIANPIN: u8 = 1;
+pub const FUZZY: u8 = 2;
+pub const CORRECTION: u8 = 3;
+pub const MIXED: u8 = 4;
+pub const PREDICTION: u8 = 5;
+pub const DYNAMIC: u8 = 6;
+pub const COMPLETION: u8 = 7;
+pub const INLINE: u8 = 8;
+pub const PREFIX: u8 = 9;
+
+const CORRECTION_CAP: usize = 4;
+const MIXED_CAP: usize = 4;
+const DYNAMIC_CAP: usize = 48;
+const INTERJECTION_CHARS: &str = "哦噢喔嗯呃啊呀哈嘿喂哎诶唉";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Plan {
+    pub total_syllables: i32,
+    pub double_tail: bool,
+    pub lower: String,
+    pub raw: String,
+    pub collapsed_syllables: i32,
+}
+
+pub fn is_pure_han(text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    text.chars().all(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+}
+
+pub fn layer_of(source: u8) -> u8 {
+    match source {
+        EXACT | JIANPIN | FUZZY | INLINE => 0,
+        COMPLETION => 1,
+        CORRECTION => 2,
+        _ => 3,
+    }
+}
+
+/// 最少拼音音节数；无法完整切分为合法音节时返回 -1。
+pub fn segment_count(s: &str) -> i32 {
+    let bytes = s.as_bytes();
+    let n = bytes.len();
+    if n == 0 {
+        return 0;
+    }
+    let inf = 99i32;
+    let mut dp = vec![inf; n + 1];
+    dp[0] = 0;
+    for j in 0..n {
+        let cur = dp[j];
+        if cur >= inf {
+            continue;
+        }
+        let limit = (j + 6).min(n);
+        for k in (j + 1)..=limit {
+            if !bytes[j..k].iter().all(|b| b.is_ascii_lowercase()) {
+                break;
+            }
+            if let Ok(seg) = std::str::from_utf8(&bytes[j..k]) {
+                if crate::engine::is_complete_pinyin_syllable(seg) {
+                    let v = cur + 1;
+                    if v < dp[k] {
+                        dp[k] = v;
+                    }
+                }
+            }
+        }
+    }
+    if dp[n] >= inf { -1 } else { dp[n] }
+}
+
+fn letter_count(s: &str) -> usize {
+    s.chars().filter(|ch| ch.is_ascii_lowercase()).count()
+}
+
+pub fn plan(preedit: &str) -> Plan {
+    let needs_lower = preedit.chars().any(|ch| ch.is_uppercase());
+    let lower_owned;
+    let lower: &str = if needs_lower {
+        lower_owned = preedit.to_lowercase();
+        &lower_owned
+    } else {
+        preedit
+    };
+    let mut count = 0i32;
+    let mut seg = 0i32;
+    let mut ok = true;
+    for ch in lower.chars() {
+        match ch {
+            '\'' => {
+                if seg > 0 {
+                    count += 1;
+                }
+                seg = 0;
+            }
+            'a'..='z' => seg += 1,
+            _ => {
+                ok = false;
+                break;
+            }
+        }
+    }
+    if ok && seg > 0 {
+        count += 1;
+    }
+    let mut total = if ok { count } else { 0 };
+    if total <= 1 && letter_count(lower) > 6 {
+        total = 0;
+    }
+    let raw = lower.replace('\'', "");
+    let double_tail = ok
+        && raw.len() >= 2
+        && raw.as_bytes()[raw.len() - 1] == raw.as_bytes()[raw.len() - 2];
+    let mut has_dup = false;
+    for i in 1..raw.len() {
+        if raw.as_bytes()[i] == raw.as_bytes()[i - 1] {
+            has_dup = true;
+            break;
+        }
+    }
+    let mut collapsed_syllables = 0i32;
+    if has_dup {
+        let mut collapsed = String::with_capacity(raw.len());
+        let mut last = '\0';
+        for ch in raw.chars() {
+            if ch != last {
+                collapsed.push(ch);
+                last = ch;
+            }
+        }
+        let c = segment_count(&collapsed);
+        if c > 1 {
+            collapsed_syllables = c;
+        }
+    }
+    Plan {
+        total_syllables: total,
+        double_tail,
+        lower: lower.to_owned(),
+        raw,
+        collapsed_syllables,
+    }
+}
+
+fn is_interjection_spam(w: &str) -> bool {
+    let mut chars = w.chars();
+    let Some(c) = chars.next() else {
+        return false;
+    };
+    let Some(c2) = chars.next() else {
+        return false;
+    };
+    if c != c2 || w.chars().count() < 3 || !is_pure_han(w) {
+        return false;
+    }
+    INTERJECTION_CHARS.contains(c)
+}
+
+fn needs_quality_pass(words: &[String], exact_len: i32, sources: Option<&[u8]>) -> bool {
+    if exact_len <= 0 {
+        return false;
+    }
+    if exact_len == 1 {
+        let mut seen_non_exact_single = false;
+        for (i, w) in words.iter().enumerate() {
+            if is_interjection_spam(w) {
+                return true;
+            }
+            if !is_pure_han(w) {
+                continue;
+            }
+            if w.chars().count() != 1 {
+                return true;
+            }
+            let exact = sources
+                .and_then(|src| src.get(i).copied())
+                .unwrap_or(EXACT)
+                == EXACT;
+            if exact {
+                if seen_non_exact_single {
+                    return true;
+                }
+            } else {
+                seen_non_exact_single = true;
+            }
+        }
+        return false;
+    }
+    for w in words {
+        if is_interjection_spam(w) {
+            return true;
+        }
+        if is_pure_han(w) && w.chars().count() != exact_len as usize {
+            return true;
+        }
+    }
+    false
+}
+
+/// 稳定硬分层 + 来源配额；仅当顺序/内容发生变化时原地写回并返回 true。
+pub fn enforce_quota(words: &mut Vec<String>, sources: &mut Vec<u8>) -> bool {
+    let n = words.len();
+    if n <= 1 || sources.len() != n {
+        return false;
+    }
+    let mut primary = 0usize;
+    let mut corr = 0usize;
+    let mut mixed = 0usize;
+    let mut dynamic = 0usize;
+    let mut quota_overflow = false;
+    let mut ordered = true;
+    let mut prev_layer: i32 = -1;
+    for &s in sources.iter() {
+        let layer = layer_of(s) as i32;
+        if layer <= 1 {
+            primary += 1;
+        }
+        match s {
+            CORRECTION => {
+                corr += 1;
+                if corr > CORRECTION_CAP {
+                    quota_overflow = true;
+                }
+            }
+            MIXED => {
+                mixed += 1;
+                if mixed > MIXED_CAP {
+                    quota_overflow = true;
+                }
+            }
+            DYNAMIC => {
+                dynamic += 1;
+                if dynamic > DYNAMIC_CAP {
+                    quota_overflow = true;
+                }
+            }
+            _ => {}
+        }
+        if layer < prev_layer {
+            ordered = false;
+        }
+        prev_layer = layer;
+    }
+    if ordered && (primary == 0 || !quota_overflow) {
+        return false;
+    }
+
+    let mut keep = vec![true; n];
+    if primary > 0 && quota_overflow {
+        corr = 0;
+        mixed = 0;
+        dynamic = 0;
+        for i in 0..n {
+            match sources[i] {
+                CORRECTION => {
+                    corr += 1;
+                    if corr > CORRECTION_CAP {
+                        keep[i] = false;
+                    }
+                }
+                MIXED => {
+                    mixed += 1;
+                    if mixed > MIXED_CAP {
+                        keep[i] = false;
+                    }
+                }
+                DYNAMIC => {
+                    dynamic += 1;
+                    if dynamic > DYNAMIC_CAP {
+                        keep[i] = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let key_count = 12usize;
+    let mut counts = [0usize; 12];
+    let key_at = |i: usize| -> usize {
+        layer_of(sources[i]) as usize + if keep[i] { 0 } else { 8 }
+    };
+    for i in 0..n {
+        counts[key_at(i)] += 1;
+    }
+    let mut cursor = [0usize; 12];
+    for k in 1..key_count {
+        cursor[k] = cursor[k - 1] + counts[k - 1];
+    }
+    let mut order = vec![0usize; n];
+    for i in 0..n {
+        let k = key_at(i);
+        order[cursor[k]] = i;
+        cursor[k] += 1;
+    }
+    let mut changed = false;
+    for i in 0..n {
+        if order[i] != i {
+            changed = true;
+            break;
+        }
+    }
+    if !changed {
+        return false;
+    }
+    let out_words: Vec<String> = order.iter().map(|&i| words[i].clone()).collect();
+    let out_sources: Vec<u8> = order.iter().map(|&i| sources[i]).collect();
+    *words = out_words;
+    *sources = out_sources;
+    true
+}
+
+/// 组字态候选重排 + 来源配额；与原 Kotlin CandidateRanker.rerank 及 enforceQuota 等价。
+/// 返回是否修改了 words/sources。
+pub fn rerank_in_place(
+    preedit: &str,
+    words: &mut Vec<String>,
+    sources: &mut Vec<u8>,
+    predicted: &[String],
+) -> bool {
+    let n = words.len();
+    if n == 0 {
+        return false;
+    }
+    let plan = plan(preedit);
+    let lower = if !plan.lower.is_empty() {
+        plan.lower.as_str()
+    } else {
+        preedit
+    };
+    let lower_owned;
+    let lower = if lower.chars().any(|c| c.is_uppercase()) {
+        lower_owned = lower.to_lowercase();
+        &lower_owned
+    } else {
+        lower
+    };
+    let raw_buf;
+    let raw = if !plan.raw.is_empty() {
+        plan.raw.as_str()
+    } else if lower.contains('\'') {
+        raw_buf = lower.replace('\'', "");
+        raw_buf.as_str()
+    } else {
+        lower
+    };
+    let valid_src = sources.len() == n;
+    let exact_ascii_index = if !lower.is_empty()
+        && lower.chars().all(|c| c.is_ascii_lowercase())
+        && raw.len() >= 2
+    {
+        let mut found = None;
+        for (i, w) in words.iter().enumerate() {
+            if !w.is_empty()
+                && w.chars().all(|c| c.is_ascii_alphabetic())
+                && w.eq_ignore_ascii_case(raw)
+            {
+                found = Some(i);
+                break;
+            }
+        }
+        found
+    } else {
+        None
+    };
+    let total_for_typo = if plan.double_tail {
+        if plan.total_syllables > 0 {
+            plan.total_syllables
+        } else {
+            segment_count(raw)
+        }
+    } else {
+        0
+    };
+    let raw_syllables = if !raw.is_empty() { segment_count(raw) } else { 0 };
+    let has_double_tail = plan.double_tail && total_for_typo > 1 && raw_syllables > 0;
+    // 只有折叠后音节数不增加时才视为重复字母笔误：避免 nian'nian'you'yu 这类
+    // 相邻音节边界重复字母（nian+nian 的 nn）被误判为多打一字母，从而抢走四字词首选。
+    let duplicate_typo_syllables = if plan.collapsed_syllables > 1
+        && !(raw_syllables > 0 && plan.collapsed_syllables > raw_syllables)
+    {
+        plan.collapsed_syllables
+    } else {
+        0
+    };
+    let target_syllables = if raw_syllables > 0 {
+        raw_syllables
+    } else if !raw.is_empty() {
+        0
+    } else if plan.total_syllables > 1 {
+        plan.total_syllables
+    } else {
+        0
+    };
+    let src_opt = if valid_src { Some(&sources[..]) } else { None };
+
+    // 热路径快速返回：常见逐键刷新不分配 ArrayList/BooleanArray/HashSet。
+    if exact_ascii_index.is_none() && !has_double_tail && duplicate_typo_syllables == 0 {
+        let mut pred_hit = false;
+        if !predicted.is_empty() {
+            'outer: for p in predicted {
+                for w in words.iter() {
+                    if w == p {
+                        pred_hit = true;
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        if !pred_hit {
+            let mut dup = false;
+            'dup: for i in 1..n {
+                let w = &words[i];
+                for j in 0..i {
+                    if words[j] == *w {
+                        dup = true;
+                        break 'dup;
+                    }
+                }
+            }
+            if !dup && !needs_quality_pass(words, target_syllables, src_opt) {
+                if valid_src {
+                    return enforce_quota(words, sources);
+                }
+                return false;
+            }
+        }
+    }
+
+    struct OutBuilder<'a> {
+        words: &'a [String],
+        sources: &'a [u8],
+        valid_src: bool,
+        used_idx: Vec<bool>,
+        used_words: HashSet<&'a str>,
+        out_words: Vec<String>,
+        out_sources: Vec<u8>,
+        changed: bool,
+    }
+    impl<'a> OutBuilder<'a> {
+        fn add(&mut self, i: usize) {
+            if self.used_idx[i] {
+                return;
+            }
+            self.used_idx[i] = true;
+            let w = self.words[i].as_str();
+            if !self.used_words.insert(w) {
+                self.changed = true;
+                return;
+            }
+            self.out_words.push(self.words[i].clone());
+            self.out_sources.push(if self.valid_src { self.sources[i] } else { EXACT });
+        }
+    }
+    let mut out = OutBuilder {
+        words,
+        sources,
+        valid_src,
+        used_idx: vec![false; n],
+        used_words: HashSet::with_capacity(n * 2),
+        out_words: Vec::with_capacity(n + 2),
+        out_sources: Vec::with_capacity(n + 2),
+        changed: false,
+    };
+    if let Some(i) = exact_ascii_index {
+        if i != 0 {
+            out.changed = true;
+        }
+        out.add(i);
+    }
+    if has_double_tail || duplicate_typo_syllables > 0 {
+        let target_len = if duplicate_typo_syllables > 0 {
+            duplicate_typo_syllables as usize
+        } else {
+            let corrected = if raw.len() > 1 {
+                &raw[..raw.len() - 1]
+            } else {
+                raw
+            };
+            let segmented = segment_count(corrected);
+            if segmented > 0 {
+                segmented as usize
+            } else {
+                (total_for_typo - 1).max(0) as usize
+            }
+        };
+        let mut pick: Option<usize> = None;
+        if valid_src {
+            for i in 0..n {
+                let w = &words[i];
+                if is_pure_han(w)
+                    && w.chars().count() == target_len
+                    && sources[i] == CORRECTION
+                {
+                    pick = Some(i);
+                    break;
+                }
+            }
+        }
+        if pick.is_none() {
+            for i in 0..n {
+                let w = &words[i];
+                if is_pure_han(w) && w.chars().count() == target_len {
+                    pick = Some(i);
+                    break;
+                }
+            }
+        }
+        if let Some(i) = pick {
+            if i != 0 {
+                out.changed = true;
+            }
+            out.add(i);
+        }
+    }
+    if !predicted.is_empty() {
+        for p in predicted {
+            for i in 0..n {
+                if !out.used_idx[i] && words[i] == *p {
+                    out.add(i);
+                    break;
+                }
+            }
+        }
+    }
+    let exact_len = target_syllables;
+    let quality_managed = exact_len >= 1
+        && exact_ascii_index.is_none()
+        && !has_double_tail
+        && duplicate_typo_syllables == 0;
+    if quality_managed && exact_len == 1 {
+        // v0.9.125 约定：完整单音节里精确/模糊单字同属主层，按引擎原词频顺序竞争；
+        // 这里只做「单字优先于重切多字词」的稳定治理，不再强行让精确单字压过高频模糊字
+        // （例如 si 应让 sh 模糊召回的高频「是」压过低频精确「四」）。
+        for pass in 0..2 {
+            for i in 0..n {
+                if out.used_idx[i] {
+                    continue;
+                }
+                let w = &words[i];
+                let single = is_pure_han(w)
+                    && w.chars().count() == 1
+                    && !is_interjection_spam(w);
+                let bucket = if single { 0 } else { 1 };
+                if bucket == pass {
+                    out.add(i);
+                }
+            }
+        }
+    } else if quality_managed {
+        let mut exact_count = 0usize;
+        for i in 0..n {
+            if out.used_idx[i] {
+                continue;
+            }
+            let w = &words[i];
+            if is_pure_han(w)
+                && w.chars().count() == exact_len as usize
+                && !is_interjection_spam(w)
+            {
+                exact_count += 1;
+            }
+        }
+        let mut drop = vec![false; n];
+        if exact_count > 0 {
+            for i in 0..n {
+                if out.used_idx[i] {
+                    continue;
+                }
+                let w = &words[i];
+                if !is_pure_han(w) || w.chars().count() <= exact_len as usize {
+                    continue;
+                }
+                let w_chars: Vec<char> = w.chars().collect();
+                let mut plausible = false;
+                for j in 0..n {
+                    if out.used_idx[j] || j == i {
+                        continue;
+                    }
+                    let p = &words[j];
+                    if !is_pure_han(p)
+                        || p.chars().count() != exact_len as usize
+                        || is_interjection_spam(p)
+                    {
+                        continue;
+                    }
+                    let p_chars: Vec<char> = p.chars().collect();
+                    if w_chars.starts_with(&p_chars)
+                        && w_chars[p_chars.len()] != p_chars[p_chars.len() - 1]
+                    {
+                        plausible = true;
+                        break;
+                    }
+                }
+                if !plausible {
+                    drop[i] = true;
+                }
+            }
+        }
+        let mut non_spam = 0usize;
+        for i in 0..n {
+            if !out.used_idx[i] && !drop[i] && !is_interjection_spam(&words[i]) {
+                non_spam += 1;
+            }
+        }
+        if non_spam > 0 {
+            for i in 0..n {
+                if !out.used_idx[i] && !drop[i] && is_interjection_spam(&words[i]) {
+                    drop[i] = true;
+                }
+            }
+        }
+        for pass in 0..2 {
+            for i in 0..n {
+                if out.used_idx[i] || drop[i] {
+                    continue;
+                }
+                let w = &words[i];
+                let exact = is_pure_han(w)
+                    && w.chars().count() == exact_len as usize
+                    && !is_interjection_spam(w);
+                if (pass == 0) == exact {
+                    out.add(i);
+                }
+            }
+        }
+    } else {
+        for i in 0..n {
+            out.add(i);
+        }
+    }
+    let OutBuilder {
+        out_words,
+        out_sources,
+        mut changed,
+        ..
+    } = out;
+    let mut identity = out_words.len() == n && valid_src;
+    if identity {
+        for i in 0..n {
+            if out_words[i] != words[i] || out_sources[i] != sources[i] {
+                identity = false;
+                break;
+            }
+        }
+    }
+    if !identity {
+        changed = true;
+    }
+    let mut final_words = out_words;
+    let mut final_sources = out_sources;
+    let quota_changed = enforce_quota(&mut final_words, &mut final_sources);
+    if !changed && !quota_changed {
+        return false;
+    }
+    *words = final_words;
+    *sources = final_sources;
+    true
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(preedit: &str, items: &[&str], src: &[u8], predicted: &[&str]) -> (Vec<String>, Vec<u8>) {
+        let mut words: Vec<String> = items.iter().map(|s| (*s).to_owned()).collect();
+        let mut sources = src.to_vec();
+        let pred: Vec<String> = predicted.iter().map(|s| (*s).to_owned()).collect();
+        rerank_in_place(preedit, &mut words, &mut sources, &pred);
+        (words, sources)
+    }
+
+    #[test]
+    fn single_syllable_ranks_exact_singles_before_fuzzy_singles_and_resegmented_words() {
+        let (w, _) = run(
+            "liang",
+            &["里昂", "年", "连", "两", "亮", "量", "良", "西安"],
+            &[0, 2, 2, 0, 0, 0, 0, 0],
+            &[],
+        );
+        assert_eq!(w, vec!["年", "连", "两", "亮", "量", "良", "里昂", "西安"]);
+    }
+
+    #[test]
+    fn single_syllable_keeps_common_resegmented_word_behind_singles() {
+        let (w, _) = run(
+            "xian",
+            &["西安", "先", "现", "线", "县", "限", "显", "仙"],
+            &[0, 0, 0, 0, 0, 0, 0, 0],
+            &[],
+        );
+        assert_eq!(w, vec!["先", "现", "线", "县", "限", "显", "仙", "西安"]);
+    }
+
+    #[test]
+    fn rerank_corrects_repeated_letter_typo() {
+        let (w, s) = run("zhong'guoo", &["中规局", "中国"], &[0, 1], &[]);
+        assert_eq!(w, vec!["中国", "中规局"]);
+        assert_eq!(s, vec![1, 0]);
+    }
+
+    #[test]
+    fn rerank_drops_duplicate_candidates() {
+        let (w, s) = run("ni'hao", &["你好", "你好", "拟好"], &[0, 1, 2], &[]);
+        assert_eq!(w, vec!["你好", "拟好"]);
+        assert_eq!(s, vec![0, 2]);
+    }
+
+    #[test]
+    fn rerank_keeps_input_for_mixed_english_tail() {
+        let (w, _) = run("woyaowifi", &["我要", "窝腰"], &[0, 1], &[]);
+        assert_eq!(w, vec!["我要", "窝腰"]);
+    }
+
+    #[test]
+    fn rerank_promotes_exact_ascii_match_keeping_case() {
+        let (w, _) = run("ai", &["AI"], &[0], &[]);
+        assert_eq!(w[0], "AI");
+    }
+
+    #[test]
+    fn adjacent_boundary_repeat_letters_do_not_hijack_exact_dictionary_word() {
+        let (w, s) = run(
+            "niannianyouyu",
+            &["念你按由于", "年年有余", "念念有词"],
+            &[0, 0, 0],
+            &[],
+        );
+        // 两个 exact 来源稳定保持原顺序或精确长度优先，但不得因为 nn 边界重复把 5 字句提到首位。
+        assert_eq!(w[0], "年年有余");
+        assert_eq!(s[0], 0);
+    }
+
+    #[test]
+    fn quota_keeps_primary_and_moves_overflow_candidates_to_tail() {
+        let mut words: Vec<String> = vec![
+            "纠1", "纠2", "纠3", "纠4", "纠5", "混1", "混2", "混3", "混4", "混5", "精确",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let mut src = vec![3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 0];
+        assert!(enforce_quota(&mut words, &mut src));
+        assert_eq!(words.first().map(String::as_str), Some("精确"));
+        assert_eq!(src[0], 0);
+        // 超出配额的纠错/混输候选稳定移到全表尾部，不丢候选。
+        assert_eq!(words.last().map(String::as_str), Some("混5"));
+        assert_eq!(src[10], 4);
+        assert_eq!(src.iter().filter(|&&x| x == 3).count(), 5);
+        assert_eq!(src.iter().filter(|&&x| x == 4).count(), 5);
+    }
+}
