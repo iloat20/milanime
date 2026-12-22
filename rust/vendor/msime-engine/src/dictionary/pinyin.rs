@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use rusqlite::{params_from_iter, Connection, OpenFlags, Row};
 
+use super::qj_index::SyllablePattern;
 use super::{column_i64, column_text, sql_limit, DictRow};
 use super::nextword::{suffix_allowed, NextWordIndex};
 use super::PinyinIndex;
@@ -190,20 +191,27 @@ impl PinyinDatabase {
         {
             return Vec::new();
         }
-        let Some(index) = self.index() else {
+        if self.index().is_none() {
             return Vec::new();
-        };
+        }
         let pattern = build_key_like_pattern(segments);
         let prefix = &pattern[..pattern.len().saturating_sub(1)];
         let exact_key = join_segments(segments);
-        let mut extras = index.key_prefix_in_syllables(
+        // 统一走 SyllablePattern 模式接口（同音节数 + 排除精确键）。
+        self.query_syllable_pattern(&SyllablePattern::sibling_extension(
             prefix,
             segments.len(),
+            exact_key,
             SPARSE_EXACT_PREFIX_SIBLING_LIMIT,
-        );
-        extras.retain(|row| row.key != exact_key);
-        sort_rows_canonical(&mut extras);
-        extras
+        ))
+    }
+
+    /// 统一音节模式入口：把查询翻译成同一套键前缀/音节数/排除键条件，底层只查 `.qj` 零拷贝索引。
+    pub fn query_syllable_pattern(&self, pattern: &SyllablePattern) -> Vec<DictRow> {
+        if self.connection.is_none() {
+            return Vec::new();
+        }
+        self.index().map(|index| index.query_syllable_pattern(pattern)).unwrap_or_default()
     }
 
     /// Runs the cascade for `n` and `ni` once so the first keystroke does not pay for statement preparation (QQ:1052-1065).
@@ -271,14 +279,14 @@ impl PinyinDatabase {
         // 超过编号上限都落到同一个溢出桶，循环和容量预算只计不同表。
         let pages =
             extra_syllables.min(MAXIMUM_NUMBERED_SYLLABLES.saturating_sub(segments.len()) + 1);
-        if let Some(index) = self.index() {
+        if self.index().is_some() {
             let mut rows = Vec::new();
             for extra in 1..=pages {
-                rows.extend(index.key_prefix_in_syllables(
+                rows.extend(self.query_syllable_pattern(&SyllablePattern::continued_syllables(
                     &prefix,
                     segments.len() + extra,
                     limit,
-                ));
+                )));
             }
             deduplicate_by_value(&mut rows);
             rows.sort_by(|left, right| {

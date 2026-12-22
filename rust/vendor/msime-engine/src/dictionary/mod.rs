@@ -55,6 +55,28 @@ impl PinyinIndex {
         }
     }
 
+    /// 统一音节模式查询：`.qj` 走 SyllablePattern；旧 IDXM 回退用等价音节数过滤，保持同一语义。
+    pub fn query_syllable_pattern(&self, pattern: &qj_index::SyllablePattern) -> Vec<DictRow> {
+        match self {
+            Self::Qj(index) => index.query_pattern(pattern),
+            Self::Idxm(index) => {
+                let mut rows = match pattern.filter {
+                    qj_index::SyllableCountFilter::SingleSyllable => {
+                        index.initial_prefix(&pattern.prefix, pattern.limit)
+                    }
+                    qj_index::SyllableCountFilter::Exactly(n)
+                    | qj_index::SyllableCountFilter::AtLeast(n) => {
+                        let take = pattern.limit.saturating_add(pattern.exclude_keys.len());
+                        index.key_prefix_in_syllables(&pattern.prefix, n, take)
+                    }
+                };
+                rows.retain(|row| !pattern.exclude_keys.iter().any(|k| k == &row.key));
+                rows.truncate(pattern.limit);
+                rows
+            }
+        }
+    }
+
     pub fn key_prefix_in_syllables(&self, prefix: &str, syllable_count: usize, limit: usize) -> Vec<DictRow> {
         match self {
             Self::Qj(index) => index.key_prefix_in_syllables(prefix, syllable_count, limit),

@@ -12,6 +12,7 @@ pub mod abbrev_phrase;
 pub(crate) mod candidate_hygiene;
 pub mod candidate_policy;
 pub mod candidate_ranker;
+pub mod correction;
 pub mod correction_merge;
 pub mod engine;
 pub mod typed_history;
@@ -445,6 +446,35 @@ pub extern "system" fn Java_com_milanime_NativeBridge_probeCorrections<'local>(
             let v = variants.try_to_string(env)?;
             let result = engine::probe_corrections(&v);
             to_string_array(env, &result)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// probeAutoCorrection(modelHint) -> Array<String>：Rust 侧生成纠错变体并探测。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_probeAutoCorrection<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    model_hint: JString<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let hint = model_hint.try_to_string(env)?;
+            let result = engine::probe_auto_correction(&hint);
+            to_string_array(env, &result)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// pollRescoring() -> Int：整句重排空闲轮询（0=继续，1=已更新，-1=空闲/超时停止）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_pollRescoring<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jint {
+    unowned_env
+        .with_env(|_env| -> JniResult<jint> {
+            Ok(engine::poll_rescoring())
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }

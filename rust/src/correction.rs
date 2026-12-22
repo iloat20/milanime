@@ -1,0 +1,420 @@
+//! 拼音纠错变体生成与加权编辑代价模型（参考青简 correction 的「一处编辑 + 代价排序」思路独立实现）。
+//!
+//! 输入是当前预编辑串（字母与可选撇号）；只有完整拼音不合法，或属于末尾重复字母 / 同音节数相邻换位
+//! 两类可恢复笔误时，才生成一处编辑变体。变体按启发式代价与加权编辑距离排序，最多 8 条；
+//! 真正的候选选择仍由 `engine::probe_corrections` 用词典词频与上下文裁决。
+
+use std::collections::HashSet;
+
+pub const MAX_VARIANTS: usize = 8;
+pub const MIN_LETTERS: usize = 4;
+pub const MAX_LETTERS: usize = 24;
+
+pub const RULE_TRANSPOSITION: u32 = 1;
+pub const RULE_NEIGHBOR: u32 = 2;
+pub const RULE_DELETION: u32 = 4;
+pub const RULE_INSERTION: u32 = 8;
+pub const RULE_FUZZY: u32 = 16;
+pub const RULE_ALL: u32 =
+    RULE_TRANSPOSITION | RULE_NEIGHBOR | RULE_DELETION | RULE_INSERTION | RULE_FUZZY;
+
+const INSERT_LETTERS: &str = "aeiounhg";
+const INITIALS: &str = "bpmfdtnlgkhjqxrzcsyw";
+
+const FUZZY_MULTI: &[(&str, &str)] = &[
+    ("zh", "z"), ("ch", "c"), ("sh", "s"),
+    ("iang", "ian"), ("uang", "uan"), ("ang", "an"),
+    ("eng", "en"), ("ing", "in"), ("ong", "un"),
+];
+const FUZZY_SINGLE: &[(char, char)] = &[('n', 'l'), ('f', 'h'), ('r', 'l')];
+
+fn is_valid(raw: &str) -> bool {
+    msime_engine::is_complete_pinyin_input(raw)
+}
+
+/// 完整拼音的最少音节数；不合法返回 None。用于相邻换位只接受音节数不变的候选。
+fn syllable_count(raw: &str) -> Option<usize> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    let n = raw.len();
+    let mut dp = vec![usize::MAX / 4; n + 1];
+    dp[0] = 0;
+    for i in 0..n {
+        if dp[i] >= usize::MAX / 4 { continue; }
+        for len in 1..=6.min(n - i) {
+            let piece = &raw[i..i + len];
+            if crate::engine::pinyin_syllables().binary_search(&piece).is_ok()
+                && dp[i] + 1 < dp[i + len]
+            {
+                dp[i + len] = dp[i] + 1;
+            }
+        }
+    }
+    (dp[n] < usize::MAX / 4).then_some(dp[n])
+}
+
+/// 标准 QWERTY 字母坐标（行偏移 0 / 0.5 / 1.0），用于几何邻键。
+fn key_pos(c: char) -> Option<(f32, f32)> {
+    const ROWS: [(&str, f32); 3] = [("qwertyuiop", 0.0), ("asdfghjkl", 0.5), ("zxcvbnm", 1.0)];
+    let lower = c.to_ascii_lowercase();
+    for (y, (row, offset)) in ROWS.iter().enumerate() {
+        if let Some(i) = row.find(lower) {
+            return Some((offset + i as f32, y as f32));
+        }
+    }
+    None
+}
+
+fn neighbor_letters(c: char) -> Vec<char> {
+    let Some((x, y)) = key_pos(c) else { return Vec::new(); };
+    let mut out: Vec<(f32, char)> = Vec::new();
+    for row in ["qwertyuiop", "asdfghjkl", "zxcvbnm"] {
+        for ch in row.chars() {
+            if ch == c.to_ascii_lowercase() { continue; }
+            let Some((nx, ny)) = key_pos(ch) else { continue; };
+            let d = ((nx - x).powi(2) + (ny - y).powi(2)).sqrt();
+            if d <= 1.22 { out.push((d, ch)); }
+        }
+    }
+    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    out.into_iter().map(|(_, ch)| ch).collect()
+}
+
+fn single_fuzzy_cost(a: char, b: char) -> f32 {
+    for &(x, y) in FUZZY_SINGLE {
+        if (a == x && b == y) || (a == y && b == x) { return 0.3; }
+    }
+    1.0
+}
+
+/// 加权编辑距离：模糊音 0.2~0.3，邻键 0.45，换位 0.4，删 0.6，插 0.7，普通替换 1.0。
+pub fn edit_distance(typed: &str, candidate: &str, rules: u32) -> f32 {
+    const INF: f32 = 1e9;
+    const COST_SUBSTITUTE: f32 = 1.0;
+    const COST_NEIGHBOR: f32 = 0.45;
+    const COST_TRANSPOSE: f32 = 0.4;
+    const COST_DELETE: f32 = 0.6;
+    const COST_INSERT: f32 = 0.7;
+    let a: Vec<char> = typed.chars().collect();
+    let b: Vec<char> = candidate.chars().collect();
+    let (n, m) = (a.len(), b.len());
+    if n == 0 {
+        return if rules & RULE_INSERTION != 0 { m as f32 * COST_INSERT } else if m == 0 { 0.0 } else { INF };
+    }
+    if m == 0 {
+        return if rules & RULE_DELETION != 0 { n as f32 * COST_DELETE } else { INF };
+    }
+    let w = m + 1;
+    let mut dp = vec![INF; (n + 1) * w];
+    dp[0] = 0.0;
+    for j in 1..=m {
+        if rules & RULE_INSERTION != 0 { dp[j] = j as f32 * COST_INSERT; }
+    }
+    for i in 1..=n {
+        let row = i * w;
+        let prev = (i - 1) * w;
+        if rules & RULE_DELETION != 0 { dp[row] = i as f32 * COST_DELETE; }
+        for j in 1..=m {
+            let (x, y) = (a[i - 1], b[j - 1]);
+            let subst = if x == y {
+                0.0
+            } else {
+                let mut c = COST_SUBSTITUTE;
+                if rules & RULE_FUZZY != 0 {
+                    let f = single_fuzzy_cost(x, y);
+                    if f < c { c = f; }
+                }
+                if rules & RULE_NEIGHBOR != 0 && neighbor_letters(x).contains(&y) {
+                    c = c.min(COST_NEIGHBOR);
+                }
+                c
+            };
+            let mut best = dp[prev + j - 1] + subst;
+            if rules & RULE_DELETION != 0 {
+                best = best.min(dp[prev + j] + COST_DELETE);
+            }
+            if rules & RULE_INSERTION != 0 {
+                best = best.min(dp[row + j - 1] + COST_INSERT);
+            }
+            if rules & RULE_TRANSPOSITION != 0 && i >= 2 && j >= 2 && x == b[j - 2] && a[i - 2] == y {
+                best = best.min(dp[(i - 2) * w + (j - 2)] + COST_TRANSPOSE);
+            }
+            if rules & RULE_FUZZY != 0 {
+                for &(p, q) in FUZZY_MULTI {
+                    for (left, right) in [(p, q), (q, p)] {
+                        let lc: Vec<char> = left.chars().collect();
+                        let rc: Vec<char> = right.chars().collect();
+                        if i >= lc.len() && j >= rc.len()
+                            && a[i - lc.len()..i] == lc[..]
+                            && b[j - rc.len()..j] == rc[..]
+                        {
+                            let cost = match left {
+                                "zh" | "ch" | "sh" => 0.3,
+                                "un" | "ong" => 0.25,
+                                _ => 0.2,
+                            };
+                            best = best.min(dp[(i - lc.len()) * w + (j - rc.len())] + cost);
+                        }
+                    }
+                }
+            }
+            dp[row + j] = best;
+        }
+    }
+    dp[n * w + m]
+}
+
+fn valid_variant(candidate: &str, raw: &str) -> bool {
+    candidate.len() >= 2 && candidate != raw && candidate.bytes().all(|b| b.is_ascii_lowercase()) && is_valid(candidate)
+}
+
+fn offer(
+    ranked: &mut Vec<(String, u32)>,
+    seen: &mut HashSet<String>,
+    raw: &str,
+    candidate: String,
+    cost: u32,
+) {
+    if valid_variant(&candidate, raw) && seen.insert(candidate.clone()) {
+        ranked.push((candidate, cost));
+    }
+}
+
+fn apply_fuzzy_multi(s: &str, raw: &str, cost: u32, ranked: &mut Vec<(String, u32)>, seen: &mut HashSet<String>) {
+    for &(a, b) in FUZZY_MULTI {
+        for (left, right) in [(a, b), (b, a)] {
+            let mut start = 0;
+            while let Some(pos) = s[start..].find(left) {
+                let i = start + pos;
+                let mut cand = String::with_capacity(s.len() + right.len());
+                cand.push_str(&s[..i]);
+                cand.push_str(right);
+                cand.push_str(&s[i + left.len()..]);
+                offer(ranked, seen, raw, cand, cost);
+                start = i + 1;
+                if start >= s.len() { break; }
+            }
+        }
+    }
+}
+
+fn apply_fuzzy_single(s: &str, raw: &str, cost: u32, ranked: &mut Vec<(String, u32)>, seen: &mut HashSet<String>) {
+    let chars: Vec<char> = s.chars().collect();
+    for &(a, b) in FUZZY_SINGLE {
+        for (left, right) in [(a, b), (b, a)] {
+            for i in 0..chars.len() {
+                if chars[i] == left {
+                    let mut cand: String = chars[..i].iter().collect();
+                    cand.push(right);
+                    cand.extend(chars[i + 1..].iter());
+                    offer(ranked, seen, raw, cand, cost);
+                }
+            }
+        }
+    }
+}
+
+fn segment_candidates(seg: &str, rules: u32) -> Vec<(String, u32)> {
+    let mut out: Vec<(String, u32)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let put = |cand: String, cost: u32, out: &mut Vec<(String, u32)>, seen: &mut HashSet<String>| {
+        if !cand.is_empty() && is_valid(&cand) {
+            if let Some(existing) = out.iter_mut().find(|(s, _)| *s == cand) {
+                existing.1 = existing.1.min(cost);
+            } else if seen.insert(cand.clone()) {
+                out.push((cand, cost));
+            }
+        }
+    };
+    if rules & RULE_FUZZY != 0 {
+        let mut temp: Vec<(String, u32)> = Vec::new();
+        let mut tseen: HashSet<String> = HashSet::new();
+        apply_fuzzy_multi(seg, seg, 2, &mut temp, &mut tseen);
+        apply_fuzzy_single(seg, seg, 2, &mut temp, &mut tseen);
+        for (c, cost) in temp { put(c, cost, &mut out, &mut seen); }
+    }
+    let chars: Vec<char> = seg.chars().collect();
+    if rules & RULE_TRANSPOSITION != 0 {
+        for i in 0..chars.len().saturating_sub(1) {
+            if chars[i] == chars[i + 1] { continue; }
+            let mut swapped = chars.clone();
+            swapped.swap(i, i + 1);
+            put(swapped.into_iter().collect(), 4, &mut out, &mut seen);
+        }
+    }
+    if rules & RULE_DELETION != 0 {
+        for i in 0..chars.len() {
+            let cand: String = chars.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| *c).collect();
+            put(cand, 5, &mut out, &mut seen);
+        }
+    }
+    if rules & RULE_INSERTION != 0 {
+        for i in 0..=chars.len() {
+            for ch in INSERT_LETTERS.chars() {
+                let mut cand: String = chars[..i].iter().collect();
+                cand.push(ch);
+                cand.extend(chars[i..].iter());
+                put(cand, 6, &mut out, &mut seen);
+            }
+        }
+    }
+    if rules & RULE_NEIGHBOR != 0 {
+        for i in 0..chars.len() {
+            for alt in neighbor_letters(chars[i]) {
+                let mut cand = chars.clone();
+                cand[i] = alt;
+                put(cand.into_iter().collect(), 7, &mut out, &mut seen);
+            }
+        }
+    }
+    out.sort_by_key(|(_, cost)| *cost);
+    out
+}
+
+fn segment_level_correct(segments: &[String], raw: &str, rules: u32, ranked: &mut Vec<(String, u32)>, seen: &mut HashSet<String>) {
+    let alts: Vec<Vec<(String, u32)>> = segments.iter().map(|s| segment_candidates(s, rules)).collect();
+    let baseline: Vec<String> = segments.iter().enumerate().map(|(i, seg)| {
+        alts[i].first().map(|(s, _)| s.clone()).unwrap_or_else(|| seg.clone())
+    }).collect();
+    let base_cost: u32 = alts.iter().map(|v| v.first().map(|(_, c)| *c).unwrap_or(0)).sum();
+    let base = baseline.concat();
+    if base != raw { offer(ranked, seen, raw, base, base_cost); }
+    for (i, list) in alts.iter().enumerate() {
+        if list.len() <= 1 { continue; }
+        let keep_cost = list[0].1;
+        for (alt, cost) in list.iter().skip(1) {
+            let mut parts = baseline.clone();
+            parts[i] = alt.clone();
+            let cand = parts.concat();
+            offer(ranked, seen, raw, cand, base_cost - keep_cost + cost);
+        }
+    }
+}
+
+/// 从预编辑串生成按代价排序的纠错候选串（最多 8 条）。
+pub fn generate_variants(preedit: &str, rules: u32) -> Vec<String> {
+    if preedit.is_empty() { return Vec::new(); }
+    let lower = preedit.to_ascii_lowercase();
+    let mut raw = String::with_capacity(lower.len());
+    let mut has_separator = false;
+    for ch in lower.chars() {
+        match ch {
+            'a'..='z' => raw.push(ch),
+            '\'' => has_separator = true,
+            _ => return Vec::new(),
+        }
+    }
+    if raw.len() < 3 || raw.len() > MAX_LETTERS { return Vec::new(); }
+    let segments: Vec<String> = if has_separator {
+        lower.split('\'').filter(|s| !s.is_empty()).map(str::to_owned).collect()
+    } else {
+        vec![raw.clone()]
+    };
+    if has_separator && segments.len() > 1
+        && segments.iter().all(|s| s.len() == 1 && s.chars().all(|c| INITIALS.contains(c)))
+    {
+        return Vec::new();
+    }
+
+    let mut ranked: Vec<(String, u32)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    if is_valid(&raw) {
+        // 正常完整拼音只允许两类可恢复笔误：末尾重复字母删一、6+ 字母同音节数相邻换位。
+        if rules & RULE_DELETION != 0 && raw.len() >= 4 {
+            let b = raw.as_bytes();
+            if b[b.len() - 1] == b[b.len() - 2] {
+                let cand = raw[..raw.len() - 1].to_owned();
+                if is_valid(&cand) { offer(&mut ranked, &mut seen, &raw, cand, 1); }
+            }
+        }
+        if rules & RULE_TRANSPOSITION != 0 && raw.len() >= 6 {
+            if let Some(raw_count) = syllable_count(&raw) {
+                let bytes = raw.as_bytes();
+                for i in 0..bytes.len() - 1 {
+                    if bytes[i] == bytes[i + 1] { continue; }
+                    let mut cand = raw.clone();
+                    cand.replace_range(i..i + 2, &format!("{}{}", bytes[i + 1] as char, bytes[i] as char));
+                    if syllable_count(&cand) == Some(raw_count) || is_valid(&cand) {
+                        offer(&mut ranked, &mut seen, &raw, cand, 4);
+                    }
+                }
+            }
+        }
+        ranked.sort_by_key(|(_, cost)| *cost);
+        return ranked.into_iter().take(MAX_VARIANTS).map(|(s, _)| s).collect();
+    }
+
+    let n = raw.len();
+    let bytes = raw.as_bytes();
+    if rules & RULE_FUZZY != 0 {
+        apply_fuzzy_multi(&raw, &raw, 2, &mut ranked, &mut seen);
+        apply_fuzzy_single(&raw, &raw, 2, &mut ranked, &mut seen);
+    }
+    if rules & RULE_TRANSPOSITION != 0 {
+        for i in 0..n.saturating_sub(1) {
+            if bytes[i] == bytes[i + 1] { continue; }
+            let mut cand = raw.clone();
+            cand.replace_range(i..i + 2, &format!("{}{}", bytes[i + 1] as char, bytes[i] as char));
+            offer(&mut ranked, &mut seen, &raw, cand, 4);
+        }
+    }
+    if rules & RULE_DELETION != 0 {
+        for i in 0..n {
+            let mut cand = raw.clone();
+            cand.replace_range(i..i + 1, "");
+            offer(&mut ranked, &mut seen, &raw, cand, 5);
+        }
+    }
+    if rules & RULE_NEIGHBOR != 0 {
+        for i in 0..n {
+            for alt in neighbor_letters(bytes[i] as char) {
+                let mut cand = raw.clone();
+                cand.replace_range(i..i + 1, &alt.to_string());
+                offer(&mut ranked, &mut seen, &raw, cand, 6);
+            }
+        }
+    }
+    if rules & RULE_INSERTION != 0 {
+        for i in 0..=n {
+            for ch in INSERT_LETTERS.chars() {
+                let mut cand = raw.clone();
+                cand.insert(i, ch);
+                offer(&mut ranked, &mut seen, &raw, cand, 8);
+            }
+        }
+    }
+    if has_separator && segments.len() > 1 {
+        segment_level_correct(&segments, &raw, rules, &mut ranked, &mut seen);
+    }
+    ranked.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| edit_distance(&raw, &a.0, rules)
+                .partial_cmp(&edit_distance(&raw, &b.0, rules))
+                .unwrap_or(std::cmp::Ordering::Equal))
+    });
+    ranked.into_iter().take(MAX_VARIANTS).map(|(s, _)| s).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generates_expected_one_edit_variants() {
+        assert!(generate_variants("nihkao", RULE_ALL).iter().any(|v| v == "nihao"));
+        assert!(generate_variants("nihoa", RULE_ALL).iter().any(|v| v == "nihao"));
+        assert!(generate_variants("xiexe", RULE_ALL).iter().any(|v| v == "xiexie"));
+        assert!(generate_variants("zhonggou", RULE_ALL).iter().any(|v| v == "zhongguo"));
+        assert!(generate_variants("jintiantianqizhenhaoo", RULE_ALL).iter().any(|v| v == "jintiantianqizhenhao"));
+    }
+
+    #[test]
+    fn clean_pinyin_has_no_variants_and_rules_respected() {
+        assert!(generate_variants("nihao", RULE_ALL).is_empty());
+        let no_transpose = generate_variants("zhonggou", RULE_TRANSPOSITION & !RULE_TRANSPOSITION);
+        assert!(no_transpose.is_empty());
+        assert!(edit_distance("nihkao", "nihao", RULE_ALL) < 1.0);
+        assert!(edit_distance("nihao", "nihao", RULE_ALL) == 0.0);
+    }
+}

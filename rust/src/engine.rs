@@ -32,6 +32,11 @@ use msime_engine::{
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
 pub const DICT_CONTENT_ID: &str = "dict-v2_3_0";
 
+/// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
+pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
+    PINYIN_SYLLABLES
+}
+
 /// 单次 pushKey 最多返回的候选数（v0.9.94：单字母初始查询默认只返回 24 行，
 /// 单字母/短拼音场景由 [expand_single_letter_candidates] 调用引擎宿主展开接口取回被暂存候选，
 /// 再在去重/整句过滤后保留最多 40 条；折叠栏按 8 个横滑/展开网格滚动查看）。
@@ -73,7 +78,7 @@ const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
 
 /// 全拼音节表（无声调，用于把用户短语的「完整拼音编码」推导出声母简拼，例如 woshiceshi → wscs）。
 /// 贪心最长匹配：zhangsan → zhang+san → zs；xian 会按单音节 xian → x（不虚构额外切分）。
-const PINYIN_SYLLABLES: &[&str] = &[
+pub(crate) const PINYIN_SYLLABLES: &[&str] = &[
     "a", "ai", "an", "ang", "ao", "ba",
     "bai", "ban", "bang", "bao", "bei", "ben",
     "beng", "bi", "bian", "biang", "biao", "bie",
@@ -364,6 +369,10 @@ struct Engine {
     /// 最近上屏记录（最多 4 条）：退格把刚上屏的文字整段删光后重打同一段拼音并换词时，
     /// 撤销上一次学习写回；与青简 apply_retraction 语义一致。
     recent_commits: VecDeque<RecentCommit>,
+    /// 最近一次按键/上屏/重置时间：空闲整句重排按它计算 80ms 防抖，避免每次按键立刻入队。
+    last_key_at: Option<std::time::Instant>,
+    /// 当前一轮长句空闲重排开始轮询的时间：用于 2s 超时封顶，防止后台任务异常时无限轮询。
+    rescore_started_at: Option<std::time::Instant>,
 }
 
 /// 一次上屏学习记录，用于「退格删光重打」撤销。
@@ -801,6 +810,8 @@ pub fn init(dict_dir: &str) -> bool {
             usage_any_learned,
             usage_writer: None,
             recent_commits: VecDeque::new(),
+            last_key_at: None,
+            rescore_started_at: None,
         });
     });
     true
@@ -2521,6 +2532,51 @@ fn refresh_snapshot(engine: &mut Engine, allow_sentence_infer: bool) {
     engine.snapshot_valid = true;
 }
 
+/// 整句异步重排统一调度状态（与青简 RescoringScheduler 相同的语义，数值按本项目验收基线）：
+/// 按键后 80ms 防抖再入队/取结果，由宿主每 20ms 轮询 `poll_rescoring()`，单轮最多等 2s。
+pub const RESCORE_DEBOUNCE_MS: u64 = 80;
+pub const RESCORE_POLL_INTERVAL_MS: u64 = 20;
+pub const RESCORE_MAX_WAIT_MS: u64 = 2000;
+
+/// 宿主空闲轮询入口（必须在引擎线程 FIFO 调用）：
+/// - 返回 0：尚未到 80ms 防抖，或后台推理尚未完成，继续按 20ms 轮询；
+/// - 返回 1：本轮结果已应用到当前快照（命中缓存/推理完成），宿主刷新候选栏后可停止轮询；
+/// - 返回 -1：无待处理任务或等待超过 2s 超时，宿主停止轮询。
+pub fn poll_rescoring() -> i32 {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return 0;
+        };
+        if !engine.sentence_pending {
+            return -1;
+        }
+        let now = std::time::Instant::now();
+        let Some(last_key) = engine.last_key_at else {
+            // 不是按键产生的待重排状态（例如外部刷新），允许立即处理。
+            engine.rescore_started_at.get_or_insert(now);
+            refresh_snapshot(engine, true);
+            return if engine.sentence_pending { 0 } else { 1 };
+        };
+        if now.duration_since(last_key) < std::time::Duration::from_millis(RESCORE_DEBOUNCE_MS) {
+            return 0;
+        }
+        let started = *engine.rescore_started_at.get_or_insert(now);
+        if now.duration_since(started) > std::time::Duration::from_millis(RESCORE_MAX_WAIT_MS) {
+            engine.sentence_pending = false;
+            engine.rescore_started_at = None;
+            return -1;
+        }
+        refresh_snapshot(engine, true);
+        if engine.sentence_pending {
+            0
+        } else {
+            engine.rescore_started_at = None;
+            1
+        }
+    })
+}
+
 /// pushKeySnapshot(key)：推入按键并一次性返回组成状态 + 预编辑串 + 是否联想 + 候选列表。
 /// 生产路径（JNI）使用 with 版本直接借用 engine 内部复用的快照缓冲，避免每键分配/克隆。
 /// v0.9.148：Rust 引擎侧候选卫生过滤（原 Kotlin CandidateFilter 迁入）。
@@ -2595,6 +2651,8 @@ pub fn push_key_snapshot_with<R>(key: &str, f: impl FnOnce(&UiSnapshot) -> R) ->
         };
         let t_char = std::time::Instant::now();
         apply_key(engine, key);
+        engine.last_key_at = Some(t_char);
+        engine.rescore_started_at = None;
         HOT_CHAR_US.with(|c| c.set(t_char.elapsed().as_micros() as u64));
         let t_snap = std::time::Instant::now();
         engine.session.poll_prediction();
@@ -2644,6 +2702,8 @@ pub fn push_sequence_snapshot_with<R>(keys: &str, f: impl FnOnce(&UiSnapshot) ->
                 engine.session.character(b.to_ascii_lowercase(), false);
             }
         }
+        engine.last_key_at = Some(std::time::Instant::now());
+        engine.rescore_started_at = None;
         refresh_snapshot(engine, true);
         f(&engine.snapshot_buf)
     })
@@ -2708,6 +2768,8 @@ pub fn select(index: usize) -> String {
         };
         engine.snapshot_valid = false;
         engine.sentence_pending = false;
+        engine.last_key_at = None;
+        engine.rescore_started_at = None;
         let usage_context = if engine.learning {
             let pre = engine.session.display_preedit_borrowed();
             normalize_usage_context(pre.as_ref()).into_owned()
@@ -2905,6 +2967,16 @@ fn correction_probe_allowed(preedit: &str, original: &str) -> bool {
 /// 最后恢复用户原本的组字（Cancel 后重放原字母），不改学习数据、不 commit。
 /// 返回值第一项为胜出的纠错串，随后是该纠错串的候选词；没有可用纠错时返回空。
 pub fn probe_corrections(variants: &str) -> Vec<String> {
+    probe_corrections_impl(variants, false, "")
+}
+
+/// 纠错变体生成 + 代价排序 + 探测的一体化入口（v0.9.151 起运行时不再依赖 Kotlin PinyinCorrection）：
+/// Rust 根据当前预编辑串生成一处编辑变体，合并离线 Seq2Seq 模型给出的 `model_hint` 后统一试算。
+pub fn probe_auto_correction(model_hint: &str) -> Vec<String> {
+    probe_corrections_impl("", true, model_hint)
+}
+
+fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hint: &str) -> Vec<String> {
     ENGINE.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(engine) = borrow.as_mut() else {
@@ -2957,6 +3029,30 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
             .iter()
             .find(|c| is_han_word(&c.word))
             .map(|c| c.word.to_string());
+        // 一体生成模式：离线模型提示优先，其后是 Rust 一处编辑变体（已按代价/编辑距离排序）。
+        let generated_storage: String;
+        let variants: &str = if auto_generate {
+            let mut merged: Vec<String> = Vec::new();
+            for tok in model_hint.split_whitespace() {
+                let t = tok.to_ascii_lowercase();
+                if t.len() >= 2 && t.len() <= 24 && t.bytes().all(|b| b.is_ascii_lowercase())
+                    && !merged.iter().any(|x| *x == t)
+                {
+                    merged.push(t);
+                }
+                if merged.len() >= 8 { break; }
+            }
+            for v in crate::correction::generate_variants(&preedit, crate::correction::RULE_ALL) {
+                if !merged.iter().any(|x| *x == v) {
+                    merged.push(v);
+                }
+                if merged.len() >= 8 { break; }
+            }
+            generated_storage = merged.join(" ");
+            &generated_storage
+        } else {
+            provided_variants
+        };
         let mut best_variant = String::new();
         let mut best_words: Vec<String> = Vec::new();
         let mut best_score = i64::MIN;
@@ -3062,6 +3158,8 @@ pub fn reset() {
             engine.snapshot_valid = false;
             engine.sentence_pending = false;
             engine.recent_commits.clear();
+            engine.last_key_at = None;
+            engine.rescore_started_at = None;
         }
     });
 }

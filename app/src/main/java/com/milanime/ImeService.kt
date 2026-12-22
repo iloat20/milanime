@@ -81,17 +81,11 @@ class ImeService : InputMethodService() {
 
     /** 展示代际：每次按键/清空展示递增，用于丢弃过期的长句空闲回填。 */
     private var presentationSeq: Long = 0L
-    /** v0.9.129：长句轮询任务复用，避免每次按键新建 5 个 Runnable/lambda。 */
-    private val sentenceRefillDelays = longArrayOf(240L, 650L, 1200L, 1900L, 2800L)
+    /** v0.9.151：整句空闲重排调度收口到 Rust（停键防抖 80ms / 轮询 20ms / 超时 2s）。 */
+    private val sentencePollIntervalMs = 20L
     private var sentenceRefillSeq: Long = -1L
     private var sentenceRefillPreedit: String = ""
-    private val sentenceRefillTasks: Array<Runnable> = Array(sentenceRefillDelays.size) {
-        Runnable {
-            if (sentenceRefillSeq != presentationSeq || destroyed || !composingNow || !chineseMode || actionCommitPending) return@Runnable
-            if (sentenceRefillPreedit.isEmpty() || currentPreedit != sentenceRefillPreedit) return@Runnable
-            refreshCandidateBar()
-        }
-    }
+    private val sentencePollTask = Runnable { pollSentenceRefill() }
 
     /** 防止服务销毁后回主线程继续 init */
     @Volatile
@@ -1891,22 +1885,44 @@ class ImeService : InputMethodService() {
 
     private fun cancelSentenceRefill() {
         if (sentenceRefillSeq < 0L) return
-        for (i in sentenceRefillTasks.indices) mainHandler.removeCallbacks(sentenceRefillTasks[i])
+        mainHandler.removeCallbacks(sentencePollTask)
         sentenceRefillSeq = -1L
         sentenceRefillPreedit = ""
     }
 
     /**
-     * 长句句模型是空闲后台任务：停顿后再轮询引擎快照，命中缓存则平滑更新候选；
-     * 每次按键只消费缓存，不在按键线程等待模型。轮询只读当前快照，不改输入状态。
+     * 长句句模型是空闲后台任务：Rust 负责停键 80ms 防抖、缓存/后台推理判断与 2s 超时；
+     * 宿主只每 20ms 问一次 `pollRescoring()`，返回 1 时才刷新候选栏。
+     * 轮询只读当前快照，不改输入状态，也不在按键线程等待模型。
      */
     private fun scheduleSentenceRefill(preedit: String) {
         cancelSentenceRefill()
         if (preedit.length < 5 || destroyed) return
         sentenceRefillSeq = presentationSeq
         sentenceRefillPreedit = preedit
-        for (i in sentenceRefillTasks.indices) {
-            mainHandler.postDelayed(sentenceRefillTasks[i], sentenceRefillDelays[i])
+        mainHandler.postDelayed(sentencePollTask, sentencePollIntervalMs)
+    }
+
+    private fun pollSentenceRefill() {
+        if (destroyed || sentenceRefillSeq != presentationSeq || !composingNow || !chineseMode || actionCommitPending) return
+        if (sentenceRefillPreedit.isEmpty() || currentPreedit != sentenceRefillPreedit) return
+        val seq = sentenceRefillSeq
+        enginePost {
+            val status = try {
+                if (!NativeBridge.isLoaded || !engineReady) -1 else NativeBridge.pollRescoring()
+            } catch (t: Throwable) {
+                Log.w(TAG, "整句重排轮询失败", t)
+                -1
+            }
+            mainHandler.post {
+                if (destroyed || sentenceRefillSeq != seq || seq != presentationSeq) return@post
+                if (!composingNow || !chineseMode || actionCommitPending || currentPreedit != sentenceRefillPreedit) return@post
+                when (status) {
+                    1 -> refreshCandidateBar()
+                    0 -> mainHandler.postDelayed(sentencePollTask, sentencePollIntervalMs)
+                    else -> Unit
+                }
+            }
         }
     }
 
@@ -2243,33 +2259,16 @@ class ImeService : InputMethodService() {
 
     private fun scheduleCorrectionProbe(preedit: String) {
         if (!NativeBridge.isLoaded || !engineReady) return
-        val rawLen = preedit.count { it in 'a'..'z' || it in 'A'..'Z' }
-        val dx = FloatArray(rawLen) { Float.NaN }
-        val dy = FloatArray(rawLen) { Float.NaN }
-        val have = minOf(rawLen, recentTouchDx.size)
-        if (have > 0) {
-            val rawStart = rawLen - have
-            val touchStart = recentTouchDx.size - have
-            for (k in 0 until have) {
-                dx[rawStart + k] = recentTouchDx.elementAt(touchStart + k)
-                dy[rawStart + k] = recentTouchDy.elementAt(touchStart + k)
-            }
-        }
-        val variants = PinyinCorrection.variants(preedit, dx, dy)
         // 内置注意力 Seq2Seq 拼音纠错：只读预计算缓存，未命中时后台计算并在完成后刷新候选
-        val modelHint = pinyinModelHint(preedit)
-        val probes = ArrayList<String>(variants.size + 1)
-        if (!modelHint.isNullOrEmpty()) probes.add(modelHint)
-        for (v in variants) if (v != modelHint) probes.add(v)
-        if (probes.isEmpty()) return
-        val probeKey = probes.take(PinyinCorrection.MAX_VARIANTS).joinToString(" ")
+        val modelHint = pinyinModelHint(preedit).orEmpty()
         val gen = engineInputGeneration
         val predict = predictionAllowed()
         val committedToken = lastCommittedToken
         enginePost {
             if (destroyed || gen != engineInputGeneration) return@enginePost
             val arr = try {
-                NativeBridge.probeCorrections(probeKey)
+                // v0.9.151：变体生成（含一处编辑/代价排序）与探测都已迁入 Rust，Kotlin 不再主线程生成变体。
+                NativeBridge.probeAutoCorrection(modelHint)
             } catch (t: Throwable) {
                 Log.w(TAG, "异步纠错探测失败", t)
                 null
