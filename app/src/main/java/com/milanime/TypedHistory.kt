@@ -199,6 +199,12 @@ class TypedHistoryStore(context: Context) {
         return TypedHistory.lookupIn(map, preedit)
     }
 
+    /** v0.9.149：导出当前记忆表（`key\u0001text`）同步给 Rust 引擎；仅主线程调用 */
+    fun entries(): Array<String> {
+        syncVersion()
+        return TypedHistory.encode(map).toTypedArray()
+    }
+
     fun remember(preedit: String, text: String) {
         val key = TypedHistory.normalizeKey(preedit)
         if (key.isEmpty() || text.isEmpty()) return

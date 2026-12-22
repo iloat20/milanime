@@ -12,7 +12,9 @@ pub mod abbrev_phrase;
 pub(crate) mod candidate_hygiene;
 pub mod candidate_policy;
 pub mod candidate_ranker;
+pub mod correction_merge;
 pub mod engine;
+pub mod typed_history;
 pub mod place_names;
 pub mod rerank;
 
@@ -131,6 +133,89 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setHiddenWords<'local>(
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// setCorrectionWords(preedit: String, words: Array<String>)：同步宿主异步探测到的纠错候选
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_setCorrectionWords<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    preedit: JString<'local>,
+    words: JObjectArray<'local, JString<'local>>,
+) {
+    unowned_env
+        .with_env(|env| -> JniResult<()> {
+            let p = preedit.try_to_string(env)?;
+            let len = words.len(env)?;
+            let mut list = Vec::with_capacity(len);
+            for i in 0..len {
+                let item = words.get_element(env, i)?;
+                let word = item.try_to_string(env)?;
+                if !word.is_empty() && !list.contains(&word) {
+                    list.push(word);
+                }
+            }
+            engine::set_correction_words(p, list);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// setTypedHistory(entries: Array<String>)：全量同步已上屏记忆（每项 `key\u0001text`）
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_setTypedHistory<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    entries: JObjectArray<'local, JString<'local>>,
+) {
+    unowned_env
+        .with_env(|env| -> JniResult<()> {
+            let len = entries.len(env)?;
+            let mut list = Vec::with_capacity(len);
+            for i in 0..len {
+                let item = entries.get_element(env, i)?;
+                let entry = item.try_to_string(env)?;
+                if !entry.is_empty() {
+                    list.push(entry);
+                }
+            }
+            engine::set_typed_history(list);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// rememberTypedHistory(preedit: String, text: String)：增量记录一次上屏
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_rememberTypedHistory<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    preedit: JString<'local>,
+    text: JString<'local>,
+) {
+    unowned_env
+        .with_env(|env| -> JniResult<()> {
+            let p = preedit.try_to_string(env)?;
+            let t = text.try_to_string(env)?;
+            engine::remember_typed_history(p, t);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// setTypedHistoryAllowed(allowed: Boolean)：私有输入或关闭学习时禁用已上屏记忆提升
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_setTypedHistoryAllowed<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    allowed: jboolean,
+) {
+    unowned_env
+        .with_env(|_env| -> JniResult<()> {
+            engine::set_typed_history_allowed(allowed != JNI_FALSE);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// setPredictionAllowed(allowed: Boolean)：临时开关联想（英文模式关闭）

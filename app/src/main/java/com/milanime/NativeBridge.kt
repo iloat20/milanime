@@ -79,6 +79,18 @@ object NativeBridge {
     /** v0.9.148：同步本机上下文预测候选，候选重排与来源配额已由 Rust CandidateRanker 执行 */
     external fun setContextPredictions(words: Array<String>)
 
+    /** v0.9.149：同步异步纠错探测结果（preedit → 纠错词），纠错合并由 Rust 快照收尾执行 */
+    external fun setCorrectionWords(preedit: String, words: Array<String>)
+
+    /** v0.9.149：全量同步已上屏记忆（每项 key\u0001text），记忆提升由 Rust 快照收尾执行 */
+    external fun setTypedHistory(entries: Array<String>)
+
+    /** v0.9.149：增量记录一次上屏，供 Rust 记忆提升使用 */
+    external fun rememberTypedHistory(preedit: String, text: String)
+
+    /** v0.9.149：私有输入 / 关闭学习时禁用 Rust 侧已上屏记忆提升 */
+    external fun setTypedHistoryAllowed(allowed: Boolean)
+
     /** 补充接口（阶段 11）：临时开关联想，英文模式下关掉，切回中文再打开 */
     external fun setPredictionAllowed(allowed: Boolean)
 
