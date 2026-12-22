@@ -48,7 +48,7 @@ FORBIDDEN_GRADLE_KEYWORDS=(
 
 # 允许的 Gradle 依赖白名单（逐行精确匹配）：仅 TFLite（已移除 Compose/Vitro）
 ALLOWED_GRADLE_DEPS=(
-  'implementation("org.tensorflow:tensorflow-lite:2.16.1")'
+  'implementation("org.tensorflow:tensorflow-lite:2.17.0")'
 )
 
 # 禁止的 Rust 依赖关键词
@@ -177,7 +177,7 @@ fi
 
 if [[ -n "$APK" ]]; then
   echo "== 6. 已构建 APK 核对（aapt2）=="
-  AAPT2="${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/36.0.0/aapt2"
+  AAPT2="${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/37.0.0/aapt2"
   if [[ ! -x "$AAPT2" ]]; then
     AAPT2="$(command -v aapt2 || true)"
   fi

@@ -29,14 +29,15 @@ android {
         }
     }
 
+    buildToolsVersion = "37.0.0"
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 186
-        versionName = "0.9.145"
+        versionCode = 187
+        versionName = "0.9.146"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；
@@ -96,7 +97,7 @@ android {
 
 dependencies {
     // 随 APK 内置的轻量级拼音纠错 Seq2Seq 模型（TFLite 运行时，完全离线）
-    implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    implementation("org.tensorflow:tensorflow-lite:2.17.0")
     // 仅单元测试期依赖：纯 JVM 验证候选规则/重排/已上屏记忆，不进入 APK
     testImplementation("junit:junit:4.13.2")
 }

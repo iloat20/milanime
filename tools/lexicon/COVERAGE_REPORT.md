@@ -6,7 +6,7 @@
 
 ### 本轮词库质量重建（A+B）
 
-- 冻结不可变基线 `tools/lexicon/sources/base-2.0.55.db.gz`（sha256 `c128491d7b40894e49f960ede87a62cc2f64d4b7df21260b49593e51e8d4e83c`），以 `sources.lock.json` 登记基线 + common / finance / supplement_v2 三个原创 TSV 源，按 `tools/build_clean_lexicon.py` 全量清洗重建（保留多音字全部合法读音，单字严格收敛一级 3500 字，清除繁体/异体/扩展区/停用碎片）。
+- 历史：v0.9.139 冻结 `tools/lexicon/sources/base-2.0.55.db.gz`；v0.9.146 升级为 `tools/lexicon/sources/base-2.1.21.db.gz`（msime-dictionary dict-v2.1.21，保留既有词条/权重并合并 weight≥500 新增词条）（sha256 `c128491d7b40894e49f960ede87a62cc2f64d4b7df21260b49593e51e8d4e83c`），以 `sources.lock.json` 登记基线 + common / finance / supplement_v2 三个原创 TSV 源，按 `tools/build_clean_lexicon.py` 全量清洗重建（保留多音字全部合法读音，单字严格收敛一级 3500 字，清除繁体/异体/扩展区/停用碎片）。
 - 全量词库：**532,446 行**（单字 3,726 / 3,500 字，多字 528,720）；质量审计繁体 0、繁简重复组 0、非基本区/扩充区 0、一级表外单字 0。
 - 重建产物：`msime-pinyin.idx` **35,169,537 B**；`msime-pinyin.db` 壳库 **2,310,144 B**；`msime-nextword.bin` **4,027,886 B**（entries=84,410，prev=30,180）；`msime-pinyin.full.db.gz` **16,394,118 B**（解压 38,215,680 B）。
 - 幂等性：对最终 builder 产物重复生成 full.db / idx / 壳库 / NWX1，四项 SHA-256 与提交资产全部一致。
@@ -124,7 +124,7 @@ python3 scripts/audit-dict-coverage.py --check # 退出码 0
 
 ## v0.9.139 词库质量重建结果
 
-- 完整库由不可变基线 `tools/lexicon/sources/base-2.0.55.db.gz` + 3 个项目 TSV 经 `tools/build_clean_lexicon.py` 生成。
+- 完整库由不可变基线 `tools/lexicon/sources/base-2.1.21.db.gz` + 3 个项目 TSV 经 `tools/build_clean_lexicon.py` 生成（历史 v0.9.139 基线为 base-2.0.55）。
 - 总词条：581,970 → **492,360**；单字 50,155 → **3,726**（不同汉字 41,500 → **3,500**）。
 - 含繁体 5,427 → **0**；繁简重复组 3,283 → **0**；非基本区/扩充区 23,227/7,022 → **0/0**。
 - 评测集 `eval/lexicon_quality_v1.tsv`：Top1 94.4% → **96.0%**，Top5/Top8 99.3% → **100.0%**，noise@8 0.2% → **0.0%**。

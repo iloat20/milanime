@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`（小 LLM 增强 `libmilanime_llm.so` 已于 v0.9.134 移除）。
 
-本地离线、默认 8 候选、带端侧整句模型 / 神经校对 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.145` / `versionCode 186`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认 8 候选、带端侧整句模型 / 神经校对 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.146` / `versionCode 187`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（NativeInputView = CandidateBar + KeyboardView；不依赖 Compose）+ Rust 拼音引擎（`msime-engine 0.2.0`）+ JNI
@@ -15,7 +15,7 @@
 - **hintLocales 语言预切换**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；同一输入框内 `restarting=true` 不覆盖用户手动切换
 - **仅 arm64-v8a**
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象
-- **依赖白名单**：TensorFlow Lite 2.16.1（仅端侧拼音纠错推理，随 APK 内置 arm64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni`、`msime-engine`、`rusqlite`（无 Compose、无 Vitro、无 ONNX Runtime、无网络库）
+- **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni`、`msime-engine`、`rusqlite`（无 Compose、无 Vitro、无 ONNX Runtime、无网络库）
 
 ## 已实现能力
 
@@ -78,13 +78,13 @@ milanime/  （应用名：米兰键盘；英文标识 milanime；包名 com.mila
 
 ## 构建与验证
 
-环境：JDK 17、Android SDK（compileSdk/targetSdk 37，minSdk 26，build-tools 36.0.0）、NDK 30.0.16248370、Rust edition 2024 + cargo-ndk。
+环境：JDK 17、Android SDK（compileSdk/targetSdk 37，minSdk 26，build-tools 37.0.0）、NDK 30.0.16248370、Rust edition 2024 + cargo-ndk。
 
 ```bash
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk
 export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370
-export PATH="$JAVA_HOME/bin:$HOME/.cargo/bin:$ANDROID_HOME/build-tools/36.0.0:$PATH"
+export PATH="$JAVA_HOME/bin:$HOME/.cargo/bin:$ANDROID_HOME/build-tools/37.0.0:$PATH"
 
 # v0.9.123 起 release 使用独立签名配置：发布机准备 keystore.properties（不入库）或 MILANIME_RELEASE_* 环境变量；
 # 密钥沿用既有证书以保证覆盖安装，备份在项目目录 signing/milanime-release.keystore。
@@ -117,7 +117,7 @@ adb shell ime set com.milanime/.ImeService
 
 ## 离线数据与体积
 
-- 词典来源：`msime-engine-data-quanpin-2.0.41` 合并 rime-ice；许可证（MPL-2.0 / GPL-3.0 / CC-BY-SA-4.0）随 `assets/dict/licenses/` 打包。
+- 词典来源：`msime-dictionary dict-v2.1.21` 高置信新增词条合并既有 rime-ice 词条与权重（`sources/base-2.1.21.db.gz`，DATA_VERSION 2.1.22）；许可证（GPL-3.0 / CC-BY-4.0 / CC-BY-SA-4.0 / MIT / WTFPL）随 `assets/dict/licenses/` 打包。
 - 整句模型：`msime-bigram.bin` + `msime-trigram.bin`（各约 12 MB，中文维基词序列统计，CC BY-SA 4.0）；缺失时引擎自动降级。
 - 离线评测（v0.9.90，v0.9.97 起仅保留中文）：`eval/zh_eval.tsv`（62 条：日常/长句/简拼/错拼/多音字/人名/混输/保护场景）与中文复核/留出集，入口 `scripts/run-eval.sh`（Rust `eval_baseline` / `eval_engine` + JUnit `ZhProductEvalTest`），报告写入 `eval/eval_report_zh.txt` / `eval/eval_report_engine_{on,off}.txt` / `eval/eval_report_zh_product.txt`；全部为合成样例，无真实用户数据。**英文评测资产/脚本/测试已在 v0.9.97 按用户要求暂时移除（历史 `en_eval.tsv` 等仅作留档，不进入 APK/运行路径）**；Kotlin/Rust 拼音音节表已对齐（413 个音节）并由 `SyllableTableConsistencyTest` 强校验；`query_next_words` 增加 64 条 LRU 缓存；隐藏/销毁时停止候选栏 fling/settle/caret/长按与延迟刷新，解绑剪贴板监听。
 - 质量与重排评测（v0.9.91，历史英文专项已于 v0.9.97 移除）：原英文前缀排序曾改为统一词频尺度（30 分制）+ 精确词阈值钉首；相关英文资产已移出运行路径。P3-1 A/B 显示 `msime-rerank.bin` 在 62 例中文产品路径评测中 Top1/Top5/Top8/MRR 全部无变化，仅重排 8 条尾部且单键多 ~60-80us，v0.9.91 当时默认关闭（v0.9.96 按用户要求恢复默认开启，设置页仍可关闭）；默认 key 延迟 nihao 205→126us、长句 251→185us。中文短错拼（3..8 字母且无法切分合法音节）经 probe 校验词频更优后将前 2 条纠错提到首位，长句/混输仍只追加尾部。
@@ -131,6 +131,7 @@ adb shell ime set com.milanime/.ImeService
 - v0.9.96：① 恢复并默认启用 4.5 MiB `sentence-model.safetensors`（4,486,280 B，SHA-256 `86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1`，从 `Milanime-v0.9.86.apk` 的 `assets/dict/sentence-model.safetensors` 按字节恢复），重新加入 `DictInstaller.RUNTIME_FILES` 与 `assets/dict`，`DATA_VERSION=2.0.48`；`engine.rs` `NEURAL_ENABLED` 默认 true；初始化阶段后台预加载 4.5 MiB 模型到进程 LRU（`preload_sentence_model`），`Engine` 持有 `SentenceReranker` 在每键快照上对整键候选真实评分并参与排序（保留全部整句 k-best；不再启用会裁剪整句路径的 vendor `neural_keyboard` 行），`sentence_model_inference_metrics()` 可观测调用/评分数/提升次数/耗时；② `Prefs`/`engine.rs`/`host_bench` 的神经重排默认 true（保留设置页开关、前缀 KV 缓存与 int8 mmap）；③ 英文全量长尾 mmap 索引（`msime-english-tail.bin`，1,031,568 B，73,495 词/17,576 桶）后备接入；④ 模糊音按用户决定保持全部 11 组（含 f/h、r/l）默认开启，修正所有“默认不开”矛盾注释并补测试锁定；⑤ `PinyinCorrection.variants` 增加有界 LRU 32 缓存（key=preedit+触点偏移）；⑥ 多字母纯声母简拼通用整句合成（真实词库 `jp` 索引 DP/beam，不硬编码）；⑦ 候选来源标签（精确/简拼/模糊/纠错/混输/联想/动态）从 Rust 快照经 JNI 打通到 Kotlin 过滤/排序与配额隔离；⑧ `Engine` 内部快照缓冲/去重桶/哈希重排签名跨键复用；⑨ 英文上一词搭配与用户历史排序已有有界持久化（≤200 词/128 bigram/64 next）并补测试。A/B（11 组 vs 去 f/h、r/l 9 组）与延迟/RSS 数据见 `eval/eval_report_v0.9.96.md`。
 - 整句重排：`msime-rerank.bin`（36,944 B，VOCAB=1024 / D32 / 1 层 / 2 头，int8 mmap + 前缀 KV 缓存）默认开启（设置页可关闭）；4.5 MiB `sentence-model.safetensors`（4,486,280 B，v0.9.86 原字节恢复）已重新打包并在初始化后台预加载，首次查询真实参与词格重排（`neural_keyboard=true` 默认）。
 - 小 LLM 增强包：不随 APK 分发模型权重（避免安装包膨胀与许可证绑定），由用户自备 GGUF 并通过设置页导入到 `filesDir/llm/pack.gguf`（校验 `GGUF` magic 与 ≥4 MB，可一键移除）；运行时为预编译的 `app/src/main/jniLibs/arm64-v8a/libmilanime_llm.so`（由 llama.cpp 纯 CPU 裁剪源码编译，MIT；v0.9.102 起源码树已删除，保留 `THIRD_PARTY_NOTICES/llama.cpp-LICENSE` 与 `THIRD_PARTY_NOTICES/llama.cpp-licenses/`，构建不再调用 CMake），权重经 mmap 映射，不反序列化进 Java 堆。主机 x86_64 2 线程实测 Qwen2.5-0.5B-Instruct-Q4_K_M 批量打分 5 个候选约 1.7–2.0 s（prompt 前向占主要成本，候选间回滚/复用 prompt KV）；Qwen 对“公园/公园里”评分显著高于同音错词（-8.10/-7.59 vs -11.35/-11.28/-11.31）。安卓真机延迟与内存占用因无设备尚未测量（BLOCKED）。
+- v0.9.146 依赖 / SDK / 词库全量升级：① 构建与语言依赖：Gradle 9.9.4、AGP 9.5.3、JUnit 4.13.2 均为当前最新，TensorFlow Lite 2.16.1→2.17.0；Rust `jni` 0.22.5 / `msime-engine` 0.2.0 均为最新，`rusqlite` 0.40.2 为最新 `msime-engine` 0.2.0 所约束的兼容版本（不可跨 0.40 主版本），Cargo.lock 同步更新 `libc` 0.2.192 / `rustix` 1.1.7，并重新交叉编译 `libmilanime.so`（7,842,512 B）；② Android SDK：安装最新稳定 `build-tools 37.0.0` 并在 `app/build.gradle.kts` 显式固定，`platform 37.2` / `NDK 30.0.16248370` / `platform-tools 37.0.3` / `cmdline-tools 24.0` 均已是当前最新；`check-privacy.sh`、`run-eval.sh` 与 README 路径同步到 build-tools 37.0.0；③ 词库：基线上游由 `msime-dictionary dict-v2.0.41/2.0.55` 升级至最新 `dict-v2.1.21`（2026-12-18，保留既有词条/权重与 rime-ice 合并结果，并合并上游 weight≥500 的 1,687 条高置信新增词条；上游新增的 30 余万条 weight 100–499 专名/长句与 weight≤9 碎片不并入，避免污染候选，重建前已剔除 `谢谢欸`/`冠履颠倒`/`隔离地点` 等低权噪声）；清洗后 533,377 条（单字 3,726，较 v2.0.56 净增 931 条），重建资产 IDXM 35,236,893 B、壳库 2,310,144 B、NWX1 4,046,850 B（84,823 条）、full.db.gz 16,423,498 B；`DATA_VERSION=2.1.22` / `DICT_CONTENT_ID=dict-v2_1_22` / `PINYIN_INDEX_BYTES=35_236_893L`，质量门禁 Top1 95% / Top5 100% / Top8 100% / noise@8 0%，繁体/扩展区/一级表外单字均 0，许可证说明同步至上游 `dict-v2.1.21` 提交 `3e20ff03`；④ 全量验证：Rust 19 个测试目标 56 项、Android 单测 345 项、Python 词库工具单测 19 项、隐私体检 9 项、Release 签名校验全部通过；Release APK 36,277,468 B，SHA-256 `c43ce590724bf568becf9d855baa778b16ac871a78fef9544b8475ec4fd4f9f3`；versionCode 187 / 0.9.146。
 - v0.9.145 混合前缀输入候选治理（`da'g` / `an'x` / `ni'h` / `sh'g` 等）：当分段为「完整音节（或 zh/ch/sh 声母）+ 末尾单个声母」时，过滤整串简拼直查混入的音节数不符词（如 档案馆/大阿哥/档案柜、安宁县/埃内西、烧火棍/山海关），并按词频下限 10000 过滤词库尾部生僻/拼凑候选（如 暗匣/鞍形/安溪/谙晓、大公/打狗/大瓜/大盖、外嬖/外坝）；保留用户词与快捷短语、单字兜底及纯简拼/整串缩写（zgr→中国人、sgf→神火股份、payh→平安银行）行为；新增 Rust 真实词库回归 1 项并更新 waib 两字词质量断言；Rust 56 项、Android 单测 345 项、隐私体检 9 项通过，Release 签名一致；Release APK 36,163,132 B，SHA-256 `eae762013853437fd9f81a907da5364cfc366961c0f4bc28d54adb77570e2791`；versionCode 186 / 0.9.145。
 - v0.9.144 按键按下不再变灰：移除键盘深/浅色模式的按下态灰底 `#3A3A3C` / `#D8DCE4`、按下黑色罩层、激活态按压提亮，以及非玻璃模式下按下的键帽重绘叠暗；按下时键帽保持原色，仅保留可选的按键放大预览和激活态自身着色；新增按下不变灰源码回归测试 1 项；Android 单测 345 项全部通过、Rust 55 项通过、隐私体检 9 项通过、Release 签名一致；Release APK 36,162,340 B，SHA-256 `51bd1c883a6e15aada2832bf0c316ed2d3eb00b56391c2d4ab8e727774b5c54c`；versionCode 185 / 0.9.144。
 - v0.9.143 采用 iOS 27 系统键盘实测色号：新增统一色板 `KeyboardPalette`（深色 Platter `#222223` / 键帽 `#1C1C1E` / 按下态 `#3A3A3C` / 候选文字 `#A3A3A4` / 分隔线 `#323235` / 预测胶囊 `#737373`；浅色 Platter `#E2E3E8` / 键帽 `#FFFFFF` / 按下态 `#D8DCE4` / 候选文字 `#4A4A4C` / 分隔线 `#D3D4D9` / 预测胶囊 `#EBEDF0`；系统动作蓝 `#007AFF`），同步接入键盘按键/玻璃面板/候选栏/分隔线/工具栏与 `GlassSettingsPolicy` 深/浅色面板基色；浅色玻璃按下态改用 `#D8DCE4`；新增色板与接入回归测试 2 项；Android 单测 344 项全部通过、Rust 55 项通过、隐私体检 9 项通过、Release 签名一致；Release APK 36,162,688 B，SHA-256 `89c9ea32e687516706e8fea8b8505d4f7851c0e74b86d7cb51774524b5b08c24`；versionCode 184 / 0.9.143。

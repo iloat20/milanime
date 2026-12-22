@@ -40,7 +40,7 @@ if [ -x "${JAVA_HOME:-/home/user/.andtools/jdk-17.0.21.1+2}/bin/java" ]; then
   export JAVA_HOME="${JAVA_HOME:-/home/user/.andtools/jdk-17.0.21.1+2}"
   export ANDROID_HOME="${ANDROID_HOME:-/home/user/.andtools/sdk}"
   export GRADLE_USER_HOME="${GRADLE_USER_HOME:-/home/user/.gradle}"
-  export PATH="$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/platform-tools:$JAVA_HOME/bin:$PATH"
+  export PATH="$ANDROID_HOME/build-tools/37.0.0:$ANDROID_HOME/platform-tools:$JAVA_HOME/bin:$PATH"
   export GRADLE_OPTS="${GRADLE_OPTS:--Djavax.net.ssl.trustStore=/home/user/.andtools/ts.p12 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=P11}"
   run_gradle() {
     (cd "$ROOT" && find . -name "*.lock" -delete && rm -rf .gradle/buildOutputCleanup && mkdir -p .gradle/buildOutputCleanup && ./gradlew --no-daemon :app:testDebugUnitTest "$@" --rerun-tasks --offline --console=plain >/tmp/milanime-eval-gradle.log 2>&1)
