@@ -23,7 +23,7 @@ import android.view.accessibility.AccessibilityNodeProvider
 /**
  * 微信输入法「深色」一比一复刻候选栏：
  *  - 上一行：正在输入的拼音（如 ni'hao），左对齐，15dp 浅色字，末尾一根细光标；
- *  - 下一行：候选词。首选是 37×33dp 的浅灰圆角块 + 蓝字（#5C89D2），其余候选等距排在 42dp 的槽位上；
+ *  - 下一行：候选词。首次色板取 iOS 27 实测值（深/浅色候选文字、分隔线、动作蓝见 [KeyboardPalette]）；
  *    右侧一根 1dp 竖线分隔，再右侧一个「∨」，点它把全部候选（最多 30 个）展开成 5 列网格；「收起」固定在展开箭头同一位置。
  *
  * 尺寸与配色全部取自参考图像素（1256px 宽截图，按 411dp 屏宽折算）。
@@ -328,19 +328,19 @@ class CandidateBar(context: Context) : View(context) {
 
     // ---------- 配色（取自参考图像素） ----------
 
-    private val colorBg = 0xFF050505.toInt()
-    private val colorText = 0xFFE9E9E9.toInt()
-    private val colorPreedit = 0xFFE7E7E7.toInt()
-    private val colorAccent = 0xFF5C89D2.toInt()
-    private val colorDivider = 0xFF686868.toInt()
+    private val colorBg = KeyboardPalette.DARK_PLATTER
+    private val colorText = KeyboardPalette.DARK_CANDIDATE_TEXT
+    private val colorPreedit = KeyboardPalette.DARK_CANDIDATE_TEXT
+    private val colorAccent = KeyboardPalette.SYSTEM_ACTION_BLUE
+    private val colorDivider = KeyboardPalette.DARK_DIVIDER
     private val colorChevron = ToolbarIconTone.DARK_CHEVRON_ARGB
-    private val colorChip = 0xFF2A2A2A.toInt()
+    private val colorChip = KeyboardPalette.DARK_KEY_FILL
 
     // 液态玻璃：首选胶囊与展开网格也是透明玻璃体 + 1dp 亮边，面板底色由 ImeService 的容器画
     // 浅色液态玻璃配色：深色文字直接画在半透明面板上，强调色用更深的蓝保证对比度
-    private val colorTextGlass = 0xFF17171A.toInt()
-    private val colorSubGlass = 0xFF1B1B1F.toInt()
-    private val colorAccentGlass = 0xFF2F6FD6.toInt()
+    private val colorTextGlass = KeyboardPalette.LIGHT_CANDIDATE_TEXT
+    private val colorSubGlass = KeyboardPalette.LIGHT_CANDIDATE_TEXT
+    private val colorAccentGlass = KeyboardPalette.SYSTEM_ACTION_BLUE
     private val colorChevronGlass = ToolbarIconTone.GLASS_CHEVRON_ARGB
     private val colorGlassShadow = 0x00000000
     private var glassMode = false
@@ -535,10 +535,10 @@ class CandidateBar(context: Context) : View(context) {
         preeditPaint.setShadowLayer(0f, 0f, 0f, 0)
         collapsePaint.setShadowLayer(0f, 0f, 0f, 0)
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
-        dividerPaint.color = if (on) 0x33000000 else colorDivider
+        dividerPaint.color = if (on) KeyboardPalette.LIGHT_DIVIDER else colorDivider
         pressPaint.color = if (on) 0x18000000 else 0x1FFFFFFF
-        toolBgPaint.color = if (on) 0xD9FFFFFF.toInt() else 0xFF2A2A2A.toInt()
-        toolBgPressPaint.color = if (on) 0xFFFFFFFF.toInt() else 0xFF3E3E3E.toInt()
+        toolBgPaint.color = if (on) KeyboardPalette.LIGHT_PREDICTION_CAPSULE else KeyboardPalette.DARK_KEY_FILL
+        toolBgPressPaint.color = if (on) KeyboardPalette.LIGHT_KEY_PRESSED else KeyboardPalette.DARK_KEY_PRESSED
         // v0.9.100：工具栏图标改用柔和半透明炭灰/柔白，降低对比与“实”感（背景/毛玻璃/几何不变）
         toolStrokePaint.color = if (on) ToolbarIconTone.GLASS_STROKE_ARGB else ToolbarIconTone.DARK_STROKE_ARGB
         toolFillPaint.color = if (on) ToolbarIconTone.GLASS_STROKE_ARGB else ToolbarIconTone.DARK_STROKE_ARGB
@@ -1046,10 +1046,10 @@ class CandidateBar(context: Context) : View(context) {
             // 展开网格覆盖在键盘上方：QPR2+ 用原生 Backdrop 实时模糊下方键帽，再叠半透明磨砂色；
             // 老系统或非玻璃模式回退不透明底色，保证候选文字可读。
             expandedBgPaint.color = when {
-                glassMode && backdropApplied -> 0xB8F7F7F5.toInt()
-                glassMode -> 0xFFF6F6F3.toInt()
+                glassMode && backdropApplied -> (0xB8 shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB
+                glassMode -> KeyboardPalette.LIGHT_PLATTER
                 (bgPaint.color ushr 24) == 0xFF -> bgPaint.color
-                else -> 0xFF050505.toInt()
+                else -> KeyboardPalette.DARK_PLATTER
             }
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), expandedBgPaint)
         } else {

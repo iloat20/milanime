@@ -7,18 +7,18 @@ import kotlin.math.roundToInt
  * 是否启用背后毛玻璃。不依赖 Android 类，便于 JVM 单测。
  *
  * 规则：
- * - 深色模式：面板基色 #050505，不透明度跟随滑杆（0% 全透 ~ 100% 实色）；
+ * - 深色模式：面板基色 #222223，不透明度跟随滑杆（0% 全透 ~ 100% 实色）；
  *   模糊不可用/被降级时，把不透明度压到可读底线（[MIN_DARK_OPACITY_PERCENT]），保证白字清晰；
  *   模糊可用时允许全透，背后是已经糊过的暗底。
- * - 浅色模式：沿用 v0.9.84 行为（不透明度直接映射 0~255，基色不变），不做回归。
+ * - 浅色模式：面板基色 #E2E3E8，不透明度直接映射 0~255。
  * - 模糊是否启用只看 blurPx > 0 且系统/降级策略允许；与深浅色、玻璃外观开关解耦。
  */
 internal object GlassSettingsPolicy {
-    /** 深色面板基色 #050505（RGB） */
-    const val DARK_BASE_RGB = 0x050505
+    /** 深色面板基色 #222223（iOS 27 实测 Platter） */
+    const val DARK_BASE_RGB = KeyboardPalette.DARK_PLATTER_RGB
 
-    /** 浅色面板基色（沿用既有实色底 #050505，避免浅色路径回归） */
-    const val LIGHT_BASE_RGB = 0x050505
+    /** 浅色面板基色 #E2E3E8（iOS 27 实测 Platter） */
+    const val LIGHT_BASE_RGB = KeyboardPalette.LIGHT_PLATTER_RGB
 
     /** 模糊不可用时深色面板的最低不透明度（百分比，白字可读底线） */
     const val MIN_DARK_OPACITY_PERCENT = 80

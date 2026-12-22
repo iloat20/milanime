@@ -1115,8 +1115,8 @@ class ImeService : InputMethodService() {
 
     /**
      * 面板底色：深浅色 + 不透明度滑杆 + 模糊可用性统一由 [GlassSettingsPolicy] 计算。
-     * - 深色：#050505 半透明，模糊不可用/降级时压到可读底线，保证白字清晰；
-     * - 浅色：沿用既有不透明度映射，不做回归。
+     * - 深色：#222223 半透明，模糊不可用/降级时压到可读底线，保证白字清晰；
+     * - 浅色：#E2E3E8 面板基色，按不透明度映射。
      */
     private fun panelColor(): Int {
         val style = GlassSettingsPolicy.panelStyle(
@@ -1149,8 +1149,8 @@ class ImeService : InputMethodService() {
                 val topA = GlassSettingsPolicy.glassTopAlpha(Prefs.bgOpacity(this@ImeService))
                 val botA = GlassSettingsPolicy.glassBottomAlpha(Prefs.bgOpacity(this@ImeService))
                 colors = intArrayOf(
-                    (topA shl 24) or 0x00F7F7F7,
-                    (botA shl 24) or 0x00F2F2F2,
+                    (topA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
+                    (botA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
                 )
                 orientation = GradientDrawable.Orientation.TOP_BOTTOM
             } else {
