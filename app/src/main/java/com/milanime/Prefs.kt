@@ -22,7 +22,8 @@ object Prefs {
     private const val KEY_CAND_MAX = "cand_max"
     private const val KEY_PREVIEW = "key_preview"
     private const val KEY_BG_OPACITY = "bg_opacity"
-    private const val KEY_BLUR_DP = "blur_strength_dp"
+    private const val KEY_BLUR_PX = "blur_strength_px"
+    private const val KEY_BLUR_DP_LEGACY = "blur_strength_dp"
     private const val KEY_CORNERS = "kb_corners"
     private const val KEY_PREDICTION = "prediction_enabled"
     private const val KEY_LEARNING = "learning_enabled"
@@ -42,12 +43,28 @@ object Prefs {
         prefs(ctx).edit().putInt(KEY_BG_OPACITY, v.coerceIn(0, 100)).commit()
     }
 
-    /** 高斯模糊强度（dp），仅在系统支持局部窗口模糊时生效，默认 44 */
-    fun blurDp(ctx: Context): Int =
-        prefs(ctx).getInt(KEY_BLUR_DP, 44).coerceIn(0, 60)
+    /** 高斯模糊半径（px），0 关闭，上限 150px；仅在系统支持局部窗口模糊时生效。 */
+    fun blurPx(ctx: Context): Int {
+        val p = prefs(ctx)
+        if (p.contains(KEY_BLUR_PX)) {
+            return p.getInt(KEY_BLUR_PX, defaultBlurPx(ctx))
+                .coerceIn(0, GlassSettingsPolicy.MAX_BLUR_PX)
+        }
+        // 兼容 v0.9.140 及更早的 dp 落盘值：按当前密度换算成像素并封顶 150px
+        val legacyDp = p.getInt(KEY_BLUR_DP_LEGACY, GlassSettingsPolicy.LEGACY_DEFAULT_BLUR_DP)
+        return GlassSettingsPolicy.legacyDpToBlurPx(legacyDp, ctx.resources.displayMetrics.density)
+    }
 
-    fun setBlurDp(ctx: Context, v: Int) {
-        prefs(ctx).edit().putInt(KEY_BLUR_DP, v.coerceIn(0, 60)).commit()
+    fun defaultBlurPx(ctx: Context): Int = GlassSettingsPolicy.legacyDpToBlurPx(
+        GlassSettingsPolicy.LEGACY_DEFAULT_BLUR_DP,
+        ctx.resources.displayMetrics.density,
+    )
+
+    fun setBlurPx(ctx: Context, v: Int) {
+        prefs(ctx).edit()
+            .putInt(KEY_BLUR_PX, v.coerceIn(0, GlassSettingsPolicy.MAX_BLUR_PX))
+            .remove(KEY_BLUR_DP_LEGACY)
+            .commit()
     }
 
     /** 键盘面板顶部圆角开关，默认关闭（与参考截图的方底一致） */
@@ -62,7 +79,8 @@ object Prefs {
     fun resetAppearance(ctx: Context) {
         prefs(ctx).edit()
             .putInt(KEY_BG_OPACITY, 50)
-            .putInt(KEY_BLUR_DP, 44)
+            .putInt(KEY_BLUR_PX, defaultBlurPx(ctx))
+            .remove(KEY_BLUR_DP_LEGACY)
             .putBoolean(KEY_CORNERS, false)
             .apply()
     }

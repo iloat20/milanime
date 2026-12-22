@@ -1046,13 +1046,12 @@ class ImeService : InputMethodService() {
         insetsAnimationCleanup?.invoke()
         insetsAnimationCleanup = null
 
-        val density = resources.displayMetrics.density
         // 键盘表面固定为原生自绘 NativeInputView（Canvas，不依赖 Compose / View 树生命周期宿主）；
         // 首帧尺寸异常时上面的回调会兜底切换到纯原生 SafeInputView。
         // v0.9.84 起已整条移除实验性 ComposeInputView 路径与 androidx.compose 依赖。
         val input: ImeInputView = NativeInputView(this)
         wireInputView(input)
-        input.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurDp(this), density))
+        input.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurPx(this)))
         inputView = input
         containerRef = input
         hairRef = null
@@ -1123,7 +1122,7 @@ class ImeService : InputMethodService() {
         val style = GlassSettingsPolicy.panelStyle(
             isDark = darkTheme,
             opacityPercent = Prefs.bgOpacity(this),
-            blurDp = Prefs.blurDp(this),
+            blurPx = Prefs.blurPx(this),
             blurAvailable = glassBlurActive,
         )
         return (style.alpha shl 24) or (style.baseRgb and 0x00FFFFFF)
@@ -1167,7 +1166,7 @@ class ImeService : InputMethodService() {
         hairRef?.setBackgroundColor(hairColor())
         inputView?.setGlassMode(glass)
         inputView?.setGlassOpacity(Prefs.bgOpacity(this))
-        inputView?.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurDp(this), resources.displayMetrics.density))
+        inputView?.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurPx(this)))
         if (!glass) {
             val rounded = Prefs.corners(this)
             val opaque = Prefs.bgOpacity(this) >= 100
@@ -1210,7 +1209,7 @@ class ImeService : InputMethodService() {
         darkTheme = night
         // glassEnabled 只选择键帽/候选的配色主题：浅色走玻璃体（白键深字），深色走扁平深灰键白字。
         // 面板透明度与背后毛玻璃不再由这里短路，统一由 applyAppearance/syncGlassBlur +
-        // GlassSettingsPolicy 按深浅色、opacity、blurDp 与模糊可用性计算。
+        // GlassSettingsPolicy 按深浅色、opacity、blurPx 与模糊可用性计算。
         glassEnabled = !night
         // 关键三件套：窗口本身必须是「透明格式 + 透明背景 + 不压暗」，否则面板再怎么半透明，
         // 底下也只是一块系统给的不透明窗口底，看不到 App。
@@ -1238,8 +1237,8 @@ class ImeService : InputMethodService() {
      * 细节与兜底见 GlassBlurWindow。
      */
     private fun syncGlassBlur() {
-        val blurDp = Prefs.blurDp(this)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurDp <= 0) {
+        val blurPx = Prefs.blurPx(this)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurPx <= 0) {
             glassBlurWindow?.setVisible(false)
             glassBlurActive = false
             return
@@ -1260,11 +1259,10 @@ class ImeService : InputMethodService() {
             }
             return
         }
-        val density = resources.displayMetrics.density
         val blur = glassBlurWindow ?: GlassBlurWindow(this) { window?.window?.decorView }
             .also { glassBlurWindow = it }
         blur.configure(
-            radiusPx = GlassSettingsPolicy.blurRadiusPx(blurDp, density).toInt(),
+            radiusPx = GlassSettingsPolicy.blurRadiusPx(blurPx).toInt(),
             cornerTopPx = 0f,
             cornerBottomPx = 0f
         )
