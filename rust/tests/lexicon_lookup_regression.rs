@@ -69,15 +69,16 @@ fn lexicon_lookup_acceptance_probes() {
         "waib 不允许跨音节长词，实际长候选={longer:?}, Top40={:?}",
         &waib.candidates
     );
+    // v0.9.145：混合前缀「wai'b」只保留常用整词补全，词库尾部低频行（外嬖/外坝/外鼻/歪脖…）不再铺满候选项。
     assert_eq!(
-        waib.candidates.iter().take(18).map(String::as_str).collect::<Vec<_>>(),
-        [
-            "外部", "外包", "外表", "外边", "外币", "外标", "外埠", "外壁", "外宾", "外丙", "外办",
-            "外板", "外邦", "歪脖", "外鼻", "外播", "外嬖", "外坝"
-        ],
-        "waib 两字词应与 tbl_2_w 的 18 行一致，实际 Top40={:?}",
+        waib.candidates.iter().take(5).map(String::as_str).collect::<Vec<_>>(),
+        ["外部", "外包", "外表", "外边", "外币"],
+        "waib 常用两字词顺序应保持，实际 Top40={:?}",
         &waib.candidates
     );
+    for rare in ["外嬖", "外坝", "外鼻", "外播", "歪脖"] {
+        assert!(!waib.candidates.iter().any(|w| w == rare), "waib 不应出现低频词 {rare}: {:?}", &waib.candidates);
+    }
     assert!(!waib.candidates.iter().any(|w| w == "外部环境" || w == "外包公司"));
     assert!(waib.candidates.iter().any(|w| w == "外部"));
 

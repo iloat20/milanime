@@ -122,3 +122,56 @@ fn single_syllable_rare_resegmented_words_are_dropped_but_common_kept() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn mixed_complete_syllable_plus_trailing_initial_keeps_common_completions_only() {
+    let (work, dict) = setup_dict("mixed-trailing-initial");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // da'g：整音节 da + 末声母 g，应给「大概/大哥/打工…」，不得混入整串简拼召回的
+    // 「档案馆/大阿哥/档案柜」以及词库尾部低频词（大公/打狗/大瓜/搭盖…），保留单字兜底。
+    let dag = type_snapshot("dag");
+    assert_eq!(dag.candidates.first().map(String::as_str), Some("大概"), "dag 首选应为 大概: {:?}", dag.candidates.iter().take(8).collect::<Vec<_>>());
+    for top in ["大概", "大哥", "打工", "大纲"] {
+        assert!(dag.candidates.iter().take(6).any(|w| w == top), "dag 前排应含 {top}: {:?}", dag.candidates.iter().take(8).collect::<Vec<_>>());
+    }
+    for bad in ["档案馆", "大阿哥", "档案柜", "打糕", "大公", "大官", "打狗", "大瓜", "搭盖", "大观", "大罐", "打钩"] {
+        assert!(!dag.candidates.iter().any(|w| w == bad), "dag 不应出现低频/音节数不符候选 {bad}: {:?}", dag.candidates);
+    }
+    assert!(dag.candidates.iter().any(|w| w == "打"), "dag 应保留首选单字兜底");
+
+    // an'x：不得再出现「安宁县/埃内西」这类三音节整串简拼词，也不得混入 暗匣/鞍形/安溪/谙晓 等低频词。
+    let anx = type_snapshot("anx");
+    assert_eq!(anx.candidates.first().map(String::as_str), Some("安心"), "anx 首选应为 安心: {:?}", anx.candidates.iter().take(8).collect::<Vec<_>>());
+    for top in ["安心", "按下", "按需", "安息", "安详"] {
+        assert!(anx.candidates.iter().take(5).any(|w| w == top), "anx 前排应含 {top}: {:?}", anx.candidates.iter().take(8).collect::<Vec<_>>());
+    }
+    for bad in ["安宁县", "埃内西", "暗星", "暗香", "暗匣", "鞍形", "安溪", "岸西", "谙晓", "安姓", "岸线", "安歇"] {
+        assert!(!anx.candidates.iter().any(|w| w == bad), "anx 不应出现音节数不符/低频候选 {bad}: {:?}", anx.candidates);
+    }
+    assert!(anx.candidates.iter().any(|w| w == "按"), "anx 应保留首选单字兜底");
+
+    // 其他音节同样生效：sh'g 不得出现「烧火棍/山海关/谁还敢」，ni'h 不得出现低频生僻词。
+    let shg = type_snapshot("shg");
+    for bad in ["烧火棍", "山海关", "谁还敢", "双簧管", "水壶盖", "酸黄瓜", "涮火锅"] {
+        assert!(!shg.candidates.iter().any(|w| w == bad), "shg 不应出现整串简拼三音节词 {bad}: {:?}", shg.candidates);
+    }
+    assert!(shg.candidates.iter().take(6).any(|w| w == "是个" || w == "说过" || w == "身高"), "shg 应给出二音节常用补全: {:?}", shg.candidates.iter().take(8).collect::<Vec<_>>());
+
+    let nih = type_snapshot("nih");
+    assert_eq!(nih.candidates.first().map(String::as_str), Some("你好"), "nih 首选应为 你好: {:?}", nih.candidates.iter().take(8).collect::<Vec<_>>());
+    for bad in ["泥蚶", "霓凰", "溺海", "倪鸿", "拟好"] {
+        assert!(!nih.candidates.iter().any(|w| w == bad), "nih 不应出现低频候选 {bad}: {:?}", nih.candidates);
+    }
+
+    // 纯简拼/整串缩写不回归：zgr、sgf、payh 仍走整串简拼直查。
+    let zgr = type_snapshot("zgr");
+    assert_eq!(zgr.candidates.first().map(String::as_str), Some("中国人"), "zgr 首选应为 中国人: {:?}", zgr.candidates.iter().take(6).collect::<Vec<_>>());
+    let sgf = type_snapshot("sgf");
+    assert_eq!(sgf.candidates.first().map(String::as_str), Some("神火股份"), "sgf 首选应为 神火股份: {:?}", sgf.candidates.iter().take(6).collect::<Vec<_>>());
+    let payh = type_snapshot("payh");
+    assert_eq!(payh.candidates.first().map(String::as_str), Some("平安银行"), "payh 首选应为 平安银行: {:?}", payh.candidates.iter().take(6).collect::<Vec<_>>());
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
