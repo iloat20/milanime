@@ -76,6 +76,9 @@ object NativeBridge {
     /** v0.9.148：同步「不再推荐」隐藏词集合，过滤策略由 Rust 候选策略层执行 */
     external fun setHiddenWords(words: Array<String>)
 
+    /** v0.9.148：同步本机上下文预测候选，候选重排与来源配额已由 Rust CandidateRanker 执行 */
+    external fun setContextPredictions(words: Array<String>)
+
     /** 补充接口（阶段 11）：临时开关联想，英文模式下关掉，切回中文再打开 */
     external fun setPredictionAllowed(allowed: Boolean)
 

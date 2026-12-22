@@ -222,7 +222,11 @@ object CandidateRanker {
         // v0.9.95：声母简拼（如 h'l'l → raw=hll）末尾重复的只是相同声母字母，
         // 不能当成「多打一字母」笔误去把 2 字词顶到首位（会破坏 回来了 首选）；要求 raw 本身可切成合法音节。
         val hasDoubleTail = plan.doubleTail && totalForTypo > 1 && rawSyllables > 0
-        val duplicateTypoSyllables = if (plan.collapsedSyllables > 1) plan.collapsedSyllables else 0
+        // 只有折叠后音节数不增加时才视为重复字母笔误：避免 nian'nian'you'yu 这类
+        // 相邻音节边界重复字母（nian+nian 的 nn）被误判为多打一字母，从而抢走四字词首选。
+        val duplicateTypoSyllables = if (plan.collapsedSyllables > 1 &&
+            !(rawSyllables > 0 && plan.collapsedSyllables > rawSyllables)
+        ) plan.collapsedSyllables else 0
         // 无分隔 raw 无法切成合法音节（如 xiexe / nihkao）时不按预编辑分段数硬做词长治理：
         // 否则 xiexe 会被当成 3 音节把首位「谢谢」降到 3 字词之后；此时交给重复字母纠错/探针纠错/原顺序。
         val targetSyllables = when {
@@ -333,20 +337,14 @@ object CandidateRanker {
         val exactLen = targetSyllables
         val qualityManaged = exactLen >= 1 && exactAsciiIndex < 0 && !hasDoubleTail && duplicateTypoSyllables == 0
         if (qualityManaged && exactLen == 1) {
-            // 4s) 完整单音节：精确单字 > 模糊/其它单字 > 重切多字词。
-            //     例如 liang 先给「两/量/良/亮/辆/凉/梁/粮」，再给模糊单字（年/连/念），
-            //     最后才可能保留高频重切词（如 xian 的「西安」）；低频重切词由 Rust 词频阈值过滤。
-            for (pass in 0 until 3) {
+            // 4s) 完整单音节：精确/模糊单字同属主层，按引擎原词频顺序竞争；
+            //     只保留「单字 > 重切多字词」的稳定治理（si 的「是」不得被精确「四」压过）。
+            for (pass in 0 until 2) {
                 for (i in 0 until n) {
                     if (usedIdx[i]) continue
                     val w = words[i]
                     val single = isPureHan(w) && w.length == 1 && !isInterjectionSpam(w)
-                    val exact = single && (src?.get(i) ?: CandidateSources.EXACT) == CandidateSources.EXACT
-                    val bucket = when {
-                        exact -> 0
-                        single -> 1
-                        else -> 2
-                    }
+                    val bucket = if (single) 0 else 1
                     if (bucket == pass) addExisting(i)
                 }
             }

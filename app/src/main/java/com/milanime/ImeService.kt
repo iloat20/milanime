@@ -492,6 +492,7 @@ class ImeService : InputMethodService() {
                         applyLearningMode()
                         applyFuzzyMode()
                         syncHiddenWordsIfChanged()
+                        syncContextPredictionsToEngine()
                         refreshCandidateBar()
                         updateAutoCaps()
                         drainPendingEngineKeys()
@@ -667,7 +668,10 @@ class ImeService : InputMethodService() {
             invalidateEngineSnapshots()
             enginePost {
                 try { NativeBridge.reset() } catch (t: Throwable) { Log.w(TAG, "输入框切换 reset 失败", t) }
-                if (engineReady) try { NativeBridge.setRescoringContext("") } catch (_: Throwable) {}
+                if (engineReady) try {
+                    NativeBridge.setRescoringContext("")
+                    NativeBridge.setContextPredictions(emptyArray())
+                } catch (_: Throwable) {}
             }
             applyLearningMode()
         }
@@ -698,7 +702,10 @@ class ImeService : InputMethodService() {
             invalidateEngineSnapshots()
             enginePost {
                 try { NativeBridge.reset() } catch (t: Throwable) { Log.w(TAG, "离开输入框 reset 失败", t) }
-                if (engineReady) try { NativeBridge.setRescoringContext("") } catch (_: Throwable) {}
+                if (engineReady) try {
+                    NativeBridge.setRescoringContext("")
+                    NativeBridge.setContextPredictions(emptyArray())
+                } catch (_: Throwable) {}
             }
         }
         clearInlineSuggestions()
@@ -2059,9 +2066,8 @@ class ImeService : InputMethodService() {
             updateActionEnabled()
             return
         }
-        // v0.9.148：候选过滤已迁入 Rust 引擎快照尾声（隐藏词、纯英文/伪混输卫生），
-        // Kotlin 不再调用 CandidateFilter；组字态排序仍由 CandidateRanker/纠错/记忆策略处理。
-        val plan = if (composing) CandidateRanker.plan(preedit) else null
+        // v0.9.148：候选过滤、CandidateRanker、来源配额均已迁入 Rust 引擎快照尾声；
+        // Kotlin 这里只保留纠错合并与已上屏记忆提升（两者仍在后续阶段迁移）。
         val start = offset + 4
         // v0.9.101：JNI 直接传干净候选词面 + 单串来源标签（"012..."），不再逐候选截取前缀分配新字符串。
         val sourceDigits = s[offset + 3]
@@ -2076,58 +2082,6 @@ class ImeService : InputMethodService() {
             rawSources[i] = if (d in 0..9) d else CandidateSources.EXACT
         }
         var listSources: IntArray? = rawSources
-        // 组字态候选重排：整词英文置顶、中英混输补全、笔误纠错提升、本机上下文搭配提升
-        if (composing && list.isNotEmpty()) {
-            // 复用逐键草稿数组：CandidateRanker 只读取前 list.size 个引擎下标，避免每键分配 IntArray
-            if (rankEngineIds.size < list.size) rankEngineIds = IntArray(list.size)
-            val engineIds = rankEngineIds
-            for (i in list.indices) engineIds[i] = baseMap?.get(i) ?: i
-            val predicted = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
-                localPredictor.predict(lastCommittedToken, 12)
-            } else emptyList()
-            val ranked = if (plan != null) CandidateRanker.rerank(plan, preedit, list, engineIds, predicted, listSources)
-                else CandidateRanker.rerank(preedit, list, engineIds, predicted, listSources)
-            if (ranked != null) {
-                var outSources: IntArray? = ranked.sources ?: listSources
-                var identity = ranked.words.size == list.size
-                if (identity) {
-                    for (i in ranked.words.indices) if (ranked.map[i] != i) { identity = false; break }
-                }
-                var outMap = if (identity) null else ranked.map
-                var hasSynthetic = false
-                for (id in ranked.map) if (id < 0) { hasSynthetic = true; break }
-                var outLocal = if (hasSynthetic) {
-                    Array(ranked.words.size) { if (ranked.map[it] < 0) ranked.words[it] else null }
-                } else null
-                var outWords = ranked.words
-                // 先做来源配额/硬分层，再做高置信纠错补位；否则刚提到首位的笔误纠错会被硬分层再次压回。
-                val quota = CandidateSources.enforceQuota(outWords, outMap, outLocal, outSources)
-                if (quota != null) {
-                    outWords = quota.words
-                    outMap = quota.map
-                    outLocal = quota.local
-                    outSources = quota.sources
-                }
-                // 上下文感知拼音纠错：非法错拼/高置信换位笔误的纠错词进入可见前排，其余只追加尾部。
-                val corrected = appendCorrections(preedit, correctionWordsFor(preedit), outWords, outMap, outLocal, outSources)
-                if (corrected != null) {
-                    outWords = corrected.words
-                    outMap = corrected.map
-                    outLocal = corrected.localWords
-                    outSources = corrected.sources
-                }
-                // 已上屏记忆最后提升，保证压过英文自动置顶等合成候选，永远显示在第一位
-                val promoted = promoteRemembered(preedit, outWords, outMap, outSources)
-                if (promoted != null) {
-                    outSources = remapSources(promoted.words, outWords, outSources)
-                    outWords = promoted.words
-                    outMap = promoted.map
-                    outLocal = promoted.localWords
-                }
-                presentComposingCandidates(preedit, outWords, outMap, outLocal)
-                return
-            }
-        }
         // 联想态：把本地学到的下一词排到前面；纯本地词用 map=-1 + localWordsByDisplay 记录，点选时直接上屏
         if (!composing && localPreds.isNotEmpty()) {
             val merged = PredictionMergePolicy.merge(list, baseMap, localPreds)
@@ -2143,13 +2097,7 @@ class ImeService : InputMethodService() {
             var map: IntArray? = baseMap
             var local: Array<String?>? = null
             var sources: IntArray? = listSources
-            val quota = CandidateSources.enforceQuota(words, map, local, sources)
-            if (quota != null) {
-                words = quota.words
-                map = quota.map
-                local = quota.local
-                sources = quota.sources
-            }
+            // 来源配额已由 Rust CandidateRanker 在快照收尾阶段执行；这里只做纠错合并与记忆提升。
             val corrected = appendCorrections(preedit, correctionWordsFor(preedit), words, map, local, sources)
             if (corrected != null) {
                 words = corrected.words
@@ -2391,8 +2339,6 @@ class ImeService : InputMethodService() {
             }
         }
     }
-    /** 热路径复用：display 下标 → 引擎候选下标，避免逐键构造 IntArray */
-    private var rankEngineIds = IntArray(0)
     /** v0.9.129：applySnapshot 解码来源标签的逐键复用缓冲（只在本次主线程调用内使用，不外传保留）。 */
     private var snapshotSourceScratch = IntArray(64)
 
@@ -2455,6 +2401,22 @@ class ImeService : InputMethodService() {
         }
     }
 
+    /** v0.9.148：CandidateRanker 已迁入 Rust；引擎就绪时把当前上下文预测候选同步给 native */
+    private fun syncContextPredictionsToEngine() {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        val preds = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
+            localPredictor.predict(lastCommittedToken, 12)
+        } else {
+            emptyList()
+        }
+        val arr = preds.toTypedArray()
+        enginePost {
+            try { NativeBridge.setContextPredictions(arr) } catch (t: Throwable) {
+                Log.w(TAG, "同步上下文预测失败", t)
+            }
+        }
+    }
+
     /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
     private fun commitText(text: String) {
         HidePolicy.onUserInteraction()
@@ -2485,6 +2447,7 @@ class ImeService : InputMethodService() {
             if (NativeBridge.isLoaded && engineReady) {
                 val ctx = contextHistory.toString()
                 enginePost { NativeBridge.setRescoringContext(ctx) }
+                syncContextPredictionsToEngine()
             }
         }
         logv { "上屏 chars=${text.length}" }
@@ -2521,6 +2484,7 @@ class ImeService : InputMethodService() {
             if (NativeBridge.isLoaded && engineReady) {
                 val ctx = contextHistory.toString()
                 enginePost { NativeBridge.setRescoringContext(ctx) }
+                syncContextPredictionsToEngine()
             }
         }
     }

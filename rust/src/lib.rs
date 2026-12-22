@@ -11,6 +11,7 @@
 pub mod abbrev_phrase;
 pub(crate) mod candidate_hygiene;
 pub mod candidate_policy;
+pub mod candidate_ranker;
 pub mod engine;
 pub mod place_names;
 pub mod rerank;
@@ -82,6 +83,30 @@ pub extern "system" fn Java_com_milanime_NativeBridge_reset<'local>(
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// setContextPredictions(words: Array<String>)：同步本机上下文预测候选，供 Rust CandidateRanker 排序
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_setContextPredictions<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    words: JObjectArray<'local, JString<'local>>,
+) {
+    unowned_env
+        .with_env(|env| -> JniResult<()> {
+            let len = words.len(env)?;
+            let mut list = Vec::with_capacity(len);
+            for i in 0..len {
+                let item = words.get_element(env, i)?;
+                let word = item.try_to_string(env)?;
+                if !word.is_empty() {
+                    list.push(word);
+                }
+            }
+            engine::set_context_predictions(list);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
 }
 
 /// setHiddenWords(words: Array<String>)：同步用户「不再推荐」隐藏词集合，交由 Rust 候选策略层过滤
