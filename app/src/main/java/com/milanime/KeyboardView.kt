@@ -32,8 +32,8 @@ import android.view.accessibility.AccessibilityNodeProvider
  *  - 第 4 行：123(2.02) + ，(1.21) + 空格(4.43) + 拼/英(1.21) + 动作键(2.02)
  * 另有第二页符号键盘：数字 + 常用符号 + 中文标点。
  *
- * 视觉（全部取自参考图像素）：底板 #050505、键帽 #2A2A2A、圆角 7.5dp、无渐变无描边无投影；
- * 字母 #E9E9E9、角标 #7F7F7F；键高 = 键宽的 1.41 倍，键间距 6dp，行间距 11dp。
+ * 视觉：底板/键帽/按下态/候选文字/分隔线/动作蓝统一取 iOS 27 实测色板（见 [KeyboardPalette]）；
+ * 圆角 7.5dp、无渐变无描边无投影；字母 #E9E9E9、角标 #7F7F7F；键高 = 键宽的 1.41 倍。
  *
  * 回调约定（OnKeyListener.onKey）：
  *  - 小写字母 "a".."z"，Shift 生效时为大写 "A".."Z"
@@ -255,23 +255,23 @@ class KeyboardView(context: Context) : View(context) {
 
     // ---------- 配色（取自参考图像素） ----------
 
-    private val colorBg = 0xFF050505.toInt()
-    private val colorKey = 0xFF2A2A2A.toInt()
-    private val colorKeyDown = 0xFF3C3C3C.toInt()
+    private val colorBg = KeyboardPalette.DARK_PLATTER
+    private val colorKey = KeyboardPalette.DARK_KEY_FILL
+    private val colorKeyDown = KeyboardPalette.DARK_KEY_PRESSED
 
     // 液态玻璃（iOS 26 Liquid Glass）：高透明、无影、统一材质——字母键/功能键/空格共用
     // 同一层半透明白玻璃（45%），背景光线与色彩直接透上来；无描边、无投影、无渐变；
     // 按下时提亮（光泽捕捉）并跟随手指位置叠加动态高光；圆角统一 6dp。
     // 参考实机截图：键帽是「柔白高光→冷灰蓝底部」的软胶玻璃块，带柔和下方阴影；
     // 仍是半透明材质（字母/功能/空格同一材质），背景色彩能透出，圆角统一 6dp。
-    private val colorKeyGlass = 0xEBFFFFFF.toInt()        // 键帽基色（渐变在 drawGlassBody 内烘焙）
+    private val colorKeyGlass = (0xEB shl 24) or (KeyboardPalette.LIGHT_KEY_FILL and 0x00FFFFFF)        // 键帽基色（渐变在 drawGlassBody 内烘焙）
     private val colorKeyGlassFn = colorKeyGlass           // 与字母键同一材质
     private val colorKeyGlassSpace = colorKeyGlass        // 与字母键同一材质
     private val colorKeyDownGlass = 0x40FFFFFF.toInt()    // 按下：玻璃捕捉光线后的提亮
-    private val colorAction = 0xFF5789DA.toInt()   // 动作键（发送）蓝，取自参考截图
-    private val colorActionGlass = 0xE0729FE8.toInt()     // 动作键蓝玻璃（渐变在 drawGlassBody 内）
-    private val colorKeyGlassSolid = 0xE35586D8.toInt()   // Shift 打开时蓝玻璃
-    private val colorGlassText = 0xFF151515.toInt()       // 玻璃上的主文字：纯中性近黑（参考图 #151515）
+    private val colorAction = KeyboardPalette.SYSTEM_ACTION_BLUE   // 动作键（发送）蓝，取自参考截图
+    private val colorActionGlass = (0xE0 shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)     // 动作键蓝玻璃（渐变在 drawGlassBody 内）
+    private val colorKeyGlassSolid = (0xE3 shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)   // Shift 打开时蓝玻璃
+    private val colorGlassText = KeyboardPalette.LIGHT_CANDIDATE_TEXT       // 玻璃上的主文字：纯中性近黑（参考图 #151515）
     private val colorSubGlass = 0xFF8A8A8A.toInt()        // 玻璃上的键顶角标：中性灰
     private val colorGlassActionDisabled = 0xFFC7CBCF.toInt() // 发送键空输入禁用态底色（参考图 #C7CBCF）
     private val colorGlassActionDisabledText = 0xFF8C9093.toInt() // 禁用态文字（参考图 #8C9093）
@@ -1035,7 +1035,7 @@ class KeyboardView(context: Context) : View(context) {
     /** 启用态动作键与 Shift 的半透明蓝（保持玻璃透感） */
     private fun glassBlueColor(): Int {
         val a = ((0.58f + 0.32f * glassOpacity) * 255f).toInt().coerceIn(150, 240)
-        return (a shl 24) or 0x007DA2E0
+        return (a shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)
     }
 
     private fun drawGlassBody(canvas: Canvas, key: Key) {
@@ -1086,9 +1086,9 @@ class KeyboardView(context: Context) : View(context) {
                 canvas.drawRoundRect(rect, radius, radius, keyPaint)
                 if (softActive) drawActiveStroke(canvas, rect, radius)
             }
-            // 按下反馈：直接画在键帽上（无逐帧弹簧动画，输入更跟手）
+            // 按下反馈：iOS 27 浅色键帽按下态 #D8DCE4（无逐帧弹簧动画，输入更跟手）
             if (pressed) {
-                keyPaint.color = 0x24000000
+                keyPaint.color = (0xCC shl 24) or (KeyboardPalette.LIGHT_KEY_PRESSED and 0x00FFFFFF)
                 canvas.drawRoundRect(rect, radius, radius, keyPaint)
             }
         } else {
