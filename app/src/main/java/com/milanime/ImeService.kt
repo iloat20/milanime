@@ -1419,8 +1419,6 @@ class ImeService : InputMethodService() {
 
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
     private fun onKey(key: String) {
-        // 快速连打期间临时暂停跨窗口实时模糊刷新，停手后恢复（不复用静态底图）
-        glassBlurWindow?.noteTypingActivity()
         HidePolicy.onUserInteraction()
         logv { "onKey len=${key.length}" }
         clearInlineSuggestions()
@@ -1789,7 +1787,6 @@ class ImeService : InputMethodService() {
 
     /** 异步取出 select 结果与选后快照：排在此前全部已接收按键之后，结果回主线程再上屏 */
     private fun selectCandidate(displayIndex: Int) {
-        glassBlurWindow?.noteTypingActivity()
         if (!NativeBridge.isLoaded || !engineReady || selectInFlight) return
         val preeditForHistory = currentPreedit
         val session = inputSessionToken
