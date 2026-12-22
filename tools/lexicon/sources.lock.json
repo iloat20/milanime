@@ -1,9 +1,9 @@
 {
   "version": 1,
   "base": {
-    "path": "tools/lexicon/sources/base-2.1.21.db.gz",
-    "sha256": "ac5668f70ac83ecb22f1252b716e14435c6df051982c9877cf62fe9504e100b1",
-    "license": "GPL-3.0 with CC-BY-4.0 / CC-BY-SA-4.0 / MIT / WTFPL parts（v2.0.56 既有词条与权重 + msime-dictionary dict-v2.1.21 weight≥500 新增词条）"
+    "path": "tools/lexicon/sources/base-rime-frost-e69c8d9.db.gz",
+    "sha256": "769e86097aea71b8260270e6babf5c33740b525790bef364cd8c8a595b5185ae",
+    "license": "GPL-3.0（gaboolic/rime-frost 上游 commit e69c8d9；核心表 8105/base/ext/others + 20 个领域细胞词库 weight>0，排除 corrections/composite/luna/tencent/41448/GB18030-2022）"
   },
   "tsv_sources": [
     {

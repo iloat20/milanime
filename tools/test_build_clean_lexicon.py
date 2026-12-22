@@ -33,7 +33,7 @@ def make_base(td, rows_by_table=None, quick=None):
 class BuildCleanLexiconTest(unittest.TestCase):
     def test_calibrate_weight_bands_and_drop(self):
         mod = load_module()
-        self.assertGreaterEqual(mod.calibrate_weight("会议", 5.5, 0, 2), 200_000)
+        self.assertGreaterEqual(mod.calibrate_weight("会议", 5.5, 0, 2), 100_000)
         self.assertGreater(mod.calibrate_weight("会议", 5.5, 0, 2),
                            mod.calibrate_weight("罕词", 1.5, 0, 2))
         self.assertEqual(mod.calibrate_weight("垃圾", 0.2, 0, 2), 0)
@@ -45,8 +45,14 @@ class BuildCleanLexiconTest(unittest.TestCase):
             mod.calibrate_weight("你好", 4.69, 0, 2, base_weight=705916),
             mod.calibrate_weight("你会", 5.27, 0, 2, base_weight=643108),
         )
-        self.assertEqual(mod.calibrate_weight("项目长词", 0.0, 12000, 4), 200_000)
-        self.assertGreaterEqual(mod.calibrate_weight("超长项目词条", 0.0, 12000, 9), 200_000)
+        self.assertEqual(
+            mod.calibrate_weight("项目长词", 0.0, 12000 * mod.PROJECT_WEIGHT_SCALE, 4),
+            100_000,
+        )
+        self.assertGreaterEqual(
+            mod.calibrate_weight("超长项目词条", 0.0, 12000 * mod.PROJECT_WEIGHT_SCALE, 9),
+            100_000,
+        )
         self.assertEqual(mod.calibrate_weight("超长无来源词条", 5.0, 0, 9), 0)
 
     def test_build_drops_trad_extension_and_keeps_project_words(self):
@@ -124,6 +130,33 @@ class BuildCleanLexiconTest(unittest.TestCase):
             self.assertEqual(long_w["zhang"], 90)
             self.assertIn("给", vals)
             self.assertIn("过", vals)
+
+    def test_rime_frost_low_weight_pruned_and_project_scale_keeps_common_words(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td, {
+                "tbl_2_s": [("shi'jian", "sj", "时间", 169881), ("shi'hou", "sh", "视后", 0)],
+                "tbl_2_h": [("hui'yi", "hy", "会议", 5364), ("hui'yi", "hy", "回以", 0)],
+            })
+            tsv = Path(td) / "common.tsv"
+            tsv.write_text("会议\thui yi\t12000\t日常\n石坚\tshi jian\t6000\t人名\n", encoding="utf-8")
+            lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text(
+                "1\t时\tshi\n2\t间\tjian\n3\t视\tshi\n4\t后\thou\n"
+                "5\t会\thui\n6\t议\tyi\n7\t回\thui\n8\t以\tyi\n"
+                "9\t石\tshi\n10\t坚\tjian\n",
+                encoding="utf-8",
+            )
+            rows = mod.build_clean_rows(lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                                        Path("tools/lexicon/syllables_413.txt"),
+                                        Path(td) / "overrides.tsv", zipf_fn=lambda w: 4.0)
+            by_val = {r.value: r.weight for r in rows if r.value in ("时间", "视后", "回以", "会议", "石坚")}
+            self.assertNotIn("视后", by_val)
+            self.assertNotIn("回以", by_val)
+            self.assertEqual(by_val["会议"], 36_000)
+            self.assertEqual(by_val["石坚"], mod.CORE_MIN)
+            self.assertLess(by_val["会议"], by_val["时间"])
 
     def test_refuses_base_equals_out(self):
         mod = load_module()

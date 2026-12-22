@@ -30,10 +30,13 @@ except ImportError:  # package-style import from repo root
         load_tsv_sources, normalize_word, is_stopped, strip_tone,
     )
 
-CORE_MIN = 200_000
+CORE_MIN = 100_000
 EXTENDED_MAX = 50_000
 SINGLE_BASE = 500_000
 MAX_WEIGHT = 9_000_000
+# rime-frost 的词频量级（常见双字词约 1e4~6e5）低于旧 msime 基线；
+# 项目词表权重（5000~30000）乘以 3 后落到核心层门槛 1e5，既保留保护词首选，也避免过高的项目权重扭曲「桂林」等地名排序。
+PROJECT_WEIGHT_SCALE = 3
 
 
 def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, base_weight: int = 0) -> int:
@@ -43,13 +46,16 @@ def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, b
         return min(MAX_WEIGHT, SINGLE_BASE + int(max(zipf, 0.0) * SINGLE_BASE))
     if project_weight > 0:
         # 项目词：已有高频基础词保留原权重（绝不下调），新词抬进核心层。
-        if base_weight >= 1000:
+        if base_weight > 0:
             return min(MAX_WEIGHT, max(base_weight, min(project_weight, 400_000)))
         eff = min(project_weight, 400_000)
         return min(MAX_WEIGHT, max(CORE_MIN, eff))
     if base_weight > 0:
-        # 旧库基础权重承载既有排序与回归基线（含 24/111/160 这类低频词相对次序），保留原值。
-        # 仅对两个明确的平坦噪声簇 weight=9/100 用 wordfreq 做删除门禁：zipf<1 丢弃，其余保序保留。
+        # rime-frost 中 weight<10 的长词是极低频名/短语碎片（约 28 万条），统一裁剪以控体积与候选噪声；
+        # 项目 TSV 词条走 project_weight>0 分支不受影响。
+        if 0 < base_weight < 10 and length > 1:
+            return 0
+        # 两个明确的平坦噪声簇 weight=9/100 用 wordfreq 做删除门禁：zipf<1 丢弃，其余保序保留。
         if base_weight in (9, 100) and zipf < 1.0:
             return 0
         return min(MAX_WEIGHT, base_weight)
@@ -210,7 +216,9 @@ def build_clean_rows(
         for br in prs:
             key = pinyin_key_for(word, br.key, None, overrides, syllables)
             if key:
-                weighted_by_key[key] = max(weighted_by_key.get(key, 0), br.weight)
+                # rime-frost 中 weight=0 表示有词条但无统计排序，按最低有效权重 1 保留，
+                # 不能走「缺失基础词」分支被 wordfreq 抬到核心层。
+                weighted_by_key[key] = max(weighted_by_key.get(key, 0), max(1, br.weight))
         for key, base_w in weighted_by_key.items():
             w = calibrate_weight(word, z, 0, len(word), base_weight=base_w)
             if w == 0 and base_w >= 5000:
@@ -227,7 +235,9 @@ def build_clean_rows(
             continue
         z = max(0.0, float(zipf_fn(word)))
         base_best = max((r.weight for r in base_by_word.get(word, [])), default=0)
-        w = calibrate_weight(word, z, pr.weight, len(word), base_weight=base_best)
+        w = calibrate_weight(
+            word, z, pr.weight * PROJECT_WEIGHT_SCALE, len(word), base_weight=base_best
+        )
         if w == 0:
             continue
         result[(key, word)] = max(result.get((key, word), 0), w)
@@ -335,7 +345,7 @@ def main() -> int:
     ap.add_argument("--syllables", required=True)
     ap.add_argument("--overrides", required=True)
     ap.add_argument("--out-db", required=True)
-    ap.add_argument("--revision", default="2.1.22")
+    ap.add_argument("--revision", default="2.2.0")
     args = ap.parse_args()
     lock = load_source_lock(Path(args.lock))
     out_db = Path(args.out_db)

@@ -30,7 +30,9 @@ HEADER_SIZE = 64
 ENTRY_SIZE = 22
 PREV_ENTRY_SIZE = 10
 TOP_PER_PREV = 16
-MIN_SCORE = 500
+# rime-frost 的长词词频量级低于旧 msime 基线（4~8 字词常见 10~500），
+# 门槛从 500 调整为 50，既保留足够搭配覆盖，又由 TOP_PER_PREV 限制每前词候选数。
+MIN_SCORE = 50
 RIGHT_MIN_LEN = 2
 RIGHT_MAX_LEN = 4
 BAD_START = set("的了着过地得之型式性化")
