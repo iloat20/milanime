@@ -1,0 +1,78 @@
+# 米兰键盘词库质量评测种子 v1（人工场景，至少 50 条）
+# 列：input_key<TAB>expected<TAB>category<TAB>note
+ni'hao	你好	daily	日常问候
+xie'xie	谢谢	daily	日常感谢
+zao'shang'hao	早上好	daily	日常问候
+shi'jie	世界	daily	高频词
+zhong'guo	中国	daily	高频词
+shi'jian	时间	daily	高频词
+jin'tian	今天	daily	日常
+peng'you	朋友	daily	日常
+shou'ji	手机	daily	设备
+tian'qi	天气	daily	日常
+chi'fan	吃饭	daily	日常
+shui'jiao	睡觉	daily	日常
+hui'yi	会议	office	真实反馈
+hui'yi'ji'yao	会议纪要	office	办公搭配
+bao'gao	报告	office	办公
+wen'dang	文档	office	办公
+you'jian	邮件	office	办公
+xiang'mu	项目	office	办公
+fang'an	方案	office	办公
+shu'ju	数据	office	办公
+he'tong	合同	office	办公
+jin'du	进度	office	办公
+bei'jing	北京	name	地名
+shang'hai	上海	name	地名
+shen'zhen	深圳	name	真实反馈专名
+guang'zhou	广州	name	地名
+hang'zhou	杭州	name	地名
+cheng'du	成都	name	地名
+wu'han	武汉	name	地名
+nan'jing	南京	name	地名
+zhang'san	张三	name	人名
+li'si	李四	name	人名
+wang'wu	王五	name	人名
+zhan'mu'si	詹姆斯	name	音译人名
+chong'qing	重庆	polyphone	多音字 chong
+yin'hang	银行	polyphone	多音字 hang
+chang'cheng	长城	polyphone	多音字 chang
+yin'yue	音乐	polyphone	多音字 yue
+hang'zhang	行长	polyphone	多音字 hang/zhang
+chong'xin	重新	polyphone	多音字 chong
+zhong'yao	重要	polyphone	多音字 zhong
+chao'yang	朝阳	polyphone	多音字 chao
+nh	你好	jianpin	nh
+sj	世界	jianpin	sj
+zg	中国	jianpin	zg
+bj	北京	jianpin	bj
+sh	上海	jianpin	sh
+hy	会议	jianpin	hy
+shi'jiee	世界	typo	shi jiee
+hui'yii	会议	typo	hui yii
+zhong'guoo	中国	typo	zhong guoo
+ni'haoo	你好	typo	ni haoo
+dian'huaa	电话	typo	dian huaa
+peng'youu	朋友	typo	peng youu
+jin'tian'tian'qi'hen'hao	今天天气很好	long	历史评测
+ming'tian'jian'tong'xue	明天见同学	long	历史评测
+qing'bang'wo'kai'yi'xia'chuang	请帮我开一下窗	long	历史评测
+zhe'ge'wen'ti'yao'zi'xi'kao'lv	这个问题要仔细考虑	long	历史评测
+wo'xi'huan'da'zhong'wen	我喜欢打中文	long	历史评测
+shou'ji'yi'jing'chong'man	手机已经充满	long	历史评测
+wo'men'xu'yao'yi'ge'geng'qing'xi'de'jie'jue'fang'an	我们需要一个更清晰的解决方案	long	历史评测
+yan'ge'an'zhao'gui'ding'jiao'fu'zi'liao	严格按照规定交付资料	long	历史评测
+ni'hao'bei'jing	你好北京	mix	历史反馈 ni h b j
+zhong'guo'dian'xin	中国电信	mix	简拼混合
+gu'piao'shi'chang	股票市场	mix	金融
+shi'jie'he'ping	世界和平	mix	常用短语
+wei'xin'zhi'fu	微信支付	mix	常用产品
+da'lao	大佬	name	真实反馈专名
+hui'yi	会议	protect	联想前词保护
+shi'jie	世界	protect	高频首选
+zhong'guo	中国	protect	高频首选
+shen'zhen	深圳	protect	专名保护
+peng'ren	烹饪	protect	一级表外合法词
+qi'ta	其它	protect	项目补词
+dian'hua	电话	protect	纠错目标
+lao'ban	老板	protect	常用词
