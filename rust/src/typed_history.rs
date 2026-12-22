@@ -1,0 +1,195 @@
+//! 已上屏记忆提升（原 Kotlin `TypedHistory.isPromotable/promote` + `ImeService.promoteRemembered`）。
+//!
+//! 宿主 `TypedHistoryStore` 负责持久化与同步；本模块只在 Rust 快照收尾阶段按当前
+//! 拼音查表并在合法时把上次上屏的词提到首位。私有输入 / 关闭学习时宿主不提升。
+
+use crate::candidate_ranker::{DYNAMIC, layer_of};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+
+/// 与 Kotlin `TypedHistory.normalizeKey` 等价：trim + 小写；已是规范小写且无首尾空白时零分配。
+pub fn normalize_key(preedit: &str) -> Cow<'_, str> {
+    let trimmed = preedit.trim();
+    let needs_lower = trimmed.bytes().any(|b| b.is_ascii_uppercase())
+        || trimmed.chars().any(|c| c.is_uppercase());
+    if trimmed.len() == preedit.len() && !needs_lower && trimmed.as_ptr() == preedit.as_ptr() {
+        return Cow::Borrowed(preedit);
+    }
+    if !needs_lower && trimmed.as_ptr() == preedit.as_ptr() {
+        return Cow::Borrowed(trimmed);
+    }
+    Cow::Owned(trimmed.to_lowercase())
+}
+
+/// 精确键未命中时按去掉音节撇号的键兜底（与 Kotlin `promoteRemembered` 一致）。
+pub fn lookup<'a>(history: &'a HashMap<String, String>, preedit: &str) -> Option<&'a String> {
+    let key = normalize_key(preedit);
+    if let Some(hit) = history.get(key.as_ref()) {
+        return Some(hit);
+    }
+    if preedit.contains('\'') {
+        let fallback = preedit.replace('\'', "");
+        let key = normalize_key(&fallback);
+        if let Some(hit) = history.get(key.as_ref()) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+fn is_pure_ascii(word: &str) -> bool {
+    word.chars()
+        .all(|c| c.is_ascii_alphabetic() || c == '\'' || c == '-')
+}
+
+/// 对应 Kotlin `TypedHistory.isPromotable`：
+/// 记忆词非空且未隐藏；非纯 ASCII 直接允许；纯 ASCII 必须与去掉撇号的 preedit 忽略大小写一致。
+pub fn is_promotable(preedit: &str, remembered: &str, hidden: &HashSet<String>) -> bool {
+    if remembered.is_empty() || hidden.contains(remembered) {
+        return false;
+    }
+    if !is_pure_ascii(remembered) {
+        return true;
+    }
+    let raw = preedit.replace('\'', "");
+    remembered.eq_ignore_ascii_case(&raw)
+}
+
+/// 把上次上屏词提到最前；新合成词登记到 `synth_phrases` 供显示下标按词面解析。
+/// 返回是否发生改动。
+pub fn promote_in_place(
+    preedit: &str,
+    words: &mut Vec<String>,
+    sources: &mut Vec<u8>,
+    history: &HashMap<String, String>,
+    hidden: &HashSet<String>,
+    synth_phrases: &mut Vec<String>,
+) -> bool {
+    if preedit.is_empty() || words.is_empty() {
+        return false;
+    }
+    let Some(remembered) = lookup(history, preedit) else {
+        return false;
+    };
+    if !is_promotable(preedit, remembered, hidden) {
+        return false;
+    }
+    let n = words.len();
+    let aligned = sources.len() == n;
+    let pos = words.iter().position(|w| w == remembered);
+    match pos {
+        Some(0) => false,
+        Some(idx) => {
+            // 不越级：记忆词不是最高层（非精确/简拼/行内）且当前存在最高层候选时不强行置顶。
+            if aligned {
+                let layer = layer_of(sources[idx]);
+                let has_top = sources.iter().any(|&s| layer_of(s) == 0);
+                if layer > 0 && has_top {
+                    return false;
+                }
+            }
+            let word = words.remove(idx);
+            words.insert(0, word);
+            if aligned {
+                let src = sources.remove(idx);
+                sources.insert(0, src);
+            }
+            true
+        }
+        None => {
+            words.insert(0, remembered.clone());
+            if aligned {
+                sources.insert(0, DYNAMIC);
+            }
+            if !synth_phrases.iter().any(|s| s == remembered) {
+                synth_phrases.push(remembered.clone());
+            }
+            true
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::candidate_ranker::{CORRECTION, EXACT, PREDICTION};
+
+    fn s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|x| (*x).to_owned()).collect()
+    }
+
+    fn history(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn normalize_key_lowercases_and_trims() {
+        assert_eq!(normalize_key("NiHao").as_ref(), "nihao");
+        assert_eq!(normalize_key(" ni'hao ").as_ref(), "ni'hao");
+        assert_eq!(normalize_key("nihao").as_ref(), "nihao");
+    }
+
+    #[test]
+    fn lookup_exact_then_apostrophe_fallback() {
+        let h = history(&[("nihao", "拟好"), ("ni'hao", "你好")]);
+        assert_eq!(lookup(&h, "ni'hao").map(String::as_str), Some("你好"));
+        let h2 = history(&[("nihao", "拟好")]);
+        assert_eq!(lookup(&h2, "ni'hao").map(String::as_str), Some("拟好"));
+        assert!(lookup(&h2, "niha").is_none());
+    }
+
+    #[test]
+    fn promotable_rules() {
+        let hidden = HashSet::new();
+        assert!(is_promotable("nihao", "拟好", &hidden));
+        assert!(is_promotable("ni'hao", "你好", &hidden)); // 非纯 ASCII 词（汉字）允许
+        assert!(!is_promotable("nih'kao", "nihao", &hidden)); // 纯 ASCII 词必须等于去撇号 raw
+        assert!(is_promotable("nihao", "nihao", &hidden));
+        assert!(is_promotable("ni'hao", "NIHAO", &hidden));
+        let hidden: HashSet<String> = ["拟好".to_owned()].into_iter().collect();
+        assert!(!is_promotable("nihao", "拟好", &hidden));
+        assert!(!is_promotable("nihao", "", &hidden));
+    }
+
+    #[test]
+    fn promotes_existing_word_preserving_source_and_dedup() {
+        let h = history(&[("nihao", "拟好")]);
+        let hidden = HashSet::new();
+        let mut words = s(&["你好", "拟好", "你好像"]);
+        let mut sources = vec![EXACT, EXACT, EXACT];
+        let mut synth = Vec::new();
+        assert!(promote_in_place("nihao", &mut words, &mut sources, &h, &hidden, &mut synth));
+        assert_eq!(words, s(&["拟好", "你好", "你好像"]));
+        assert_eq!(sources, vec![EXACT, EXACT, EXACT]);
+        assert!(synth.is_empty());
+        // 已在首位：无改动
+        assert!(!promote_in_place("nihao", &mut words, &mut sources, &h, &hidden, &mut synth));
+    }
+
+    #[test]
+    fn missing_remembered_is_inserted_as_synthetic_front() {
+        let h = history(&[("yice", "一坡测")]);
+        let hidden = HashSet::new();
+        // 与 Kotlin TypedHistory.promote 一致：idx < 0 时补成合成候选（来源 DYNAMIC）置顶
+        let mut words = s(&["一次", "预测"]);
+        let mut sources = vec![EXACT, EXACT];
+        let mut synth = Vec::new();
+        assert!(promote_in_place("yice", &mut words, &mut sources, &h, &hidden, &mut synth));
+        assert_eq!(words, s(&["一坡测", "一次", "预测"]));
+        assert_eq!(sources, vec![DYNAMIC, EXACT, EXACT]);
+        assert_eq!(synth, s(&["一坡测"]));
+    }
+
+    #[test]
+    fn promoted_lower_layer_existing_skips_higher_layer() {
+        let h = history(&[("ce", "测")]);
+        let hidden = HashSet::new();
+        let mut words = s(&["次", "测"]);
+        let mut sources = vec![EXACT, CORRECTION];
+        let mut synth = Vec::new();
+        assert!(!promote_in_place("ce", &mut words, &mut sources, &h, &hidden, &mut synth));
+    }
+}

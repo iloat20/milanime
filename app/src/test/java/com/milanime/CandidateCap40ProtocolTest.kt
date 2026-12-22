@@ -31,9 +31,9 @@ class CandidateCap40ProtocolTest {
         val ime = source("src/main/java/com/milanime/ImeService.kt")
         assertTrue(ime.contains("if (s.size < offset + 4)"))
         assertTrue(ime.contains("val start = offset + 4"))
-        assertTrue(ime.contains("val sourceDigits = s[offset + 3]"))
-        // v0.9.129：解码改为 JNI 数组只读切片视图 + 复用来来源草稿缓冲，仍逐候选读取 s[start + i]。
+        // v0.9.149：来源标签只在 Rust 策略层消费，Kotlin 不再解码 sourceDigits；候选词面仍为 JNI 数组只读切片视图。
         assertTrue(ime.contains("SnapshotWords(s, start, rawCount)"))
+        assertFalse("候选策略迁入 Rust 后 Kotlin 不再消费来源串", ime.contains("val sourceDigits = s[offset + 3]"))
         assertTrue(source("src/main/java/com/milanime/SnapshotWords.kt").contains("return source[start + index]"))
         assertFalse("逐候选 substring 解析必须移除", ime.contains("substring(2)"))
         val rust = source("../rust/src/lib.rs")

@@ -371,6 +371,12 @@ thread_local! {
     static HIDDEN_WORDS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// 宿主同步的本机上下文预测候选（LocalPredictor 的上一词→下一词排序提示），供 Rust CandidateRanker 使用。
     static CONTEXT_PREDICTIONS: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    /// 宿主异步纠错探测结果（preedit → 纠错词列表）；只在 preedit 与当前快照一致时合并。
+    static CORRECTION_STATE: RefCell<(String, Vec<String>)> = RefCell::new((String::new(), Vec::new()));
+    /// 宿主同步的已上屏记忆（规范拼音键 → 上次上屏文本）；仅在允许时提升到候选首位。
+    static TYPED_HISTORY: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    /// 是否允许「已上屏记忆」提升（私有输入 / 关闭学习时宿主同步 false）。
+    static TYPED_HISTORY_ALLOWED: Cell<bool> = const { Cell::new(true) };
     /// 最近一次按键同步路径的分段耗时（微秒）：送引擎组字 / 取展示快照 / 本地重排层。
     /// 供主机基准拆分热点，不暴露输入内容。
     static HOT_CHAR_US: Cell<u64> = const { Cell::new(0) };
@@ -2358,7 +2364,7 @@ fn refresh_snapshot(engine: &mut Engine, allow_sentence_infer: bool) {
 /// v0.9.148：Rust 引擎侧候选卫生过滤（原 Kotlin CandidateFilter 迁入）。
 /// 在静态/神经/句模型重排与累计词频排序之后执行，保持其余候选相对顺序不变。
 fn finalize_snapshot_buf(engine: &mut Engine) {
-    let Engine { snapshot_buf: snap, .. } = engine;
+    let Engine { snapshot_buf: snap, synth_phrases, .. } = engine;
     HIDDEN_WORDS.with(|hidden| {
         let hidden = hidden.borrow();
         crate::candidate_policy::filter_in_place(
@@ -2368,18 +2374,53 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
             &hidden,
         );
     });
-    // 组字态：Ranker + 来源配额已从 Kotlin 迁入 Rust；顺序与旧产品管线
+    // 组字态：Ranker + 来源配额 → 纠错合并 → 已上屏记忆提升，顺序与旧产品管线
     // `filter → ranker+quota → 纠错合并 → 记忆提升` 保持一致。
-    if snap.composing && !snap.candidates.is_empty() {
-        CONTEXT_PREDICTIONS.with(|cell| {
-            let predicted = cell.borrow();
-            crate::candidate_ranker::rerank_in_place(
-                snap.preedit.as_str(),
-                &mut snap.candidates,
-                &mut snap.sources,
-                &predicted,
-            );
+    if snap.composing {
+        let preedit = snap.preedit.clone();
+        if !snap.candidates.is_empty() {
+            CONTEXT_PREDICTIONS.with(|cell| {
+                let predicted = cell.borrow();
+                crate::candidate_ranker::rerank_in_place(
+                    preedit.as_str(),
+                    &mut snap.candidates,
+                    &mut snap.sources,
+                    &predicted,
+                );
+            });
+        }
+        // 纠错合并：仅当宿主同步的纠错结果对应当前 preedit 时生效（含空候选从纠错补出）。
+        CORRECTION_STATE.with(|cell| {
+            let state = cell.borrow();
+            if !state.0.is_empty() && state.0 == preedit && !state.1.is_empty() {
+                crate::correction_merge::apply_corrections(
+                    preedit.as_str(),
+                    &state.1,
+                    &mut snap.candidates,
+                    &mut snap.sources,
+                    synth_phrases,
+                );
+            }
         });
+        // 已上屏记忆提升：私有输入 / 关闭学习时宿主把 allowed 置 false。
+        if TYPED_HISTORY_ALLOWED.with(|c| c.get()) {
+            TYPED_HISTORY.with(|history| {
+                let history = history.borrow();
+                if !history.is_empty() {
+                    HIDDEN_WORDS.with(|hidden| {
+                        let hidden = hidden.borrow();
+                        crate::typed_history::promote_in_place(
+                            preedit.as_str(),
+                            &mut snap.candidates,
+                            &mut snap.sources,
+                            &history,
+                            &hidden,
+                            synth_phrases,
+                        );
+                    });
+                }
+            });
+        }
     }
 }
 
@@ -2870,6 +2911,109 @@ pub fn set_hidden_words(words: Vec<String>) {
         } else {
             *cur = next;
             true
+        }
+    });
+    if changed {
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.snapshot_valid = false;
+                engine.sentence_pending = false;
+            }
+        });
+    }
+}
+
+/// set_correction_words(preedit, words)：同步宿主异步探测到的纠错候选。
+/// 仅在 preedit 与当前快照一致时生效；状态变化时作废当前展示快照以便重新合并并刷新候选。
+pub fn set_correction_words(preedit: String, words: Vec<String>) {
+    let next_words: Vec<String> = words.into_iter().filter(|w| !w.is_empty()).collect();
+    let changed = CORRECTION_STATE.with(|cell| {
+        let mut cur = cell.borrow_mut();
+        if cur.0 == preedit && cur.1 == next_words {
+            return false;
+        }
+        // 只有「有纠错词 → 空」或「空 → 有纠错词」或非空词表变化才影响快照；
+        // 空结果只更新 preedit 归属，不触发额外的快照重算。
+        let affects_snapshot = !cur.1.is_empty() || !next_words.is_empty();
+        *cur = (preedit, next_words);
+        affects_snapshot
+    });
+    if changed {
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.snapshot_valid = false;
+                engine.sentence_pending = false;
+            }
+        });
+    }
+}
+
+/// set_typed_history(entries)：全量同步已上屏记忆（每项 `key\u0001text`，坏行跳过）。
+pub fn set_typed_history(entries: Vec<String>) {
+    let mut next: HashMap<String, String> = HashMap::new();
+    for entry in entries {
+        let Some((key, text)) = entry.split_once('\u{1}') else {
+            continue;
+        };
+        if key.is_empty() || text.is_empty() {
+            continue;
+        }
+        let k = crate::typed_history::normalize_key(key).into_owned();
+        next.insert(k, text.to_owned());
+    }
+    let changed = TYPED_HISTORY.with(|cell| {
+        let mut cur = cell.borrow_mut();
+        if *cur == next {
+            false
+        } else {
+            *cur = next;
+            true
+        }
+    });
+    if changed {
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.snapshot_valid = false;
+                engine.sentence_pending = false;
+            }
+        });
+    }
+}
+
+/// remember_typed_history(preedit, text)：增量记录一次上屏（与 Kotlin TypedHistoryStore 同步）。
+pub fn remember_typed_history(preedit: String, text: String) {
+    if preedit.is_empty() || text.is_empty() {
+        return;
+    }
+    let key = crate::typed_history::normalize_key(&preedit).into_owned();
+    let changed = TYPED_HISTORY.with(|cell| {
+        let mut cur = cell.borrow_mut();
+        if cur.get(&key).map(String::as_str) == Some(text.as_str()) {
+            false
+        } else {
+            cur.insert(key, text);
+            true
+        }
+    });
+    if changed {
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.snapshot_valid = false;
+                engine.sentence_pending = false;
+            }
+        });
+    }
+}
+
+/// set_typed_history_allowed(allowed)：私有输入或关闭学习时禁用已上屏记忆提升。
+pub fn set_typed_history_allowed(allowed: bool) {
+    let changed = TYPED_HISTORY_ALLOWED.with(|c| {
+        let prev = c.get();
+        if prev != allowed {
+            c.set(allowed);
+            true
+        } else {
+            false
         }
     });
     if changed {

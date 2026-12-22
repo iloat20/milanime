@@ -493,6 +493,7 @@ class ImeService : InputMethodService() {
                         applyFuzzyMode()
                         syncHiddenWordsIfChanged()
                         syncContextPredictionsToEngine()
+                        syncTypedHistoryToEngine()
                         refreshCandidateBar()
                         updateAutoCaps()
                         drainPendingEngineKeys()
@@ -563,6 +564,13 @@ class ImeService : InputMethodService() {
             }
             try { NativeBridge.setPredictionAllowed(predictionWant) } catch (t: Throwable) {
                 Log.w(TAG, "切换联想开关失败", t)
+            }
+            try { NativeBridge.setTypedHistoryAllowed(!privateInput && cachedLearning) } catch (t: Throwable) {
+                Log.w(TAG, "切换已上屏记忆开关失败", t)
+            }
+            if (privateInput) {
+                // 私有输入不应用任何纠错合并（探测路径本身也不运行）；清掉上一输入框的纠错状态
+                try { NativeBridge.setCorrectionWords("", emptyArray()) } catch (_: Throwable) {}
             }
         }
     }
@@ -671,8 +679,10 @@ class ImeService : InputMethodService() {
                 if (engineReady) try {
                     NativeBridge.setRescoringContext("")
                     NativeBridge.setContextPredictions(emptyArray())
+                    NativeBridge.setCorrectionWords("", emptyArray())
                 } catch (_: Throwable) {}
             }
+            syncTypedHistoryToEngine()
             applyLearningMode()
         }
         // 根据输入框的 imeOptions 决定右下角动作键的文字与动作
@@ -705,6 +715,7 @@ class ImeService : InputMethodService() {
                 if (engineReady) try {
                     NativeBridge.setRescoringContext("")
                     NativeBridge.setContextPredictions(emptyArray())
+                    NativeBridge.setCorrectionWords("", emptyArray())
                 } catch (_: Throwable) {}
             }
         }
@@ -1962,6 +1973,13 @@ class ImeService : InputMethodService() {
     private fun rememberTyped(preedit: String, text: String) {
         if (preedit.isEmpty() || text.isEmpty() || !typedHistoryAllowed()) return
         typedHistoryStore.remember(preedit, text)
+        if (NativeBridge.isLoaded && engineReady) {
+            enginePost {
+                try { NativeBridge.rememberTypedHistory(preedit, text) } catch (t: Throwable) {
+                    Log.w(TAG, "同步已上屏记忆失败", t)
+                }
+            }
+        }
     }
 
     private var predictionRefill1: Runnable? = null
@@ -2066,22 +2084,13 @@ class ImeService : InputMethodService() {
             updateActionEnabled()
             return
         }
-        // v0.9.148：候选过滤、CandidateRanker、来源配额均已迁入 Rust 引擎快照尾声；
-        // Kotlin 这里只保留纠错合并与已上屏记忆提升（两者仍在后续阶段迁移）。
+        // v0.9.149：候选卫生过滤、CandidateRanker、来源配额、纠错合并、已上屏记忆提升全部迁入 Rust
+        // 引擎快照尾声；Kotlin 这里只解码候选词面并展示，不再做任何候选排序/合并/提升。
         val start = offset + 4
-        // v0.9.101：JNI 直接传干净候选词面 + 单串来源标签（"012..."），不再逐候选截取前缀分配新字符串。
-        val sourceDigits = s[offset + 3]
         val rawCount = (s.size - start).coerceAtLeast(0)
-        // v0.9.129：快照候选用只读切片视图直接引用 JNI 数组；来源草稿数组复用，避免每键两份集合分配。
+        // v0.9.129：快照候选用只读切片视图直接引用 JNI 数组，避免每键集合分配。
         val list: List<String> = if (rawCount == 0) emptyList() else SnapshotWords(s, start, rawCount)
         val baseMap: IntArray? = null
-        if (snapshotSourceScratch.size < rawCount) snapshotSourceScratch = IntArray(rawCount)
-        val rawSources = snapshotSourceScratch
-        for (i in 0 until rawCount) {
-            val d = if (i < sourceDigits.length) sourceDigits[i] - '0' else CandidateSources.EXACT
-            rawSources[i] = if (d in 0..9) d else CandidateSources.EXACT
-        }
-        var listSources: IntArray? = rawSources
         // 联想态：把本地学到的下一词排到前面；纯本地词用 map=-1 + localWordsByDisplay 记录，点选时直接上屏
         if (!composing && localPreds.isNotEmpty()) {
             val merged = PredictionMergePolicy.merge(list, baseMap, localPreds)
@@ -2093,26 +2102,10 @@ class ImeService : InputMethodService() {
             return
         }
         if (composing) {
-            var words: List<String> = list
-            var map: IntArray? = baseMap
-            var local: Array<String?>? = null
-            var sources: IntArray? = listSources
-            // 来源配额已由 Rust CandidateRanker 在快照收尾阶段执行；这里只做纠错合并与记忆提升。
-            val corrected = appendCorrections(preedit, correctionWordsFor(preedit), words, map, local, sources)
-            if (corrected != null) {
-                words = corrected.words
-                map = corrected.map
-                local = corrected.localWords
-                sources = corrected.sources
-            }
-            val promoted = promoteRemembered(preedit, words, map, sources)
-            if (promoted != null) {
-                sources = remapSources(promoted.words, words, sources)
-                words = promoted.words
-                map = promoted.map
-                local = promoted.localWords
-            }
-            presentComposingCandidates(preedit, words, map, local)
+            // 触发异步纠错探测（结果经 setCorrectionWords 同步给 Rust，由 Rust 合并进快照）；
+            // 纠错/记忆提升已由 Rust 完成，Kotlin 不再合并或重排，Rust 合成的候选用显示下标直接交给 selectSnapshot。
+            correctionWordsFor(preedit)
+            presentComposingCandidates(preedit, list, baseMap, null)
         } else {
             clearPresentation()
             displayMap = baseMap
@@ -2166,6 +2159,7 @@ class ImeService : InputMethodService() {
     private fun clearRecentTouches() {
         recentTouchDx.clear()
         recentTouchDy.clear()
+        if (correctionWords.isNotEmpty()) syncCorrectionStateToEngine("", emptyList())
         correctionPreedit = ""
         correctionWords = emptyList()
     }
@@ -2175,56 +2169,9 @@ class ImeService : InputMethodService() {
             recentTouchDx.removeLast()
             recentTouchDy.removeLast()
         }
+        if (correctionWords.isNotEmpty()) syncCorrectionStateToEngine("", emptyList())
         correctionPreedit = ""
         correctionWords = emptyList()
-    }
-
-    /** 本地合成/纠错候选到显示列表的合并结果：map=-1 的项直接按 localWords 上屏 */
-    private class MergedDisplay(
-        val words: List<String>,
-        val map: IntArray?,
-        val localWords: Array<String?>?,
-        val sources: IntArray? = null
-    )
-
-    /** 按词面把旧来源数组重映射到新顺序（提升/移动后保持每个候选的来源标签；新合成词按动态来源）。 */
-    private fun remapSources(newWords: List<String>, oldWords: List<String>, oldSources: IntArray?): IntArray? {
-        if (oldSources == null || oldSources.size != oldWords.size) return null
-        val byWord = HashMap<String, Int>(oldWords.size * 2)
-        for (i in oldWords.indices) {
-            if (!byWord.containsKey(oldWords[i])) byWord[oldWords[i]] = oldSources[i]
-        }
-        return IntArray(newWords.size) { byWord[newWords[it]] ?: CandidateSources.DYNAMIC }
-    }
-
-    /**
-     * 把上下文纠错候选追加到候选列表尾部（本地合成，map=-1）；已存在的词不重复添加。
-     * 纠错仅作为低优先级补充，不改动引擎首选；返回 null 表示没有新增，可继续走原分支避免不必要的数组分配。
-     */
-    private fun appendCorrections(
-        preedit: String,
-        corr: List<String>,
-        words: List<String>,
-        map: IntArray?,
-        local: Array<String?>?,
-        sources: IntArray?
-    ): MergedDisplay? {
-        // 强精确候选（精确/简拼/行内建议）存在时纠错只追加尾部；仅有模糊/补全/前缀时可补位到前排。
-        // 合法音节相邻换位笔误（zhonggou→zhongguo）已由引擎 probe 复核，允许纠错前置，避免“中冓/中够”挡住正词。
-        val strongExact = sources != null && sources.size == words.size &&
-            CandidateSources.hasStrongExactCandidate(sources)
-        val allowPromote = !strongExact || PinyinCorrection.isRecoverableValidTypo(preedit)
-        val order = PinyinCorrection.correctionOrder(preedit, corr, words, allowPromote)
-        val merged = PinyinCorrection.mergeCorrections(order, words, map, local) ?: return null
-        val src = if (sources != null && sources.size == words.size) {
-            val srcMap = HashMap<String, Int>(words.size * 2)
-            for (i in words.indices) if (!srcMap.containsKey(words[i])) srcMap[words[i]] = sources[i]
-            IntArray(merged.words.size) { i ->
-                // 已存在的词保留原来源；只有 probe 新合成的纠错词才标为纠错来源。
-                srcMap[merged.words[i]] ?: CandidateSources.CORRECTION
-            }
-        } else null
-        return MergedDisplay(merged.words, merged.map, merged.local, src)
     }
 
     /**
@@ -2249,7 +2196,10 @@ class ImeService : InputMethodService() {
                         if (destroyed) return@post
                         modelHintCache[preedit] = hint
                         if (currentPreedit == preedit) {
+                            val hadCorrections = correctionWords.isNotEmpty()
                             correctionPreedit = ""
+                            correctionWords = emptyList()
+                            if (hadCorrections) syncCorrectionStateToEngine(preedit, emptyList())
                             refreshCandidateBar()
                         }
                     }
@@ -2272,10 +2222,23 @@ class ImeService : InputMethodService() {
     private fun correctionWordsFor(preedit: String): List<String> {
         if (privateInput || preedit.isEmpty()) return emptyList()
         if (preedit == correctionPreedit) return correctionWords
+        val hadCorrections = correctionWords.isNotEmpty()
         correctionPreedit = preedit
         correctionWords = emptyList()
+        if (hadCorrections) syncCorrectionStateToEngine(preedit, emptyList())
         scheduleCorrectionProbe(preedit)
         return emptyList()
+    }
+
+    /** v0.9.149：纠错合并已迁入 Rust；把宿主探测到的纠错结果同步给 native（引擎线程 FIFO 执行） */
+    private fun syncCorrectionStateToEngine(preedit: String, words: List<String>) {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        val arr = words.toTypedArray()
+        enginePost {
+            try { NativeBridge.setCorrectionWords(preedit, arr) } catch (t: Throwable) {
+                Log.w(TAG, "同步纠错状态失败", t)
+            }
+        }
     }
 
     private fun scheduleCorrectionProbe(preedit: String) {
@@ -2335,13 +2298,11 @@ class ImeService : InputMethodService() {
                 }
                 correctionPreedit = preedit
                 correctionWords = out
+                syncCorrectionStateToEngine(preedit, out)
                 refreshCandidateBar()
             }
         }
     }
-    /** v0.9.129：applySnapshot 解码来源标签的逐键复用缓冲（只在本次主线程调用内使用，不外传保留）。 */
-    private var snapshotSourceScratch = IntArray(64)
-
     /** 本地联想专属候选（不在引擎列表里）：display 下标 → 词；引擎候选位置为 null */
     private var localWordsByDisplay: Array<String?>? = null
 
@@ -2413,6 +2374,20 @@ class ImeService : InputMethodService() {
         enginePost {
             try { NativeBridge.setContextPredictions(arr) } catch (t: Throwable) {
                 Log.w(TAG, "同步上下文预测失败", t)
+            }
+        }
+    }
+
+    /** v0.9.149：已上屏记忆提升已迁入 Rust；把 memory 表全量同步给 native */
+    private fun syncTypedHistoryToEngine() {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        val entries = try { typedHistoryStore.entries() } catch (t: Throwable) {
+            Log.w(TAG, "读取已上屏记忆失败", t)
+            emptyArray()
+        }
+        enginePost {
+            try { NativeBridge.setTypedHistory(entries) } catch (t: Throwable) {
+                Log.w(TAG, "同步已上屏记忆表失败", t)
             }
         }
     }
