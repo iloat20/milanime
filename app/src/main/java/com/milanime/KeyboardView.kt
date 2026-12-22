@@ -278,7 +278,7 @@ class KeyboardView(context: Context) : View(context) {
 
     /** true = 整块面板透明（窗口在做背景模糊），键帽用半透明版本 */
     private var glassMode = false
-    private val colorText = 0xFFE9E9E9.toInt()
+    private val colorText = 0xFFEEEEEE.toInt()
     private val colorSub = 0xFF7F7F7F.toInt()
     private val colorOnKeyDark = 0xFF141414.toInt()
 
@@ -1066,7 +1066,7 @@ class KeyboardView(context: Context) : View(context) {
             keyPaint.color = when {
                 softActive -> KeyHighlightPolicy.activeFill(glassMode = false)
                 key.style == KeyStyle.ACTION -> when {
-                    !actionEnabled -> darkTint(colorKey)
+                    !actionEnabled -> darkTint(KeyboardPalette.DARK_ACTION_DISABLED)
                     else -> darkTint(colorAction)
                 }
                 else -> darkTint(colorKey)
@@ -1078,7 +1078,7 @@ class KeyboardView(context: Context) : View(context) {
         val fg = when {
             softActive -> KeyHighlightPolicy.activeForeground(glassMode)
             key.style == KeyStyle.ACTION && !actionEnabled ->
-                if (glassMode) colorGlassActionDisabledText else 0xFFA8A8A8.toInt()
+                if (glassMode) colorGlassActionDisabledText else KeyboardPalette.DARK_ACTION_DISABLED_TEXT
             glassMode -> colorGlassText
             else -> colorText
         }

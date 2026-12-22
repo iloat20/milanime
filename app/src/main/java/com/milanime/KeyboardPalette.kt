@@ -1,18 +1,21 @@
 package com.milanime
 
 /**
- * iOS 27 系统键盘实测色号（iPhone 17 Pro / iOS 27.2 模拟器逐像素测量）。
- * 作为键盘、候选栏与面板的统一色板，避免各绘制层继续散落旧版参考图色值。
+ * 键盘、候选栏与面板的统一色板。
+ * 深色模式按用户截图实测校准：近黑底板 #060606、深灰键帽 #2B2B2B、亮白主文字 #EEEEEE、
+ * 禁用动作键 #3A3C3D；浅色模式沿用 iOS 27 键盘实测值。
  */
 internal object KeyboardPalette {
-    // 深色模式
-    const val DARK_PLATTER_RGB: Int = 0x222223
-    const val DARK_PLATTER: Int = 0xFF222223.toInt()
-    const val DARK_KEY_FILL: Int = 0xFF1C1C1E.toInt()
-    const val DARK_KEY_PRESSED: Int = 0xFF3A3A3C.toInt()
-    const val DARK_CANDIDATE_TEXT: Int = 0xFFA3A3A4.toInt()
-    const val DARK_DIVIDER: Int = 0xFF323235.toInt()
-    const val DARK_PREDICTION_CAPSULE: Int = 0xFF737373.toInt()
+    // 深色模式（截图实测：#060606 底板 / #2B2B2B 键帽 / #EEEEEE 文字 / #3A3C3D 禁用动作键）
+    const val DARK_PLATTER_RGB: Int = 0x060606
+    const val DARK_PLATTER: Int = 0xFF060606.toInt()
+    const val DARK_KEY_FILL: Int = 0xFF2B2B2B.toInt()
+    const val DARK_KEY_PRESSED: Int = 0xFF3C3C3C.toInt()
+    const val DARK_CANDIDATE_TEXT: Int = 0xFFEEEEEE.toInt()
+    const val DARK_DIVIDER: Int = 0xFF2B2B2B.toInt()
+    const val DARK_PREDICTION_CAPSULE: Int = 0xFF3A3A3D.toInt()
+    const val DARK_ACTION_DISABLED: Int = 0xFF3A3C3D.toInt()
+    const val DARK_ACTION_DISABLED_TEXT: Int = 0xFF737576.toInt()
 
     // 浅色模式
     const val LIGHT_PLATTER_RGB: Int = 0xE2E3E8

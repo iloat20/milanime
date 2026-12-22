@@ -8,12 +8,14 @@ import java.io.File
 /** iOS 27 系统键盘实测色号落地：深/浅色面板、键帽、候选文字、分隔线、胶囊与系统蓝。 */
 class Ios27KeyboardPaletteTest {
     @Test fun measuredDarkAndLightColorsMatchSpec() {
-        assertEquals(0xFF222223.toInt(), KeyboardPalette.DARK_PLATTER)
-        assertEquals(0xFF1C1C1E.toInt(), KeyboardPalette.DARK_KEY_FILL)
-        assertEquals(0xFF3A3A3C.toInt(), KeyboardPalette.DARK_KEY_PRESSED)
-        assertEquals(0xFFA3A3A4.toInt(), KeyboardPalette.DARK_CANDIDATE_TEXT)
-        assertEquals(0xFF323235.toInt(), KeyboardPalette.DARK_DIVIDER)
-        assertEquals(0xFF737373.toInt(), KeyboardPalette.DARK_PREDICTION_CAPSULE)
+        assertEquals(0xFF060606.toInt(), KeyboardPalette.DARK_PLATTER)
+        assertEquals(0xFF2B2B2B.toInt(), KeyboardPalette.DARK_KEY_FILL)
+        assertEquals(0xFF3C3C3C.toInt(), KeyboardPalette.DARK_KEY_PRESSED)
+        assertEquals(0xFFEEEEEE.toInt(), KeyboardPalette.DARK_CANDIDATE_TEXT)
+        assertEquals(0xFF2B2B2B.toInt(), KeyboardPalette.DARK_DIVIDER)
+        assertEquals(0xFF3A3A3D.toInt(), KeyboardPalette.DARK_PREDICTION_CAPSULE)
+        assertEquals(0xFF3A3C3D.toInt(), KeyboardPalette.DARK_ACTION_DISABLED)
+        assertEquals(0xFF737576.toInt(), KeyboardPalette.DARK_ACTION_DISABLED_TEXT)
 
         assertEquals(0xFFE2E3E8.toInt(), KeyboardPalette.LIGHT_PLATTER)
         assertEquals(0xFFFFFFFF.toInt(), KeyboardPalette.LIGHT_KEY_FILL)
