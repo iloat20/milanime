@@ -14,6 +14,7 @@ SRC_GZ="tools/lexicon/msime-pinyin.full.db.gz"
 IDX="app/src/main/assets/dict/msime-pinyin.idx"
 SHELL_DB="app/src/main/assets/dict/msime-pinyin.db"
 EN_DB="app/src/main/assets/dict/msime-english.db"
+NEXT_WORD="app/src/main/assets/dict/msime-nextword.bin"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 FULL="$TMP/full.db"
@@ -25,4 +26,5 @@ gzip -9 -n -c "$FULL" > "$SRC_GZ.tmp"
 mv "$SRC_GZ.tmp" "$SRC_GZ"
 python3 tools/build_pinyin_index.py "$FULL" "$IDX" --verify-sample 2000
 python3 tools/build_runtime_shell_db.py "$FULL" "$SHELL_DB"
+python3 tools/build_nextword_index.py "$FULL" "$NEXT_WORD" --collocations tools/lexicon/nextword_collocations.tsv
 echo "词典重建完成；如索引长度变化，请同步 DictInstaller.PINYIN_INDEX_BYTES、DATA_VERSION 与 Rust DICT_CONTENT_ID。"
