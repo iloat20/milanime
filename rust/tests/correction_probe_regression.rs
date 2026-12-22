@@ -268,3 +268,26 @@ fn correction_visibility_and_hard_layers_v0119() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn probe_gate_skips_clean_pinyin_and_short_inputs() {
+    let _guard = lock_engine();
+    let (work, dict) = setup_dict("gate");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // 正常完整拼音（nihao / xiexie）不应进入纠错探测，即使调用方传了变体。
+    milanime::engine::reset();
+    for ch in "nihao".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    assert!(milanime::engine::probe_corrections("nihkao nikao").is_empty(), "正常 nihao 不应触发纠错探测");
+    milanime::engine::reset();
+    for ch in "xiexie".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    assert!(milanime::engine::probe_corrections("xiede").is_empty(), "正常 xiexie 不应触发纠错探测");
+
+    // 3 个字母以下短串误纠率高，门控直接跳过。
+    milanime::engine::reset();
+    for ch in "nih".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    assert!(milanime::engine::probe_corrections("niho").is_empty(), "短串 nih 不应触发纠错探测");
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}

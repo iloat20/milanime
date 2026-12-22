@@ -110,6 +110,12 @@ object NativeBridge {
     external fun resetLearning(): Boolean
 
     /**
+     * 通知引擎：无组字状态下退格删掉了输入框里刚上屏的一个字符。
+     * 用于「退格删光重打同一拼音换词」时撤销上次学习；必须在 enginePost 队列中按序调用。
+     */
+    external fun noteBackspace()
+
+    /**
      * 临时开关学习写入（密码等敏感输入框静音，普通输入框恢复）。
      * 只吞写入、保留学习读取与候选排序，不重建会话也不清当前组字；返回最终是否成功处于目标状态。
      */

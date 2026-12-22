@@ -2435,6 +2435,14 @@ class ImeService : InputMethodService() {
         if (!ic.deleteSurroundingText(1, 0)) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
+        // 通知 Rust 学习状态机：刚上屏的文字被退格删除，删光后重打同一拼音换词可撤销上次学习。
+        if (NativeBridge.isLoaded && engineReady && !privateInput) {
+            enginePost {
+                try { NativeBridge.noteBackspace() } catch (t: Throwable) {
+                    Log.w(TAG, "通知退格撤销失败", t)
+                }
+            }
+        }
         if (actionNeedsText) scheduleActionState()
         if (!privateInput && contextHistory.isNotEmpty()) {
             // 按码点删除：光标前是 emoji 等代理对时整体删掉两个 char
