@@ -449,6 +449,21 @@ pub extern "system" fn Java_com_milanime_NativeBridge_probeCorrections<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// noteBackspace()：通知引擎输入框里刚上屏的文字被退格删掉一个字符（无组字时）。
+/// 供「退格删光重打换词」撤销上次学习使用；线程内排队由 Kotlin enginePost 保证 FIFO。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_noteBackspace<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    unowned_env
+        .with_env(|_env| -> JniResult<()> {
+            engine::note_backspace();
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// resetLearning() -> Boolean：清空学习数据并重建会话
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_resetLearning<'local>(

@@ -10,7 +10,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -361,6 +361,17 @@ struct Engine {
     usage_any_learned: bool,
     /// 异步批量持久化线程（首次选择才启动，避免 init/未选择会话增加线程与 RSS）。
     usage_writer: Option<UsageWriter>,
+    /// 最近上屏记录（最多 4 条）：退格把刚上屏的文字整段删光后重打同一段拼音并换词时，
+    /// 撤销上一次学习写回；与青简 apply_retraction 语义一致。
+    recent_commits: VecDeque<RecentCommit>,
+}
+
+/// 一次上屏学习记录，用于「退格删光重打」撤销。
+struct RecentCommit {
+    context: String,
+    word: String,
+    /// 尚未被退格删掉的字符数；删到 0 表示刚上屏的文字已整段删除，等待重打撤销。
+    remaining_chars: usize,
 }
 
 thread_local! {
@@ -789,6 +800,7 @@ pub fn init(dict_dir: &str) -> bool {
             usage_cache,
             usage_any_learned,
             usage_writer: None,
+            recent_commits: VecDeque::new(),
         });
     });
     true
@@ -1402,17 +1414,27 @@ fn flush_usage_batch(
         return;
     };
     {
-        let Ok(mut stmt) = tx.prepare_cached(
+        let Ok(mut upsert) = tx.prepare_cached(
             "INSERT INTO candidate_usage_counts(context, word, use_count, updated_at)\n\
              VALUES (?1, ?2, ?3, ?4)\n\
              ON CONFLICT(context, word) DO UPDATE SET\n\
-                 use_count = MAX(candidate_usage_counts.use_count, excluded.use_count),\n\
+                 use_count = excluded.use_count,\n\
                  updated_at = excluded.updated_at",
         ) else {
             return;
         };
+        let Ok(mut delete) = tx.prepare_cached(
+            "DELETE FROM candidate_usage_counts WHERE context = ?1 AND word = ?2",
+        ) else {
+            return;
+        };
         for ((context, word), (count, updated_at)) in pending.iter() {
-            let _ = stmt.execute(rusqlite::params![context, word, *count as i64, *updated_at]);
+            if *count == 0 {
+                // 退格撤销把计数减到 0：删行，重启后不再影响排序。
+                let _ = delete.execute(rusqlite::params![context, word]);
+            } else {
+                let _ = upsert.execute(rusqlite::params![context, word, *count as i64, *updated_at]);
+            }
         }
     }
     if tx.commit().is_ok() {
@@ -1434,7 +1456,9 @@ fn usage_writer_loop(
         return;
     };
     let _ = conn.busy_timeout(Duration::from_millis(1500));
-    let _ = conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;");
+    // 学习写回使用 WAL + FULL：单次事务要么完整落盘要么保持旧值，进程被杀不丢已提交批；
+    // 写线程独立于按键线程，耐久性不增加选词路径延迟。
+    let _ = conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
     let mut ready = ensure_usage_table(&conn);
     let mut pending: HashMap<(String, String), (u32, i64)> = HashMap::new();
     loop {
@@ -1554,16 +1578,8 @@ fn load_usage_cache(path: &Path) -> (HashMap<String, HashMap<String, u32>>, bool
     (cache, any)
 }
 
-/// 记录一次候选选择：累计次数 +1（内存立即生效）并异步批量写库，不阻塞选词主线程。
-fn record_candidate_usage(engine: &mut Engine, context: &str, word: &str) {
-    if !engine.learning || context.is_empty() || word.is_empty() {
-        return;
-    }
-    let map = engine.usage_cache.entry(context.to_owned()).or_default();
-    let entry = map.entry(word.to_owned()).or_insert(0);
-    *entry = entry.saturating_add(1);
-    let count = *entry;
-    engine.usage_any_learned = true;
+/// 把内存中的累计次数持久化到后台写线程（count=0 表示删除该行，用于撤销上次学习）。
+fn persist_usage_count(engine: &mut Engine, context: &str, word: &str, count: u32) {
     if engine.usage_writer.is_none() {
         engine.usage_writer = UsageWriter::spawn(engine.usage_db_path.clone());
     }
@@ -1579,6 +1595,107 @@ fn record_candidate_usage(engine: &mut Engine, context: &str, word: &str) {
             updated_at,
         });
     }
+}
+
+/// 记录一次候选选择：累计次数 +1（内存立即生效）并异步批量写库，不阻塞选词主线程。
+fn record_candidate_usage(engine: &mut Engine, context: &str, word: &str) {
+    if !engine.learning || context.is_empty() || word.is_empty() {
+        return;
+    }
+    let map = engine.usage_cache.entry(context.to_owned()).or_default();
+    let entry = map.entry(word.to_owned()).or_insert(0);
+    *entry = entry.saturating_add(1);
+    let count = *entry;
+    engine.usage_any_learned = true;
+    persist_usage_count(engine, context, word, count);
+}
+
+/// 撤销一次已记录的学习：计数减 1，减到 0 时从内存和磁盘删除。
+fn undo_candidate_usage(engine: &mut Engine, context: &str, word: &str) -> bool {
+    let new_count = {
+        let Some(map) = engine.usage_cache.get_mut(context) else {
+            return false;
+        };
+        let Some(count) = map.get_mut(word) else {
+            return false;
+        };
+        let previous = *count;
+        if previous <= 1 {
+            map.remove(word);
+            if map.is_empty() {
+                engine.usage_cache.remove(context);
+            }
+            0
+        } else {
+            *count = previous - 1;
+            *count
+        }
+    };
+    persist_usage_count(engine, context, word, new_count);
+    true
+}
+
+/// 上屏学习 + 退格删光重打撤销：
+/// - 正常上屏：累计次数 +1，并记下「上下文 / 词 / 剩余字符数」；
+/// - 退格把刚上屏的词整段删光后，重打同一上下文若换词，先撤销上一次累计次数再记新词；
+/// - 若重打同一上下文仍是同一个词，不重复计数，保持一次学习；
+/// - 私有输入（learning=false）完全不写，但已有学习读取与排序不受影响。
+fn learn_selected_candidate(engine: &mut Engine, context: &str, word: &str) {
+    if !engine.learning || context.is_empty() || word.is_empty() {
+        return;
+    }
+    let mut record_new = true;
+    if let Some(last) = engine.recent_commits.pop_back() {
+        if last.remaining_chars == 0 && last.context == context {
+            if last.word == word {
+                record_new = false;
+            } else {
+                let _ = undo_candidate_usage(engine, &last.context, &last.word);
+            }
+        }
+    }
+    if record_new {
+        record_candidate_usage(engine, context, word);
+    }
+    engine.recent_commits.push_back(RecentCommit {
+        context: context.to_owned(),
+        word: word.to_owned(),
+        remaining_chars: word.chars().count().max(1),
+    });
+    while engine.recent_commits.len() > 4 {
+        engine.recent_commits.pop_front();
+    }
+}
+
+/// noteBackspace()：通知引擎输入框里刚上屏的文字被退格删掉了一个字符。
+/// 只影响「删光重打撤销」状态机，不直接改学习数据；组字中的退格由引擎自行处理，不走这里。
+pub fn note_backspace() {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return;
+        };
+        if !engine.learning {
+            return;
+        }
+        if let Some(last) = engine.recent_commits.back_mut() {
+            if last.remaining_chars > 0 {
+                last.remaining_chars -= 1;
+            }
+        }
+    });
+}
+
+/// 测试/诊断用：读取某上下文下某词的累计选择次数（内存缓存，不访问磁盘）。
+pub fn learned_usage_count(context: &str, word: &str) -> u32 {
+    let normalized = normalize_usage_context(context);
+    ENGINE.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .and_then(|engine| engine.usage_cache.get(normalized.as_ref()))
+            .and_then(|map| map.get(word).copied())
+            .unwrap_or(0)
+    })
 }
 
 /// v0.9.101 累计频率排序：在原有静态/神经/句模型重排完成后，按「选择次数降序」稳定排序；
@@ -2601,13 +2718,13 @@ pub fn select(index: usize) -> String {
             engine.session.command(Command::Cancel);
             engine.expanded_initial = None;
             if !usage_context.is_empty() {
-                record_candidate_usage(engine, &usage_context, &word);
+                learn_selected_candidate(engine, &usage_context, &word);
             }
             return word;
         }
         let text = engine.session.select(index).commit.unwrap_or_default();
         if !usage_context.is_empty() && !text.is_empty() {
-            record_candidate_usage(engine, &usage_context, &text);
+            learn_selected_candidate(engine, &usage_context, &text);
         }
         text
     })
@@ -2658,7 +2775,7 @@ pub fn select_snapshot_with<R>(index: usize, f: impl FnOnce(&str, &UiSnapshot) -
             engine.sentence_pending = false;
             engine.synth_phrases.clear();
             if !context.is_empty() {
-                record_candidate_usage(engine, &context, &word);
+                learn_selected_candidate(engine, &context, &word);
             }
             refresh_snapshot(engine, true);
             return f(&word, &engine.snapshot_buf);
@@ -2683,7 +2800,7 @@ pub fn select_snapshot_with<R>(index: usize, f: impl FnOnce(&str, &UiSnapshot) -
         let text = engine.session.select(raw_index).commit.unwrap_or_default();
         if let Some((context, word)) = usage {
             if !context.is_empty() && text == word {
-                record_candidate_usage(engine, &context, &word);
+                learn_selected_candidate(engine, &context, &word);
             }
         }
         // 选词后若仍残留单个字母（如 dd 选掉首字剩 d），refresh_snapshot 会重新展开到 40 单字。
@@ -2739,6 +2856,49 @@ fn is_adjacent_transposition(a: &str, b: &str) -> bool {
     matches!((first, second), (Some(i), Some(j)) if j == i + 1 && a[i] == b[j] && a[j] == b[i])
 }
 
+/// 纠错门控（对齐青简 correction::unlikely_pinyin / eligible）：
+/// 只有长度 4..=24 的纯小写字母、切不成完整拼音，或属于两类高置信可恢复笔误
+/// （末尾重复字母、6+ 字母同音节数相邻换位）时才允许进入一处编辑纠错探测；
+/// 正常合法拼音与纯声母简拼直接跳过，避免误纠与无谓枚举。
+fn correction_probe_allowed(preedit: &str, original: &str) -> bool {
+    if original.len() < 4 || original.len() > 24 {
+        return false;
+    }
+    if !original.bytes().all(|b| b.is_ascii_lowercase()) {
+        return false;
+    }
+    if preedit.contains('\'') {
+        let segs: Vec<&str> = preedit.split('\'').filter(|s| !s.is_empty()).collect();
+        if segs.len() >= 2 && segs.iter().all(|s| s.len() == 1) {
+            return false;
+        }
+    }
+    if !msime_engine::is_complete_pinyin_input(original) {
+        return true;
+    }
+    let bytes = original.as_bytes();
+    if bytes.len() >= 4 && bytes[bytes.len() - 1] == bytes[bytes.len() - 2] {
+        let collapsed = &original[..original.len() - 1];
+        if msime_engine::is_complete_pinyin_input(collapsed) {
+            return true;
+        }
+    }
+    if bytes.len() >= 6 {
+        for i in 0..bytes.len() - 1 {
+            if bytes[i] == bytes[i + 1] {
+                continue;
+            }
+            let mut swapped = original.to_owned();
+            // ASCII 小写串按字节换位，保持 UTF-8 合法。
+            swapped.replace_range(i..i + 2, &format!("{}{}", bytes[i + 1] as char, bytes[i] as char));
+            if msime_engine::is_complete_pinyin_input(&swapped) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// 上下文感知拼音纠错探测（供 Kotlin PinyinCorrection 调用）：
 /// 当前输入是引擎自身无法纠正的非法拼音时，Kotlin 生成若干候选纠错串（含触点预解码偏好），
 /// 这里在当前会话里临时试算每个纠错串：取各候选串的首选词频权重最高者，返回其前几条候选，
@@ -2755,7 +2915,8 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
         // 所以这里不因存在 corrected_from 就放弃，而是对所有纠错串按首选权重重新择优。
         let preedit = snap.preedit.to_string();
         let original: String = preedit.chars().filter(|c| c.is_ascii_lowercase()).collect();
-        if original.len() < 3 || original.len() > 24 {
+        // 核心门控上移到 Rust：正常完整拼音不进入纠错探测，仅非法拼音或两类可恢复笔误放行。
+        if !correction_probe_allowed(&preedit, &original) {
             return Vec::new();
         }
         // 声母简拼（每段只有一个字母，如 w's'y'w）不是错拼，不做纠错探测
@@ -2900,6 +3061,7 @@ pub fn reset() {
             engine.expanded_initial = None;
             engine.snapshot_valid = false;
             engine.sentence_pending = false;
+            engine.recent_commits.clear();
         }
     });
 }
@@ -3094,6 +3256,9 @@ pub fn set_learning_enabled(enabled: bool) -> bool {
             return true;
         };
         engine.learning = enabled;
+        if !enabled {
+            engine.recent_commits.clear();
+        }
         engine.session.set_learning_writes_enabled(enabled);
         // 排序无需重算：读取/排序路径不依赖本开关，只影响后续上屏是否写回学习。
         true
