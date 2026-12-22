@@ -37,6 +37,10 @@ pub const DICT_CONTENT_ID: &str = "dict-v2_0_56";
 /// 再在去重/整句过滤后保留最多 40 条；折叠栏按 8 个横滑/展开网格滚动查看）。
 /// v0.9.101：按用户要求统一收敛为每键最多 40 个候选（原 80），排序/去重/选词映射不变。
 const MAX_CANDIDATES: usize = 40;
+
+/// 完整单音节输入下，词典把单音节重新切分为双音节得到的词组（如 liang → li'ang 里昂）
+/// 只有达到该词频阈值才保留（如 xi'an 西安 203559、ti'an 提案 32062），低频重切词过滤。
+const MIN_SINGLE_SYLLABLE_RESPLIT_WEIGHT: i64 = 30_000;
 /// v0.9.103：硬分层前先收集 vendor 热路径上限（96）内的候选，稳定分桶后再截到 40；
 /// 避免纠错/模糊行在 vendor 输出中靠前时把精确候选挤出展示池。
 const CANDIDATE_POOL_LIMIT: usize = 96;
@@ -1873,6 +1877,19 @@ fn snapshot_of_into(engine: &mut Engine) {
     out.sources.clear();
     seen_buckets.clear();
     let shape = InputShape::from_preedit(preedit);
+    // 完整单音节且未显式隔音：若同时存在 canonical 无撇号、与 raw 完全相等的单字，
+    // 则 li'ang 这类重切词组只是同拼写下的低频歧义，不应压过常用单字。
+    let single_syllable_complete = !preedit.contains('\'')
+        && shape.complete
+        && cands.iter().any(|item| {
+            matches!(item.source, CandidateSource::Database)
+                && !item.fuzzy
+                && item.corrected_from.is_empty()
+                && !item.sentence_association
+                && !item.canonical_pinyin.as_str().contains('\'')
+                && item.canonical_pinyin.as_str().eq_ignore_ascii_case(shape.raw.as_str())
+                && item.word.as_str().chars().count() == 1
+        });
     let mut dict_hit_flags = [false; CANDIDATE_POOL_LIMIT];
     let mut dict_row_flags = [false; CANDIDATE_POOL_LIMIT];
     let mut synth_front: Vec<String> = Vec::new();
@@ -1906,6 +1923,14 @@ fn snapshot_of_into(engine: &mut Engine) {
             }
         }
         if word.is_empty() {
+            continue;
+        }
+        if single_syllable_complete
+            && !matches!(item.source, CandidateSource::UserDatabase | CandidateSource::QuickPhrase)
+            && item.weight < MIN_SINGLE_SYLLABLE_RESPLIT_WEIGHT
+            && item.canonical_pinyin.as_str().contains('\'')
+            && word.chars().filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c)).count() >= 2
+        {
             continue;
         }
         if item.sentence_association && crate::candidate_hygiene::has_rare_han(word) {

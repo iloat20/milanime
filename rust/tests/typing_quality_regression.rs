@@ -91,3 +91,34 @@ fn twelve_fuzzy_rules_cover_abbreviation_and_mixed_paths_without_kg() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn single_syllable_rare_resegmented_words_are_dropped_but_common_kept() {
+    let (work, dict) = setup_dict("single-syllable-resplit");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    let liang = type_snapshot("liang");
+    for bad in ["里昂", "利昂", "李昂", "里昂市", "利昂内尔", "立昂技术"] {
+        assert!(
+            !liang.candidates.iter().any(|w| w == bad),
+            "单音节 liang 不应再出现低频重切词 {bad}: {:?}",
+            liang.candidates.iter().take(40).collect::<Vec<_>>()
+        );
+    }
+    assert!(liang.candidates.iter().any(|w| w == "两"));
+    assert!(liang.candidates.iter().any(|w| w == "量"));
+    // 高频重切词保留给 Kotlin 排在单字之后：西安（xi'an）、提案（ti'an）
+    let xian = type_snapshot("xian");
+    assert!(
+        xian.candidates.iter().any(|w| w == "西安"),
+        "xian 应保留高频重切词 西安: {:?}",
+        xian.candidates.iter().take(12).collect::<Vec<_>>()
+    );
+    let tian = type_snapshot("tian");
+    assert!(
+        tian.candidates.iter().any(|w| w == "提案"),
+        "tian 应保留高频重切词 提案: {:?}",
+        tian.candidates.iter().take(12).collect::<Vec<_>>()
+    );
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
