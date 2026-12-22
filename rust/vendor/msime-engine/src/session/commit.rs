@@ -354,7 +354,7 @@ impl InputSession {
             && !learned_sentence_word
             && !self.is_wubi()
             && !self.is_japanese()
-            && self.learning_enabled
+            && self.learning_writes_enabled
             && self.personal_context_enabled)
             .then(|| Pick {
                 canonical_pinyin: transition.selected_canonical_pinyin.clone(),
@@ -388,7 +388,7 @@ impl InputSession {
         // 反查是查编码用的，不造词：它的词条不该因为一次查询进到用户词库。
         if !self.phrase_progress.word.is_empty()
             && progress.can_store
-            && self.learning_enabled
+            && self.learning_writes_enabled
             && !self.engine.wubi_pinyin_lookup_active()
             && self
                 .store_user_phrase_from_canonical_pinyin(&progress.pinyin, &progress.word)

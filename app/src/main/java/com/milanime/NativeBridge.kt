@@ -92,8 +92,8 @@ object NativeBridge {
     external fun resetLearning(): Boolean
 
     /**
-     * 临时开关学习（密码等敏感输入框关闭，普通输入框恢复）。
-     * 引擎会重建会话并自动恢复个人短语表；返回最终是否成功处于目标状态。
+     * 临时开关学习写入（密码等敏感输入框静音，普通输入框恢复）。
+     * 只吞写入、保留学习读取与候选排序，不重建会话也不清当前组字；返回最终是否成功处于目标状态。
      */
     external fun setLearningEnabled(enabled: Boolean): Boolean
 

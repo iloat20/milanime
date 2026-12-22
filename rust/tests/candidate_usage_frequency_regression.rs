@@ -216,3 +216,60 @@ fn phrase_fuzzy_and_jianpin_usage_ranking_persist_and_reset_clears_all() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn private_mode_keeps_learned_ranking_and_composition_but_mutes_new_writes() {
+    let (work, dict) = setup_dict("privacy");
+    let dict_dir = dict.to_str().unwrap();
+    assert!(milanime::engine::init(dict_dir), "engine init failed");
+
+    let base = candidates_for("ni");
+    let a = base.candidates[5].clone();
+    let b = base.candidates[6].clone();
+    assert_ne!(a, b);
+    assert!(is_han(&a) && is_han(&b));
+
+    // 公开输入里学习 A 两次，建立学习排序基线。
+    for _ in 0..2 {
+        assert_eq!(pick_word("ni", &a), a);
+    }
+    let learned = candidates_for("ni");
+    assert_eq!(learned.candidates[0], a, "A 学习后应排第一");
+
+    // 进入私有输入：只静音写入，不重建会话、不清当前组字，候选顺序保持学习后的结果。
+    milanime::engine::reset();
+    let mut composing = UiSnapshot::default();
+    for ch in "ni".chars() {
+        composing = milanime::engine::push_key_snapshot(&ch.to_string());
+    }
+    let before_private = composing.clone();
+    assert!(milanime::engine::set_learning_enabled(false));
+    let in_private = milanime::engine::snapshot();
+    assert_eq!(in_private.preedit, before_private.preedit, "静音写入不得清空当前组字");
+    assert_eq!(in_private.candidates, before_private.candidates, "静音写入不得改变候选排序");
+    assert_eq!(in_private.candidates[0], a, "私有输入仍应读到已学排序");
+
+    // 私有输入中连续选 B 三次：排序保持 A 在前，B 的选择次数不得写入学习库。
+    for _ in 0..3 {
+        assert_eq!(pick_word("ni", &b), b);
+    }
+    let still_private = candidates_for("ni");
+    assert_eq!(still_private.candidates, learned.candidates, "私有输入选择不得改变候选排序");
+
+    // 恢复公开并重启：确认私有输入期间的选择没有持久化。
+    assert!(milanime::engine::set_learning_enabled(true));
+    milanime::engine::shutdown();
+    assert!(milanime::engine::init(dict_dir), "engine re-init failed");
+    let restarted = candidates_for("ni");
+    assert_eq!(restarted.candidates, learned.candidates, "私有输入期间的选词不得写入持久化学习");
+
+    // 公开输入里重新学习 B 三次，超过 A 的两次，确认写入开关恢复正常。
+    for _ in 0..3 {
+        assert_eq!(pick_word("ni", &b), b);
+    }
+    let after_public = candidates_for("ni");
+    assert_eq!(after_public.candidates[0], b, "恢复公开后新选择应正常参与累计排序");
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}

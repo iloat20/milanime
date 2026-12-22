@@ -458,8 +458,7 @@ class ImeService : InputMethodService() {
      */
     private fun doInit(startTime: Long) {
         val dictDir = DictInstaller.targetDir(this).absolutePath
-        // 建会话前先把学习开关偏好传给引擎（未 init 时只记偏好），避免密码框首次弹出时
-        // 先建 learning=true 会话又立刻重建一次
+        // 建会话前先传学习写入偏好（未 init 时只记偏好）；init 会保留学习读取并静音/恢复写入，不重建会话
         val wantLearning = learningAllowed()
         val wantNeural = Prefs.neuralRerankEnabled(this)
         val wantFuzzy = Prefs.fuzzyPinyinEnabled(this)
@@ -549,7 +548,7 @@ class ImeService : InputMethodService() {
         }
     }
 
-    /** 按当前输入框类型切换学习开关（密码等敏感输入框关闭学习与联想） */
+    /** 按当前输入框类型切换学习写入（密码等敏感输入框静音学习写入并关闭联想；读取与候选排序不变） */
     private fun applyLearningMode() {
         if (!NativeBridge.isLoaded || !engineReady) return
         val want = learningAllowed()

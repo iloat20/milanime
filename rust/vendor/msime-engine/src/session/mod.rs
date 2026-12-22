@@ -145,6 +145,14 @@ impl Session {
         self.input.helpcode_keymap.as_deref()
     }
 
+    /// 运行期静音或恢复学习写入：不重建会话、不清组字、不改变个人模型的读取与排序。
+    /// 私有输入框进入时传 false，退出后传 true；用于“写入吞掉、读取照常、排序不变”的私有输入语义。
+    pub fn set_learning_writes_enabled(&mut self, enabled: bool) {
+        self.input.learning_writes_enabled = enabled;
+        self.nine_key.set_learning_writes_enabled(enabled);
+        self.candidates_may_change();
+    }
+
     /// Replace the steady and local clocks, so tests can cross the 3 s / 8 s / 10 s personal-learning windows and the date/time mode can be pinned.
     pub fn set_clock(&mut self, clock: Clock) {
         if self.input.local_mode_options.date_time_inline {
