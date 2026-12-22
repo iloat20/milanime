@@ -26,7 +26,7 @@ object DictInstaller {
     private const val TAG = "milanime"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.0.54"
+    const val DATA_VERSION = "2.0.55"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
@@ -43,13 +43,13 @@ object DictInstaller {
     private const val MARKER_NAME = ".ready"
 
     /**
-     * 拼音索引（msime-pinyin.idx）的格式与体积指纹：IDXM v1（37,669,360 B，只读 mmap）。
+     * 拼音索引（msime-pinyin.idx）的格式与体积指纹：IDXM v1（37,682,461 B，只读 mmap）。
      * isInstalled 会核对长度与魔数，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
      * 旧代次索引副本或实验格式索引）时跳过重装——旧 Rust 读端与新索引不匹配会导致单键候选为空。
      * 换索引资产时必须同步更新 [DATA_VERSION] 与本常量。
      */
     private const val PINYIN_INDEX_FILE = "msime-pinyin.idx"
-    private const val PINYIN_INDEX_BYTES = 37_681_371L
+    private const val PINYIN_INDEX_BYTES = 37_682_461L
     private const val PINYIN_INDEX_MAGIC = "IDXM"
 
     /**
@@ -66,6 +66,7 @@ object DictInstaller {
         "msime-bigram.bin",
         "msime-trigram.bin",
         SENTENCE_MODEL_FILE,
+        "msime-nextword.bin",
     )
 
     /** 词典安装目标目录：filesDir/dict */

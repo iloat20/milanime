@@ -42,7 +42,7 @@ class EngineOrderingTest {
     @Test fun runtimeAssetsRestoreSentenceModelAndKeepPrivacy() {
         val installer = File("src/main/java/com/milanime/DictInstaller.kt").readText()
         assertTrue("v0.9.96 恢复 4.5 MiB 键盘句模型", installer.contains("SENTENCE_MODEL_FILE = \"sentence-model.safetensors\""))
-        assertTrue("RUNTIME_FILES 必须包含句模型以首次安装复制", installer.contains("SENTENCE_MODEL_FILE,\n    )"))
+        assertTrue("RUNTIME_FILES 必须包含句模型与下一词索引以首次安装复制", installer.contains("SENTENCE_MODEL_FILE,\n        \"msime-nextword.bin\",\n    )"))
         val model = File("src/main/assets/dict/sentence-model.safetensors")
         assertTrue("sentence-model.safetensors 随包存在", model.isFile)
         assertTrue("句模型大小 4,486,280 B", model.length() == 4_486_280L)
