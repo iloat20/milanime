@@ -257,7 +257,6 @@ class KeyboardView(context: Context) : View(context) {
 
     private val colorBg = KeyboardPalette.DARK_PLATTER
     private val colorKey = KeyboardPalette.DARK_KEY_FILL
-    private val colorKeyDown = KeyboardPalette.DARK_KEY_PRESSED
 
     // 液态玻璃（iOS 26 Liquid Glass）：高透明、无影、统一材质——字母键/功能键/空格共用
     // 同一层半透明白玻璃（45%），背景光线与色彩直接透上来；无描边、无投影、无渐变；
@@ -267,7 +266,6 @@ class KeyboardView(context: Context) : View(context) {
     private val colorKeyGlass = (0xEB shl 24) or (KeyboardPalette.LIGHT_KEY_FILL and 0x00FFFFFF)        // 键帽基色（渐变在 drawGlassBody 内烘焙）
     private val colorKeyGlassFn = colorKeyGlass           // 与字母键同一材质
     private val colorKeyGlassSpace = colorKeyGlass        // 与字母键同一材质
-    private val colorKeyDownGlass = 0x40FFFFFF.toInt()    // 按下：玻璃捕捉光线后的提亮
     private val colorAction = KeyboardPalette.SYSTEM_ACTION_BLUE   // 动作键（发送）蓝，取自参考截图
     private val colorActionGlass = (0xE0 shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)     // 动作键蓝玻璃（渐变在 drawGlassBody 内）
     private val colorKeyGlassSolid = (0xE3 shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)   // Shift 打开时蓝玻璃
@@ -329,7 +327,6 @@ class KeyboardView(context: Context) : View(context) {
     private val iconPath = Path()
     private val glassTmp = RectF()
     private val glassRect = RectF()
-    private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF }
 
     // 局部重绘缓冲：按下/抬起/滑键只 invalidate 涉及按键的小矩形（含放大气泡覆盖区），
     // 热路径不整键面刷新；RectF 为成员复用，触摸事件里不产生新对象。
@@ -850,33 +847,12 @@ class KeyboardView(context: Context) : View(context) {
                 val key = actionKeys[i]
                 if (key.rect.width() > 0f && intersectsClip(key.rect, clip)) drawKey(canvas, key, staticBake = true)
             }
-            val radius = keyGlassRadiusDp * density
-            val pk = pressedKey
-            if (pk != null && pk.rect.width() > 0f && intersectsClip(pk.rect, clip)) {
-                if (!(pk.value == KEY_SHIFT && effectiveShift)) {
-                    keyPaint.color = 0x24000000
-                    canvas.drawRoundRect(pk.rect, radius, radius, keyPaint)
-                }
-            }
-            rows.forEach { row ->
-                row.forEach { key ->
-                    if (key.rect.width() <= 0f || !intersectsClip(key.rect, clip)) return@forEach
-                    if (key !== pk && isKeyPressed(key) && !(key.value == KEY_SHIFT && effectiveShift)) {
-                        keyPaint.color = 0x24000000
-                        canvas.drawRoundRect(key.rect, radius, radius, keyPaint)
-                    }
-                }
-            }
+            // 按键按下不改键帽颜色（无灰色按下态），只保留可选的按键放大预览。
         } else {
             val base = ensureBaseLayer()
             if (base != null) {
+                // 静态键帽/文字直接复用底图；按下不改键帽颜色，也不再重画键帽叠出暗色。
                 drawLayerClipped(canvas, base, clip)
-                // 只补画当前按下的键，静态键帽/文字直接复用底图；多指同时按住时每个键都给反馈
-                val pk = pressedKey
-                if (pk != null && pk.rect.width() > 0f && intersectsClip(pk.rect, clip)) drawKey(canvas, pk)
-                rows.forEach { row -> row.forEach { key ->
-                    if (key !== pk && key.rect.width() > 0f && intersectsClip(key.rect, clip) && isKeyPressed(key)) drawKey(canvas, key)
-                } }
             } else {
                 rows.forEach { row -> row.forEach { key ->
                     if (key.rect.width() > 0f && intersectsClip(key.rect, clip)) drawKey(canvas, key)
@@ -1065,7 +1041,6 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawKey(canvas: Canvas, key: Key, staticBake: Boolean = false) {
         val rect = key.rect
         if (rect.width() <= 0f) return
-        val pressed = !staticBake && isKeyPressed(key)
         val radius = (if (glassMode) keyGlassRadiusDp else keyRadiusDp) * density
         // v0.9.85：统一柔和高亮——Shift / Caps Lock / 数字·符号页 / 英中语言切换激活态
         // 一律用半透明蓝灰 tint + 细描边 + 亮冷白前景，不再用纯白实底（深色键盘上太突兀、图标还看不清）。
@@ -1086,33 +1061,18 @@ class KeyboardView(context: Context) : View(context) {
                 canvas.drawRoundRect(rect, radius, radius, keyPaint)
                 if (softActive) drawActiveStroke(canvas, rect, radius)
             }
-            // 按下反馈：iOS 27 浅色键帽按下态 #D8DCE4（无逐帧弹簧动画，输入更跟手）
-            if (pressed) {
-                keyPaint.color = (0xCC shl 24) or (KeyboardPalette.LIGHT_KEY_PRESSED and 0x00FFFFFF)
-                canvas.drawRoundRect(rect, radius, radius, keyPaint)
-            }
         } else {
-            // 键帽：圆角矩形；激活态用半透明蓝灰玻璃 tint + 细描边
+            // 键帽：圆角矩形；激活态用半透明蓝灰玻璃 tint + 细描边；按下不改键帽底色/不叠灰罩
             keyPaint.color = when {
                 softActive -> KeyHighlightPolicy.activeFill(glassMode = false)
                 key.style == KeyStyle.ACTION -> when {
                     !actionEnabled -> darkTint(colorKey)
-                    pressed -> darkTint(0xFF4B7BCC.toInt())
                     else -> darkTint(colorAction)
                 }
-                pressed -> darkTint(colorKeyDown)
                 else -> darkTint(colorKey)
             }
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
-            if (softActive) {
-                drawActiveStroke(canvas, rect, radius)
-                if (pressed) {
-                    keyPaint.color = KeyHighlightPolicy.ACTIVE_PRESS_OVERLAY
-                    canvas.drawRoundRect(rect, radius, radius, keyPaint)
-                }
-            } else if (pressed && key.style != KeyStyle.ACTION) {
-                canvas.drawRoundRect(rect, radius, radius, pressPaint)
-            }
+            if (softActive) drawActiveStroke(canvas, rect, radius)
         }
 
         val fg = when {
