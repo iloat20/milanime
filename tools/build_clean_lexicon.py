@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-from pypinyin import Style, lazy_pinyin
+from pypinyin import Style, lazy_pinyin, pinyin
 from wordfreq import zipf_frequency
 
 try:
@@ -36,14 +36,26 @@ SINGLE_BASE = 500_000
 MAX_WEIGHT = 9_000_000
 
 
-def calibrate_weight(word: str, zipf: float, project_weight: int, length: int) -> int:
+def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, base_weight: int = 0) -> int:
     if length > 8 and project_weight <= 0:
         return 0
     if length == 1:
         return min(MAX_WEIGHT, SINGLE_BASE + int(max(zipf, 0.0) * SINGLE_BASE))
-    if project_weight > 0 or zipf >= 3.0:
-        base = max(zipf * 300_000, project_weight * 5)
-        return min(MAX_WEIGHT, max(CORE_MIN, 100_000 + int(base)))
+    if project_weight > 0:
+        # 项目词：已有高频基础词保留原权重（绝不下调），新词抬进核心层。
+        if base_weight >= 1000:
+            return min(MAX_WEIGHT, max(base_weight, min(project_weight, 400_000)))
+        eff = min(project_weight, 400_000)
+        return min(MAX_WEIGHT, max(CORE_MIN, eff))
+    if base_weight > 0:
+        # 旧库基础权重承载既有排序与回归基线（含 24/111/160 这类低频词相对次序），保留原值。
+        # 仅对两个明确的平坦噪声簇 weight=9/100 用 wordfreq 做删除门禁：zipf<1 丢弃，其余保序保留。
+        if base_weight in (9, 100) and zipf < 1.0:
+            return 0
+        return min(MAX_WEIGHT, base_weight)
+    # 无基础权重的新词（如仅来自项目源）：高频进核心，中频进扩展，低频丢弃。
+    if zipf >= 4.0:
+        return min(MAX_WEIGHT, max(CORE_MIN, 100_000 + int(zipf * 20_000)))
     if zipf >= 1.0:
         return max(1_000, min(EXTENDED_MAX, 1_000 + int(zipf * 10_000)))
     return 0
@@ -87,9 +99,27 @@ def pinyin_key_for(
     if not _valid_key(key, n, syllables):
         return None
     canonical = "'".join(lazy_pinyin(word, style=Style.NORMAL))
-    if key != _normalize_key(canonical):
-        return None
+    if key == _normalize_key(canonical):
+        return key
+    # 合法多音字（如“都会”的 dou'hui / du'hui、银行的 hang）逐字校验通过即保留，
+    # 只丢弃某字读音根本不属于该字的错误拼音。
+    segs = key.split("'")
+    for ch, seg in zip(word, segs):
+        if seg not in _char_readings(ch):
+            return None
     return key
+
+
+_CHAR_READINGS_CACHE: dict[str, frozenset[str]] = {}
+
+
+def _char_readings(ch: str) -> frozenset[str]:
+    hit = _CHAR_READINGS_CACHE.get(ch)
+    if hit is None:
+        vals = pinyin(ch, style=Style.NORMAL, heteronym=True)
+        hit = frozenset(vals[0]) if vals else frozenset()
+        _CHAR_READINGS_CACHE[ch] = hit
+    return hit
 
 
 def load_overrides(path: Path) -> dict[str, str]:
@@ -150,12 +180,12 @@ def build_clean_rows(
             single_raw[(br.value, key)] = max(single_raw[(br.value, key)], br.weight)
     for ch, readings in level1.items():
         z = max(0.0, float(zipf_fn(ch)))
-        first_w = min(MAX_WEIGHT, SINGLE_BASE + int(z * SINGLE_BASE))
-        for idx, reading in enumerate(readings):
-            if idx == 0:
-                w = first_w
-            else:
-                w = max(100_000, int(first_w * 0.8))
+        fallback = 100_000 + int(z * 50_000)
+        for reading in readings:
+            raw_w = single_raw.get((ch, reading), 0)
+            # 单字已严格收敛到一级字表，保留既有一级字频率以维持单字/词组排序稳定；
+            # 缺失读音才用 wordfreq zipf 兜底。
+            w = raw_w if raw_w > 0 else fallback
             result[(reading, ch)] = max(result.get((reading, ch), 0), w)
 
     # 多字：项目 TSV 优先并保护，其余基础库按词频与读音校验筛选。
@@ -175,17 +205,19 @@ def build_clean_rows(
             continue
         if len(word) > 8:
             continue
-        best = max(prs, key=lambda r: r.weight)
-        key = pinyin_key_for(word, best.key, None, overrides, syllables)
-        if not key:
-            continue
         z = max(0.0, float(zipf_fn(word)))
-        w = calibrate_weight(word, z, 0, len(word))
-        if w == 0 and best.weight >= 5000:
-            w = 1_000
-        if w == 0:
-            continue
-        result[(key, word)] = max(result.get((key, word), 0), w)
+        weighted_by_key: dict[str, int] = {}
+        for br in prs:
+            key = pinyin_key_for(word, br.key, None, overrides, syllables)
+            if key:
+                weighted_by_key[key] = max(weighted_by_key.get(key, 0), br.weight)
+        for key, base_w in weighted_by_key.items():
+            w = calibrate_weight(word, z, 0, len(word), base_weight=base_w)
+            if w == 0 and base_w >= 5000:
+                w = 1_000
+            if w == 0:
+                continue
+            result[(key, word)] = max(result.get((key, word), 0), w)
 
     for word, pr in project_by_word.items():
         if len(word) < 2:
@@ -194,7 +226,8 @@ def build_clean_rows(
         if not key:
             continue
         z = max(0.0, float(zipf_fn(word)))
-        w = calibrate_weight(word, z, pr.weight, len(word))
+        base_best = max((r.weight for r in base_by_word.get(word, [])), default=0)
+        w = calibrate_weight(word, z, pr.weight, len(word), base_weight=base_best)
         if w == 0:
             continue
         result[(key, word)] = max(result.get((key, word), 0), w)
