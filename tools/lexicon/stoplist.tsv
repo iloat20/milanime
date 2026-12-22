@@ -2,4 +2,4 @@
 # 数量短语碎片
 ^[一二三四五六七八九十百千万亿两]+(美元|美金|英镑|日元|港元|欧元|公里|公顷|平方米|立方米)$	quantity_fragment
 ^[一二三四五六七八九十百千万亿两]+(元|万|亿)$	quantity_fragment
-^(.)\1+$	repeated_char
+^(.)\1{2,}$	repeated_char

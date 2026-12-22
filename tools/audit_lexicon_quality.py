@@ -19,6 +19,8 @@ except Exception:  # pragma: no cover
 
 HAN_BASIC = re.compile(r"^[\u4e00-\u9fff]+$")
 EXT_RANGE = re.compile(r"[\u3400-\u4dbf\u20000-\u3134f]")
+# OpenCC t2s 在单字上把一级规范字“乾”误映射为“干”，保留该字。
+OPENCC_KEEP = {"乾"}
 
 
 Row = collections.namedtuple("Row", "table key jp value weight")
@@ -77,7 +79,7 @@ def audit(db_path: str, level1_path: str) -> dict:
 
     for r in rows:
         simp = cc.convert(r.value)
-        if simp != r.value:
+        if simp != r.value and r.value not in OPENCC_KEEP:
             contains_traditional += 1
         if simp:
             groups[simp].add(r.value)
@@ -97,14 +99,14 @@ def audit(db_path: str, level1_path: str) -> dict:
             single_by_key[r.key].append(r)
 
     trad_groups = sum(1 for variants in groups.values() if len(variants) > 1 and any(
-        cc.convert(v) != v for v in variants
+        cc.convert(v) != v and v not in OPENCC_KEEP for v in variants
     ))
     single_outside = sum(1 for ch in single_chars if ch not in level1)
     keys_with_trad = 0
     keys_with_non_l1 = 0
     for key, items in single_by_key.items():
         top = sorted(items, key=lambda r: (-r.weight, r.value))[:8]
-        if any(cc.convert(r.value) != r.value for r in top):
+        if any(cc.convert(r.value) != r.value and r.value not in OPENCC_KEEP for r in top):
             keys_with_trad += 1
         if any(r.value not in level1 for r in top):
             keys_with_non_l1 += 1

@@ -1,0 +1,130 @@
+import gzip, importlib.util, os, sqlite3, tempfile, unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("build_clean_lexicon.py")
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("bcl", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def make_base(td, rows_by_table=None, quick=None):
+    rows_by_table = rows_by_table or {}
+    db = os.path.join(td, "base.db")
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE metadata(name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID")
+    con.execute("CREATE TABLE quick_parases (\"key\" TEXT NOT NULL, \"value\" TEXT NOT NULL, \"weight\" INTEGER NOT NULL DEFAULT 0, UNIQUE(\"key\", \"value\"))")
+    con.execute("INSERT INTO metadata VALUES ('data_revision','2.0.55')")
+    for k, v, w in (quick or [("addr", "示例地址", 10)]):
+        con.execute("INSERT INTO quick_parases VALUES (?,?,?)", (k, v, w))
+    for table, rows in rows_by_table.items():
+        con.execute(f'CREATE TABLE "{table}" (key TEXT, jp TEXT, value TEXT, weight INTEGER)')
+        con.executemany(f'INSERT INTO "{table}" VALUES (?,?,?,?)', rows)
+    con.commit(); con.close()
+    gz = db + ".gz"
+    with open(db, "rb") as src, gzip.open(gz, "wb") as dst:
+        dst.write(src.read())
+    return Path(gz)
+
+
+class BuildCleanLexiconTest(unittest.TestCase):
+    def test_calibrate_weight_bands_and_drop(self):
+        mod = load_module()
+        self.assertGreaterEqual(mod.calibrate_weight("会议", 5.5, 0, 2), 200_000)
+        self.assertGreater(mod.calibrate_weight("会议", 5.5, 0, 2),
+                           mod.calibrate_weight("罕词", 1.5, 0, 2))
+        self.assertEqual(mod.calibrate_weight("垃圾", 0.2, 0, 2), 0)
+        self.assertEqual(mod.calibrate_weight("项目长词", 0.0, 12000, 4), 200_000)
+        self.assertGreaterEqual(mod.calibrate_weight("超长项目词条", 0.0, 12000, 9), 200_000)
+        self.assertEqual(mod.calibrate_weight("超长无来源词条", 5.0, 0, 9), 0)
+
+    def test_build_drops_trad_extension_and_keeps_project_words(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td, {
+                "tbl_1_a": [("ai", "a", "爱", 500000), ("ai", "a", "愛", 9000)],
+                "tbl_2_h": [("hui'yi", "hy", "会议", 100), ("hui'yi", "hy", "會議", 900)],
+                "tbl_2_s": [("shi'jie", "sj", "世界", 100)],
+                "tbl_2_h_a": [("han'ci", "hc", "罕词", 1000)],
+                "tbl_2_d": [("da'lao", "dl", "大佬", 100)],
+                "tbl_3_j": [("ji'𭎂'z", "jjz", "鸡𭎂子", 9), ("wan'mei'jin", "wmj", "万美金", 9)],
+            })
+            tsv = Path(td) / "common.tsv"
+            tsv.write_text("# h\n会议\thui yi\t12000\t日常\n大佬\tda lao\t12000\t日常\n", encoding="utf-8")
+            lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text("1\t爱\tai\n2\t会\thui\n3\t议\tyi\n4\t世\tshi\n5\t界\tjie\n6\t罕\than\n7\t词\tci\n8\t大\tda\n9\t佬\tlao\n10\t万\twan\n11\t美\tmei\n12\t金\tjin\n", encoding="utf-8")
+            zipf = {"会议": 5.5, "世界": 5.2, "罕词": 1.5, "大佬": 3.5, "万美金": 0.2}
+            rows = mod.build_clean_rows(lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                                        Path("tools/lexicon/syllables_413.txt"),
+                                        Path(td) / "overrides.tsv", zipf_fn=lambda w: zipf.get(w, 0.0))
+            values = {r.value for r in rows}
+            self.assertNotIn("愛", values)
+            self.assertNotIn("會議", values)
+            self.assertNotIn("鸡𭎂子", values)
+            self.assertNotIn("万美金", values)
+            self.assertIn("会议", values)
+            self.assertIn("世界", values)
+            self.assertIn("大佬", values)
+            by_val = {r.value: r for r in rows}
+            self.assertGreater(by_val["会议"].weight, by_val["罕词"].weight)
+            self.assertEqual(by_val["会议"].key, "hui'yi")
+
+    def test_single_chars_only_level1_and_polyphone(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td, {
+                "tbl_1_c": [("chang", "c", "长", 100), ("zhang", "z", "长", 90), ("chang", "c", "長", 999999)],
+                "tbl_1_c2": [("cen", "c", "嵾", 999999)],
+                "tbl_1_g": [("gei", "g", "给", 100), ("gei", "g", "給", 999999)],
+                "tbl_1_g2": [("guo", "g", "过", 100)],
+            })
+            lock = mod.SourceLock(base, (), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text("1\t长\tchang、zhang\n2\t给\tgei\n3\t过\tguo\n", encoding="utf-8")
+            rows = mod.build_clean_rows(lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                                        Path("tools/lexicon/syllables_413.txt"),
+                                        Path(td) / "overrides.tsv", zipf_fn=lambda w: 5.0 if w in "长给过" else 0.0)
+            vals = [r.value for r in rows]
+            self.assertNotIn("長", vals)
+            self.assertNotIn("嵾", vals)
+            self.assertNotIn("給", vals)
+            self.assertEqual(sorted(r.key for r in rows if r.value == "长"), ["chang", "zhang"])
+            self.assertEqual(sum(1 for r in rows if r.value == "长"), 2)
+            self.assertIn("给", vals)
+            self.assertIn("过", vals)
+
+    def test_refuses_base_equals_out(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td)
+            with self.assertRaises(ValueError):
+                mod.guard_output_path(base, base)
+
+    def test_write_full_db_schema_and_quick_parases(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "clean.db"
+            rows = [
+                mod.Row("gei", "g", "给", 500000),
+                mod.Row("hui'yi", "hy", "会议", 500000),
+                mod.Row("zhe'ge'hen'chang'de'ci'tiao'le", "zghcdct", "这个很长的词条了", 1000),
+            ]
+            mod.write_full_db(rows, [("addr", "示例地址", 10)], out, "2.0.56")
+            con = sqlite3.connect(out)
+            meta = dict(con.execute("SELECT name, value FROM metadata"))
+            self.assertEqual(meta["data_revision"], "2.0.56")
+            self.assertEqual(meta["format_version"], "1")
+            self.assertEqual(con.execute("SELECT count(*) FROM quick_parases").fetchone()[0], 1)
+            self.assertEqual(con.execute("SELECT count(*) FROM tbl_1_g").fetchone()[0], 1)
+            self.assertEqual(con.execute("SELECT count(*) FROM tbl_2_h").fetchone()[0], 1)
+            self.assertEqual(con.execute("SELECT count(*) FROM tbl_others_z").fetchone()[0], 1)
+            self.assertEqual(con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            con.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

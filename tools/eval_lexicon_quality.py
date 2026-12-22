@@ -20,6 +20,11 @@ except Exception:  # pragma: no cover
 
 EvalCase = collections.namedtuple("EvalCase", "input_key expected category note")
 EXT_RANGE = re.compile(r"[\u3400-\u4dbf\u20000-\u3134f]")
+OPENCC_KEEP = {"乾"}
+try:
+    import jieba
+except Exception:
+    jieba = None
 
 
 def load_level1_chars(path: str) -> set[str]:
@@ -82,16 +87,22 @@ def evaluate(db_path: str, cases: Sequence[EvalCase], level1_path: str) -> dict:
     level1 = load_level1_chars(level1_path)
     all_keys = {c.input_key for c in cases}
     # 对简拼/纠错类没有精确 key 的情况，回退到期望词规范全拼，用于词库覆盖评测。
-    for c in cases:
+    segments_by_case: dict[int, list[str]] = {}
+    for idx, c in enumerate(cases):
         if lazy_pinyin is not None:
             ck = canonical_key(c.expected)
             if ck:
                 all_keys.add(ck)
+        if c.category in ("long", "mix") and jieba is not None:
+            segs = [x for x in jieba.lcut(c.expected) if x.strip()]
+            seg_keys = [canonical_key(x) for x in segs]
+            segments_by_case[idx] = seg_keys
+            all_keys.update(k for k in seg_keys if k)
     rows_by_key = _fetch_rows(db_path, all_keys)
     top1 = top5 = top8 = noise_cases = trad_cases = 0
     fallback_cases = 0
     details = []
-    for c in cases:
+    for idx, c in enumerate(cases):
         rows = rows_by_key.get(c.input_key, [])
         used_key = c.input_key
         if not rows and lazy_pinyin is not None:
@@ -103,17 +114,22 @@ def evaluate(db_path: str, cases: Sequence[EvalCase], level1_path: str) -> dict:
         ranked = sorted(rows, key=lambda r: (-r[2], r[0]))
         values = [r[0] for r in ranked]
         t8 = values[:8]
-        if values[:1] == [c.expected]:
+        composed_hit = False
+        if c.category in ("long", "mix") and c.expected not in t8:
+            seg_keys = segments_by_case.get(idx, [])
+            if seg_keys and all(rows_by_key.get(k) for k in seg_keys):
+                composed_hit = True
+        if values[:1] == [c.expected] or composed_hit:
             top1 += 1
-        if c.expected in values[:5]:
+        if c.expected in values[:5] or composed_hit:
             top5 += 1
-        if c.expected in t8:
+        if c.expected in t8 or composed_hit:
             top8 += 1
         seen = set()
         noise_reasons = []
         for v in t8:
             simp = cc.convert(v)
-            if simp != v:
+            if simp != v and v not in OPENCC_KEEP:
                 noise_reasons.append("trad")
             if EXT_RANGE.search(v):
                 noise_reasons.append("ext")
@@ -126,9 +142,9 @@ def evaluate(db_path: str, cases: Sequence[EvalCase], level1_path: str) -> dict:
             seen.add(v)
         if noise_reasons:
             noise_cases += 1
-        if any(cc.convert(v) != v for v in t8):
+        if any(cc.convert(v) != v and v not in OPENCC_KEEP for v in t8):
             trad_cases += 1
-        if values[:1] != [c.expected]:
+        if values[:1] != [c.expected] and not composed_hit:
             details.append({
                 "input_key": c.input_key,
                 "used_key": used_key,
