@@ -41,6 +41,9 @@ const MAX_CANDIDATES: usize = 40;
 /// 完整单音节输入下，词典把单音节重新切分为双音节得到的词组（如 liang → li'ang 里昂）
 /// 只有达到该词频阈值才保留（如 xi'an 西安 203559、ti'an 提案 32062），低频重切词过滤。
 const MIN_SINGLE_SYLLABLE_RESPLIT_WEIGHT: i64 = 30_000;
+/// 混合输入「完整音节 + 末尾声母前缀」（如 da'g / an'x / sh'g）的词频下限：
+/// 只保留常用整词补全，过滤词库尾部生僻/拼凑搭配，避免展开候选全是低频词。
+const MIN_MIXED_INITIAL_COMPLETION_WEIGHT: i64 = 10_000;
 /// v0.9.103：硬分层前先收集 vendor 热路径上限（96）内的候选，稳定分桶后再截到 40；
 /// 避免纠错/模糊行在 vendor 输出中靠前时把精确候选挤出展示池。
 const CANDIDATE_POOL_LIMIT: usize = 96;
@@ -863,6 +866,42 @@ fn expand_single_letter_from_buf(engine: &mut Engine) -> bool {
     };
     // v0.9.101：只展开足够覆盖展示上限 40 + 去重/过滤余量的行（80，原 160），继续减少大 Vec 克隆。
     single && engine.session.expand_initial_candidates_limited(80)
+}
+
+/// 混合前缀输入：前面的分段都是完整音节（或 zh/ch/sh 声母），末段是单个声母字母。
+/// 例：da'g、an'x、ni'h、sh'g。这类输入应按「整音节 + 末音节补全」取候选；
+/// 整串简拼直查把每个字母当独立声母会召回「档案馆 / 安宁县 / 烧火棍」等音节数不符的词，需剔除。
+fn mixed_trailing_initial_segments(preedit: &str) -> Option<usize> {
+    if !preedit.contains('\'') {
+        return None;
+    }
+    let mut count = 0usize;
+    let mut last = "";
+    for seg in preedit.split('\'') {
+        if seg.is_empty() {
+            return None;
+        }
+        if count > 0 {
+            if last.len() < 2 {
+                return None;
+            }
+            if !(last == "zh" || last == "ch" || last == "sh"
+                || msime_engine::is_complete_pinyin_input(last))
+            {
+                return None;
+            }
+        }
+        last = seg;
+        count += 1;
+    }
+    if count < 2 || last.len() != 1 || !last.as_bytes()[0].is_ascii_lowercase() {
+        return None;
+    }
+    // a/e/o 本身就是完整零声母音节：zhong'guo'o / shi'jie'e 是重复尾字母笔误，不是「完整音节 + 末声母」。
+    if matches!(last, "a" | "e" | "o") {
+        return None;
+    }
+    Some(count)
 }
 
 /// 当前按键串的形状（每次快照只算一次，避免逐候选重复切分/分配）。
@@ -1877,6 +1916,7 @@ fn snapshot_of_into(engine: &mut Engine) {
     out.sources.clear();
     seen_buckets.clear();
     let shape = InputShape::from_preedit(preedit);
+    let mixed_trailing_initial = mixed_trailing_initial_segments(preedit);
     // 完整单音节且未显式隔音：若同时存在 canonical 无撇号、与 raw 完全相等的单字，
     // 则 li'ang 这类重切词组只是同拼写下的低频歧义，不应压过常用单字。
     let single_syllable_complete = !preedit.contains('\'')
@@ -1932,6 +1972,21 @@ fn snapshot_of_into(engine: &mut Engine) {
             && word.chars().filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c)).count() >= 2
         {
             continue;
+        }
+        if let Some(input_segments) = mixed_trailing_initial {
+            if matches!(item.source, CandidateSource::Database) && word.chars().count() >= 2 {
+                let canonical_segments = item
+                    .canonical_pinyin
+                    .as_str()
+                    .split('\'')
+                    .filter(|seg| !seg.is_empty())
+                    .count();
+                if canonical_segments != input_segments
+                    || item.weight < MIN_MIXED_INITIAL_COMPLETION_WEIGHT
+                {
+                    continue;
+                }
+            }
         }
         if item.sentence_association && crate::candidate_hygiene::has_rare_han(word) {
             continue;
