@@ -1,9 +1,9 @@
 {
   "version": 1,
   "base": {
-    "path": "tools/lexicon/sources/base-2.0.55.db.gz",
-    "sha256": "c128491d7b40894e49f960ede87a62cc2f64d4b7df21260b49593e51e8d4e83c",
-    "license": "MPL-2.0 / GPL-3.0 / CC-BY-SA-4.0（沿用项目既有词典来源）"
+    "path": "tools/lexicon/sources/base-2.1.21.db.gz",
+    "sha256": "ac5668f70ac83ecb22f1252b716e14435c6df051982c9877cf62fe9504e100b1",
+    "license": "GPL-3.0 with CC-BY-4.0 / CC-BY-SA-4.0 / MIT / WTFPL parts（v2.0.56 既有词条与权重 + msime-dictionary dict-v2.1.21 weight≥500 新增词条）"
   },
   "tsv_sources": [
     {

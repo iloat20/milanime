@@ -335,7 +335,7 @@ def main() -> int:
     ap.add_argument("--syllables", required=True)
     ap.add_argument("--overrides", required=True)
     ap.add_argument("--out-db", required=True)
-    ap.add_argument("--revision", default="2.0.56")
+    ap.add_argument("--revision", default="2.1.22")
     args = ap.parse_args()
     lock = load_source_lock(Path(args.lock))
     out_db = Path(args.out_db)
