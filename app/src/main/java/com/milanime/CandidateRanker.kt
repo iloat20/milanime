@@ -249,7 +249,7 @@ object CandidateRanker {
                     val w = words[i]
                     for (j in 0 until i) if (words[j] == w) { dup = true; break@dupCheck }
                 }
-                if (!dup && !needsQualityPass(words, targetSyllables)) {
+                if (!dup && !needsQualityPass(words, targetSyllables, src)) {
                     // 来源隔离配额在快速路径也必须生效（检查并返回溢出重排）
                     if (src != null) {
                         // enforceQuota 只读 map；非空结果自带重排后的新 IntArray，无需每键 copyOf 整个映射。
@@ -331,8 +331,26 @@ object CandidateRanker {
         // 4) 候选质量治理：完整拼音输入时优先词长与音节数一致的整词候选，
         //    隐藏明显错切的拼凑候选（如 ni'hao 的「你哈哦」、o'o'y 的「哦哦呀」）。
         val exactLen = targetSyllables
-        val qualityManaged = exactLen >= 2 && exactAsciiIndex < 0 && !hasDoubleTail && duplicateTypoSyllables == 0
-        if (qualityManaged) {
+        val qualityManaged = exactLen >= 1 && exactAsciiIndex < 0 && !hasDoubleTail && duplicateTypoSyllables == 0
+        if (qualityManaged && exactLen == 1) {
+            // 4s) 完整单音节：精确单字 > 模糊/其它单字 > 重切多字词。
+            //     例如 liang 先给「两/量/良/亮/辆/凉/梁/粮」，再给模糊单字（年/连/念），
+            //     最后才可能保留高频重切词（如 xian 的「西安」）；低频重切词由 Rust 词频阈值过滤。
+            for (pass in 0 until 3) {
+                for (i in 0 until n) {
+                    if (usedIdx[i]) continue
+                    val w = words[i]
+                    val single = isPureHan(w) && w.length == 1 && !isInterjectionSpam(w)
+                    val exact = single && (src?.get(i) ?: CandidateSources.EXACT) == CandidateSources.EXACT
+                    val bucket = when {
+                        exact -> 0
+                        single -> 1
+                        else -> 2
+                    }
+                    if (bucket == pass) addExisting(i)
+                }
+            }
+        } else if (qualityManaged) {
             // 4a) 精确长度候选：纯汉字且字数 == 音节数（排除感叹词口吃垃圾）
             var exactCount = 0
             for (i in 0 until n) {
@@ -412,9 +430,25 @@ object CandidateRanker {
         return w[1] == c && INTERJECTION_CHARS.indexOf(c) >= 0
     }
 
-    /** 热路径快速判断是否需要进入候选质量治理（完整拼音且存在词长 != 音节数的纯汉字候选或口吃垃圾）。 */
-    private fun needsQualityPass(words: List<String>, exactLen: Int): Boolean {
-        if (exactLen < 2) return false
+    /** 热路径快速判断是否需要进入候选质量治理（完整拼音且存在词长 != 音节数的纯汉字候选、顺序倒置或口吃垃圾）。 */
+    private fun needsQualityPass(words: List<String>, exactLen: Int, sources: IntArray?): Boolean {
+        if (exactLen <= 0) return false
+        if (exactLen == 1) {
+            var seenNonExactSingle = false
+            for (i in words.indices) {
+                val w = words[i]
+                if (isInterjectionSpam(w)) return true
+                if (!isPureHan(w)) continue
+                if (w.length != 1) return true
+                val exact = (sources?.getOrNull(i) ?: CandidateSources.EXACT) == CandidateSources.EXACT
+                if (exact) {
+                    if (seenNonExactSingle) return true
+                } else {
+                    seenNonExactSingle = true
+                }
+            }
+            return false
+        }
         for (i in words.indices) {
             val w = words[i]
             if (isInterjectionSpam(w)) return true
