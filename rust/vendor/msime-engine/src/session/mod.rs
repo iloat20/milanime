@@ -1173,6 +1173,16 @@ impl Session {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn prediction_words_for_test(
+    word: &str,
+    pinyin: &str,
+    personal_rows: Vec<(String, u64)>,
+    dict_rows: Vec<crate::dictionary::DictRow>,
+) -> Vec<String> {
+    prediction::assemble_words_for_test(word, pinyin, personal_rows, dict_rows)
+}
+
 /// The C++ registered `PersonalNgramStore::flush_all` with `atexit` (personal_ngram_store.cpp:255), so context learned in the last ~2 s reached the journal when the host quit. Rust runs no destructors for statics and `atexit` needs unsafe, so the session writes its journal's queue as it ends, which hosts do on deactivation and shutdown. A host that can exit without dropping its sessions (macOS `[NSApp terminate:]` runs `exit()`) calls [`crate::flush_personal_learning`] (host-api's `msime_client_flush_all`) or [`crate::shutdown`] from its will-terminate hook instead.
 impl Drop for Session {
     fn drop(&mut self) {

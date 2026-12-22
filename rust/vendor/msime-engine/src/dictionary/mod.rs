@@ -4,6 +4,7 @@ pub mod english;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fixtures;
 pub mod hanzi;
+pub mod nextword;
 pub mod pinyin;
 pub mod prefix_index;
 

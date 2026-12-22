@@ -45,3 +45,13 @@ impl TestPinyinDatabase {
             .query_exact_segmentations_keyed_flat(segmentations, limit)
     }
 }
+
+/// 启动联想组装的只读测试入口：验证个人单字低置信词对被隐藏。
+pub fn prediction_words_for_test(
+    word: &str,
+    pinyin: &str,
+    personal_rows: Vec<(String, u64)>,
+    dict_rows: Vec<DictRow>,
+) -> Vec<String> {
+    crate::session::prediction_words_for_test(word, pinyin, personal_rows, dict_rows)
+}
