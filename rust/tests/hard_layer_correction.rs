@@ -13,7 +13,7 @@ fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
         let entry = entry.unwrap();
         if !entry.file_type().unwrap().is_file() { continue; }
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.ends_with(".db") || name.ends_with(".idx") || name.ends_with(".bin") || name.ends_with(".safetensors") {
+        if name.ends_with(".db") || name.ends_with(".qj") || name.ends_with(".bin") || name.ends_with(".safetensors") {
             std::fs::copy(entry.path(), dict.join(&name)).unwrap();
         }
     }

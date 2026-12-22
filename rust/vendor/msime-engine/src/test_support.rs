@@ -8,6 +8,8 @@ use crate::pinyin::jianpin::QuerySource;
 
 pub use crate::dictionary::fixtures::{pinyin_db, pinyin_index, PinyinRow};
 pub use crate::dictionary::prefix_index::PrefixIndex;
+pub use crate::dictionary::qj_index::{canonical_syllable, QjIndex, QjPattern};
+pub use crate::dictionary::PinyinIndex;
 pub use crate::quanpin::series::lead_literal_mixed_abbreviation_words;
 
 /// Wrapper over the internal pinyin database so integration tests can exercise both backends.

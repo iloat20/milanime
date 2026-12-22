@@ -14,7 +14,7 @@ fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
         }
         let name = entry.file_name().to_string_lossy().to_string();
         if name.ends_with(".db")
-            || name.ends_with(".idx")
+            || name.ends_with(".qj")
             || name.ends_with(".bin")
             || name.ends_with(".safetensors")
         {

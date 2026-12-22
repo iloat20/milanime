@@ -7,9 +7,89 @@ pub mod hanzi;
 pub mod nextword;
 pub mod pinyin;
 pub mod prefix_index;
+pub mod qj_index;
 
 use rusqlite::types::ValueRef;
 use rusqlite::Row;
+
+/// 运行时只读词典索引后端：优先青简 `.qj`（零拷贝 mmap + 音节区间收窄），缺失或损坏时回退旧 IDXM v1。
+pub enum PinyinIndex {
+    Qj(qj_index::QjIndex),
+    Idxm(prefix_index::PrefixIndex),
+}
+
+impl PinyinIndex {
+    pub fn load(dict_path: &std::path::Path) -> Option<Self> {
+        if let Some(index) = qj_index::QjIndex::load(&dict_path.with_file_name(crate::assets::PINYIN_QJ)) {
+            return Some(Self::Qj(index));
+        }
+        prefix_index::PrefixIndex::load(&dict_path.with_file_name(crate::assets::PINYIN_INDEX)).map(Self::Idxm)
+    }
+
+    pub fn exact(&self, key: &str) -> Vec<DictRow> {
+        match self {
+            Self::Qj(index) => index.exact(key),
+            Self::Idxm(index) => index.exact(key),
+        }
+    }
+
+    pub fn jp_exact(&self, code: &str) -> Vec<DictRow> {
+        match self {
+            Self::Qj(index) => index.jp_exact(code),
+            Self::Idxm(index) => index.jp_exact(code),
+        }
+    }
+
+    pub(crate) fn prefix_rows(&self, prefix: &str) -> Vec<DictRow> {
+        match self {
+            Self::Qj(index) => index.prefix_rows(prefix),
+            Self::Idxm(index) => index.prefix_rows(prefix),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn key_prefix(&self, prefix: &str, limit: usize) -> Vec<DictRow> {
+        match self {
+            Self::Qj(index) => index.key_prefix(prefix, limit),
+            Self::Idxm(index) => index.key_prefix(prefix, limit),
+        }
+    }
+
+    pub fn key_prefix_in_syllables(&self, prefix: &str, syllable_count: usize, limit: usize) -> Vec<DictRow> {
+        match self {
+            Self::Qj(index) => index.key_prefix_in_syllables(prefix, syllable_count, limit),
+            Self::Idxm(index) => index.key_prefix_in_syllables(prefix, syllable_count, limit),
+        }
+    }
+
+    pub fn initial_prefix(&self, prefix: &str, limit: usize) -> Vec<DictRow> {
+        match self {
+            Self::Qj(index) => index.initial_prefix(prefix, limit),
+            Self::Idxm(index) => index.initial_prefix(prefix, limit),
+        }
+    }
+
+    pub fn contains_single_char(&self, han: &str) -> bool {
+        match self {
+            Self::Qj(index) => index.contains_single_char(han),
+            Self::Idxm(index) => index.contains_single_char(han),
+        }
+    }
+
+    pub fn lookup_exact_paths(&self, paths: &[Vec<String>], limit: usize) -> Option<Vec<DictRow>> {
+        match self {
+            Self::Qj(index) => index.lookup_exact_paths(paths, limit),
+            Self::Idxm(_) => None,
+        }
+    }
+
+    pub fn find_weight(&self, key: &str, value: &str) -> Option<i64> {
+        match self {
+            Self::Qj(index) => index.find_weight(key, value),
+            Self::Idxm(index) => index.find_weight(key, value),
+        }
+    }
+}
 
 /// One dictionary row.
 #[derive(Debug, Clone, PartialEq, Eq)]

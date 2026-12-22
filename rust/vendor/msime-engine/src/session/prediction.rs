@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::dictionary::nextword::NextWordIndex;
 use crate::dictionary::pinyin::PinyinDatabase;
-use crate::dictionary::prefix_index::PrefixIndex;
+use crate::dictionary::PinyinIndex;
 use crate::dictionary::DictRow;
 use crate::lattice::offensive::is_offensive;
 use crate::text::is_all_han;
@@ -85,7 +85,7 @@ fn prefetch_state() -> &'static PrefetchState {
 
 struct PrefetchDictionary {
     connection: Option<rusqlite::Connection>,
-    index: Option<PrefixIndex>,
+    index: Option<PinyinIndex>,
     next_word_index: Option<NextWordIndex>,
 }
 
@@ -101,11 +101,7 @@ fn prefetch_worker(rx: mpsc::Receiver<PrefetchJob>) {
             Vec::new()
         } else {
             let dictionary = dictionaries.entry(job.key.db.clone()).or_insert_with(|| {
-                let index = PrefixIndex::load(
-                    &job.key
-                        .db
-                        .with_file_name(crate::assets::PINYIN_INDEX),
-                );
+                let index = PinyinIndex::load(&job.key.db);
                 let next_word_index = NextWordIndex::load(
                     &job.key.db.with_file_name(crate::assets::NEXT_WORD_INDEX),
                 );

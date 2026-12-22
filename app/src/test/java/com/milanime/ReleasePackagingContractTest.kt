@@ -43,10 +43,10 @@ class ReleasePackagingContractTest {
         assertTrue(ignore.contains("keystore.properties"))
     }
     @Test fun lexiconIndexFingerprintAndDataVersionAreSynchronized() {
-        val idx = File(root, "app/src/main/assets/dict/msime-pinyin.idx")
-        assertTrue("IDXM 拼音索引必须存在", idx.isFile)
-        val head = idx.inputStream().use { input -> ByteArray(4).also { input.read(it) } }
-        assertTrue("索引魔数应为 IDXM", String(head, Charsets.US_ASCII) == "IDXM")
+        val idx = File(root, "app/src/main/assets/dict/msime-pinyin.qj")
+        assertTrue("青简 .qj 拼音词典必须存在", idx.isFile)
+        val head = idx.inputStream().use { input -> ByteArray(8).also { input.read(it) } }
+        assertTrue("词典魔数应为 QINGJIAN", String(head, Charsets.US_ASCII) == "QINGJIAN")
         val installer = File(root, "app/src/main/java/com/milanime/DictInstaller.kt").readText()
         val expectedBytes = Regex("PINYIN_INDEX_BYTES = ([0-9_]+)L").find(installer)!!.groupValues[1].replace("_", "").toLong()
         assertTrue("PINYIN_INDEX_BYTES 与随包索引长度不一致", expectedBytes == idx.length())

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """从完整 msime-pinyin.db 生成运行时最小 schema 壳数据库。
 
-运行时所有内置拼音查询都走同目录的 msime-pinyin.idx（IDXM v1），
+运行时所有内置拼音查询都走同目录的 msime-pinyin.qj（青简 .qj Dictionary v1 只读 mmap 词典），
 msime-pinyin.db 只保留表结构、metadata 与 quick_parases，供 msime-engine
 代次复制、学习日志回放、快捷短语与少量 SQLite 兜底路径使用。
 

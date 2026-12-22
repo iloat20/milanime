@@ -9,7 +9,7 @@ use rusqlite::{params_from_iter, Connection, OpenFlags, Row};
 
 use super::{column_i64, column_text, sql_limit, DictRow};
 use super::nextword::{suffix_allowed, NextWordIndex};
-use super::prefix_index::PrefixIndex;
+use super::PinyinIndex;
 use crate::error::{EngineError, Result};
 use crate::format::{
     build_table_name, quanpin_table, MAXIMUM_NUMBERED_SYLLABLES, SHIPPED_INITIALS,
@@ -94,7 +94,7 @@ pub struct PinyinDatabase {
     connection: Option<Connection>,
     data_version: Option<i64>,
     /// 只读前缀索引；`None` 表示回退既有 SQLite 查询路径。
-    index: Option<PrefixIndex>,
+    index: Option<PinyinIndex>,
     /// 完整下一词搭配索引；缺失时回退词典续词并按残片规则过滤。
     next_word_index: Option<NextWordIndex>,
     /// 上屏联想续词缓存（word+pinyin+limit -> rows），LRU 上限 64 条。
@@ -104,7 +104,7 @@ pub struct PinyinDatabase {
 impl PinyinDatabase {
     /// READWRITE without CREATE, busy timeout 250 ms (QD:239-246). A missing file leaves the database closed and every query empty.
     pub fn open(path: &Path) -> Self {
-        let index = PrefixIndex::load(&path.with_file_name(crate::assets::PINYIN_INDEX));
+        let index = PinyinIndex::load(path);
         let next_word_index = NextWordIndex::load(&path.with_file_name(crate::assets::NEXT_WORD_INDEX));
         let mut database = Self {
             connection: open_connection(path),
@@ -118,7 +118,7 @@ impl PinyinDatabase {
         database
     }
 
-    fn index(&self) -> Option<&PrefixIndex> {
+    fn index(&self) -> Option<&PinyinIndex> {
         self.index.as_ref()
     }
 
@@ -404,7 +404,7 @@ impl PinyinDatabase {
 
     /// 基于 IDXM 的续词候选：按前缀扫描，按后缀去重，保留 MIN(key)/MAX(weight)，
     /// 最终按权重降序、value 升序，截断到 limit（与 SQLite 版本语义一致）。
-    fn next_words_from_index(index: &PrefixIndex, word: &str, pinyin: &str, limit: usize) -> Vec<DictRow> {
+    fn next_words_from_index(index: &PinyinIndex, word: &str, pinyin: &str, limit: usize) -> Vec<DictRow> {
         let segments: Vec<String> = pinyin.split('\'').map(str::to_owned).collect();
         let prefix = longer_phrase_prefix(&segments);
         let word_chars = word.chars().count();
@@ -447,7 +447,7 @@ impl PinyinDatabase {
 
     /// 后台联想预取使用 IDXM 的入口（没有连接时也可查）。
     pub(crate) fn query_next_words_with_index(
-        index: &PrefixIndex,
+        index: &PinyinIndex,
         next_word_index: Option<&NextWordIndex>,
         word: &str,
         pinyin: &str,
@@ -578,6 +578,12 @@ impl PinyinDatabase {
     ) -> Vec<DictRow> {
         if self.connection.is_none() || segmentations.is_empty() || limit == 0 {
             return Vec::new();
+        }
+        // 青简 `.qj`：模糊音等按位置展开的完整路径集合一次并行区间收窄查询。
+        if let Some(index) = self.index() {
+            if let Some(rows) = index.lookup_exact_paths(segmentations, limit) {
+                return rows;
+            }
         }
         let keys_by_table = exact_segmentations_by_table(segmentations);
         let mut rows = Vec::new();

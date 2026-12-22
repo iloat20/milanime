@@ -4,7 +4,9 @@ pub const CONTRACT_VERSION: i32 = 1;
 
 /// 主词库（拼音各表与 `quick_parases`）。每个代次里有一份工作副本，准备代次时把 `WUBI_DICTIONARY` 的五笔码表并进这份副本。
 pub const MAIN_DICTIONARY: &str = "msime-pinyin.db";
-/// 主词库的离线只读紧凑前缀索引（IDXM v1），随代次复制到工作副本旁；缺失或版本不符时查询回退 SQLite。
+/// 主词库的离线只读紧凑拼音词典（青简 `.qj` Dictionary v1），零拷贝 mmap + 音节区间收窄；缺失或损坏时回退 IDXM / SQLite。
+pub const PINYIN_QJ: &str = "msime-pinyin.qj";
+/// 旧版离线紧凑前缀索引（IDXM v1），仅作兼容回退；新资产不再携带。
 pub const PINYIN_INDEX: &str = "msime-pinyin.idx";
 /// 离线完整下一词搭配索引（NWX1），随代次复制；缺失或损坏时回退旧词典续词。
 pub const NEXT_WORD_INDEX: &str = "msime-nextword.bin";

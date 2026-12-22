@@ -16,7 +16,7 @@ fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
     for entry in std::fs::read_dir(&src).unwrap() {
         let entry = entry.unwrap();
         if !entry.file_type().unwrap().is_file() { continue; }
-        if entry.file_name().to_string_lossy().ends_with(".db") || entry.file_name().to_string_lossy().ends_with(".idx") || entry.file_name().to_string_lossy().ends_with(".bin") || entry.file_name().to_string_lossy().ends_with(".safetensors") {
+        if entry.file_name().to_string_lossy().ends_with(".db") || entry.file_name().to_string_lossy().ends_with(".qj") || entry.file_name().to_string_lossy().ends_with(".bin") || entry.file_name().to_string_lossy().ends_with(".safetensors") {
             std::fs::copy(entry.path(), dict.join(entry.file_name())).unwrap();
         }
     }
