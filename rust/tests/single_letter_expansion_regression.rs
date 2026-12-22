@@ -34,15 +34,16 @@ fn single_initial_letters_expand_to_full_host_cap_and_keep_prefix_order() {
     let (work, dict) = setup_dict("expand");
     assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
 
-    for (letter, old_top) in [
-        ("d", vec!["的", "得", "地", "对", "但", "等", "都", "到"]),
-        ("s", vec!["是", "上", "说", "所", "随", "数", "书", "三"]),
-        ("n", vec!["你", "年", "呢", "能", "嗯", "那", "念", "哪"]),
-        ("a", vec!["啊", "按", "安", "哎", "案", "暗", "俺", "唉"]),
+    for (letter, old_top, cap) in [
+        ("d", vec!["的", "得", "地", "对", "但", "等", "都", "到"], 40),
+        ("s", vec!["是", "上", "说", "所", "随", "数", "书", "三"], 40),
+        ("n", vec!["你", "年", "呢", "能", "那", "念", "哪", "内"], 40),
+        ("a", vec!["啊", "按", "安", "哎", "案", "暗", "俺", "唉"], 34),
     ] {
         let snap = type_snapshot(letter);
         assert_eq!(snap.preedit, letter);
-        assert_eq!(snap.candidates.len(), 40, "{letter} 应展开到宿主上限 40，实际 {:?}", snap.candidates);
+        // 一级字表严格收敛后，部分声母可用单字少于 40（如 a 仅 34），仍不得越过宿主上限 40。
+        assert_eq!(snap.candidates.len(), cap, "{letter} 展开数量应与可用一级单字一致，实际 {:?}", snap.candidates);
         assert_eq!(&snap.candidates[..8], old_top.as_slice(), "{letter} 展开后前 8 顺序不得变化");
         let mut uniq = snap.candidates.clone();
         uniq.sort();

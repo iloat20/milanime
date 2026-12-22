@@ -13,7 +13,7 @@
 | `common_words_benchmark.tsv` | 常用双/三/五字词基准（按词频排序） | 30000 词 | `wordfreq` Python 包中文高频词表（MIT / Apache-2.0）<https://pypi.org/project/wordfreq/>；取纯汉字、2–5 字、词频前 3 万 |
 | `idioms_benchmark.tsv` | 四字成语基准（按 wordfreq 词频排序） | 29502 条 | `pwxcoo/chinese-xinhua` <https://github.com/pwxcoo/chinese-xinhua>（开源词典整理，仅作覆盖核对清单，不批量回写其词条） |
 | `supplement_common.tsv` | 实际补入词典的人工核对词条 | 48 条 | 本项目整理：从上述基准缺失项中排除繁体/异体/同义词变体、音译人名碎片、数量短语碎片后保留的真实常见词与成语 |
-| `msime-pinyin.full.db.gz` | 完整 SQLite 词库构建源（不进 APK；运行时由 `msime-pinyin.idx` + 最小 schema 壳承载） | 17.9 MB（解压 40.5 MB，581,749 条，已合并 common + finance 词表） | 与 `msime-pinyin.db` 相同的 rime-ice / rime-wanxiang 等来源与许可，见 `app/src/main/assets/dict/licenses/`；用 `gunzip -c tools/lexicon/msime-pinyin.full.db.gz > /tmp/msime-pinyin.full.db` 解出后可运行 `tools/build_pinyin_index.py` 重建 `.idx`，或运行 `tools/build_runtime_shell_db.py` 重建壳库 |
+| `msime-pinyin.full.db.gz` | 完整 SQLite 词库构建源（不进 APK；运行时由 `msime-pinyin.idx` + 最小 schema 壳承载） | 16.4 MB（解压 38.2 MB，532,446 条，v0.9.139 由锁定基线源 + 3 个项目 TSV 经 build_clean_lexicon.py 清洗重建） | 与 `msime-pinyin.db` 相同的 rime-ice / rime-wanxiang 等来源与许可，见 `app/src/main/assets/dict/licenses/`；用 `gunzip -c tools/lexicon/msime-pinyin.full.db.gz > /tmp/msime-pinyin.full.db` 解出后可运行 `tools/build_pinyin_index.py` 重建 `.idx`，或运行 `tools/build_runtime_shell_db.py` 重建壳库 |
 | `raw/` | 原始下载件（HTML / tgz / json），供复现核对 | — | 见各子文件；`raw/togscc/package/` 为 togscc 解压件 |
 
 ## 复现方式
@@ -50,3 +50,4 @@ bash scripts/rebuild-lexicon.sh              # 合并原创词表并重建 full.
 - 新增 `tools/lexicon/sources.lock.json` 登记基线 sha256、3 个活跃项目 TSV（common / finance / supplement_v2）及 wordfreq 语言；重建前强制校验 sha256。
 - 新增 `tools/lexicon/stoplist.tsv`（数量碎片、3+ 同字重复）、`tools/lexicon/syllables_413.txt`、`tools/lexicon/polyphone_overrides.tsv`；`eval/lexicon_quality_v1.tsv` 为质量评测集。
 - 复现：`bash scripts/rebuild-lexicon.sh`（只读基线源，不原地吞并）。
+- v0.9.139 最终产物：`msime-pinyin.idx` 35,169,537 B；壳库 2,310,144 B；NWX1 4,027,886 B / 84,410 条；full.db.gz 16,394,118 B；质量报告 `QUALITY_REPORT.md` 与覆盖率报告 `COVERAGE_REPORT.md`。
