@@ -4,6 +4,7 @@
 //!    方便用户直接改选之前被排序压住的另一个候选。
 
 use crate::cuoyin::normalize_code;
+use msime_engine::NextWordIndex;
 
 /// 数字后常用量词/单位：无调拼音码 → 目标词。
 const CLASSIFIER_BY_CODE: &[(&str, &str)] = &[
@@ -78,6 +79,49 @@ fn move_word_to_front(candidates: &mut Vec<String>, sources: &mut Vec<u8>, word:
         sources.insert(0, 0);
     }
     true
+}
+
+
+fn is_han(c: char) -> bool {
+    ('\u{4E00}'..='\u{9FFF}').contains(&c)
+}
+
+/// 前词语境调频：从已上屏上下文尾部取最多 4 个汉字作为前词后缀，查 NWX1 下一词表；
+/// 若当前候选池里存在搭配下一词，把排名最靠前的一个提到首位（如「工作」后打 jingli → 经历）。
+/// 只重排当前已有候选，不新增词，避免上下文表把生词塞进候选栏。
+pub fn promote_context_next_word(
+    index: &NextWordIndex,
+    context: &str,
+    candidates: &mut Vec<String>,
+    sources: &mut Vec<u8>,
+) -> bool {
+    if candidates.is_empty() || context.is_empty() {
+        return false;
+    }
+    let trailing_rev: Vec<char> = context
+        .chars()
+        .rev()
+        .take_while(|c| is_han(*c))
+        .take(4)
+        .collect();
+    if trailing_rev.is_empty() {
+        return false;
+    }
+    let trailing: Vec<char> = trailing_rev.into_iter().rev().collect();
+    for len in (1..=trailing.len()).rev() {
+        let suffix: String = trailing[trailing.len() - len..].iter().collect();
+        let rows = index.lookup(&suffix, 24);
+        if rows.is_empty() {
+            continue;
+        }
+        for row in rows {
+            if candidates.iter().any(|w| *w == row.value) {
+                return move_word_to_front(candidates, sources, &row.value);
+            }
+        }
+        // 最长匹配前词没有任何候选命中时，再尝试更短后缀（例如「今天天气」→「天气」）。
+    }
+    false
 }
 
 /// 数字后量词调频：仅当上下文（最近上屏文本）以数字结尾且当前预编辑码正好是量词拼音时，

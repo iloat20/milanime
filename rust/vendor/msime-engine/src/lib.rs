@@ -64,6 +64,7 @@ mod wubi;
 pub mod zhuyin;
 
 pub use access::DictionaryAccess;
+pub use dictionary::nextword::NextWordIndex;
 pub use error::{EngineError, ErrorCode, Result};
 #[cfg(not(target_os = "android"))]
 pub use handwriting::handwriting_recognize;
