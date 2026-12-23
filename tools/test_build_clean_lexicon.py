@@ -47,13 +47,78 @@ class BuildCleanLexiconTest(unittest.TestCase):
         )
         self.assertEqual(
             mod.calibrate_weight("项目长词", 0.0, 12000 * mod.PROJECT_WEIGHT_SCALE, 4),
-            100_000,
+            36_000,
         )
-        self.assertGreaterEqual(
+        self.assertEqual(
             mod.calibrate_weight("超长项目词条", 0.0, 12000 * mod.PROJECT_WEIGHT_SCALE, 9),
-            100_000,
+            36_000,
         )
         self.assertEqual(mod.calibrate_weight("超长无来源词条", 5.0, 0, 9), 0)
+
+    def test_project_weights_are_monotonic_and_absence_does_not_boost(self):
+        mod = load_module()
+        weights = [
+            mod.calibrate_weight("联想", 0.0, 5000 * mod.PROJECT_WEIGHT_SCALE, 2),
+            mod.calibrate_weight("成语", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 2),
+            mod.calibrate_weight("日常", 0.0, 12000 * mod.PROJECT_WEIGHT_SCALE, 2),
+            mod.calibrate_weight("科技", 0.0, 20000 * mod.PROJECT_WEIGHT_SCALE, 2),
+        ]
+        self.assertEqual(weights, [15_000, 24_000, 36_000, 60_000])
+        self.assertEqual(
+            mod.calibrate_weight("沪深三百", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 4, base_weight=0),
+            mod.calibrate_weight("布林线", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 3, base_weight=113),
+        )
+        self.assertEqual(
+            mod.calibrate_weight("北京", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 2, base_weight=900_000),
+            900_000,
+        )
+        self.assertLess(
+            mod.calibrate_weight("联想", 0.0, 5000 * mod.PROJECT_WEIGHT_SCALE, 2),
+            mod.calibrate_weight("成语", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 2),
+        )
+
+    def test_project_pinyin_rejects_wrong_char_reading_and_reports_stats(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td)
+            tsv = Path(td) / "common.tsv"
+            tsv.write_text(
+                "精益求精\tjing yi jing qiu\t8000\t成语\n"
+                "天作之合\ttian zhi zhi he\t8000\t成语\n"
+                "栩栩如生\txu xu ru sheng\t8000\t成语\n",
+                encoding="utf-8",
+            )
+            lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text(
+                "1\t精\tjing\n2\t益\tyi\n3\t求\tqiu\n4\t天\ttian\n"
+                "5\t作\tzuo\n6\t之\tzhi\n7\t合\the\n8\t栩\txu\n9\t如\tru\n10\t生\tsheng\n",
+                encoding="utf-8",
+            )
+            stats = {}
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "overrides.tsv",
+                zipf_fn=lambda w: 4.0, stats=stats,
+            )
+            values = {r.value for r in rows}
+            self.assertNotIn("精益求精", values)
+            self.assertNotIn("天作之合", values)
+            self.assertIn("栩栩如生", values)
+            self.assertEqual(stats["project_rejected_pinyin"], 2)
+            self.assertEqual(stats["project_rows_kept"], 1)
+
+    def test_common_lexicon_pinyin_matches_char_readings(self):
+        mod = load_module()
+        lock = mod.load_source_lock(Path("tools/lexicon/sources.lock.json"))
+        bad = []
+        for r in mod.load_tsv_sources(lock):
+            if any(not mod._is_han_char(ch) for ch in r.word):
+                continue
+            key = mod._normalize_key(r.pinyin)
+            if not mod._project_pinyin_matches(r.word, key):
+                bad.append((r.word, r.pinyin, r.category))
+        self.assertEqual(bad, [])
 
     def test_build_drops_trad_extension_and_keeps_project_words(self):
         mod = load_module()

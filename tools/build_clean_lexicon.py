@@ -34,8 +34,9 @@ CORE_MIN = 100_000
 EXTENDED_MAX = 50_000
 SINGLE_BASE = 500_000
 MAX_WEIGHT = 9_000_000
-# rime-frost 的词频量级（常见双字词约 1e4~6e5）低于旧 msime 基线；
-# 项目词表权重（5000~30000）乘以 3 后落到核心层门槛 1e5，既保留保护词首选，也避免过高的项目权重扭曲「桂林」等地名排序。
+PROJECT_WEIGHT_CAP = 400_000
+# rime-frost 基础词频量级（常见双字词约 1e4~6e5）与项目 TSV 档位（1000~30000）不同；
+# 项目词统一 ×3 换算，再与基础权重取较大值，保持原始档位差且不因基础库缺词额外抬升。
 PROJECT_WEIGHT_SCALE = 3
 
 
@@ -45,15 +46,13 @@ def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, b
     if length == 1:
         return min(MAX_WEIGHT, SINGLE_BASE + int(max(zipf, 0.0) * SINGLE_BASE))
     if project_weight > 0:
-        # 项目词：已有高频基础词保留原权重（绝不下调），新词抬进核心层。
+        # 项目词：调用方已按 PROJECT_WEIGHT_SCALE 换算项目权重。
+        # 使用单调映射并限制上限，不再用 CORE_MIN 兜底：同档词不会因基础库是否收录而跳档，
+        # 低档补充词（人名/联想短语）也不会被压平成核心层 100000 压过常用词。
+        eff = min(max(project_weight, 1_000), PROJECT_WEIGHT_CAP)
         if base_weight > 0:
-            return min(MAX_WEIGHT, max(base_weight, min(project_weight, 400_000)))
-        eff = min(project_weight, 400_000)
-        # 低权重项目补充词（如人名 2000×3=6000）仅作候选补充，保留低权重不进核心层，
-        # 避免「何欢」这类人名以 100000 压过「还会/黄河/很好/哈哈」等常用词。
-        if eff < 10_000:
-            return min(MAX_WEIGHT, max(1_000, eff))
-        return min(MAX_WEIGHT, max(CORE_MIN, eff))
+            return min(MAX_WEIGHT, max(base_weight, eff))
+        return min(MAX_WEIGHT, eff)
     if base_weight > 0:
         # rime-frost 中 weight<10 的长词是极低频名/短语碎片（约 28 万条），统一裁剪以控体积与候选噪声；
         # 项目 TSV 词条走 project_weight>0 分支不受影响。
@@ -132,6 +131,21 @@ def _char_readings(ch: str) -> frozenset[str]:
     return hit
 
 
+def _is_han_char(ch: str) -> bool:
+    return "\u4e00" <= ch <= "\u9fff"
+
+
+def _project_pinyin_matches(word: str, key: str) -> bool:
+    """项目 TSV 拼音逐字校验：汉字读音必须属于该字，非汉字（如 A股 的 A）跳过。"""
+    segs = key.split("'")
+    if len(segs) != len(word):
+        return False
+    for ch, seg in zip(word, segs):
+        if _is_han_char(ch) and seg not in _char_readings(ch):
+            return False
+    return True
+
+
 def load_overrides(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     if not path.exists():
@@ -158,7 +172,12 @@ def build_clean_rows(
     syllables_path: Path,
     overrides_path: Path,
     zipf_fn: Callable[[str], float] | None = None,
+    stats: dict[str, int] | None = None,
 ) -> list[Row]:
+    def bump(name: str, delta: int = 1) -> None:
+        if stats is not None:
+            stats[name] = stats.get(name, 0) + delta
+
     if zipf_fn is None:
         lang = lock.wordfreq_lang
         zipf_fn = lambda w: zipf_frequency(w, lang)
@@ -177,6 +196,9 @@ def build_clean_rows(
         old = project_by_word.get(norm)
         if old is None or pr.weight > old.weight:
             project_by_word[norm] = pr
+    bump("project_rows_input", len(project_rows))
+    bump("project_rows_unique", len(project_by_word))
+    bump("project_duplicates_collapsed", len(project_rows) - len(project_by_word))
 
     result: dict[tuple[str, str], int] = {}
 
@@ -225,17 +247,23 @@ def build_clean_rows(
                 weighted_by_key[key] = max(weighted_by_key.get(key, 0), max(1, br.weight))
         for key, base_w in weighted_by_key.items():
             w = calibrate_weight(word, z, 0, len(word), base_weight=base_w)
-            if w == 0 and base_w >= 5000:
-                w = 1_000
             if w == 0:
                 continue
             result[(key, word)] = max(result.get((key, word), 0), w)
 
     for word, pr in project_by_word.items():
         if len(word) < 2:
+            bump("project_short_skipped")
             continue
         key = pinyin_key_for(word, None, pr.pinyin, overrides, syllables)
         if not key:
+            if any(not _is_han_char(ch) for ch in word):
+                bump("project_non_han_skipped")
+            else:
+                bump("project_rejected_pinyin")
+            continue
+        if not _project_pinyin_matches(word, key):
+            bump("project_rejected_pinyin")
             continue
         z = max(0.0, float(zipf_fn(word)))
         base_best = max((r.weight for r in base_by_word.get(word, [])), default=0)
@@ -244,6 +272,7 @@ def build_clean_rows(
         )
         if w == 0:
             continue
+        bump("project_rows_kept")
         result[(key, word)] = max(result.get((key, word), 0), w)
 
     rows = [Row(key, _jp_of(key), word, weight) for (key, word), weight in result.items()]
@@ -358,14 +387,25 @@ def main() -> int:
     except ValueError as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
+    stats: dict[str, int] = {}
     rows = build_clean_rows(
         lock, Path(args.level1), Path(args.stoplist), Path(args.syllables),
-        Path(args.overrides),
+        Path(args.overrides), stats=stats,
     )
     quick = _read_quick_parases(lock.base_db)
     write_full_db(rows, quick, out_db, args.revision)
     single = sum(1 for r in rows if len(r.value) == 1)
     print(f"clean full.db: {len(rows)} rows (single={single}, multi={len(rows)-single}) -> {out_db}")
+    print(
+        "project lexicon: "
+        f"input={stats.get('project_rows_input', 0)} "
+        f"unique={stats.get('project_rows_unique', 0)} "
+        f"duplicates={stats.get('project_duplicates_collapsed', 0)} "
+        f"kept={stats.get('project_rows_kept', 0)} "
+        f"pinyin_rejected={stats.get('project_rejected_pinyin', 0)} "
+        f"non_han_skipped={stats.get('project_non_han_skipped', 0)} "
+        f"short_skipped={stats.get('project_short_skipped', 0)}"
+    )
     return 0
 
 
