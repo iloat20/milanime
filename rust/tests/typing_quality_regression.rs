@@ -235,6 +235,36 @@ fn two_char_word_coverage_expands_for_mixed_initial_and_sparse_exact_keys() {
         assert!(!nihao.candidates.iter().any(|w| w == junk), "ni'hao 不应放入低质生成组合 {junk}: {:?}", nihao.candidates);
     }
 
+    // yi'ge：精确 6 个 + 末音节补全 6 个，合计仍不足 28；此前因存在补全词跳过扩展，25 个单字占满尾部。
+    let yige = type_snapshot("yi'ge");
+    let yige_words = yige.candidates.iter().filter(|w| w.chars().count() >= 2).count();
+    let yige_first_single = yige
+        .candidates
+        .iter()
+        .position(|w| w.chars().count() == 1)
+        .unwrap_or(yige.candidates.len());
+    assert_eq!(yige.candidates.first().map(String::as_str), Some("一个"));
+    assert!(yige_words >= 30, "yi'ge 多字词应不少于 30 个，实际 {yige_words}: {:?}", yige.candidates);
+    assert!(yige_first_single >= 30, "yi'ge 单字应后置，实际位置 {yige_first_single}: {:?}", yige.candidates);
+    for good in ["一个", "一哥", "一根", "一个人", "一个月", "一个问题", "一个一个", "一个国家"] {
+        assert!(yige.candidates.iter().any(|w| w == good), "yi'ge 应含 {good}: {:?}", yige.candidates);
+    }
+
+    // ji'ke：精确 15 个 + 补全 1 个，合计 16 不足 28；此前因精确词达到 12 个而跳过长词扩展，仍有 22 个单字。
+    let jike = type_snapshot("ji'ke");
+    let jike_words = jike.candidates.iter().filter(|w| w.chars().count() >= 2).count();
+    let jike_first_single = jike
+        .candidates
+        .iter()
+        .position(|w| w.chars().count() == 1)
+        .unwrap_or(jike.candidates.len());
+    assert_eq!(jike.candidates.first().map(String::as_str), Some("即可"));
+    assert!(jike_words >= 28, "ji'ke 多字词应不少于 28 个，实际 {jike_words}: {:?}", jike.candidates);
+    assert!(jike_first_single >= 28, "ji'ke 单字应后置，实际位置 {jike_first_single}: {:?}", jike.candidates);
+    for good in ["即可", "极客", "既可以", "即可获得", "极客学院", "饥渴难耐"] {
+        assert!(jike.candidates.iter().any(|w| w == good), "ji'ke 应含 {good}: {:?}", jike.candidates);
+    }
+
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }

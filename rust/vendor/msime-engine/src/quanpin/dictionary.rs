@@ -57,6 +57,7 @@ use super::series::{
     merge_series_by_coverage, merge_series_by_coverage_borrowed, resolve_series_query, series_cache_key, SeriesResolution,
     ALTERNATIVE_SEGMENTATION_CANDIDATE_LIMIT, AUTOCORRECT_CUT_KBEST, LONGER_PHRASE_EXTRA_SYLLABLES,
     LONGER_PHRASE_LIMIT, MAX_SYLLABLES_FOR_MULTIPLE_SEGMENTATIONS, SPARSE_LONGER_PHRASE_LIMIT,
+    SPARSE_PHRASE_WORD_TARGET,
 };
 use super::typo_edges::collect_typo_edges;
 
@@ -1790,27 +1791,32 @@ impl QuanpinDictionary {
                 // 前缀切分（zhong'gu 从 zhongguo 截短而来）不触发，避免把无关拼音补进来。
                 let raw_letters = raw.bytes().filter(|b| b.is_ascii_lowercase()).count();
                 let consumed_letters: usize = partial.iter().map(String::len).sum();
-                let sparse_exact_key = raw_letters == consumed_letters
-                    && exact_rows < SPARSE_EXACT_PREFIX_SIBLING_THRESHOLD
+                let complete_exact_key = raw_letters == consumed_letters
                     && partial.len() >= 2
                     && has_only_complete_pinyin_segments(partial);
+                let sparse_exact_key = complete_exact_key
+                    && exact_rows < SPARSE_EXACT_PREFIX_SIBLING_THRESHOLD;
                 let mut sibling_extras = 0usize;
                 if sparse_exact_key {
                     let extras = self.database.query_prefix_sibling_rows(partial);
                     if !extras.is_empty() {
-                        sibling_extras = extras.len();
                         let mut seen: std::collections::HashSet<String> =
                             rows.iter().map(|item| item.word.to_string()).collect();
                         for item in matched_items(extras, partial_segmentation) {
                             if seen.insert(item.word.to_string()) {
                                 rows.push(item);
+                                sibling_extras += 1;
                             }
                         }
                     }
                 }
-                let longer = if sparse_exact_key && sibling_extras == 0 {
-                    // ni'hao 这类精确同音词只有 2 个且末音节没有更长扩展时，放宽本音节前缀的词库长词，
-                    // 多给「你好呀/你好漂亮/你好世界」等真实词条，而不是让首音节单字填满 40 格。
+                // 精确词与同音节补全词加起来仍低于目标词数（如 yi'ge 6+6、huo'zhe 2+2）时，
+                // 放宽词库长词上限到 24；da'yu 这类两字词已足够多的键保持默认 3 条长词上限。
+                let sparse_words = exact_rows.saturating_add(sibling_extras);
+                let expand_longer = complete_exact_key && sparse_words < SPARSE_PHRASE_WORD_TARGET;
+                let longer = if expand_longer {
+                    // ni'hao / yi'ge 这类精确与补全词稀疏的完整输入，多给词库已有的真实长词，
+                    // 而不是让首音节单字填满剩余候选格。
                     self.longer_phrase_candidates_with_limit(
                         partial_segmentation,
                         partial,
