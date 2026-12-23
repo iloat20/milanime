@@ -9,4 +9,11 @@ import android.content.ComponentCallbacks2
  */
 object TrimMemoryPolicy {
     fun isHidden(level: Int): Boolean = level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+
+    /** 键盘隐藏、进入后台或系统内存吃紧时，回收 native 纯查询缓存（不动学习数据）。 */
+    fun shouldTrimNativeCaches(level: Int): Boolean =
+        isHidden(level) ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
 }

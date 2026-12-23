@@ -16,7 +16,7 @@ use crate::types::{CandidateSource, WordItem};
 use crate::user_dictionary::ngram_store::PersonalNgramStore;
 
 const LIMIT: usize = 48;
-const PREFETCH_CACHE_LIMIT: usize = 384;
+const PREFETCH_CACHE_LIMIT: usize = 96;
 
 /// 联想预取缓存键：词库路径 + 个人日志路径 + (上屏词, 读音, 个人上下文前词)。
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -152,6 +152,16 @@ fn prefetch_worker(rx: mpsc::Receiver<PrefetchJob>) {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&job.key);
     }
+}
+
+/// 清空联想预取缓存（不打断在途查询，结果仍受容量上限约束）。
+pub(crate) fn clear_prefetch_cache() {
+    let state = prefetch_state();
+    state
+        .cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
 }
 
 fn enqueue(job: PrefetchJob) -> bool {

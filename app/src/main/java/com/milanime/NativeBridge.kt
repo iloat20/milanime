@@ -148,6 +148,12 @@ object NativeBridge {
     external fun setAutocorrectEnabled(enabled: Boolean): Boolean
 
     /**
+     * 内存压力回调：释放纯查询缓存（词库页/整句/联想/模糊/句模型续算），
+     * 不改变当前组字、学习数据与后续候选结果；需在引擎线程调用。
+     */
+    external fun trimMemory()
+
+    /**
      * 补充接口：释放引擎资源（写完学习日志、停掉后台写线程）。
      * 在 ImeService.onDestroy 时调用；无参数无返回值，不改变“只传字符串和字符串数组”的边界约定。
      */

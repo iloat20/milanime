@@ -334,6 +334,8 @@ struct Engine {
     /// v0.9.101 累计频率学习：初始化时一次性载入的 (编码/上下文 -> 候选词 -> 选择次数) 内存缓存；
     /// 选择/排序热路径只读写内存，不访问 SQLite，避免与后台写线程争锁或触碰文件系统。
     usage_cache: HashMap<String, HashMap<String, u32>>,
+    /// usage_cache 的总词条数（用于 O(1) 判断是否需要淘汰冷门条目）。
+    usage_cache_entries: usize,
     /// 当前库里是否已存在任何累计次数行；false 时热路径直接跳过排序/上下文归一化零分配。
     usage_any_learned: bool,
     /// 异步批量持久化线程（首次选择才启动，避免 init/未选择会话增加线程与 RSS）。
@@ -415,7 +417,13 @@ struct SentenceScoreJob {
     context: String,
     texts: Vec<String>,
 }
-static SENTENCE_SCORE_SENDER: OnceLock<SyncSender<SentenceScoreJob>> = OnceLock::new();
+
+enum SentenceScoreCommand {
+    Job(SentenceScoreJob),
+    /// 丢弃后台线程持有的 Reranker 前缀缓存（内存压力/关闭时）。
+    Clear,
+}
+static SENTENCE_SCORE_SENDER: OnceLock<SyncSender<SentenceScoreCommand>> = OnceLock::new();
 
 fn sentence_score_key(model_path: &str, context: &str, preedit: &str, texts: &[&str]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -431,15 +439,27 @@ fn sentence_score_key(model_path: &str, context: &str, preedit: &str, texts: &[&
     hasher.finish()
 }
 
-fn sentence_score_worker(receiver: std::sync::mpsc::Receiver<SentenceScoreJob>) {
+fn sentence_score_worker(receiver: std::sync::mpsc::Receiver<SentenceScoreCommand>) {
     // 单个后台线程持有每个模型路径一个 Reranker，保留其前缀 KV / 候选续算缓存。
     let mut rerankers: HashMap<String, msime_engine::SentenceReranker> = HashMap::new();
-    while let Ok(mut job) = receiver.recv() {
+    while let Ok(command) = receiver.recv() {
+        let mut job = match command {
+            SentenceScoreCommand::Clear => {
+                rerankers.clear();
+                continue;
+            }
+            SentenceScoreCommand::Job(job) => job,
+        };
         // 只保留排队中最新的输入状态，丢弃连续暂停产生的过期长句任务，避免模型队列拖慢最新结果。
         while let Ok(newer) = receiver.try_recv() {
             let mut cache = sentence_score_cache().lock().unwrap_or_else(|e| e.into_inner());
             cache.pending.remove(&job.key);
-            job = newer;
+            match newer {
+                SentenceScoreCommand::Job(newer) => job = newer,
+                SentenceScoreCommand::Clear => {
+                    rerankers.clear();
+                }
+            }
         }
         let mut scores = Vec::new();
         let started = std::time::Instant::now();
@@ -463,7 +483,7 @@ fn sentence_score_worker(receiver: std::sync::mpsc::Receiver<SentenceScoreJob>) 
     }
 }
 
-fn sentence_score_sender() -> &'static SyncSender<SentenceScoreJob> {
+fn sentence_score_sender() -> &'static SyncSender<SentenceScoreCommand> {
     SENTENCE_SCORE_SENDER.get_or_init(|| {
         let (sender, receiver) = sync_channel(8);
         let _ = std::thread::Builder::new()
@@ -737,6 +757,7 @@ pub fn init(dict_dir: &str) -> bool {
     // v0.9.101 累计频率学习：同一 msime_user.db 中维护 (编码/上下文, 候选词) 选择次数；
     // 重置学习数据会换新空 journal 从而清空本表，下次 init 自动重建。
     let (usage_cache, usage_any_learned) = load_usage_cache(&user_db_path);
+    let usage_cache_entries: usize = usage_cache.values().map(HashMap::len).sum();
     // 会话创建时 set_sentence_association 已触发 shared_sentence_model 加载：
     // 查询同一资源路径的进程内模型缓存，确认 4.5 MiB 模型真的被读取且解析成功，而不是只打开开关。
     let model_loaded = neural_keyboard && msime_engine::sentence_model_loaded(&model_path);
@@ -781,6 +802,7 @@ pub fn init(dict_dir: &str) -> bool {
             seen_buckets: CandidateDedup::new(),
             usage_db_path: user_db_path,
             usage_cache,
+            usage_cache_entries,
             usage_any_learned,
             usage_writer: None,
             recent_commits: VecDeque::new(),
@@ -2014,7 +2036,7 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
             context: context.clone(),
             texts: texts[..m].iter().map(|s| (*s).to_owned()).collect(),
         };
-        let queued = sentence_score_sender().try_send(job).is_ok();
+        let queued = sentence_score_sender().try_send(SentenceScoreCommand::Job(job)).is_ok();
         if queued {
             SENTENCE_CACHE_QUEUED.fetch_add(1, Ordering::Relaxed);
         } else {
@@ -3202,6 +3224,32 @@ pub fn prune_learning_store() -> i64 {
     removed
 }
 
+/// 内存压力回调：清空纯查询缓存（词库/整句/联想/模糊/句模型续算），不影响当前组字、
+/// 学习数据与后续候选结果。只在引擎线程调用，避免跨线程触碰 thread_local 会话状态。
+pub fn trim_memory_caches() {
+    ENGINE.with(|cell| {
+        if let Some(engine) = cell.borrow_mut().as_mut() {
+            engine.session.reset_cache();
+            if let Some(path) = engine.sentence_model_path.as_deref() {
+                // 重建宿主句模型重排器以丢弃其前缀 KV / 候选续算缓存，权重仍是共享 Arc。
+                engine.sentence_reranker = msime_engine::shared_sentence_model(Path::new(path))
+                    .map(msime_engine::SentenceReranker::new);
+            }
+            engine.snapshot_valid = false;
+            engine.last_sentence_key = None;
+            engine.expanded_initial = None;
+        }
+    });
+    if let Ok(mut cache) = sentence_score_cache().lock() {
+        cache.results.clear();
+    }
+    if let Some(sender) = SENTENCE_SCORE_SENDER.get() {
+        let _ = sender.try_send(SentenceScoreCommand::Clear);
+    }
+    msime_engine::clear_hot_fuzzy_caches();
+    msime_engine::clear_prediction_prefetch_cache();
+}
+
 /// shutdown()：丢弃会话（会写下学习并归还连接）并停掉引擎的后台写线程。
 /// 由 ImeService.onDestroy 调用；之后再次 init 可以重新开始。
 pub fn shutdown() {
@@ -3210,6 +3258,15 @@ pub fn shutdown() {
     LEARNING_ENABLED.with(|c| c.set(true));
     if had_engine {
         msime_engine::shutdown();
+    }
+    msime_engine::close_cached_databases();
+    msime_engine::clear_hot_fuzzy_caches();
+    msime_engine::clear_prediction_prefetch_cache();
+    if let Ok(mut cache) = sentence_score_cache().lock() {
+        cache.results.clear();
+    }
+    if let Some(sender) = SENTENCE_SCORE_SENDER.get() {
+        let _ = sender.try_send(SentenceScoreCommand::Clear);
     }
 }
 

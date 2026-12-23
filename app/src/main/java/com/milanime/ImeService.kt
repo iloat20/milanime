@@ -2719,11 +2719,26 @@ class ImeService : InputMethodService() {
         }
     }
 
-    /** 键盘收起只停止展示代际与未执行的长句回填，保留已加载模型暖缓存 */
+    /** 键盘收起停止展示代际与未执行的长句回填；系统内存吃紧/退后台时释放 native 纯查询缓存。 */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (TrimMemoryPolicy.isHidden(level)) {
             clearPresentation()
+        }
+        if (TrimMemoryPolicy.shouldTrimNativeCaches(level) && engineReady && !destroyed && !engineWorker.isShutdown) {
+            try {
+                engineWorker.execute {
+                    if (!destroyed && NativeBridge.isLoaded) {
+                        try {
+                            NativeBridge.trimMemory()
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "释放 native 查询缓存失败", t)
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "提交 native 缓存回收失败", t)
+            }
         }
     }
 
