@@ -214,6 +214,27 @@ fn two_char_word_coverage_expands_for_mixed_initial_and_sparse_exact_keys() {
     let first_single = dayu.candidates.iter().position(|w| w == "大").unwrap();
     assert!(first_sibling > 9 && first_sibling < first_single, "补全两字词应位于精确词之后、单字之前: {:?}", dayu.candidates);
 
+    // ni'hao：精确同音仅「你好/拟好」且末音节无更长扩展，但词库还有「你好呀/你好漂亮/你好世界」等长词；
+    // 稀疏键应放宽长词补全上限，让真实词条先于首音节单字填池，避免 40 格被 29 个单字占满。
+    let nihao = type_snapshot("ni'hao");
+    assert_eq!(nihao.candidates.first().map(String::as_str), Some("你好"));
+    let nihao_words = nihao.candidates.iter().filter(|w| w.chars().count() >= 2).count();
+    let nihao_two = nihao.candidates.iter().filter(|w| w.chars().count() == 2).count();
+    let nihao_first_single = nihao
+        .candidates
+        .iter()
+        .position(|w| w.chars().count() == 1)
+        .unwrap_or(nihao.candidates.len());
+    assert!(nihao_two >= 7, "ni'hao 两字词至少应含精确/模糊/生成候选，实际 {nihao_two}: {:?}", nihao.candidates);
+    assert!(nihao_words >= 24, "ni'hao 多字词应不少于 24 个，实际 {nihao_words}: {:?}", nihao.candidates);
+    assert!(nihao_first_single >= 24, "ni'hao 单字应严重后置，实际位置 {nihao_first_single}: {:?}", nihao.candidates);
+    for good in ["你好", "拟好", "利好", "李昊", "你号", "你好呀", "你好漂亮", "你好世界"] {
+        assert!(nihao.candidates.iter().any(|w| w == good), "ni'hao 应含 {good}: {:?}", nihao.candidates);
+    }
+    for junk in ["你耗", "你豪", "你嚎"] {
+        assert!(!nihao.candidates.iter().any(|w| w == junk), "ni'hao 不应放入低质生成组合 {junk}: {:?}", nihao.candidates);
+    }
+
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }

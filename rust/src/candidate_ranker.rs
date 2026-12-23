@@ -610,7 +610,10 @@ pub fn rerank_in_place(
                     }
                     let p_chars: Vec<char> = p.chars().collect();
                     if w_chars.starts_with(&p_chars)
-                        && w_chars[p_chars.len()] != p_chars[p_chars.len() - 1]
+                        && (w_chars[p_chars.len()] != p_chars[p_chars.len() - 1]
+                            // 「你好好学/你好好休息」这类 AAB 式真实短语：前缀末字重复但后面还有内容，不应被误删；
+                            // 仅保留对三字 AAB（如「你好好」）的原过滤，避免把生成噪声放进来。
+                            || w_chars.len() >= p_chars.len() + 2)
                     {
                         plausible = true;
                         break;

@@ -27,6 +27,9 @@ pub const MAX_SYLLABLES_FOR_MULTIPLE_SEGMENTATIONS: usize = 4;
 pub const LONGER_PHRASE_EXTRA_SYLLABLES: usize = 3;
 /// 补全词最多并入这么多条。精确同音词够填一页时整组补全词都不并入（见 `query_series`），这个上限再压住同长度表不足一页时补全词能占的座位。
 pub const LONGER_PHRASE_LIMIT: usize = 3;
+/// 精确同音同长度词稀疏且输入已完整消费（如 ni'hao 仅 2 个两字词）时，把更长的常用补全词上限放宽到 24，
+/// 让词库中的「你好呀/你好漂亮/……」先于首音节单字填充候选池，避免整页都是单字兜底。
+pub const SPARSE_LONGER_PHRASE_LIMIT: usize = 24;
 const SMALL_UNIQUE_ROWS: usize = 64;
 
 /// How one raw input is read (QD:110-215).

@@ -56,7 +56,7 @@ use super::series::{
     lead_literal_mixed_abbreviation_words, mark_autocorrect_candidates, merge_alternative_rows, merge_alternative_segmentations,
     merge_series_by_coverage, merge_series_by_coverage_borrowed, resolve_series_query, series_cache_key, SeriesResolution,
     ALTERNATIVE_SEGMENTATION_CANDIDATE_LIMIT, AUTOCORRECT_CUT_KBEST, LONGER_PHRASE_EXTRA_SYLLABLES,
-    LONGER_PHRASE_LIMIT, MAX_SYLLABLES_FOR_MULTIPLE_SEGMENTATIONS,
+    LONGER_PHRASE_LIMIT, MAX_SYLLABLES_FOR_MULTIPLE_SEGMENTATIONS, SPARSE_LONGER_PHRASE_LIMIT,
 };
 use super::typo_edges::collect_typo_edges;
 
@@ -1790,13 +1790,15 @@ impl QuanpinDictionary {
                 // 前缀切分（zhong'gu 从 zhongguo 截短而来）不触发，避免把无关拼音补进来。
                 let raw_letters = raw.bytes().filter(|b| b.is_ascii_lowercase()).count();
                 let consumed_letters: usize = partial.iter().map(String::len).sum();
-                if raw_letters == consumed_letters
+                let sparse_exact_key = raw_letters == consumed_letters
                     && exact_rows < SPARSE_EXACT_PREFIX_SIBLING_THRESHOLD
                     && partial.len() >= 2
-                    && has_only_complete_pinyin_segments(partial)
-                {
+                    && has_only_complete_pinyin_segments(partial);
+                let mut sibling_extras = 0usize;
+                if sparse_exact_key {
                     let extras = self.database.query_prefix_sibling_rows(partial);
                     if !extras.is_empty() {
+                        sibling_extras = extras.len();
                         let mut seen: std::collections::HashSet<String> =
                             rows.iter().map(|item| item.word.to_string()).collect();
                         for item in matched_items(extras, partial_segmentation) {
@@ -1806,7 +1808,17 @@ impl QuanpinDictionary {
                         }
                     }
                 }
-                let longer = self.longer_phrase_candidates(partial_segmentation, partial);
+                let longer = if sparse_exact_key && sibling_extras == 0 {
+                    // ni'hao 这类精确同音词只有 2 个且末音节没有更长扩展时，放宽本音节前缀的词库长词，
+                    // 多给「你好呀/你好漂亮/你好世界」等真实词条，而不是让首音节单字填满 40 格。
+                    self.longer_phrase_candidates_with_limit(
+                        partial_segmentation,
+                        partial,
+                        SPARSE_LONGER_PHRASE_LIMIT,
+                    )
+                } else {
+                    self.longer_phrase_candidates(partial_segmentation, partial)
+                };
                 if !longer.is_empty() {
                     if exact_rows < self.first_page_rows.get() {
                         // `query_database` 和 `segment_row_cache` 都保持词典按权重降序的顺序；这里的页只来自这条路径，不能再被其它来源打乱，所以无需为长词合并重新排序。
@@ -2042,6 +2054,30 @@ impl QuanpinDictionary {
         );
         self.longer_row_cache
             .insert(segmentation.to_owned(), rows.clone());
+        matched_items(rows, segmentation)
+    }
+
+    /// 稀疏精确键专用：放宽长词上限，并以带 limit 后缀的独立缓存键复用结果，
+    /// 不污染默认 3 条长词缓存，也不让重复输入同一拼音每键重查索引。
+    fn longer_phrase_candidates_with_limit(
+        &mut self,
+        segmentation: &str,
+        segments: &[String],
+        limit: usize,
+    ) -> Vec<WordItem> {
+        if limit == LONGER_PHRASE_LIMIT {
+            return self.longer_phrase_candidates(segmentation, segments);
+        }
+        let cache_key = format!("{segmentation}\u{1}{limit}");
+        if let Some(rows) = self.longer_row_cache.get_ref_by(&cache_key) {
+            return matched_items(rows.iter().cloned(), segmentation);
+        }
+        let rows = self.database.query_longer_phrases(
+            segments,
+            LONGER_PHRASE_EXTRA_SYLLABLES,
+            limit,
+        );
+        self.longer_row_cache.insert(cache_key, rows.clone());
         matched_items(rows, segmentation)
     }
 
