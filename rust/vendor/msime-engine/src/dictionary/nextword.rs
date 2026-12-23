@@ -103,19 +103,16 @@ impl NextWordIndex {
         Some((bytes, start))
     }
 
-    /// 按前词精确查完整下一词；保持输出顺序，最多 `limit` 条。
-    pub fn lookup(&self, word: &str, limit: usize) -> Vec<DictRow> {
-        if word.is_empty() || limit == 0 || self.prev_count == 0 {
-            return Vec::new();
+    /// 定位某前词在索引中的条目区间（半开区间，按构造顺序即得分降序）。
+    fn prev_range(&self, word: &str) -> Option<(usize, usize)> {
+        if word.is_empty() || self.prev_count == 0 {
+            return None;
         }
         let target = word.as_bytes();
         let (mut lo, mut hi) = (0usize, self.prev_count);
-        let mut found: Option<(usize, usize)> = None;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let Some((key, start)) = self.prev_at(mid) else {
-                return Vec::new();
-            };
+            let (key, start) = self.prev_at(mid)?;
             match key.cmp(target) {
                 std::cmp::Ordering::Equal => {
                     let end = if mid + 1 < self.prev_count {
@@ -123,43 +120,70 @@ impl NextWordIndex {
                     } else {
                         self.entry_count
                     };
-                    found = Some((start, end));
-                    break;
+                    return Some((start.min(self.entry_count), end.min(self.entry_count)));
                 }
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
             }
         }
-        let Some((start, end)) = found else {
+        None
+    }
+
+    /// 读取第 `i` 条搭配（`pinyin`, `next`, `score`），全部借用 mmap 数据，零分配。
+    fn entry_at(&self, i: usize) -> Option<(&str, &str, i64)> {
+        let p = self.entries_base + i * ENTRY_SIZE;
+        let (no, nl, yo, yl) = (
+            self.u32_at(p + 6)?,
+            self.u16_at(p + 10)?,
+            self.u32_at(p + 12)?,
+            self.u16_at(p + 16)?,
+        );
+        let score_bytes = self.map.get(p + 18..p + 22)?;
+        let score = i32::from_le_bytes(score_bytes.try_into().ok()?) as i64;
+        let next = self.str_at(self.next_base, no, nl)?;
+        let pinyin = self.str_at(self.pinyin_base, yo, yl)?;
+        Some((pinyin, next, score))
+    }
+
+    /// 按前词查询搭配，逐条把借用视图交给回调；回调返回 false 可提前停止。
+    /// 供只需要词面/排序、无需构造 owned `DictRow` 的热路径使用（不分配字符串）。
+    pub fn visit(&self, word: &str, limit: usize, mut f: impl FnMut(&str, &str, i64) -> bool) {
+        if limit == 0 {
+            return;
+        }
+        let Some((start, end)) = self.prev_range(word) else {
+            return;
+        };
+        let mut emitted = 0usize;
+        for i in start..end {
+            if emitted >= limit {
+                break;
+            }
+            let Some((pinyin, next, score)) = self.entry_at(i) else {
+                break;
+            };
+            emitted += 1;
+            if !f(pinyin, next, score) {
+                break;
+            }
+        }
+    }
+
+    /// 按前词精确查完整下一词；保持输出顺序，最多 `limit` 条。
+    pub fn lookup(&self, word: &str, limit: usize) -> Vec<DictRow> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let Some((start, end)) = self.prev_range(word) else {
             return Vec::new();
         };
         let mut out = Vec::with_capacity((end.saturating_sub(start)).min(limit));
-        for i in start..end.min(self.entry_count) {
+        for i in start..end {
             if out.len() >= limit {
                 break;
             }
-            let p = self.entries_base + i * ENTRY_SIZE;
-            let (Some(po), Some(pl), Some(no), Some(nl), Some(yo), Some(yl)) = (
-                self.u32_at(p),
-                self.u16_at(p + 4),
-                self.u32_at(p + 6),
-                self.u16_at(p + 10),
-                self.u32_at(p + 12),
-                self.u16_at(p + 16),
-            ) else {
+            let Some((pinyin, next, score)) = self.entry_at(i) else {
                 break;
-            };
-            let Some(score_bytes) = self.map.get(p + 18..p + 22) else {
-                break;
-            };
-            let score = i32::from_le_bytes(score_bytes.try_into().ok().unwrap_or([0; 4])) as i64;
-            let _ = po;
-            let _ = pl;
-            let (Some(next), Some(pinyin)) = (
-                self.str_at(self.next_base, no, nl),
-                self.str_at(self.pinyin_base, yo, yl),
-            ) else {
-                continue;
             };
             out.push(DictRow {
                 key: pinyin.to_owned(),

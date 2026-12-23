@@ -409,12 +409,35 @@ impl QjIndex {
         if code.is_empty() || !code.bytes().all(|b| b.is_ascii_lowercase()) {
             return Vec::new();
         }
-        let letters: Vec<String> = code.chars().map(|c| c.to_string()).collect();
+        let mut out = Vec::new();
+        // 单字母简拼是逐键输入最高频的简拼查法：直接走单音节前缀扫描，省去
+        // letters/positions/缓存前缀的临时容器与逐层递归。语义与 visit_patterns(exact_only=true) 一致：
+        // 首字母为当前字母、且不含后续音节分隔空格的单音节词条。
+        if code.len() == 1 {
+            let sub = self.prefix_range(code, 0..self.key_count);
+            for entry in sub {
+                let key = self.entry_key(entry);
+                if !key[1..].contains(' ') {
+                    self.emit_entry_match(entry, true, &mut |m| {
+                        out.push(DictRow {
+                            key: Self::key_to_apostrophe(m.pinyin),
+                            value: m.text.to_owned(),
+                            weight: i64::from(m.frequency),
+                        });
+                    });
+                }
+            }
+            return out;
+        }
+        // 多字母简密码按字节切片借用原串，避免为每个字母分配一个 String。
+        let letters: Vec<&str> = code
+            .char_indices()
+            .map(|(i, ch)| &code[i..i + ch.len_utf8()])
+            .collect();
         let positions: Vec<Vec<QjPattern<'_>>> = letters
             .iter()
-            .map(|letter| vec![QjPattern::prefix(letter.as_str())])
+            .map(|letter| vec![QjPattern::prefix(letter)])
             .collect();
-        let mut out = Vec::new();
         self.visit_patterns(&positions, true, &mut |m| {
             out.push(DictRow {
                 key: Self::key_to_apostrophe(m.pinyin),

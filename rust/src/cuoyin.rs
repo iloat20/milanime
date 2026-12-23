@@ -225,30 +225,58 @@ pub fn normalize_code(preedit: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-fn code_matches(entry_code: &str, preedit: &str) -> bool {
-    let mut expected = entry_code.bytes();
+fn normalize_into<'a>(preedit: &str, buf: &'a mut [u8; 48]) -> Option<&'a str> {
+    let mut len = 0usize;
     for b in preedit.bytes() {
         match b {
             b'\'' | b' ' => continue,
             b'a'..=b'z' | b'A'..=b'Z' => {
-                let want = match expected.next() { Some(v) => v, None => return false };
-                if b.to_ascii_lowercase() != want { return false; }
+                if len >= buf.len() {
+                    return None;
+                }
+                buf[len] = b.to_ascii_lowercase();
+                len += 1;
             }
-            _ => return false,
+            _ => return None,
         }
     }
-    expected.next().is_none()
+    (len > 0).then(|| std::str::from_utf8(&buf[..len]).ok()).flatten()
+}
+
+fn index() -> &'static std::collections::HashMap<&'static str, Vec<&'static CuoyinEntry>> {
+    static INDEX: std::sync::OnceLock<std::collections::HashMap<&'static str, Vec<&'static CuoyinEntry>>> =
+        std::sync::OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut map: std::collections::HashMap<&'static str, Vec<&'static CuoyinEntry>> =
+            std::collections::HashMap::with_capacity(ENTRIES.len());
+        for entry in ENTRIES {
+            map.entry(entry.code).or_default().push(entry);
+        }
+        map
+    })
+}
+
+/// 当前预编辑码命中的全部错音条目（保持数据表同码顺序），按归一化码哈希索引，不再线性扫表。
+fn lookup_entries(preedit: &str) -> &'static [&'static CuoyinEntry] {
+    let mut buf = [0u8; 48];
+    let Some(code) = normalize_into(preedit, &mut buf) else {
+        return &[];
+    };
+    index().get(code).map(Vec::as_slice).unwrap_or(&[])
 }
 
 /// 当前预编辑码命中的全部错音条目（保持数据表顺序）。
-pub fn entries_for(preedit: &str) -> impl Iterator<Item = &'static CuoyinEntry> + '_ {
-    ENTRIES.iter().filter(move |e| code_matches(e.code, preedit))
+pub fn entries_for(preedit: &str) -> impl Iterator<Item = &'static CuoyinEntry> {
+    lookup_entries(preedit).iter().copied()
 }
 
 /// 取某候选词在当前预编辑码下的正音/正字提示。
 pub fn hint_for(preedit: &str, word: &str) -> &'static str {
-    if preedit.is_empty() || word.is_empty() { return ""; }
-    entries_for(preedit)
+    if preedit.is_empty() || word.is_empty() {
+        return "";
+    }
+    lookup_entries(preedit)
+        .iter()
         .find(|e| e.word == word)
         .map(|e| e.hint)
         .unwrap_or("")
@@ -257,8 +285,10 @@ pub fn hint_for(preedit: &str, word: &str) -> &'static str {
 /// 把命中的错音目标词移到候选首位；不在原候选表里的目标词直接插到首位（来源记为精确桶 0）。
 /// 返回是否改动了候选列表。仅在组字态快照收尾阶段调用，后续不再走排序/分层。
 pub fn promote_candidates(preedit: &str, candidates: &mut Vec<String>, sources: &mut Vec<u8>) -> bool {
-    let matches: Vec<&'static CuoyinEntry> = entries_for(preedit).collect();
-    if matches.is_empty() { return false; }
+    let matches = lookup_entries(preedit);
+    if matches.is_empty() {
+        return false;
+    }
     let mut changed = false;
     for entry in matches.iter().rev() {
         if let Some(pos) = candidates.iter().position(|w| w == entry.word) {
