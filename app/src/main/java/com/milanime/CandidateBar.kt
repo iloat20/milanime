@@ -119,6 +119,8 @@ class CandidateBar(context: Context) : View(context) {
     // ---------- 状态 ----------
 
     private var preedit: String = ""
+    /** v0.9.154：候选栏右侧正音/正字提示（如台州→tāi zhōu），空串不显示。 */
+    private var cuoyinHint: String = ""
     private var candidates: List<String> = emptyList()
     private var expanded = false
     /**
@@ -370,6 +372,11 @@ class CandidateBar(context: Context) : View(context) {
         textAlign = Paint.Align.LEFT
         typeface = typefaceRegular
     }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = colorAccent
+        textAlign = Paint.Align.RIGHT
+        typeface = typefaceRegular
+    }
     private val candPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = colorText
         textAlign = Paint.Align.CENTER
@@ -529,10 +536,12 @@ class CandidateBar(context: Context) : View(context) {
         collapsePaint.color = if (on) colorAccentGlass else colorAccent
         candPaint.color = if (on) colorTextGlass else colorText
         preeditPaint.color = if (on) colorSubGlass else colorPreedit
+        hintPaint.color = if (on) colorAccentGlass else colorAccent
         caretPaint.color = if (on) colorAccentGlass else colorAccent
         candPaint.setShadowLayer(0f, 0f, 0f, 0)
         firstPaint.setShadowLayer(0f, 0f, 0f, 0)
         preeditPaint.setShadowLayer(0f, 0f, 0f, 0)
+        hintPaint.setShadowLayer(0f, 0f, 0f, 0)
         collapsePaint.setShadowLayer(0f, 0f, 0f, 0)
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
         dividerPaint.color = if (on) KeyboardPalette.LIGHT_DIVIDER else colorDivider
@@ -553,12 +562,13 @@ class CandidateBar(context: Context) : View(context) {
     /** 当前是否展示联想候选（preedit 为空、prediction=true）。 */
     fun isPredictionShowing(): Boolean = prediction && preedit.isEmpty()
 
-    fun setState(preedit: String, candidates: List<String>, prediction: Boolean = false) {
+    fun setState(preedit: String, candidates: List<String>, prediction: Boolean = false, hint: String = "") {
         // 候选数量正常不超过上限，直接复用传入列表视图，避免每次按键都 take() 新建列表
         val shown = if (candidates.size > MAX_CANDIDATES) candidates.subList(0, MAX_CANDIDATES) else candidates
         val pred = prediction && preedit.isEmpty()
+        val cleanHint = if (pred || preedit.isEmpty()) "" else hint
         // 传入列表常是每次快照新建的 subList 视图，引用相等很难命中；逐项比较最多 8 个字符串避免无效重绘
-        if (preedit == this.preedit && pred == this.prediction && shown.size == this.candidates.size) {
+        if (preedit == this.preedit && pred == this.prediction && cleanHint == this.cuoyinHint && shown.size == this.candidates.size) {
             var same = true
             for (i in shown.indices) if (shown[i] != this.candidates[i]) { same = false; break }
             if (same) return
@@ -567,6 +577,7 @@ class CandidateBar(context: Context) : View(context) {
         val oldCount = this.candidates.size
         val oldCandidates = this.candidates
         val oldPreedit = this.preedit
+        val oldHint = this.cuoyinHint
         val oldPrediction = this.prediction
         val oldCachedPreeditWidth = cachedPreeditWidth
         val oldLayoutAtOrigin = rowOffset == 0 &&
@@ -580,6 +591,7 @@ class CandidateBar(context: Context) : View(context) {
         this.preedit = preedit
         this.candidates = shown
         this.prediction = pred
+        this.cuoyinHint = cleanHint
         // 拼音宽度只在内容变化时量一次，光标绘制不再每帧 measureText
         preeditPaint.textSize = preTextSize * density
         cachedPreeditWidth = if (preedit.isEmpty()) 0f else preeditPaint.measureText(preedit)
@@ -618,7 +630,7 @@ class CandidateBar(context: Context) : View(context) {
         }
         // v0.9.133：只刷新拼音区与从首个变化候选起（其后槽位可能整体顺移）的候选行脏矩形。
         // 前序候选文本一致 → 宽度与刚性偏移不变 → 首个变化槽位左缘以前的候选无需重绘。
-        val dirtyPreedit = preedit != oldPreedit || cachedPreeditWidth != oldCachedPreeditWidth
+        val dirtyPreedit = preedit != oldPreedit || cleanHint != oldHint || cachedPreeditWidth != oldCachedPreeditWidth
         var firstDiff = -1
         val common = minOf(oldCandidates.size, shown.size)
         for (i in 0 until common) {
@@ -1074,6 +1086,15 @@ class CandidateBar(context: Context) : View(context) {
                     caretX, caretCy - half, caretX + 1.5f * density, caretCy + half,
                     0.8f * density, 0.8f * density, caretPaint
                 )
+            }
+            if (cuoyinHint.isNotEmpty()) {
+                hintPaint.textSize = 10.5f * density
+                val hintRight = width - 46f * density
+                val pw = if (cachedPreeditWidth >= 0f) cachedPreeditWidth else preeditPaint.measureText(preedit)
+                val hintText = "读 " + cuoyinHint
+                if (x + pw + 6f * density < hintRight - hintPaint.measureText(hintText)) {
+                    canvas.drawText(hintText, hintRight, baseline, hintPaint)
+                }
             }
         }
 

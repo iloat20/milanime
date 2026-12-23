@@ -13,6 +13,7 @@ pub(crate) mod candidate_hygiene;
 pub mod candidate_policy;
 pub mod candidate_ranker;
 pub mod correction;
+pub mod cuoyin;
 pub mod correction_merge;
 pub mod engine;
 pub mod typed_history;
@@ -462,6 +463,25 @@ pub extern "system" fn Java_com_milanime_NativeBridge_probeAutoCorrection<'local
             let hint = model_hint.try_to_string(env)?;
             let result = engine::probe_auto_correction(&hint);
             to_string_array(env, &result)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// cuoyinHint(preedit, word) -> Array<String>：返回 1 元素数组，内容是当前预编辑码下候选词的正音/正字提示（无则空串）。
+/// 用单元素数组而不是 JNI 字符串返回，保持与其余 JNI 接口一致的字符串数组边界。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_cuoyinHint<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    preedit: JString<'local>,
+    word: JString<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let pre = preedit.try_to_string(env)?;
+            let w = word.try_to_string(env)?;
+            let hint = cuoyin::hint_for(&pre, &w);
+            to_string_array(env, &[hint.to_string()])
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }

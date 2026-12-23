@@ -1877,7 +1877,10 @@ class ImeService : InputMethodService() {
         localWordsByDisplay = local
         presentationSeq++
         if (preedit.isNotEmpty()) currentPreedit = preedit
-        inputView?.setState(preedit, words, false)
+        val hint = if (preedit.isNotEmpty() && words.isNotEmpty() && NativeBridge.isLoaded && engineReady) {
+            try { NativeBridge.cuoyinHint(preedit, words[0]).firstOrNull().orEmpty() } catch (t: Throwable) { "" }
+        } else ""
+        inputView?.setState(preedit, words, false, hint)
         // 快照到达后立刻按最新预编辑重算发送键可用态（修 v0.9.85 首键 16ms 计时先到导致发送键一直灰）
         updateActionEnabled()
         scheduleSentenceRefill(preedit)

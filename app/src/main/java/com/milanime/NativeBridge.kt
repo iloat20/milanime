@@ -76,6 +76,9 @@ object NativeBridge {
      */
     external fun probeAutoCorrection(modelHint: String): Array<String>
 
+    /** v0.9.154：当前预编辑码下候选词的正音/正字提示（返回单元素数组，无提示为空串）。 */
+    external fun cuoyinHint(preedit: String, word: String): Array<String>
+
     /**
      * v0.9.151：整句异步重排空闲轮询：0=继续 20ms 轮询，1=已更新候选，-1=空闲/超时停止。
      */

@@ -146,7 +146,7 @@ class SafeInputView(context: Context) : ImeInputView(context) {
 
     override fun displayedPreedit(): String = displayedPreeditText
 
-    override fun setState(preedit: String, candidates: List<String>, prediction: Boolean) {
+    override fun setState(preedit: String, candidates: List<String>, prediction: Boolean, hint: String) {
         displayedPreeditText = preedit
         refreshStatus(force = false)
         this.candidates = candidates.take(CandidateUi.MAX_CANDIDATES)
