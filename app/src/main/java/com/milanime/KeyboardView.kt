@@ -270,7 +270,7 @@ class KeyboardView(context: Context) : View(context) {
     private val colorActionGlass = (0xE0 shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)     // 动作键蓝玻璃（渐变在 drawGlassBody 内）
     private val colorKeyGlassSolid = (0xE3 shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)   // Shift 打开时蓝玻璃
     private val colorGlassText = KeyboardPalette.LIGHT_CANDIDATE_TEXT       // 玻璃上的主文字：纯中性近黑（参考图 #151515）
-    private val colorSubGlass = 0xFF8A8A8A.toInt()        // 玻璃上的键顶角标：中性灰
+    private val colorSubGlass = 0xFF959595.toInt()        // 玻璃上的键顶角标：参考图实测中性灰
     private val colorGlassActionDisabled = 0xFFC7CBCF.toInt() // 发送键空输入禁用态底色（参考图 #C7CBCF）
     private val colorGlassActionDisabledText = 0xFF8C9093.toInt() // 禁用态文字（参考图 #8C9093）
     /** 右下角动作键是否可用（仅 SEND 在输入框为空时禁用） */
