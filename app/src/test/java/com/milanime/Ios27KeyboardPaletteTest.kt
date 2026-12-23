@@ -52,5 +52,6 @@ class Ios27KeyboardPaletteTest {
         assertTrue(bar.contains("KeyboardPalette.LIGHT_CANDIDATE_TEXT"))
         assertTrue(bar.contains("KeyboardPalette.LIGHT_DIVIDER"))
         assertTrue(service.contains("KeyboardPalette.LIGHT_PLATTER_RGB"))
+        assertTrue("白天键帽应为不透明参考色", keyboard.contains("private fun glassWhiteColor(): Int = KeyboardPalette.LIGHT_KEY_FILL"))
     }
 }
