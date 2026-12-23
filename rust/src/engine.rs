@@ -5,8 +5,10 @@
 //! - user_data = dict_dir 的父目录/msime/user      （学习日志、工作词库）
 //! - cache     = dict_dir 的父目录/msime/cache     （引擎缓存）
 //!
-//! 注意：msime-engine 的 Session 不保证 Send，而输入法对 native 的调用都在主线程，
-//! 所以这里用 thread_local + RefCell 保存单例，不使用跨线程的 Mutex。
+//! 线程模型：msime-engine 的 Session 不保证 Send；输入法把全部 NativeBridge 调用串行到
+//! 专用 `milanime-engine` 线程，所以这里用 thread_local + RefCell 保存单例（不使用跨线程 Mutex）。
+//! 该文件只保留会话生命周期、按键/选择状态机与快照组装；累计次数学习/有界异步写回在
+//! `engine/usage_store.rs`，候选/重排阈值策略集中在 `engine_policy.rs`，学习库裁剪在 `learning_store.rs`。
 
 use std::cell::{Cell, RefCell};
 use std::borrow::Cow;
@@ -16,9 +18,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use rusqlite::{Connection, TransactionBehavior};
 
 use crate::rerank::Reranker;
 use msime_engine::{
@@ -37,44 +36,15 @@ pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
     PINYIN_SYLLABLES
 }
 
-/// 单次 pushKey 最多返回的候选数（v0.9.94：单字母初始查询默认只返回 24 行，
-/// 单字母/短拼音场景由 [expand_single_letter_candidates] 调用引擎宿主展开接口取回被暂存候选，
-/// 再在去重/整句过滤后保留最多 40 条；折叠栏按 8 个横滑/展开网格滚动查看）。
-/// v0.9.101：按用户要求统一收敛为每键最多 40 个候选（原 80），排序/去重/选词映射不变。
-const MAX_CANDIDATES: usize = 40;
-
-/// 完整单音节输入下，词典把单音节重新切分为双音节得到的词组（如 liang → li'ang 里昂）
-/// 只有达到该词频阈值才保留（如 xi'an 西安 203559、ti'an 提案 32062），低频重切词过滤。
-const MIN_SINGLE_SYLLABLE_RESPLIT_WEIGHT: i64 = 1_000;
-/// 混合输入「完整音节 + 末尾声母前缀」（如 da'g / an'x / sh'g）的词频下限：
-/// 只保留常用整词补全，过滤词库尾部生僻/拼凑搭配，避免展开候选全是低频词。
-const MIN_MIXED_INITIAL_COMPLETION_WEIGHT: i64 = 600;
-/// 混合输入「完整音节 + 末尾声母前缀」的二字节词配额：高频词优先，
-/// 超过配额的二字节词仍可按 600 词频兜底，低频尾部不再铺满候选；最长保留 24 个二字节词，
-/// 余下位置留给单字兜底（总候选上限 40）。
-const MIN_MIXED_INITIAL_TWO_CHAR_WEIGHT: i64 = 50;
-const MIXED_INITIAL_TWO_CHAR_QUOTA: usize = 24;
-/// 极低权词条不能作为「完整词典命中」抢占纠错/补全首屏（rime-frost 尾部存在 weight<100 的短语碎片）。
-const MIN_FULL_DICTIONARY_HIT_WEIGHT: i64 = 1_000;
-/// v0.9.103：硬分层前先收集 vendor 热路径上限（96）内的候选，稳定分桶后再截到 40；
-/// 避免纠错/模糊行在 vendor 输出中靠前时把精确候选挤出展示池。
-const CANDIDATE_POOL_LIMIT: usize = 96;
-
-/// 全拼模糊音规则（msime-engine 的 fuzzy_rule 位掩码，值由引擎定义、不可自造）：
-/// 默认 12 组全开：zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong。
-/// 与 Prefs/设置页说明保持一致；环境变量 MILANIME_NO_EXTENDED_FUZZY=1 仅供评测 A/B 去掉 f/h、r/l。
-const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
-    | fuzzy_rule::C_CH
-    | fuzzy_rule::S_SH
-    | fuzzy_rule::N_L
-    | fuzzy_rule::F_H
-    | fuzzy_rule::R_L
-    | fuzzy_rule::AN_ANG
-    | fuzzy_rule::EN_ENG
-    | fuzzy_rule::IN_ING
-    | fuzzy_rule::IAN_IANG
-    | fuzzy_rule::UAN_UANG
-    | fuzzy_rule::UN_ONG;
+use crate::engine_policy::*;
+use crate::learning_store::prune_learning_db;
+mod usage_store;
+use self::usage_store::{
+    apply_permutation, apply_usage_order, learn_selected_candidate, load_usage_cache,
+    normalize_usage_context,
+};
+pub use self::usage_store::{learned_usage_count, note_backspace};
+pub use crate::engine_policy::{RESCORE_DEBOUNCE_MS, RESCORE_MAX_WAIT_MS, RESCORE_POLL_INTERVAL_MS};
 
 /// 全拼音节表（无声调，用于把用户短语的「完整拼音编码」推导出声母简拼，例如 woshiceshi → wscs）。
 /// 贪心最长匹配：zhangsan → zhang+san → zs；xian 会按单音节 xian → x（不虚构额外切分）。
@@ -367,23 +337,16 @@ struct Engine {
     /// 当前库里是否已存在任何累计次数行；false 时热路径直接跳过排序/上下文归一化零分配。
     usage_any_learned: bool,
     /// 异步批量持久化线程（首次选择才启动，避免 init/未选择会话增加线程与 RSS）。
-    usage_writer: Option<UsageWriter>,
+    usage_writer: Option<usage_store::UsageWriter>,
     /// 最近上屏记录（最多 4 条）：退格把刚上屏的文字整段删光后重打同一段拼音并换词时，
     /// 撤销上一次学习写回；与青简 apply_retraction 语义一致。
-    recent_commits: VecDeque<RecentCommit>,
+    recent_commits: VecDeque<usage_store::RecentCommit>,
     /// 最近一次按键/上屏/重置时间：空闲整句重排按它计算 80ms 防抖，避免每次按键立刻入队。
     last_key_at: Option<std::time::Instant>,
     /// 当前一轮长句空闲重排开始轮询的时间：用于 2s 超时封顶，防止后台任务异常时无限轮询。
     rescore_started_at: Option<std::time::Instant>,
 }
 
-/// 一次上屏学习记录，用于「退格删光重打」撤销。
-struct RecentCommit {
-    context: String,
-    word: String,
-    /// 尚未被退格删掉的字符数；删到 0 表示刚上屏的文字已整段删除，等待重打撤销。
-    remaining_chars: usize,
-}
 
 thread_local! {
     /// 当前线程的引擎单例；None 表示尚未 init 或已 shutdown
@@ -1357,450 +1320,6 @@ fn write_string_at(out: &mut Vec<String>, idx: usize, value: &str) {
 }
 
 
-/// v0.9.101 累计频率学习：把预编辑串规范化为“编码/上下文”键。
-/// `ni'hao` 与 `nihao` 归一到同一上下文；空串（联想态/非拼音态）返回空，不参与累计排序。
-/// 常见纯小写编码零分配借用；仅含大写/撇号等才分配归一化串。
-fn normalize_usage_context(preedit: &str) -> Cow<'_, str> {
-    if preedit.bytes().all(|b| b.is_ascii_lowercase()) {
-        Cow::Borrowed(preedit)
-    } else {
-        Cow::Owned(
-            preedit
-                .bytes()
-                .filter(|b| b.is_ascii_lowercase())
-                .map(char::from)
-                .collect(),
-        )
-    }
-}
-
-/// 异步累计次数写消息：只传小字符串/整数，主线程选择路径不触碰 SQLite 磁盘事务。
-enum UsageWrite {
-    Upsert {
-        context: String,
-        word: String,
-        count: u32,
-        updated_at: i64,
-    },
-    Shutdown,
-}
-
-/// 后台批量写线程：每批合并事务提交（HPFS 单次 commit 约 5–15ms，同步写会拖慢选词），
-/// 空闲 250ms（用户停顿）或积压 128 条才落盘，避免连续输入期间与按键抢 I/O；
-/// 连接用 MEMORY 日志 + synchronous=OFF 消除 HPFS fsync 长尾（commit 仍 write 到文件，进程重启/正常退出可读）；
-/// Drop/shutdown 时发送 Shutdown 并 join，保证重启/重置测试读到最新计数。
-struct UsageWriter {
-    tx: Option<std::sync::mpsc::Sender<UsageWrite>>,
-    handle: Option<std::thread::JoinHandle<()>>,
-}
-
-impl UsageWriter {
-    fn spawn(path: PathBuf) -> Option<Self> {
-        let (tx, rx) = std::sync::mpsc::channel::<UsageWrite>();
-        let handle = std::thread::Builder::new()
-            .name("milanime-usage-writer".to_owned())
-            .spawn(move || usage_writer_loop(path, rx))
-            .ok()?;
-        Some(Self {
-            tx: Some(tx),
-            handle: Some(handle),
-        })
-    }
-
-    fn send(&self, msg: UsageWrite) {
-        if let Some(tx) = self.tx.as_ref() {
-            let _ = tx.send(msg);
-        }
-    }
-}
-
-impl Drop for UsageWriter {
-    fn drop(&mut self) {
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.send(UsageWrite::Shutdown);
-        }
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-    }
-}
-
-fn flush_usage_batch(
-    conn: &mut Connection,
-    pending: &mut HashMap<(String, String), (u32, i64)>,
-) {
-    if pending.is_empty() {
-        return;
-    }
-    let Ok(tx) = conn.transaction() else {
-        return;
-    };
-    {
-        let Ok(mut upsert) = tx.prepare_cached(
-            "INSERT INTO candidate_usage_counts(context, word, use_count, updated_at)\n\
-             VALUES (?1, ?2, ?3, ?4)\n\
-             ON CONFLICT(context, word) DO UPDATE SET\n\
-                 use_count = excluded.use_count,\n\
-                 updated_at = excluded.updated_at",
-        ) else {
-            return;
-        };
-        let Ok(mut delete) = tx.prepare_cached(
-            "DELETE FROM candidate_usage_counts WHERE context = ?1 AND word = ?2",
-        ) else {
-            return;
-        };
-        for ((context, word), (count, updated_at)) in pending.iter() {
-            if *count == 0 {
-                // 退格撤销把计数减到 0：删行，重启后不再影响排序。
-                let _ = delete.execute(rusqlite::params![context, word]);
-            } else {
-                let _ = upsert.execute(rusqlite::params![context, word, *count as i64, *updated_at]);
-            }
-        }
-    }
-    if tx.commit().is_ok() {
-        pending.clear();
-    }
-}
-
-fn usage_writer_loop(
-    path: PathBuf,
-    rx: std::sync::mpsc::Receiver<UsageWrite>,
-) {
-    let Ok(mut conn) = Connection::open(path) else {
-        // 打不开库也要把通道耗尽到 Shutdown，避免 sender 阻塞/泄漏。
-        while let Ok(msg) = rx.recv() {
-            if matches!(msg, UsageWrite::Shutdown) {
-                break;
-            }
-        }
-        return;
-    };
-    let _ = conn.busy_timeout(Duration::from_millis(1500));
-    // 学习写回使用 WAL + FULL：单次事务要么完整落盘要么保持旧值，进程被杀不丢已提交批；
-    // 写线程独立于按键线程，耐久性不增加选词路径延迟。
-    let _ = conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
-    let mut ready = ensure_usage_table(&conn);
-    let mut pending: HashMap<(String, String), (u32, i64)> = HashMap::new();
-    loop {
-        match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(UsageWrite::Upsert {
-                context,
-                word,
-                count,
-                updated_at,
-            }) => {
-                pending.insert((context, word), (count, updated_at));
-                let mut shutdown = false;
-                while let Ok(msg) = rx.try_recv() {
-                    match msg {
-                        UsageWrite::Upsert {
-                            context,
-                            word,
-                            count,
-                            updated_at,
-                        } => {
-                            pending.insert((context, word), (count, updated_at));
-                        }
-                        UsageWrite::Shutdown => {
-                            shutdown = true;
-                            break;
-                        }
-                    }
-                }
-                if pending.len() >= 128 || shutdown {
-                    if !ready {
-                        ready = ensure_usage_table(&conn);
-                    }
-                    if ready {
-                        flush_usage_batch(&mut conn, &mut pending);
-                    } else if shutdown {
-                        pending.clear();
-                    }
-                }
-                if shutdown {
-                    break;
-                }
-            }
-            Ok(UsageWrite::Shutdown) => {
-                if !ready {
-                    ready = ensure_usage_table(&conn);
-                }
-                if ready {
-                    flush_usage_batch(&mut conn, &mut pending);
-                }
-                break;
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if !pending.is_empty() {
-                    if !ready {
-                        ready = ensure_usage_table(&conn);
-                    }
-                    if ready {
-                        flush_usage_batch(&mut conn, &mut pending);
-                    }
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                if !ready {
-                    ready = ensure_usage_table(&conn);
-                }
-                if ready {
-                    flush_usage_batch(&mut conn, &mut pending);
-                }
-                break;
-            }
-        }
-    }
-}
-
-/// 异步写线程首次启动时建累计次数表（IF NOT EXISTS）。
-fn ensure_usage_table(conn: &Connection) -> bool {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS candidate_usage_counts (\n\
-             context TEXT NOT NULL,\n\
-             word TEXT NOT NULL,\n\
-             use_count INTEGER NOT NULL DEFAULT 0,\n\
-             updated_at INTEGER NOT NULL DEFAULT 0,\n\
-             PRIMARY KEY (context, word)\n\
-         );\n\
-         CREATE INDEX IF NOT EXISTS idx_candidate_usage_counts_context\n\
-             ON candidate_usage_counts(context);",
-    )
-    .is_ok()
-}
-
-/// 初始化时一次性把累计次数表载入内存（仅此刻开 SQLite；之后按键/选词/排序均零 SQLite 访问）。
-/// 表不存在（新库/重置后）返回空缓存；载入的 map 同时作为 `usage_any_learned` 判定。
-fn load_usage_cache(path: &Path) -> (HashMap<String, HashMap<String, u32>>, bool) {
-    let mut cache: HashMap<String, HashMap<String, u32>> = HashMap::new();
-    let Ok(conn) = Connection::open(path) else {
-        return (cache, false);
-    };
-    let _ = conn.busy_timeout(Duration::from_millis(300));
-    let Ok(mut stmt) = conn.prepare("SELECT context, word, use_count FROM candidate_usage_counts") else {
-        return (cache, false);
-    };
-    let Ok(mut rows) = stmt.query([]) else {
-        return (cache, false);
-    };
-    while let Ok(Some(row)) = rows.next() {
-        let context: String = row.get(0).unwrap_or_default();
-        let word: String = row.get(1).unwrap_or_default();
-        let count: i64 = row.get(2).unwrap_or(0);
-        if !context.is_empty() && !word.is_empty() && count > 0 {
-            cache
-                .entry(context)
-                .or_default()
-                .insert(word, count.min(u32::MAX as i64) as u32);
-        }
-    }
-    let any = !cache.is_empty();
-    (cache, any)
-}
-
-/// 把内存中的累计次数持久化到后台写线程（count=0 表示删除该行，用于撤销上次学习）。
-fn persist_usage_count(engine: &mut Engine, context: &str, word: &str, count: u32) {
-    if engine.usage_writer.is_none() {
-        engine.usage_writer = UsageWriter::spawn(engine.usage_db_path.clone());
-    }
-    let updated_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    if let Some(writer) = engine.usage_writer.as_ref() {
-        writer.send(UsageWrite::Upsert {
-            context: context.to_owned(),
-            word: word.to_owned(),
-            count,
-            updated_at,
-        });
-    }
-}
-
-/// 记录一次候选选择：累计次数 +1（内存立即生效）并异步批量写库，不阻塞选词主线程。
-fn record_candidate_usage(engine: &mut Engine, context: &str, word: &str) {
-    if !engine.learning || context.is_empty() || word.is_empty() {
-        return;
-    }
-    let map = engine.usage_cache.entry(context.to_owned()).or_default();
-    let entry = map.entry(word.to_owned()).or_insert(0);
-    *entry = entry.saturating_add(1);
-    let count = *entry;
-    engine.usage_any_learned = true;
-    persist_usage_count(engine, context, word, count);
-}
-
-/// 撤销一次已记录的学习：计数减 1，减到 0 时从内存和磁盘删除。
-fn undo_candidate_usage(engine: &mut Engine, context: &str, word: &str) -> bool {
-    let new_count = {
-        let Some(map) = engine.usage_cache.get_mut(context) else {
-            return false;
-        };
-        let Some(count) = map.get_mut(word) else {
-            return false;
-        };
-        let previous = *count;
-        if previous <= 1 {
-            map.remove(word);
-            if map.is_empty() {
-                engine.usage_cache.remove(context);
-            }
-            0
-        } else {
-            *count = previous - 1;
-            *count
-        }
-    };
-    persist_usage_count(engine, context, word, new_count);
-    true
-}
-
-/// 上屏学习 + 退格删光重打撤销：
-/// - 正常上屏：累计次数 +1，并记下「上下文 / 词 / 剩余字符数」；
-/// - 退格把刚上屏的词整段删光后，重打同一上下文若换词，先撤销上一次累计次数再记新词；
-/// - 若重打同一上下文仍是同一个词，不重复计数，保持一次学习；
-/// - 私有输入（learning=false）完全不写，但已有学习读取与排序不受影响。
-fn learn_selected_candidate(engine: &mut Engine, context: &str, word: &str) {
-    if !engine.learning || context.is_empty() || word.is_empty() {
-        return;
-    }
-    let mut record_new = true;
-    if let Some(last) = engine.recent_commits.pop_back() {
-        if last.remaining_chars == 0 && last.context == context {
-            if last.word == word {
-                record_new = false;
-            } else {
-                let _ = undo_candidate_usage(engine, &last.context, &last.word);
-            }
-        }
-    }
-    if record_new {
-        record_candidate_usage(engine, context, word);
-    }
-    engine.recent_commits.push_back(RecentCommit {
-        context: context.to_owned(),
-        word: word.to_owned(),
-        remaining_chars: word.chars().count().max(1),
-    });
-    while engine.recent_commits.len() > 4 {
-        engine.recent_commits.pop_front();
-    }
-}
-
-/// noteBackspace()：通知引擎输入框里刚上屏的文字被退格删掉了一个字符。
-/// 只影响「删光重打撤销」状态机，不直接改学习数据；组字中的退格由引擎自行处理，不走这里。
-pub fn note_backspace() {
-    ENGINE.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        let Some(engine) = borrow.as_mut() else {
-            return;
-        };
-        if !engine.learning {
-            return;
-        }
-        if let Some(last) = engine.recent_commits.back_mut() {
-            if last.remaining_chars > 0 {
-                last.remaining_chars -= 1;
-            }
-        }
-    });
-}
-
-/// 测试/诊断用：读取某上下文下某词的累计选择次数（内存缓存，不访问磁盘）。
-pub fn learned_usage_count(context: &str, word: &str) -> u32 {
-    let normalized = normalize_usage_context(context);
-    ENGINE.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .and_then(|engine| engine.usage_cache.get(normalized.as_ref()))
-            .and_then(|map| map.get(word).copied())
-            .unwrap_or(0)
-    })
-}
-
-/// v0.9.101 累计频率排序：在原有静态/神经/句模型重排完成后，按「选择次数降序」稳定排序；
-/// 次数相同保持原有相对顺序；最后仍只保留前 MAX_CANDIDATES(40) 个。
-fn apply_usage_order(engine: &mut Engine) {
-    if !engine.usage_any_learned {
-        return;
-    }
-    let n = engine.snapshot_buf.candidates.len();
-    if n < 2 || engine.snapshot_buf.prediction {
-        return;
-    }
-    let context = normalize_usage_context(&engine.snapshot_buf.preedit);
-    let context_key = context.as_ref();
-    if context_key.is_empty() {
-        return;
-    }
-    let Some(counts) = engine.usage_cache.get(context_key) else {
-        return;
-    };
-    if counts.is_empty() {
-        return;
-    }
-    let mut order = [0usize; MAX_CANDIDATES];
-    let mut usage_counts = [0u32; MAX_CANDIDATES];
-    let mut any_used = false;
-    for i in 0..n {
-        order[i] = i;
-        // v0.9.103：每键先查一次表，避免比较器内反复字符串哈希查找。
-        let c = counts
-            .get(engine.snapshot_buf.candidates[i].as_str())
-            .copied()
-            .unwrap_or(0);
-        usage_counts[i] = c;
-        if c > 0 {
-            any_used = true;
-        }
-    }
-    if !any_used {
-        return;
-    }
-    let sources = &engine.snapshot_buf.sources;
-    order[..n].sort_by(|&a, &b| {
-        // 累计频率只允许在同一硬分桶内提前，绝不能把纠错/模糊候选推到精确候选之前。
-        let la = candidate_layer(sources.get(a).copied().unwrap_or(CAND_SOURCE_EXACT));
-        let lb = candidate_layer(sources.get(b).copied().unwrap_or(CAND_SOURCE_EXACT));
-        la.cmp(&lb)
-            .then_with(|| usage_counts[b].cmp(&usage_counts[a]))
-            .then_with(|| a.cmp(&b))
-    });
-    let mut dest = [0usize; MAX_CANDIDATES];
-    for (new_pos, &old_idx) in order[..n].iter().enumerate() {
-        dest[old_idx] = new_pos;
-    }
-    if (0..n).all(|i| dest[i] == i) {
-        return;
-    }
-    apply_permutation(&mut engine.snapshot_buf.candidates[..n], &dest[..n]);
-    apply_permutation(&mut engine.snapshot_buf.sources[..n], &dest[..n]);
-}
-
-/// 按 `dest[旧下标] = 新下标` 原地重排（不分配，`String` 通过 `mem::take/swap` 搬移保持原有堆缓冲）。
-fn apply_permutation<T: Default>(arr: &mut [T], dest: &[usize]) {
-    let n = dest.len();
-    let mut visited = [false; CANDIDATE_POOL_LIMIT];
-    for start in 0..n {
-        if dest[start] == start || visited[start] {
-            continue;
-        }
-        let mut pos = start;
-        let mut carry = std::mem::take(&mut arr[pos]);
-        loop {
-            visited[pos] = true;
-            let next = dest[pos];
-            std::mem::swap(&mut carry, &mut arr[next]);
-            pos = next;
-            if pos == start {
-                break;
-            }
-        }
-    }
-}
-
 /// 完整匹配输入拼音的词库整词（非整句合成/纠错/模糊）：四字成语等词典条目应优先于逐词拼出的同音句。
 fn is_full_dictionary_hit(preedit: &str, item: &msime_engine::WordItem) -> bool {
     if item.sentence_association
@@ -2545,9 +2064,6 @@ fn refresh_snapshot(engine: &mut Engine, allow_sentence_infer: bool) {
 
 /// 整句异步重排统一调度状态（与青简 RescoringScheduler 相同的语义，数值按本项目验收基线）：
 /// 按键后 80ms 防抖再入队/取结果，由宿主每 20ms 轮询 `poll_rescoring()`，单轮最多等 2s。
-pub const RESCORE_DEBOUNCE_MS: u64 = 80;
-pub const RESCORE_POLL_INTERVAL_MS: u64 = 20;
-pub const RESCORE_MAX_WAIT_MS: u64 = 2000;
 
 /// 宿主空闲轮询入口（必须在引擎线程 FIFO 调用）：
 /// - 返回 0：尚未到 80ms 防抖，或后台推理尚未完成，继续按 20ms 轮询；
@@ -3659,127 +3175,6 @@ pub fn reset_learning() -> bool {
     reset_ok && reinit_ok
 }
 
-/// 学习库容量上限（P1 D8）：总行数与磁盘占用双阈值，超过后在键盘隐藏时低优先级清理。
-const LEARNING_MAX_RECORDS: i64 = 200_000;
-const LEARNING_MAX_BYTES: u64 = 20 * 1024 * 1024;
-
-/// 清理顺序：先删低价值、可再学习的记录，用户手动词条与置顶词条始终保留。
-/// `LEARNED_ONLY` 前缀表示只清理引擎自动学习的 upsert，不碰 `user_inserted=1` 与删除墓碑。
-const LEARNING_EVICTION: &[(&str, &str)] = &[
-    ("candidate_usage_counts", "ORDER BY use_count ASC, updated_at ASC"),
-    ("candidate_selection_state", "ORDER BY selection_count ASC, rowid ASC"),
-    ("pick_transitions", "ORDER BY updated_at ASC, count ASC"),
-    ("personal_trigram", "ORDER BY count ASC"),
-    ("personal_bigram", "ORDER BY count ASC"),
-    ("pinyin_typo_counts", "ORDER BY updated_at ASC, accepted ASC"),
-    ("shuangpin_typo_counts", "ORDER BY updated_at ASC, accepted ASC"),
-    ("pinyin_autocorrect_suppressions", "ORDER BY updated_at ASC"),
-    ("shuangpin_autocorrect_suppressions", "ORDER BY updated_at ASC"),
-    ("fixed_candidate_positions", "ORDER BY rowid ASC"),
-    ("user_dictionary_operations", "LEARNED_ONLY ORDER BY weight ASC, updated_at ASC"),
-];
-
-fn learning_db_bytes(path: &Path) -> u64 {
-    let mut total = 0u64;
-    for suffix in ["", "-wal", "-shm"] {
-        let mut name = path.as_os_str().to_os_string();
-        name.push(suffix);
-        total += std::fs::metadata(std::path::PathBuf::from(name))
-            .map(|m| m.len())
-            .unwrap_or(0);
-    }
-    total
-}
-
-fn table_exists(conn: &Connection, table: &str) -> bool {
-    conn.query_row(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
-        [table],
-        |_row| Ok(0i64),
-    )
-    .is_ok()
-}
-
-fn table_rows(conn: &Connection, table: &str) -> i64 {
-    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-        .unwrap_or(0)
-}
-
-fn delete_oldest(conn: &Connection, table: &str, order: &str, limit: i64) -> rusqlite::Result<usize> {
-    let sql = if let Some(rest) = order.strip_prefix("LEARNED_ONLY ") {
-        format!(
-            "DELETE FROM user_dictionary_operations WHERE rowid IN (SELECT rowid FROM user_dictionary_operations WHERE operation='upsert' AND user_inserted=0 {rest} LIMIT ?1)"
-        )
-    } else {
-        match table {
-            "personal_bigram" => format!(
-                "DELETE FROM personal_bigram WHERE (previous, word) IN (SELECT previous, word FROM personal_bigram {order} LIMIT ?1)"
-            ),
-            "personal_trigram" => format!(
-                "DELETE FROM personal_trigram WHERE (earlier, previous, word) IN (SELECT earlier, previous, word FROM personal_trigram {order} LIMIT ?1)"
-            ),
-            _ => format!(
-                "DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} {order} LIMIT ?1)"
-            ),
-        }
-    };
-    conn.execute(&sql, [limit])
-}
-
-/// 按 20 万条 / 20MB 上限淘汰最旧、最低频的学习记录；返回删除的行数（未超限返回 0）。
-fn prune_learning_db(path: &Path) -> rusqlite::Result<i64> {
-    if !path.is_file() {
-        return Ok(0);
-    }
-    let mut conn = Connection::open(path)?;
-    let _ = conn.busy_timeout(Duration::from_secs(5));
-    let mut present: Vec<(&str, &str)> = Vec::new();
-    let mut total_rows = 0i64;
-    for &(table, order) in LEARNING_EVICTION {
-        if table_exists(&conn, table) {
-            present.push((table, order));
-            total_rows += table_rows(&conn, table);
-        }
-    }
-    if total_rows <= LEARNING_MAX_RECORDS && learning_db_bytes(path) <= LEARNING_MAX_BYTES {
-        return Ok(0);
-    }
-
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut rows = total_rows;
-    let mut removed = 0i64;
-    while rows > LEARNING_MAX_RECORDS {
-        let excess = rows - LEARNING_MAX_RECORDS;
-        let mut any = false;
-        for &(table, order) in &present {
-            // 每轮每表最多删 5000 行，避免一次长事务长时间占住学习库
-            let limit = excess.min(5_000);
-            if limit <= 0 {
-                break;
-            }
-            let n = delete_oldest(&tx, table, order, limit)? as i64;
-            if n > 0 {
-                rows -= n;
-                removed += n;
-                any = true;
-                if rows <= LEARNING_MAX_RECORDS {
-                    break;
-                }
-            }
-        }
-        if !any {
-            break;
-        }
-    }
-    tx.commit()?;
-    // 条数未超但文件偏大（删除后的空洞/WAL）时，做一次 checkpoint + VACUUM 回收空间
-    if learning_db_bytes(path) > LEARNING_MAX_BYTES {
-        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
-        let _ = conn.execute_batch("VACUUM");
-    }
-    Ok(removed)
-}
-
 /// pruneLearning()：学习库超过 20 万条或 20MB 时清理低价值旧记录，并重建会话。
 /// 返回删除行数：0 表示未超限或无需清理，-1 表示清理后重建会话失败。
 /// 只在主线程、键盘隐藏时调用（引擎 thread_local 在调用线程，重建会话需与 init 同线程）。
@@ -3870,56 +3265,6 @@ mod tests {
     }
 
     #[test]
-    fn prune_learning_db_enforces_cap_and_keeps_user_words() {
-        let path = std::env::temp_dir().join(format!("milanime-prune-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE personal_bigram(previous TEXT NOT NULL,word TEXT NOT NULL,count INTEGER NOT NULL,PRIMARY KEY(previous,word)) WITHOUT ROWID;
-                 CREATE TABLE candidate_selection_state(context_key TEXT NOT NULL,entry_key TEXT NOT NULL,value TEXT NOT NULL,selection_count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(context_key,entry_key,value));
-                 CREATE TABLE user_dictionary_operations(dictionary TEXT NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,operation TEXT NOT NULL,weight INTEGER NOT NULL DEFAULT 0,display TEXT NOT NULL DEFAULT '',user_inserted INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL DEFAULT(unixepoch()),PRIMARY KEY(dictionary,key,value));
-                 WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<150000)
-                   INSERT INTO personal_bigram(previous,word,count) SELECT 'p'||x,'w'||x,x FROM seq;
-                 WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<50010)
-                   INSERT INTO candidate_selection_state(context_key,entry_key,value,selection_count) SELECT 'c'||x,'k'||x,'v'||x,x FROM seq;
-                 INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,user_inserted) VALUES('pinyin','wo','我的','upsert',1,1);
-                 INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,user_inserted) VALUES('pinyin','ta','他','delete',0,0);
-                 INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,user_inserted) VALUES('pinyin','xue','学习','upsert',5,0);",
-            )
-            .unwrap();
-        }
-        let removed = prune_learning_db(&path).unwrap();
-        assert!(removed > 0, "expected rows evicted");
-        let conn = Connection::open(&path).unwrap();
-        let total: i64 = ["personal_bigram", "candidate_selection_state", "user_dictionary_operations"]
-            .iter()
-            .map(|t| table_rows(&conn, t))
-            .sum();
-        assert!(total <= LEARNING_MAX_RECORDS, "total rows after prune={total}");
-        let user_word: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM user_dictionary_operations WHERE key='wo' AND user_inserted=1",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let tombstone: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM user_dictionary_operations WHERE key='ta' AND operation='delete'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(user_word, 1, "user-inserted word must be kept");
-        assert_eq!(tombstone, 1, "delete tombstone must be kept");
-        drop(conn);
-        for suffix in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{}", path.to_string_lossy(), suffix));
-        }
-    }
-
-    #[test]
     fn build_phrase_entries_expands_and_deduplicates() {
         let pairs = vec![
             ("woshiceshi".to_string(), "我是测试短语".to_string()),
@@ -3946,4 +3291,43 @@ mod tests {
         let entries2 = build_phrase_entries(&second);
         assert_eq!(entries2.len(), 2);
     }
+    #[test]
+    fn snapshot_layer_reordering_is_stable_and_length_preserving() {
+        let mut snap = UiSnapshot {
+            composing: true,
+            prediction: false,
+            preedit: "ni'hao".to_owned(),
+            candidates: vec!["纠错".into(), "精确A".into(), "模糊".into(), "简拼".into(), "精确B".into(), "联想".into()],
+            sources: vec![CAND_SOURCE_CORRECTION, CAND_SOURCE_EXACT, CAND_SOURCE_FUZZY, CAND_SOURCE_JIANPIN, CAND_SOURCE_EXACT, CAND_SOURCE_PREDICTION],
+            exact_dict_leader: false,
+        };
+        let n = snap.candidates.len();
+        enforce_snapshot_layers(&mut snap);
+        assert_eq!(snap.candidates.len(), n, "分层不得增删候选");
+        assert_eq!(snap.sources.len(), n, "sources 与 candidates 必须等长");
+        let layers: Vec<u8> = snap.sources.iter().map(|&s| candidate_layer(s)).collect();
+        assert!(layers.windows(2).all(|w| w[0] <= w[1]), "硬分层桶号必须单调不减: {layers:?}");
+        // 同桶内保持原相对顺序（精确A 在 精确B 前；纠错、模糊、联想各自唯一）
+        let pos_a = snap.candidates.iter().position(|c| c == "精确A").unwrap();
+        let pos_b = snap.candidates.iter().position(|c| c == "精确B").unwrap();
+        assert!(pos_a < pos_b);
+        assert_eq!(snap.candidates[0], "精确A");
+        assert_eq!(snap.candidates[n - 1], "联想");
+    }
+
+    #[test]
+    fn permutation_roundtrip_is_bijection_and_never_drops_items() {
+        let original = ["a".to_owned(), "b".into(), "c".into(), "d".into(), "e".into()];
+        let mut arr = original.clone();
+        // 目标：原下标 0->2, 1->0, 2->1, 3->4, 4->3
+        let dest = [2usize, 0, 1, 4, 3];
+        apply_permutation(&mut arr, &dest);
+        for (old_idx, new_idx) in dest.iter().enumerate() {
+            assert_eq!(arr[*new_idx], original[old_idx], "原位搬移不得丢词/错位");
+        }
+        let mut sorted = arr.clone();
+        sorted.sort();
+        assert_eq!(sorted, original);
+    }
+
 }

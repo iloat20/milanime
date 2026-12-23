@@ -1,0 +1,87 @@
+//! 候选生成/重排/空闲整句重排的集中策略参数。
+//!
+//! 这些阈值原先散落在 `engine.rs` 热路径中；集中到 `CandidatePolicy` 后，
+//! 调整策略只需改这里并由单元测试校验预算不变量，减少“魔法数字”漂移。
+
+use msime_engine::fuzzy_rule;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CandidatePolicy {
+    /// 单次 pushKey / 展示快照硬上限
+    pub max_candidates: usize,
+    /// 硬分层前从引擎收集的候选池上限
+    pub pool_limit: usize,
+    /// 完整单音节输入下重切双音节词的最低词频
+    pub min_single_syllable_resplit_weight: i64,
+    /// 混合输入（完整音节 + 末尾声母）补全词最低词频
+    pub min_mixed_initial_completion_weight: i64,
+    /// 混合输入二字节词兜底最低词频
+    pub min_mixed_initial_two_char_weight: i64,
+    /// 混合输入二字节词配额
+    pub mixed_initial_two_char_quota: usize,
+    /// 完整词典命中最低词频
+    pub min_full_dictionary_hit_weight: i64,
+    /// 默认全拼模糊音位掩码：默认 12 组全开（zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong）
+    pub fuzzy_rules: u32,
+}
+
+pub(crate) const PRODUCTION_POLICY: CandidatePolicy = CandidatePolicy {
+    max_candidates: 40,
+    pool_limit: 96,
+    min_single_syllable_resplit_weight: 1_000,
+    min_mixed_initial_completion_weight: 600,
+    min_mixed_initial_two_char_weight: 50,
+    mixed_initial_two_char_quota: 24,
+    min_full_dictionary_hit_weight: 1_000,
+    fuzzy_rules: fuzzy_rule::Z_ZH
+        | fuzzy_rule::C_CH
+        | fuzzy_rule::S_SH
+        | fuzzy_rule::N_L
+        | fuzzy_rule::F_H
+        | fuzzy_rule::R_L
+        | fuzzy_rule::AN_ANG
+        | fuzzy_rule::EN_ENG
+        | fuzzy_rule::IN_ING
+        | fuzzy_rule::IAN_IANG
+        | fuzzy_rule::UAN_UANG
+        | fuzzy_rule::UN_ONG,
+};
+
+pub(crate) const MAX_CANDIDATES: usize = PRODUCTION_POLICY.max_candidates;
+pub(crate) const MIN_SINGLE_SYLLABLE_RESPLIT_WEIGHT: i64 =
+    PRODUCTION_POLICY.min_single_syllable_resplit_weight;
+pub(crate) const MIN_MIXED_INITIAL_COMPLETION_WEIGHT: i64 =
+    PRODUCTION_POLICY.min_mixed_initial_completion_weight;
+pub(crate) const MIN_MIXED_INITIAL_TWO_CHAR_WEIGHT: i64 =
+    PRODUCTION_POLICY.min_mixed_initial_two_char_weight;
+pub(crate) const MIXED_INITIAL_TWO_CHAR_QUOTA: usize =
+    PRODUCTION_POLICY.mixed_initial_two_char_quota;
+pub(crate) const MIN_FULL_DICTIONARY_HIT_WEIGHT: i64 =
+    PRODUCTION_POLICY.min_full_dictionary_hit_weight;
+pub(crate) const CANDIDATE_POOL_LIMIT: usize = PRODUCTION_POLICY.pool_limit;
+pub(crate) const FUZZY_RULES: u32 = PRODUCTION_POLICY.fuzzy_rules;
+
+/// 空闲整句重排调度参数（Kotlin 侧只轮询，不再保留多组定时任务）
+pub const RESCORE_DEBOUNCE_MS: u64 = 80;
+pub const RESCORE_POLL_INTERVAL_MS: u64 = 20;
+pub const RESCORE_MAX_WAIT_MS: u64 = 2_000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn production_policy_budget_invariants() {
+        let p = PRODUCTION_POLICY;
+        assert!(p.max_candidates >= 20 && p.max_candidates <= p.pool_limit);
+        assert!(p.pool_limit <= 128, "候选池过大会拖慢单键热路径");
+        assert!(p.mixed_initial_two_char_quota < p.max_candidates);
+        assert!(p.min_mixed_initial_completion_weight > 0);
+        assert!(p.min_mixed_initial_two_char_weight > 0);
+        assert!(p.min_full_dictionary_hit_weight > 0);
+        assert_eq!(p.fuzzy_rules, fuzzy_rule::ALL, "默认必须全开 12 组模糊音");
+        assert!(RESCORE_DEBOUNCE_MS > 0);
+        assert!(RESCORE_POLL_INTERVAL_MS < RESCORE_DEBOUNCE_MS);
+        assert!(RESCORE_MAX_WAIT_MS > RESCORE_DEBOUNCE_MS);
+    }
+}

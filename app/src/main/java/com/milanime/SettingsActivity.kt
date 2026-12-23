@@ -462,7 +462,7 @@ class SettingsActivity : Activity() {
         })
 
         // ---- 说明 ----
-        val installed = DictInstaller.isInstalled(this)
+        val installed = DictInstaller.isInstalledFast(this)
         root.addView(bodyText(getString(R.string.about_name_en)))
         root.addView(bodyText(getString(R.string.about_privacy)))
         root.addView(bodyText(getString(R.string.about_behavior)))

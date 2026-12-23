@@ -42,7 +42,7 @@ class EngineOrderingTest {
     @Test fun runtimeAssetsRestoreSentenceModelAndKeepPrivacy() {
         val installer = File("src/main/java/com/milanime/DictInstaller.kt").readText()
         assertTrue("v0.9.96 恢复 4.5 MiB 键盘句模型", installer.contains("SENTENCE_MODEL_FILE = \"sentence-model.safetensors\""))
-        assertTrue("RUNTIME_FILES 必须包含句模型与下一词索引以首次安装复制", installer.contains("SENTENCE_MODEL_FILE,\n        \"msime-nextword.bin\",\n    )"))
+        assertTrue("资产指纹清单必须包含句模型与下一词索引以首次安装复制", installer.contains("AssetFingerprint(SENTENCE_MODEL_FILE, SENTENCE_MODEL_BYTES") && installer.contains("AssetFingerprint(\"msime-nextword.bin\""))
         val model = File("src/main/assets/dict/sentence-model.safetensors")
         assertTrue("sentence-model.safetensors 随包存在", model.isFile)
         assertTrue("句模型大小 4,486,280 B", model.length() == 4_486_280L)
@@ -56,10 +56,10 @@ class EngineOrderingTest {
         val gradle = File("../app/build.gradle.kts").readText()
         val idx = File("src/main/assets/dict/msime-pinyin.qj")
         assertTrue(installer.contains("DATA_VERSION = \"2.3.4\""))
-        assertTrue(installer.contains("PINYIN_INDEX_BYTES = 18_908_032L"))
+        assertTrue(installer.contains("AssetFingerprint(\"msime-pinyin.qj\", 18_908_032L"))
         assertTrue(engine.contains("DICT_CONTENT_ID: &str = \"dict-v2_3_4\""))
-        assertTrue(gradle.contains("versionCode = 208"))
-        assertTrue(gradle.contains("versionName = \"0.9.167\""))
+        assertTrue(gradle.contains("versionCode = 209"))
+        assertTrue(gradle.contains("versionName = \"0.9.168\""))
         assertTrue("索引实际字节与常量一致", idx.length() == 18_908_032L)
     }
 }

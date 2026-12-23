@@ -81,6 +81,9 @@ rv=$(grep -oE 'DICT_CONTENT_ID: &str = "dict-v[^"]+"' rust/src/engine.rs | cut -
 expect="dict-v${kv//./_}"
 if [ "$rv" = "$expect" ]; then ok "词典数据版本一致 ($kv ↔ $rv)"; else bad "数据版本漂移: Kotlin=$kv Rust=$rv 期望=$expect"; fi
 
+# 3.2) assets/dict 与 DictInstaller 的精确大小 + SHA-256 清单一一对应
+if python3 tools/check_dict_manifest.py; then ok "词典资产 SHA-256 清单"; else bad "词典资产 SHA-256 清单"; fi
+
 # 3.5) 入库预编译 libmilanime.so 必须与当前 Rust 源码指纹一致
 if bash scripts/verify-rust-lib.sh; then ok "Rust 原生库源码指纹"; else bad "Rust 原生库源码指纹"; fi
 

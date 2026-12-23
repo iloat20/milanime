@@ -3,7 +3,7 @@ package com.milanime
 /**
  * v0.9.98：候选快照重复应用判定用的 64 位 FNV-1a 摘要。
  * JNI 快照数组 + 影响展示结果的轻量状态（隐藏词版本、预测开关、上屏记忆、纠错缓存等）相同则
- * applySnapshot 直接返回，跳过 CandidateFilter / CandidateRanker / 配额 / 候选栏 setState 的重复工作。
+ * applySnapshot 直接返回，跳过 Rust 快照生成 / 来源配额 / 候选栏 setState 的重复工作。
  * 纯函数、无 Android 依赖，可在 JVM 单测基准中直接度量。
  */
 object SnapshotDigest {

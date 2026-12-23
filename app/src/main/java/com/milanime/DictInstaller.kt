@@ -10,15 +10,17 @@ import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 
 /**
  * 词典安装器：把 assets/dict 下的运行时文件首次拷贝到 filesDir/dict，之后直接复用。
  *
- * 完成判定：filesDir/dict/.ready 文件内容等于 DATA_VERSION 且所有运行时文件存在且非空。
- * 这样只有首次启动（或换数据版本后）才会拷贝，二次启动零拷贝。
+ * 完成判定：filesDir/dict/.ready 文件内容等于 DATA_VERSION，且全部运行时资产的大小与
+ * SHA-256 与内置清单一致。这样只有首次启动（或换数据版本/资产损坏后）才会拷贝，二次启动零拷贝。
  *
  * 健壮性：
  * - 每个文件先写 .tmp，flush + fsync 落盘后再原子替换目标文件，避免断电/闪退留下半截词典；
+ * - 拷贝时边写边算 SHA-256，与清单不一致立即失败；落地后再全量复核；
  * - 所有运行时文件就绪后才以同样原子方式写入 .ready 标记；
  * - 标记读取失败或文件损坏时安全回退为“未安装”，下次启动重新拷贝而不会崩溃。
  */
@@ -43,60 +45,120 @@ object DictInstaller {
     private const val MARKER_NAME = ".ready"
 
     /**
-     * 拼音词典（msime-pinyin.qj）的格式与体积指纹：青简 `.qj` Dictionary v1（18,908,056 B，零拷贝 mmap）。
-     * isInstalled 会核对长度与魔数，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
+     * 拼音词典（msime-pinyin.qj）的格式与体积指纹：青简 `.qj` Dictionary v1（18,908,032 B，零拷贝 mmap）。
+     * isInstalled 会核对精确长度、魔数与 SHA-256，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
      * 旧代次索引副本或实验格式索引）时跳过重装——旧 Rust 读端与新索引不匹配会导致单键候选为空。
      * 换索引资产时必须同步更新 [DATA_VERSION] 与本常量。
      */
     private const val PINYIN_INDEX_FILE = "msime-pinyin.qj"
-    private const val PINYIN_INDEX_BYTES = 18_908_032L
     private const val PINYIN_INDEX_MAGIC = "QINGJIAN"
 
+    /** 随包资产的精确体积与 SHA-256；任何一项不符都视为损坏并触发重装/重拷。 */
+    internal data class AssetFingerprint(val name: String, val bytes: Long, val sha256: String)
+
     /**
-     * 运行时必须的文件（引擎要求 msime-pinyin.db 与 msime-english.db 必须在场）。
-     * msime-pinyin.db 只是最小 schema 壳（约 2.3 MB），内置词条全部由 msime-pinyin.qj（青简 .qj Dictionary v1 只读 mmap 词典）提供。
-     * msime-bigram.bin / msime-trigram.bin 是整句词格打分的本地语言模型（各约 12 MB），
-     * 二者同时在场时整句排序与 msime 引擎一致，完全离线运行。
+     * 运行时必须的资产（引擎要求 msime-pinyin.db 与 msime-english.db 必须在场）。
+     * msime-pinyin.db 只是最小 schema 壳（约 2.3 MB），内置词条全部由 msime-pinyin.qj（青简 .qj Dictionary v1 只读 mmap 词典）提供；
+     * msime-bigram.bin / msime-trigram.bin 是整句词格打分的本地语言模型（各约 6 MB）。
+     * 清单同时是大小与 SHA-256 的唯一可信来源。
      */
-    private val RUNTIME_FILES = listOf(
-        "msime-pinyin.db",
-        "msime-pinyin.qj",
-        "msime-english.db",
-        "msime-scowl_Copyright.txt",
-        "msime-bigram.bin",
-        "msime-trigram.bin",
-        SENTENCE_MODEL_FILE,
-        "msime-nextword.bin",
+    internal val RUNTIME_FINGERPRINTS = listOf(
+        AssetFingerprint("msime-pinyin.db", 2_338_816L, "23454b234c6691fa8d48148322eadf9e955b8bbbcb4bc8beff6d97c0a12e0dd2"),
+        AssetFingerprint("msime-pinyin.qj", 18_908_032L, "3570cd1cb57087faa10d345f02f0039df1f136b0a83ec79f0051b3c88110870c"),
+        AssetFingerprint("msime-english.db", 28_672L, "925037df91ebf9f027ad25f9dd68501eb3135d64b053de27fd931d2e9f4b7e6b"),
+        AssetFingerprint("msime-scowl_Copyright.txt", 4_028L, "586063cc4345559d5347c6cdb73fbb4d1261118bb009a03530754df004419193"),
+        AssetFingerprint("msime-bigram.bin", 6_000_016L, "66dc9b78392fbc0bc9724ba43424b30d69eea8ec667875adf719d2adddcc9504"),
+        AssetFingerprint("msime-trigram.bin", 6_000_016L, "8e5a6df381dd1f33721ff77bd488132b19655c4a91a39d0966241b34803c3511"),
+        AssetFingerprint(SENTENCE_MODEL_FILE, SENTENCE_MODEL_BYTES, "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"),
+        AssetFingerprint("msime-nextword.bin", 2_103_303L, "d7fa81d0d643147b5ca4bc16577bb17e67891bbc8a1e1ab10a115894bda63d82"),
     )
+    internal val RERANK_FINGERPRINT = AssetFingerprint(
+        RERANK_FILE, RERANK_FILE_BYTES, "4c326243b1c04d37e037199ddbeb5506caba110ed574cb5de93bbb86212e7bee"
+    )
+
+    private val PINYIN_INDEX_EXPECTATION = RUNTIME_FINGERPRINTS.first { it.name == PINYIN_INDEX_FILE }
 
     /** 词典安装目标目录：filesDir/dict */
     fun targetDir(context: Context): File = File(context.filesDir, ASSET_DIR)
 
     /**
-     * 是否已安装且版本匹配（轻量检查，可在主线程调用；内部吞掉损坏文件的读取异常）。
+     * 完整校验：.ready 版本匹配 + 全部运行时资产精确大小与 SHA-256。
+     * 需要读取约 40 MB 文件，只能在后台线程调用。
      */
     fun isInstalled(context: Context): Boolean {
         val dir = targetDir(context)
-        val marker = File(dir, MARKER_NAME)
-        if (!marker.isFile) return false
-        val markerVersion = try {
-            marker.readText().trim()
-        } catch (e: Exception) {
-            Log.w(TAG, "读取词典标记失败，将重新安装", e)
+        if (!isMarkerCurrent(dir)) return false
+        if (!hasExpectedSizes(dir, RUNTIME_FINGERPRINTS)) return false
+        if (!isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE), PINYIN_INDEX_EXPECTATION.bytes)) return false
+        if (!verifyFingerprints(dir, RUNTIME_FINGERPRINTS)) {
+            Log.w(TAG, "运行时资产 SHA-256 校验失败，将重新安装")
             return false
         }
-        if (markerVersion != DATA_VERSION) return false
-        val filesOk = RUNTIME_FILES.all { name ->
-            val f = File(dir, name)
-            f.isFile && f.length() > 0L
+        return true
+    }
+
+    /**
+     * 轻量校验（可在主线程调用）：版本标记 + 精确文件大小 + 拼音索引魔数，不做全量哈希。
+     * 仅用于设置页状态展示；引擎启动/重置路径仍必须调用完整 [isInstalled]。
+     */
+    fun isInstalledFast(context: Context): Boolean {
+        val dir = targetDir(context)
+        if (!isMarkerCurrent(dir)) return false
+        if (!hasExpectedSizes(dir, RUNTIME_FINGERPRINTS)) return false
+        return isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE), PINYIN_INDEX_EXPECTATION.bytes)
+    }
+
+    private fun isMarkerCurrent(dir: File): Boolean {
+        val marker = File(dir, MARKER_NAME)
+        if (!marker.isFile) return false
+        return try {
+            marker.readText().trim() == DATA_VERSION
+        } catch (e: Exception) {
+            Log.w(TAG, "读取词典标记失败，将重新安装", e)
+            false
         }
-        if (!filesOk) return false
-        return isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE))
+    }
+
+    private fun hasExpectedSizes(dir: File, list: List<AssetFingerprint>): Boolean =
+        list.all { fp -> File(dir, fp.name).let { it.isFile && it.length() == fp.bytes } }
+
+    private fun verifyFingerprints(dir: File, list: List<AssetFingerprint>): Boolean {
+        for (fp in list) {
+            if (!verifyFile(File(dir, fp.name), fp)) {
+                Log.w(TAG, "资产校验失败: ${fp.name}")
+                return false
+            }
+        }
+        return true
+    }
+
+    internal fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        file.inputStream().use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
+    private fun verifyFile(file: File, fp: AssetFingerprint): Boolean {
+        if (!file.isFile || file.length() != fp.bytes) return false
+        return try {
+            if (fp.name == PINYIN_INDEX_FILE && !isPinyinIndexValid(file, fp.bytes)) return false
+            sha256Hex(file) == fp.sha256
+        } catch (e: Exception) {
+            Log.w(TAG, "读取资产失败: ${fp.name}", e)
+            false
+        }
     }
 
     /** 拼音词典指纹校验：长度必须等于随包资产长度，且前 8 字节为 QINGJIAN 魔数（只读 8 字节，开销可忽略）。 */
-    private fun isPinyinIndexValid(index: File): Boolean {
-        if (index.length() != PINYIN_INDEX_BYTES) return false
+    private fun isPinyinIndexValid(index: File, expectedBytes: Long): Boolean {
+        if (index.length() != expectedBytes) return false
         return try {
             val head = ByteArray(PINYIN_INDEX_MAGIC.length)
             index.inputStream().use { input ->
@@ -114,20 +176,20 @@ object DictInstaller {
         }
     }
 
-    /** 旧版已安装目录没有重排权重时，单独补齐这一小文件（不改变 .ready，不重装大词典） */
+    /** 旧版已安装目录没有重排权重时，单独补齐这一小文件（不改变 .ready，不重装大词典）。后台线程调用。 */
     fun ensureRerankModel(context: Context): Boolean {
         val dir = targetDir(context)
         val target = File(dir, RERANK_FILE)
-        if (target.isFile && target.length() == RERANK_FILE_BYTES) return true
+        if (verifyFile(target, RERANK_FINGERPRINT)) return true
         if (!dir.exists() && !dir.mkdirs()) return false
         return try {
             val tmp = File(dir, "$RERANK_FILE.tmp")
-            val copied = copyAssetToTmp(context.assets, RERANK_FILE, tmp)
-            if (copied <= 0L || !replaceAtomically(tmp, target)) {
+            val copied = copyAssetToTmp(context.assets, RERANK_FINGERPRINT, tmp)
+            if (copied == null || !replaceAtomically(tmp, target)) {
                 tmp.delete()
                 false
             } else {
-                true
+                verifyFile(target, RERANK_FINGERPRINT)
             }
         } catch (e: Exception) {
             Log.w(TAG, "补齐重排权重失败", e)
@@ -153,20 +215,20 @@ object DictInstaller {
         val totalStart = SystemClock.elapsedRealtime()
         var totalBytes = 0L
         try {
-            for (name in RUNTIME_FILES + RERANK_FILE) {
+            for (fp in RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT) {
                 val start = SystemClock.elapsedRealtime()
-                val target = File(dir, name)
-                val tmp = File(dir, "$name.tmp")
-                val copied = copyAssetToTmp(assets, name, tmp)
-                if (!replaceAtomically(tmp, target)) {
+                val target = File(dir, fp.name)
+                val tmp = File(dir, "${fp.name}.tmp")
+                val copied = copyAssetToTmp(assets, fp, tmp)
+                if (copied == null || !replaceAtomically(tmp, target)) {
                     tmp.delete()
-                    Log.e(TAG, "替换词典文件失败: $tmp -> $target")
+                    Log.e(TAG, "替换词典文件失败或哈希不符: $tmp -> $target")
                     return false
                 }
                 totalBytes += copied
                 Log.i(
                     TAG,
-                    "解压 $name -> ${target.length() / 1024} KB，用时 ${SystemClock.elapsedRealtime() - start} ms"
+                    "解压 ${fp.name} -> ${target.length() / 1024} KB，用时 ${SystemClock.elapsedRealtime() - start} ms"
                 )
             }
         } catch (e: Exception) {
@@ -174,9 +236,9 @@ object DictInstaller {
             return false
         }
 
-        // 落地后再核对拼音索引指纹；不符则不写 .ready，下次启动强制重装，避免旧读端读到不匹配索引
-        if (!isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE))) {
-            Log.e(TAG, "词典安装后拼音索引校验失败: $dir/$PINYIN_INDEX_FILE")
+        // 落地后再全量复核大小/魔数/SHA-256；不符则不写 .ready，下次启动强制重装
+        if (!verifyFingerprints(dir, RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT)) {
+            Log.e(TAG, "词典安装后资产完整性校验失败: $dir")
             return false
         }
 
@@ -213,22 +275,30 @@ object DictInstaller {
         }
     }
 
-    private fun copyAssetToTmp(assets: AssetManager, name: String, tmp: File): Long {
+    /** 拷贝资产并流式计算 SHA-256；大小或哈希与清单不符时返回 null（不落盘为正式文件）。 */
+    private fun copyAssetToTmp(assets: AssetManager, fp: AssetFingerprint, tmp: File): Long? {
         var copied = 0L
         val buf = ByteArray(64 * 1024)
+        val digest = MessageDigest.getInstance("SHA-256")
         FileOutputStream(tmp).use { fos ->
             BufferedOutputStream(fos, 64 * 1024).use { out ->
-                assets.open("$ASSET_DIR/$name").use { input ->
+                assets.open("$ASSET_DIR/${fp.name}").use { input ->
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        digest.update(buf, 0, n)
                         copied += n
                     }
                 }
                 out.flush()
                 fos.fd.sync()
             }
+        }
+        val hex = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        if (copied != fp.bytes || hex != fp.sha256) {
+            Log.e(TAG, "资产哈希不符: ${fp.name} bytes=$copied/${fp.bytes} sha256=$hex")
+            return null
         }
         return copied
     }

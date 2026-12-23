@@ -1,0 +1,520 @@
+//! 累计选择次数学习与异步有界持久化。
+//!
+//! 热路径只读写内存 `usage_cache`，磁盘写回交给单后台线程批量合并事务；
+//! 队列容量固定，满时非阻塞丢弃并计数，避免极端负载下阻塞按键/选词线程。
+
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::Connection;
+
+use super::*;
+
+/// 异步写队列容量上限（约 1000 次选择的缓冲；后台每 250ms 或 128 条即落盘）
+const USAGE_WRITE_QUEUE_CAPACITY: usize = 1024;
+/// 队列满导致的丢弃次数（仅观测，不暴露输入内容）
+static USAGE_WRITE_DROPPED: AtomicU64 = AtomicU64::new(0);
+
+/// 一次上屏学习记录，用于「退格删光重打」撤销。
+pub(super) struct RecentCommit {
+    pub(super) context: String,
+    pub(super) word: String,
+    /// 尚未被退格删掉的字符数；删到 0 表示刚上屏的文字已整段删除，等待重打撤销。
+    pub(super) remaining_chars: usize,
+}
+
+/// v0.9.101 累计频率学习：把预编辑串规范化为“编码/上下文”键。
+/// `ni'hao` 与 `nihao` 归一到同一上下文；空串（联想态/非拼音态）返回空，不参与累计排序。
+/// 常见纯小写编码零分配借用；仅含大写/撇号等才分配归一化串。
+pub(super) fn normalize_usage_context(preedit: &str) -> Cow<'_, str> {
+    if preedit.bytes().all(|b| b.is_ascii_lowercase()) {
+        Cow::Borrowed(preedit)
+    } else {
+        Cow::Owned(
+            preedit
+                .bytes()
+                .filter(|b| b.is_ascii_lowercase())
+                .map(char::from)
+                .collect(),
+        )
+    }
+}
+
+/// 异步累计次数写消息：只传小字符串/整数，主线程选择路径不触碰 SQLite 磁盘事务。
+enum UsageWrite {
+    Upsert {
+        context: String,
+        word: String,
+        count: u32,
+        updated_at: i64,
+    },
+    Shutdown,
+}
+
+/// 后台批量写线程：每批合并事务提交（HPFS 单次 commit 约 5–15ms，同步写会拖慢选词），
+/// 空闲 250ms（用户停顿）或积压 128 条才落盘，避免连续输入期间与按键抢 I/O；
+/// 连接用 WAL 日志 + synchronous=FULL，保证已提交批落盘（与下方 PRAGMA 实现一致）；
+/// Drop/shutdown 时发送 Shutdown 并 join，保证重启/重置测试读到最新计数。
+pub(super) struct UsageWriter {
+    tx: Option<std::sync::mpsc::SyncSender<UsageWrite>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl UsageWriter {
+    pub(super) fn spawn(path: PathBuf) -> Option<Self> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<UsageWrite>(USAGE_WRITE_QUEUE_CAPACITY);
+        let handle = std::thread::Builder::new()
+            .name("milanime-usage-writer".to_owned())
+            .spawn(move || usage_writer_loop(path, rx))
+            .ok()?;
+        Some(Self {
+            tx: Some(tx),
+            handle: Some(handle),
+        })
+    }
+
+    /// 热路径只做非阻塞有界入队；队列满时丢弃并计入观测计数，绝不阻塞选词线程。
+    fn send(&self, msg: UsageWrite) {
+        if let Some(tx) = self.tx.as_ref() {
+            if let Err(std::sync::mpsc::TrySendError::Full(_)) = tx.try_send(msg) {
+                USAGE_WRITE_DROPPED.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+impl Drop for UsageWriter {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            // Shutdown 必须送达：队列满时等待后台写线程腾出槽位，而不是 try_send 丢弃。
+            let _ = tx.send(UsageWrite::Shutdown);
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn flush_usage_batch(
+    conn: &mut Connection,
+    pending: &mut HashMap<(String, String), (u32, i64)>,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let Ok(tx) = conn.transaction() else {
+        return;
+    };
+    {
+        let Ok(mut upsert) = tx.prepare_cached(
+            "INSERT INTO candidate_usage_counts(context, word, use_count, updated_at)\n\
+             VALUES (?1, ?2, ?3, ?4)\n\
+             ON CONFLICT(context, word) DO UPDATE SET\n\
+                 use_count = excluded.use_count,\n\
+                 updated_at = excluded.updated_at",
+        ) else {
+            return;
+        };
+        let Ok(mut delete) = tx.prepare_cached(
+            "DELETE FROM candidate_usage_counts WHERE context = ?1 AND word = ?2",
+        ) else {
+            return;
+        };
+        for ((context, word), (count, updated_at)) in pending.iter() {
+            if *count == 0 {
+                // 退格撤销把计数减到 0：删行，重启后不再影响排序。
+                let _ = delete.execute(rusqlite::params![context, word]);
+            } else {
+                let _ = upsert.execute(rusqlite::params![context, word, *count as i64, *updated_at]);
+            }
+        }
+    }
+    if tx.commit().is_ok() {
+        pending.clear();
+    }
+}
+
+fn usage_writer_loop(
+    path: PathBuf,
+    rx: std::sync::mpsc::Receiver<UsageWrite>,
+) {
+    let Ok(mut conn) = Connection::open(path) else {
+        // 打不开库也要把通道耗尽到 Shutdown，避免 sender 阻塞/泄漏。
+        while let Ok(msg) = rx.recv() {
+            if matches!(msg, UsageWrite::Shutdown) {
+                break;
+            }
+        }
+        return;
+    };
+    let _ = conn.busy_timeout(Duration::from_millis(1500));
+    // 学习写回使用 WAL + FULL：单次事务要么完整落盘要么保持旧值，进程被杀不丢已提交批；
+    // 写线程独立于按键线程，耐久性不增加选词路径延迟。
+    let _ = conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
+    let mut ready = ensure_usage_table(&conn);
+    let mut pending: HashMap<(String, String), (u32, i64)> = HashMap::new();
+    loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(UsageWrite::Upsert {
+                context,
+                word,
+                count,
+                updated_at,
+            }) => {
+                pending.insert((context, word), (count, updated_at));
+                let mut shutdown = false;
+                while let Ok(msg) = rx.try_recv() {
+                    match msg {
+                        UsageWrite::Upsert {
+                            context,
+                            word,
+                            count,
+                            updated_at,
+                        } => {
+                            pending.insert((context, word), (count, updated_at));
+                        }
+                        UsageWrite::Shutdown => {
+                            shutdown = true;
+                            break;
+                        }
+                    }
+                }
+                if pending.len() >= 128 || shutdown {
+                    if !ready {
+                        ready = ensure_usage_table(&conn);
+                    }
+                    if ready {
+                        flush_usage_batch(&mut conn, &mut pending);
+                    } else if shutdown {
+                        pending.clear();
+                    }
+                }
+                if shutdown {
+                    break;
+                }
+            }
+            Ok(UsageWrite::Shutdown) => {
+                if !ready {
+                    ready = ensure_usage_table(&conn);
+                }
+                if ready {
+                    flush_usage_batch(&mut conn, &mut pending);
+                }
+                break;
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if !pending.is_empty() {
+                    if !ready {
+                        ready = ensure_usage_table(&conn);
+                    }
+                    if ready {
+                        flush_usage_batch(&mut conn, &mut pending);
+                    }
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                if !ready {
+                    ready = ensure_usage_table(&conn);
+                }
+                if ready {
+                    flush_usage_batch(&mut conn, &mut pending);
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// 异步写线程首次启动时建累计次数表（IF NOT EXISTS）。
+fn ensure_usage_table(conn: &Connection) -> bool {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS candidate_usage_counts (\n\
+             context TEXT NOT NULL,\n\
+             word TEXT NOT NULL,\n\
+             use_count INTEGER NOT NULL DEFAULT 0,\n\
+             updated_at INTEGER NOT NULL DEFAULT 0,\n\
+             PRIMARY KEY (context, word)\n\
+         );\n\
+         CREATE INDEX IF NOT EXISTS idx_candidate_usage_counts_context\n\
+             ON candidate_usage_counts(context);",
+    )
+    .is_ok()
+}
+
+/// 初始化时一次性把累计次数表载入内存（仅此刻开 SQLite；之后按键/选词/排序均零 SQLite 访问）。
+/// 表不存在（新库/重置后）返回空缓存；载入的 map 同时作为 `usage_any_learned` 判定。
+pub(super) fn load_usage_cache(path: &Path) -> (HashMap<String, HashMap<String, u32>>, bool) {
+    let mut cache: HashMap<String, HashMap<String, u32>> = HashMap::new();
+    let Ok(conn) = Connection::open(path) else {
+        return (cache, false);
+    };
+    let _ = conn.busy_timeout(Duration::from_millis(300));
+    let Ok(mut stmt) = conn.prepare("SELECT context, word, use_count FROM candidate_usage_counts") else {
+        return (cache, false);
+    };
+    let Ok(mut rows) = stmt.query([]) else {
+        return (cache, false);
+    };
+    while let Ok(Some(row)) = rows.next() {
+        let context: String = row.get(0).unwrap_or_default();
+        let word: String = row.get(1).unwrap_or_default();
+        let count: i64 = row.get(2).unwrap_or(0);
+        if !context.is_empty() && !word.is_empty() && count > 0 {
+            cache
+                .entry(context)
+                .or_default()
+                .insert(word, count.min(u32::MAX as i64) as u32);
+        }
+    }
+    let any = !cache.is_empty();
+    (cache, any)
+}
+
+/// 把内存中的累计次数持久化到后台写线程（count=0 表示删除该行，用于撤销上次学习）。
+fn persist_usage_count(engine: &mut Engine, context: &str, word: &str, count: u32) {
+    if engine.usage_writer.is_none() {
+        engine.usage_writer = UsageWriter::spawn(engine.usage_db_path.clone());
+    }
+    let updated_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if let Some(writer) = engine.usage_writer.as_ref() {
+        writer.send(UsageWrite::Upsert {
+            context: context.to_owned(),
+            word: word.to_owned(),
+            count,
+            updated_at,
+        });
+    }
+}
+
+/// 记录一次候选选择：累计次数 +1（内存立即生效）并异步批量写库，不阻塞选词主线程。
+fn record_candidate_usage(engine: &mut Engine, context: &str, word: &str) {
+    if !engine.learning || context.is_empty() || word.is_empty() {
+        return;
+    }
+    let map = engine.usage_cache.entry(context.to_owned()).or_default();
+    let entry = map.entry(word.to_owned()).or_insert(0);
+    *entry = entry.saturating_add(1);
+    let count = *entry;
+    engine.usage_any_learned = true;
+    persist_usage_count(engine, context, word, count);
+}
+
+/// 撤销一次已记录的学习：计数减 1，减到 0 时从内存和磁盘删除。
+fn undo_candidate_usage(engine: &mut Engine, context: &str, word: &str) -> bool {
+    let new_count = {
+        let Some(map) = engine.usage_cache.get_mut(context) else {
+            return false;
+        };
+        let Some(count) = map.get_mut(word) else {
+            return false;
+        };
+        let previous = *count;
+        if previous <= 1 {
+            map.remove(word);
+            if map.is_empty() {
+                engine.usage_cache.remove(context);
+            }
+            0
+        } else {
+            *count = previous - 1;
+            *count
+        }
+    };
+    persist_usage_count(engine, context, word, new_count);
+    true
+}
+
+/// 上屏学习 + 退格删光重打撤销：
+/// - 正常上屏：累计次数 +1，并记下「上下文 / 词 / 剩余字符数」；
+/// - 退格把刚上屏的词整段删光后，重打同一上下文若换词，先撤销上一次累计次数再记新词；
+/// - 若重打同一上下文仍是同一个词，不重复计数，保持一次学习；
+/// - 私有输入（learning=false）完全不写，但已有学习读取与排序不受影响。
+pub(super) fn learn_selected_candidate(engine: &mut Engine, context: &str, word: &str) {
+    if !engine.learning || context.is_empty() || word.is_empty() {
+        return;
+    }
+    let mut record_new = true;
+    if let Some(last) = engine.recent_commits.pop_back() {
+        if last.remaining_chars == 0 && last.context == context {
+            if last.word == word {
+                record_new = false;
+            } else {
+                let _ = undo_candidate_usage(engine, &last.context, &last.word);
+            }
+        }
+    }
+    if record_new {
+        record_candidate_usage(engine, context, word);
+    }
+    engine.recent_commits.push_back(RecentCommit {
+        context: context.to_owned(),
+        word: word.to_owned(),
+        remaining_chars: word.chars().count().max(1),
+    });
+    while engine.recent_commits.len() > 4 {
+        engine.recent_commits.pop_front();
+    }
+}
+
+/// noteBackspace()：通知引擎输入框里刚上屏的文字被退格删掉了一个字符。
+/// 只影响「删光重打撤销」状态机，不直接改学习数据；组字中的退格由引擎自行处理，不走这里。
+pub fn note_backspace() {
+    ENGINE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(engine) = borrow.as_mut() else {
+            return;
+        };
+        if !engine.learning {
+            return;
+        }
+        if let Some(last) = engine.recent_commits.back_mut() {
+            if last.remaining_chars > 0 {
+                last.remaining_chars -= 1;
+            }
+        }
+    });
+}
+
+/// 测试/诊断用：读取某上下文下某词的累计选择次数（内存缓存，不访问磁盘）。
+pub fn learned_usage_count(context: &str, word: &str) -> u32 {
+    let normalized = normalize_usage_context(context);
+    ENGINE.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .and_then(|engine| engine.usage_cache.get(normalized.as_ref()))
+            .and_then(|map| map.get(word).copied())
+            .unwrap_or(0)
+    })
+}
+
+/// v0.9.101 累计频率排序：在原有静态/神经/句模型重排完成后，按「选择次数降序」稳定排序；
+/// 次数相同保持原有相对顺序；最后仍只保留前 MAX_CANDIDATES(40) 个。
+pub(super) fn apply_usage_order(engine: &mut Engine) {
+    if !engine.usage_any_learned {
+        return;
+    }
+    let n = engine.snapshot_buf.candidates.len();
+    if n < 2 || engine.snapshot_buf.prediction {
+        return;
+    }
+    let context = normalize_usage_context(&engine.snapshot_buf.preedit);
+    let context_key = context.as_ref();
+    if context_key.is_empty() {
+        return;
+    }
+    let Some(counts) = engine.usage_cache.get(context_key) else {
+        return;
+    };
+    if counts.is_empty() {
+        return;
+    }
+    let mut order = [0usize; MAX_CANDIDATES];
+    let mut usage_counts = [0u32; MAX_CANDIDATES];
+    let mut any_used = false;
+    for i in 0..n {
+        order[i] = i;
+        // v0.9.103：每键先查一次表，避免比较器内反复字符串哈希查找。
+        let c = counts
+            .get(engine.snapshot_buf.candidates[i].as_str())
+            .copied()
+            .unwrap_or(0);
+        usage_counts[i] = c;
+        if c > 0 {
+            any_used = true;
+        }
+    }
+    if !any_used {
+        return;
+    }
+    let sources = &engine.snapshot_buf.sources;
+    order[..n].sort_by(|&a, &b| {
+        // 累计频率只允许在同一硬分桶内提前，绝不能把纠错/模糊候选推到精确候选之前。
+        let la = candidate_layer(sources.get(a).copied().unwrap_or(CAND_SOURCE_EXACT));
+        let lb = candidate_layer(sources.get(b).copied().unwrap_or(CAND_SOURCE_EXACT));
+        la.cmp(&lb)
+            .then_with(|| usage_counts[b].cmp(&usage_counts[a]))
+            .then_with(|| a.cmp(&b))
+    });
+    let mut dest = [0usize; MAX_CANDIDATES];
+    for (new_pos, &old_idx) in order[..n].iter().enumerate() {
+        dest[old_idx] = new_pos;
+    }
+    if (0..n).all(|i| dest[i] == i) {
+        return;
+    }
+    apply_permutation(&mut engine.snapshot_buf.candidates[..n], &dest[..n]);
+    apply_permutation(&mut engine.snapshot_buf.sources[..n], &dest[..n]);
+}
+
+/// 按 `dest[旧下标] = 新下标` 原地重排（不分配，`String` 通过 `mem::take/swap` 搬移保持原有堆缓冲）。
+pub(super) fn apply_permutation<T: Default>(arr: &mut [T], dest: &[usize]) {
+    let n = dest.len();
+    let mut visited = [false; CANDIDATE_POOL_LIMIT];
+    for start in 0..n {
+        if dest[start] == start || visited[start] {
+            continue;
+        }
+        let mut pos = start;
+        let mut carry = std::mem::take(&mut arr[pos]);
+        loop {
+            visited[pos] = true;
+            let next = dest[pos];
+            std::mem::swap(&mut carry, &mut arr[next]);
+            pos = next;
+            if pos == start {
+                break;
+            }
+        }
+    }
+}
+
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_writer_queue_is_bounded_and_flushes() {
+        assert!(USAGE_WRITE_QUEUE_CAPACITY > 0 && USAGE_WRITE_QUEUE_CAPACITY <= 4096);
+        let path = std::env::temp_dir().join(format!("milanime-usage-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            assert!(ensure_usage_table(&conn));
+        }
+        {
+            let writer = UsageWriter::spawn(path.clone()).expect("writer spawn");
+            writer.send(UsageWrite::Upsert {
+                context: "nihao".to_owned(),
+                word: "你好".to_owned(),
+                count: 3,
+                updated_at: 1,
+            });
+            writer.send(UsageWrite::Upsert {
+                context: "nihao".to_owned(),
+                word: "拟好".to_owned(),
+                count: 1,
+                updated_at: 2,
+            });
+            // drop 时发送 Shutdown 并 join，批量落盘
+        }
+        let conn = Connection::open(&path).unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT use_count FROM candidate_usage_counts WHERE context='nihao' AND word='你好'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 3);
+        drop(conn);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.to_string_lossy(), suffix));
+        }
+    }
+}
