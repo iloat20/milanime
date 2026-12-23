@@ -251,6 +251,21 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setLearningEnabled<'local>
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// setAutocorrectEnabled(enabled: Boolean) -> Boolean：开关拼音自动纠错（重建会话，保留个人短语）
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_setAutocorrectEnabled<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    enabled: jboolean,
+) -> jboolean {
+    unowned_env
+        .with_env(|_env| -> JniResult<jboolean> {
+            let ok = engine::set_autocorrect_enabled(enabled != JNI_FALSE);
+            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// setFuzzyEnabled(enabled: Boolean) -> Boolean：开关全拼模糊音（重建会话，保留个人短语）
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_setFuzzyEnabled<'local>(

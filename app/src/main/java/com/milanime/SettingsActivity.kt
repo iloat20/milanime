@@ -395,6 +395,18 @@ class SettingsActivity : Activity() {
             topMargin = dp(6)
         })
         root.addView(hintText("开启后全部 12 组模糊音在完整拼音、简拼、混合简拼中生效（如 zongguo→中国、senhuogf→神火股份、un/ong、前后鼻音等）；关闭后严格按所打拼音匹配。返回键盘后生效。"))
+        val autocorrectSw = Switch(this).apply {
+            text = "自动纠正拼音笔误（相邻键误触、字母颠倒、漏打/多打）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.autocorrectEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setAutocorrectEnabled(this@SettingsActivity, checked)
+            }
+        }
+        root.addView(autocorrectSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        root.addView(hintText("只在当前拼音无法正常切分、或出现末尾重复字母/相邻换位等明显笔误时触发；原样拼音有合法候选时纠错不会抢占首位。关闭后不再探测或合并纠错候选，适合输入人名、术语等场景。返回键盘后生效。"))
         val neuralSw = Switch(this).apply {
             text = this@SettingsActivity.getString(R.string.settings_neural_rerank)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
