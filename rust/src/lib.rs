@@ -323,6 +323,21 @@ pub extern "system" fn Java_com_milanime_NativeBridge_shutdown<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// trimMemory()：内存压力回调，释放纯查询缓存（词库页/整句/联想/模糊/句模型续算），
+/// 不改变当前组字与学习数据。必须在拥有引擎的线程调用。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_trimMemory<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    unowned_env
+        .with_env(|_env| -> JniResult<()> {
+            engine::trim_memory_caches();
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// v0.9.101 候选传输协议：把来源标签合并为一个与候选等长的数字串（'0'..'6'），
 /// 候选数组直接传干净词面；Kotlin 不再对每个候选 `substring(2)` 解析，Rust 也不再维护每候选编码串。
 /// 打包格式：[composing("1"/"0"), preedit, prediction("1"/"0"), sources("012..."), 候选...]

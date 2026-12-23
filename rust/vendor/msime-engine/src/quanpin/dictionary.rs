@@ -69,10 +69,13 @@ mod path_page;
 
 use path_page::PathPage;
 
-pub const CACHE_CAPACITY: usize = 128;
+pub const CACHE_CAPACITY: usize = 64;
 /// 对外只暴露前 80 条（宿主 MAX_CANDIDATES）；热路径内部只保留略多于 80 条，
 /// 避免每次按键克隆/排序数百条永不展示的候选（实测 dict 段 8ms 的主因）。
 pub const HOT_RESULT_LIMIT: usize = 96;
+/// 进程级模糊候选热缓存容量上限（旧拥有型 + 新共享型各一份；按真实输入压测，
+/// 512 条在常见输入覆盖后常驻堆约 5 MB，收敛到 96 条保留热键命中并限制常驻内存）。
+const HOT_FUZZY_CACHE_CAPACITY: usize = 48;
 /// 只读词典模糊路径结果的全局热缓存（键：规则位 + 切分串）。
 static HOT_FUZZY_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(u32, String), Vec<WordItem>>>> =
     std::sync::OnceLock::new();
@@ -81,13 +84,23 @@ static HOT_FUZZY_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::H
 static HOT_FUZZY_ARC_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<u32, std::collections::HashMap<String, Arc<Vec<WordItem>>>>>,
 > = std::sync::OnceLock::new();
-pub const TYPO_SPAN_CACHE_CAPACITY: usize = 512;
+
+/// 释放进程级模糊候选缓存（宿主 shutdown/内存回收时调用）。
+pub fn clear_hot_fuzzy_caches() {
+    if let Some(cache) = HOT_FUZZY_CACHE.get() {
+        if let Ok(mut map) = cache.lock() { map.clear(); }
+    }
+    if let Some(cache) = HOT_FUZZY_ARC_CACHE.get() {
+        if let Ok(mut map) = cache.lock() { map.clear(); }
+    }
+}
+pub const TYPO_SPAN_CACHE_CAPACITY: usize = 96;
 /// 词网格的跨度查询结果按跨度缓存的条数。九键每按一键要对几十条切分各解一次词网格，这些切分大量共用同样的跨度，下一键又会重复上一键的大部分跨度，所以容量按一次长输入里出现的不同跨度数来定。
-pub const LATTICE_SPAN_CACHE_CAPACITY: usize = 4096;
+pub const LATTICE_SPAN_CACHE_CAPACITY: usize = 512;
 /// 按切分缓存的词典原始行（`query_segments_keyed_flat`、单字母的 `query_initial`、`query_longer_phrases` 和模糊前缀的批量查询）每种的条数。`cache` 只有 128 条，九键一键的几十条切分会把它整个挤掉；这一层只存与查询方式无关的词典行，命中时与直接查库完全一样。
-pub const ROW_CACHE_CAPACITY: usize = 512;
+pub const ROW_CACHE_CAPACITY: usize = 128;
 /// 按音节缓存的整句解码结果条数。九键每按一个数字要对二十条上下的切分各解一次整句，其中约三分之一是同一次刷新或上一个数字已经解过的音节串（同一条备选切分挂在好几条九键路径下）；一个长词打下来不同的音节串有两三百条。每条只存解码出的几条句子，内存很小。
-pub const SENTENCE_DECODE_CACHE_CAPACITY: usize = 512;
+pub const SENTENCE_DECODE_CACHE_CAPACITY: usize = 96;
 /// `RowCacheBatch` 一段读事务最长持续的时间。词典的忙等待上限 `BUSY_TIMEOUT` 是 250 ms，这一段要远小于它，别的连接提交时才不会因为一次长刷新等到超时。
 const ROW_CACHE_BATCH_SPAN: Duration = Duration::from_millis(20);
 /// A single-letter query returns at most this many rows until `expand_initial_candidates`.
@@ -982,7 +995,7 @@ impl QuanpinDictionary {
             .lock()
         {
             let total: usize = map.values().map(std::collections::HashMap::len).sum();
-            if total < 512 {
+            if total < HOT_FUZZY_CACHE_CAPACITY {
                 map.entry(options.rules)
                     .or_default()
                     .insert(segmentation.to_owned(), Arc::clone(&rows));
@@ -1074,7 +1087,7 @@ impl QuanpinDictionary {
             result.truncate(HOT_RESULT_LIMIT);
         }
         if let Ok(mut map) = HOT_FUZZY_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new())).lock() {
-            if map.len() < 512 { map.insert((options.rules, segmentation.to_string()), result.clone()); }
+            if map.len() < HOT_FUZZY_CACHE_CAPACITY { map.insert((options.rules, segmentation.to_string()), result.clone()); }
         }
         self.fuzzy_cache.insert(
             hash,

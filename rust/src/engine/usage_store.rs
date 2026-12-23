@@ -15,6 +15,10 @@ use super::*;
 const USAGE_WRITE_QUEUE_CAPACITY: usize = 1024;
 /// 队列满导致的丢弃次数（仅观测，不暴露输入内容）
 static USAGE_WRITE_DROPPED: AtomicU64 = AtomicU64::new(0);
+/// 累计次数内存缓存的硬上限：避免长期使用后上下文×词条无限增长常驻堆。
+/// 超限时按次数淘汰冷门条目（DB 保留原始记录，重启只载入高次数子集）。
+pub(super) const USAGE_CACHE_MAX_ENTRIES: usize = 16_384;
+pub(super) const USAGE_CACHE_MAX_CONTEXTS: usize = 1_024;
 
 /// 一次上屏学习记录，用于「退格删光重打」撤销。
 pub(super) struct RecentCommit {
@@ -245,26 +249,49 @@ fn ensure_usage_table(conn: &Connection) -> bool {
 /// 初始化时一次性把累计次数表载入内存（仅此刻开 SQLite；之后按键/选词/排序均零 SQLite 访问）。
 /// 表不存在（新库/重置后）返回空缓存；载入的 map 同时作为 `usage_any_learned` 判定。
 pub(super) fn load_usage_cache(path: &Path) -> (HashMap<String, HashMap<String, u32>>, bool) {
+    load_usage_cache_limited(path, USAGE_CACHE_MAX_ENTRIES, USAGE_CACHE_MAX_CONTEXTS)
+}
+
+fn load_usage_cache_limited(
+    path: &Path,
+    max_entries: usize,
+    max_contexts: usize,
+) -> (HashMap<String, HashMap<String, u32>>, bool) {
     let mut cache: HashMap<String, HashMap<String, u32>> = HashMap::new();
     let Ok(conn) = Connection::open(path) else {
         return (cache, false);
     };
     let _ = conn.busy_timeout(Duration::from_millis(300));
-    let Ok(mut stmt) = conn.prepare("SELECT context, word, use_count FROM candidate_usage_counts") else {
+    // 按次数从高到低载入，内存只保留高频子集；表本身不需要为了启动常驻全量。
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT context, word, use_count FROM candidate_usage_counts \
+         WHERE use_count > 0 ORDER BY use_count DESC, updated_at DESC LIMIT ?1",
+    ) else {
         return (cache, false);
     };
-    let Ok(mut rows) = stmt.query([]) else {
+    let Ok(mut rows) = stmt.query(rusqlite::params![max_entries as i64]) else {
         return (cache, false);
     };
+    let mut entries = 0usize;
     while let Ok(Some(row)) = rows.next() {
         let context: String = row.get(0).unwrap_or_default();
         let word: String = row.get(1).unwrap_or_default();
         let count: i64 = row.get(2).unwrap_or(0);
-        if !context.is_empty() && !word.is_empty() && count > 0 {
-            cache
-                .entry(context)
-                .or_default()
-                .insert(word, count.min(u32::MAX as i64) as u32);
+        if context.is_empty() || word.is_empty() || count <= 0 {
+            continue;
+        }
+        let known_context = cache.contains_key(&context);
+        if !known_context && cache.len() >= max_contexts {
+            continue;
+        }
+        let map = cache.entry(context).or_default();
+        if map.contains_key(&word) {
+            continue;
+        }
+        map.insert(word, count.min(u32::MAX as i64) as u32);
+        entries += 1;
+        if entries >= max_entries {
+            break;
         }
     }
     let any = !cache.is_empty();
@@ -290,16 +317,77 @@ fn persist_usage_count(engine: &mut Engine, context: &str, word: &str, count: u3
     }
 }
 
+/// 超过硬上限时淘汰冷门条目：先收敛上下文数量，再按次数升序淘汰约 10% 词条。
+/// 返回淘汰后的总词条数；只在超过上限的罕见时刻调用，不在按键热路径做 O(n) 扫描。
+pub(super) fn trim_usage_cache(
+    cache: &mut HashMap<String, HashMap<String, u32>>,
+    max_entries: usize,
+    max_contexts: usize,
+) -> usize {
+    if cache.len() > max_contexts {
+        let mut context_totals: Vec<(u64, String)> = cache
+            .iter()
+            .map(|(ctx, words)| (words.values().map(|&c| c as u64).sum(), ctx.clone()))
+            .collect();
+        context_totals.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let mut target_contexts = (max_contexts * 9 / 10).max(1);
+        if target_contexts >= cache.len() {
+            target_contexts = max_contexts;
+        }
+        let remove = cache.len().saturating_sub(target_contexts);
+        for (_, ctx) in context_totals.into_iter().take(remove) {
+            cache.remove(&ctx);
+        }
+    }
+    let mut total: usize = cache.values().map(HashMap::len).sum();
+    if total <= max_entries {
+        return total;
+    }
+    let target = (max_entries * 9 / 10).max(1);
+    let mut all: Vec<(u32, String, String)> = Vec::with_capacity(total);
+    for (ctx, words) in cache.iter() {
+        for (word, &count) in words.iter() {
+            all.push((count, ctx.clone(), word.clone()));
+        }
+    }
+    all.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+    let remove = total.saturating_sub(target);
+    for (_, ctx, word) in all.into_iter().take(remove) {
+        if let Some(words) = cache.get_mut(&ctx) {
+            if words.remove(&word).is_some() {
+                total -= 1;
+            }
+            if words.is_empty() {
+                cache.remove(&ctx);
+            }
+        }
+    }
+    total
+}
+
 /// 记录一次候选选择：累计次数 +1（内存立即生效）并异步批量写库，不阻塞选词主线程。
 fn record_candidate_usage(engine: &mut Engine, context: &str, word: &str) {
     if !engine.learning || context.is_empty() || word.is_empty() {
         return;
     }
+    let known_context = engine.usage_cache.contains_key(context);
     let map = engine.usage_cache.entry(context.to_owned()).or_default();
     let entry = map.entry(word.to_owned()).or_insert(0);
+    if *entry == 0 {
+        engine.usage_cache_entries += 1;
+    }
     *entry = entry.saturating_add(1);
     let count = *entry;
     engine.usage_any_learned = true;
+    if engine.usage_cache_entries > USAGE_CACHE_MAX_ENTRIES
+        || (!known_context && engine.usage_cache.len() > USAGE_CACHE_MAX_CONTEXTS)
+    {
+        engine.usage_cache_entries = trim_usage_cache(
+            &mut engine.usage_cache,
+            USAGE_CACHE_MAX_ENTRIES,
+            USAGE_CACHE_MAX_CONTEXTS,
+        );
+    }
     persist_usage_count(engine, context, word, count);
 }
 
@@ -315,6 +403,7 @@ fn undo_candidate_usage(engine: &mut Engine, context: &str, word: &str) -> bool 
         let previous = *count;
         if previous <= 1 {
             map.remove(word);
+            engine.usage_cache_entries = engine.usage_cache_entries.saturating_sub(1);
             if map.is_empty() {
                 engine.usage_cache.remove(context);
             }
@@ -513,6 +602,53 @@ mod tests {
             .unwrap();
         assert_eq!(count, 3);
         drop(conn);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.to_string_lossy(), suffix));
+        }
+    }
+
+    #[test]
+    fn usage_cache_trim_keeps_highest_counts_and_bounds_entries_contexts() {
+        let mut cache: HashMap<String, HashMap<String, u32>> = HashMap::new();
+        for c in 0..10 {
+            let mut words = HashMap::new();
+            for w in 0..5 {
+                words.insert(format!("w{c}-{w}"), (c * 5 + w + 1) as u32);
+            }
+            cache.insert(format!("ctx{c}"), words);
+        }
+        let kept = trim_usage_cache(&mut cache, 24, 4);
+        assert!(kept <= 24, "entries bounded: {kept}");
+        assert!(cache.len() <= 4, "contexts bounded: {}", cache.len());
+        // 最高频词条必须保留，且不存在空上下文。
+        assert!(cache.get("ctx9").is_some_and(|m| m.contains_key("w9-4")));
+        assert!(cache.values().all(|m| !m.is_empty()));
+        assert_eq!(cache.values().map(HashMap::len).sum::<usize>(), kept);
+    }
+
+    #[test]
+    fn usage_cache_load_is_limited_to_highest_counts() {
+        let path = std::env::temp_dir().join(format!("milanime-usage-load-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let conn = Connection::open(&path).unwrap();
+            assert!(ensure_usage_table(&conn));
+            for c in 0..4 {
+                for w in 0..5 {
+                    conn.execute(
+                        "INSERT INTO candidate_usage_counts(context, word, use_count, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                        rusqlite::params![format!("ctx{c}"), format!("w{w}"), (c * 5 + w + 1) as i64, 1i64],
+                    ).unwrap();
+                }
+            }
+        }
+        let (cache, any) = load_usage_cache_limited(&path, 6, 2);
+        assert!(any);
+        let total: usize = cache.values().map(HashMap::len).sum();
+        assert!(total <= 6, "loaded entries bounded: {total}");
+        assert!(cache.len() <= 2, "loaded contexts bounded: {}", cache.len());
+        assert!(cache.contains_key("ctx3"), "highest-count context retained");
+        assert!(cache["ctx3"].values().all(|&c| c >= 16));
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.to_string_lossy(), suffix));
         }

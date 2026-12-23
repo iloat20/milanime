@@ -53,6 +53,36 @@ fn pct(mut v: Vec<u128>, p: f64) -> u128 {
     v[((v.len() - 1) as f64 * p).round() as usize]
 }
 
+
+/// 打印 smaps 中占用最高的匿名/文件映射，定位 RSS 来源（仅诊断，不参与产物）。
+fn dump_top_mappings(label: &str, top_n: usize) {
+    let Ok(s) = std::fs::read_to_string("/proc/self/smaps") else { return };
+    let mut entries: Vec<(u64, String)> = Vec::new();
+    let mut current = String::new();
+    let mut rss = 0u64;
+    let mut have = false;
+    for line in s.lines() {
+        let is_header = line.as_bytes().first().is_some_and(|b| b.is_ascii_hexdigit())
+            && line.split_whitespace().next().is_some_and(|a| a.contains('-') && !a.contains(':') && a.len() >= 9);
+        if is_header {
+            if have && rss > 0 { entries.push((rss, current.clone())); }
+            current = line.to_string();
+            rss = 0;
+            have = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Rss:") {
+            rss = rest.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0);
+        }
+    }
+    if have && rss > 0 { entries.push((rss, current)); }
+    entries.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    println!("--- {} top mappings (KB) ---", label);
+    for (kb, name) in entries.into_iter().take(top_n) {
+        println!("  {:>7} KB  {}", kb, if name.len() > 110 { &name[..110] } else { &name });
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let dict_dir = args.get(1).map(String::as_str).expect("dict_dir");
@@ -67,6 +97,7 @@ fn main() {
     println!("init_ok={} init_ms={:.2} init_minflt={}", ok, init_ms, f1.saturating_sub(f0));
     println!("after_init rss_kb={} hwm_kb={} idx_size_kb={} idx_rss_kb={} idx_shared_clean_kb={}",
         proc_status_kb("VmRSS:"), proc_status_kb("VmHWM:"), idx_size, idx_rss, idx_shared);
+    dump_top_mappings("after_init", 14);
     if !ok { std::process::exit(1); }
     // 首键：从空态按第一个字母，测量冷查询（含 index / sqlite 首次触页）
     milanime::engine::reset();
@@ -94,5 +125,6 @@ fn main() {
     let (idx_size3, idx_rss3, idx_shared3) = smaps_for("msime-pinyin.idx");
     println!("after_warm rss_kb={} hwm_kb={} idx_size_kb={} idx_rss_kb={} idx_shared_clean_kb={}",
         proc_status_kb("VmRSS:"), proc_status_kb("VmHWM:"), idx_size3, idx_rss3, idx_shared3);
+    dump_top_mappings("after_warm", 14);
     milanime::engine::shutdown();
 }

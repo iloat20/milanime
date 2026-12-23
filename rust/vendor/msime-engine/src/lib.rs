@@ -156,6 +156,16 @@ pub fn close_cached_databases() {
     user_dictionary::journal::close_cached_journals()
 }
 
+/// 释放进程级模糊候选缓存，降低空闲期常驻内存（不改变后续查询结果）。
+pub fn clear_hot_fuzzy_caches() {
+    quanpin::dictionary::clear_hot_fuzzy_caches();
+}
+
+/// 释放联想预取缓存（纯查询缓存，不影响后续结果）。
+pub fn clear_prediction_prefetch_cache() {
+    session::clear_prediction_prefetch_cache();
+}
+
 /// Hands the engine the bytes of `msime-japanese.dat` for `path`, the location a Japanese session reads its model from (`RuntimePaths::resource(assets::JAPANESE_MODEL)` or `SessionOptions::japanese_dictionary`), so a host without a file system (the browser) can type Japanese. False, with nothing changed, when the bytes are not a valid model; a later call for the same path replaces the earlier one.
 pub fn preload_japanese_dictionary(path: &std::path::Path, bytes: Box<[u8]>) -> bool {
     japanese::decoder::JapaneseDictionary::preload(path, bytes)

@@ -19,6 +19,11 @@ mod online;
 pub mod options;
 mod plugin_commands;
 mod prediction;
+
+/// 清空联想预取缓存，供宿主在内存压力/销毁时释放已缓存的联想行。
+pub fn clear_prediction_prefetch_cache() {
+    prediction::clear_prefetch_cache();
+}
 mod raw_commit;
 #[cfg(test)]
 mod tests;
