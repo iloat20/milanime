@@ -64,7 +64,7 @@ class PinyinSeq2SeqCorrector private constructor(context: Context) {
         if (isSingleLetterSyllables(raw)) return null
         val letters = raw.filter { it in 'a'..'z' }
         if (letters.length < 3 || letters.length > PinyinSeq2SeqCodec.MAX_IN) return null
-        if (CandidateRanker.segmentCount(letters) > 0) return null
+        if (PinyinSegmenter.segmentCount(letters) > 0) return null
         val encoded = PinyinSeq2SeqCodec.encode(raw) ?: return null
         return try {
             inputBuf.clear()

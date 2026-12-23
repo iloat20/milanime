@@ -10,7 +10,7 @@ object Prefs {
 
     /**
      * 输入法服务与设置页当前同进程（AndroidManifest 未声明 android:process），共用 milanime_prefs。
-     * 同进程 MODE_PRIVATE 即可共享同一份内存缓存与落盘；若未来拆分独立 :ime 进程，需改用显式跨进程同步，
+     * 同进程 MODE_PRIVATE 即可共享同一份内存缓存与落盘；若未来拆分为多进程，需改用显式跨进程同步，
      * 不能依赖已废弃且不再保证 mtime 重载语义的 MODE_MULTI_PROCESS。
      */
     private val PREFS_MODE = Context.MODE_PRIVATE

@@ -48,8 +48,17 @@ class ReleasePackagingContractTest {
         val head = idx.inputStream().use { input -> ByteArray(8).also { input.read(it) } }
         assertTrue("词典魔数应为 QINGJIAN", String(head, Charsets.US_ASCII) == "QINGJIAN")
         val installer = File(root, "app/src/main/java/com/milanime/DictInstaller.kt").readText()
-        val expectedBytes = Regex("PINYIN_INDEX_BYTES = ([0-9_]+)L").find(installer)!!.groupValues[1].replace("_", "").toLong()
-        assertTrue("PINYIN_INDEX_BYTES 与随包索引长度不一致", expectedBytes == idx.length())
+        val fp = Regex("AssetFingerprint\\(\\s*\"msime-pinyin\\.qj\",\\s*([0-9_]+)L,\\s*\"([0-9a-f]{64})\"\\s*\\)").find(installer)
+            ?: error("DictInstaller 缺少 msime-pinyin.qj 指纹")
+        val expectedBytes = fp.groupValues[1].replace("_", "").toLong()
+        assertTrue("资产指纹长度与随包索引不一致", expectedBytes == idx.length())
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        idx.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        val digest = md.digest().joinToString("") { "%02x".format(it) }
+        assertTrue("资产指纹 SHA-256 与随包索引不一致", fp.groupValues[2] == digest)
         val version = Regex("DATA_VERSION = \"([^\"]+)\"").find(installer)!!.groupValues[1]
         val rust = File(root, "rust/src/engine.rs").readText()
         assertTrue("Rust DICT_CONTENT_ID 必须与 DATA_VERSION 同步", rust.contains("DICT_CONTENT_ID: &str = \"dict-v${version.replace('.', '_')}\""))

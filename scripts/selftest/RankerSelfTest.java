@@ -1,4 +1,4 @@
-import com.milanime.CandidateRanker;
+import com.milanime.PinyinSegmenter;
 import com.milanime.PreferenceRules;
 
 /** 纯 JVM 逻辑回归自测：只覆盖仍在生产路径使用的纯 Kotlin 规则，不依赖 Android 运行时与设备。 */
@@ -59,14 +59,14 @@ public class RankerSelfTest {
         check(!PreferenceRules.INSTANCE.isWordCandidate("\uD83D\uDC40"), "emoji is single code point");
 
         // 音节切分：唯一仍被生产路径（PinyinSeq2SeqCorrector）使用的 Kotlin 重排实现
-        check(CandidateRanker.INSTANCE.segmentCount("nihao") == 2, "segment nihao");
-        check(CandidateRanker.INSTANCE.segmentCount("zhongguo") == 2, "segment zhongguo");
-        check(CandidateRanker.INSTANCE.segmentCount("zhuang") == 1, "segment zhuang max-6 syllable");
-        check(CandidateRanker.INSTANCE.segmentCount("shuang") == 1, "segment shuang max-6 syllable");
-        check(CandidateRanker.INSTANCE.segmentCount("lvse") == 2, "segment lvse");
-        check(CandidateRanker.INSTANCE.segmentCount("") == 0, "segment empty");
-        check(CandidateRanker.INSTANCE.segmentCount("xyz") == -1, "segment invalid");
-        check(CandidateRanker.INSTANCE.segmentCount("woyaoqqq") == -1, "segment invalid tail");
+        check(PinyinSegmenter.INSTANCE.segmentCount("nihao") == 2, "segment nihao");
+        check(PinyinSegmenter.INSTANCE.segmentCount("zhongguo") == 2, "segment zhongguo");
+        check(PinyinSegmenter.INSTANCE.segmentCount("zhuang") == 1, "segment zhuang max-6 syllable");
+        check(PinyinSegmenter.INSTANCE.segmentCount("shuang") == 1, "segment shuang max-6 syllable");
+        check(PinyinSegmenter.INSTANCE.segmentCount("lvse") == 2, "segment lvse");
+        check(PinyinSegmenter.INSTANCE.segmentCount("") == 0, "segment empty");
+        check(PinyinSegmenter.INSTANCE.segmentCount("xyz") == -1, "segment invalid");
+        check(PinyinSegmenter.INSTANCE.segmentCount("woyaoqqq") == -1, "segment invalid tail");
 
         System.out.println("milanime logic selftest: " + passed + " checks passed.");
     }

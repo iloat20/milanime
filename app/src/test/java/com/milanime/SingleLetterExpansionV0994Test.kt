@@ -111,9 +111,11 @@ class SingleLetterExpansionV0994Test {
         assertTrue(safe.contains("candidates.take(CandidateUi.MAX_CANDIDATES)"))
         // Rust host: MAX 40 + 单字母展开调用引擎宿主 expand_initial_candidates
         val rust = source("../rust/src/engine.rs")
-        assertTrue(rust.contains("const MAX_CANDIDATES: usize = 40"))
-        assertTrue(rust.contains("expand_single_letter_candidates"))
-        assertTrue(rust.contains("engine.session.expand_initial_candidates()"))
+        val policy = source("../rust/src/engine_policy.rs")
+        assertTrue(policy.contains("max_candidates: 40,"))
+        assertTrue(policy.contains("const MAX_CANDIDATES: usize = PRODUCTION_POLICY.max_candidates;"))
+        assertTrue(rust.contains("fn expand_single_letter_from_buf"))
+        assertTrue(rust.contains("engine.session.expand_initial_candidates_limited(80)"))
         // vendor: 单字母 24 行上限仍存在，但展开不能只认恰好 24（宿主过滤后 d 只剩 22 也必须能展开）
         val dict = source("../rust/vendor/msime-engine/src/quanpin/dictionary.rs")
         assertTrue(dict.contains("INITIAL_CANDIDATE_LIMIT: usize = 24"))

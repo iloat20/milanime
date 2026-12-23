@@ -17,6 +17,8 @@ pub mod cuoyin;
 pub mod context_rules;
 pub mod correction_merge;
 pub mod engine;
+pub(crate) mod engine_policy;
+pub(crate) mod learning_store;
 pub mod typed_history;
 pub mod place_names;
 pub mod rerank;

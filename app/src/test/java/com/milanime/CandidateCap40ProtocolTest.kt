@@ -21,7 +21,9 @@ class CandidateCap40ProtocolTest {
         val safe = source("src/main/java/com/milanime/SafeInputView.kt")
         assertTrue(safe.contains("candidates.take(CandidateUi.MAX_CANDIDATES)"))
         val rust = source("../rust/src/engine.rs")
-        assertTrue(rust.contains("const MAX_CANDIDATES: usize = 40"))
+        val policy = source("../rust/src/engine_policy.rs")
+        assertTrue(policy.contains("max_candidates: 40,"))
+        assertTrue(policy.contains("const MAX_CANDIDATES: usize = PRODUCTION_POLICY.max_candidates;"))
         assertTrue(rust.contains("expand_initial_candidates_limited(80)"))
         // 展开网格默认 5 列（40=8 行）；单字母仍沿用折叠首行 8 槽位布局几何不变
         assertEquals(5, ExpandedGridPolicy.COLS)

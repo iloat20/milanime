@@ -90,7 +90,7 @@ object NativeBridge {
     /** v0.9.148：同步「不再推荐」隐藏词集合，过滤策略由 Rust 候选策略层执行 */
     external fun setHiddenWords(words: Array<String>)
 
-    /** v0.9.148：同步本机上下文预测候选，候选重排与来源配额已由 Rust CandidateRanker 执行 */
+    /** v0.9.148：同步本机上下文预测候选，候选重排与来源配额已由 Rust 执行 */
     external fun setContextPredictions(words: Array<String>)
 
     /** v0.9.149：同步异步纠错探测结果（preedit → 纠错词），纠错合并由 Rust 快照收尾执行 */

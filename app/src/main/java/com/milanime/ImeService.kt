@@ -33,7 +33,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -42,11 +41,10 @@ import java.util.concurrent.TimeUnit
  * 视图结构：NativeInputView = 自绘候选栏（上拼音/下候选，空时显示工具栏）+ 自绘键盘；
  * 展开候选网格与剪贴板面板均覆盖在键区之上（窗口总高不变）；SafeInputView 仅作测量异常时的兜底。
  *
- * 初始化流程（阶段 5）：
- * 1. onCreate 时若词典未安装 → 后台线程把 assets/dict 解压到 filesDir/dict
- * 2. 解压完成后回到主线程调用 NativeBridge.init(filesDir/dict)
- *    （适配层用 thread_local 保存引擎，所有 native 调用都必须在主线程）
- * 3. 已安装时二次启动跳过解压，直接在主线程 init
+ * 初始化流程：
+ * 1. 后台 initWorker 校验/解压 assets/dict，并执行 NativeBridge.prepare 准备运行目录；
+ * 2. 回到主线程后把 NativeBridge.init 投递到专用 milanime-engine 线程（适配层用 thread_local
+ *    保存引擎，全部 native 调用严格串行在该线程，主线程永不直接调用引擎）。
  *
  * 按键语义：
  * - 中文模式（默认，全拼 + 常见模糊音）：
@@ -59,15 +57,16 @@ import java.util.concurrent.TimeUnit
  */
 class ImeService : InputMethodService() {
 
-    /** 单线程后台执行器：只做词典解压，不碰 native */
-    private val initWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "milanime-init") }
-    /** 单线程后台执行器：按键之外的拼音纠错模型预计算（不碰 native、不记录输入内容） */
-    private val correctionWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "milanime-correct") }
+    /** 单线程后台执行器：只做词典解压/校验，不碰 native（队列有界） */
+    private val initWorker = EngineExecutor.newModelExecutor("milanime-init")
+    /** 单线程后台执行器：拼音纠错模型预计算（有界队列，调用方按在途上限限流） */
+    private val correctionWorker = EngineExecutor.newModelExecutor("milanime-correct")
     /**
      * msime-engine 的 Session 是线程亲和的（thread_local + !Send），因此所有 NativeBridge 引擎调用
-     * 统一串行到这个独立线程执行：主线程不再直接跑词典查询/解码。主线程只负责触摸分发与帧提交。
+     * 统一串行到这个独立线程执行。队列固定容量 256：满时对提交方施加有界背压，绝不丢弃按键/选词任务，
+     * 也绝不降级到调用线程执行（否则破坏 native 会话线程归属）。
      */
-    private val engineWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "milanime-engine") }
+    private val engineWorker: java.util.concurrent.ThreadPoolExecutor = EngineExecutor.newEngineExecutor()
     /** 预计先解码的按键序号：异步快照只应用最新一代，避免慢任务覆盖新输入 */
     private var engineInputGeneration = 0L
     /** v0.9.98：上一次已应用的快照摘要；同一状态重复 applySnapshot 直接跳过候选管线与候选栏刷新。 */
@@ -2142,7 +2141,7 @@ class ImeService : InputMethodService() {
             updateActionEnabled()
             return
         }
-        // v0.9.149：候选卫生过滤、CandidateRanker、来源配额、纠错合并、已上屏记忆提升全部迁入 Rust
+        // v0.9.149：候选卫生过滤、候选重排、来源配额、纠错合并、已上屏记忆提升全部迁入 Rust
         // 引擎快照尾声；Kotlin 这里只解码候选词面并展示，不再做任何候选排序/合并/提升。
         val start = offset + 4
         val rawCount = (s.size - start).coerceAtLeast(0)
@@ -2239,6 +2238,10 @@ class ImeService : InputMethodService() {
     private fun pinyinModelHint(preedit: String): String? {
         if (modelHintCache.containsKey(preedit)) return modelHintCache[preedit]
         if (preedit !in modelHintInFlight) {
+            if (modelHintInFlight.size >= MAX_MODEL_HINT_IN_FLIGHT) {
+                // 低优先级模型提示满载：跳过本次预计算，按键路径继续走引擎/规则纠错，绝不阻塞输入。
+                return null
+            }
             modelHintInFlight.add(preedit)
             val appCtx = applicationContext
             try {
@@ -2403,7 +2406,7 @@ class ImeService : InputMethodService() {
         }
     }
 
-    /** v0.9.148：CandidateRanker 已迁入 Rust；引擎就绪时把当前上下文预测候选同步给 native */
+    /** 候选重排已迁入 Rust；引擎就绪时把当前上下文预测候选同步给 native */
     private fun syncContextPredictionsToEngine() {
         if (!NativeBridge.isLoaded || !engineReady) return
         val preds = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
@@ -2867,6 +2870,9 @@ class ImeService : InputMethodService() {
 
         /** 引擎会话启动兜底等待（ms）：首帧回调异常时也会在建视图后启动 */
         private const val ENGINE_START_FALLBACK_MS = 500L
+
+        /** 低优先级纠错模型在途任务上限：与有界队列一致，满载跳过而不阻塞输入 */
+        private const val MAX_MODEL_HINT_IN_FLIGHT = EngineExecutor.MODEL_QUEUE_CAPACITY
 
         /** 26 个小写字母键的编码字符串缓存：按键热路径不再为每个字母新建 String */
         private val LETTER_KEYS = Array(26) { ('a' + it).toString() }

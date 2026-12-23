@@ -37,8 +37,8 @@ class LexiconCleanTest(unittest.TestCase):
         syl = mod.load_syllables(Path("tools/lexicon/syllables_413.txt"))
         self.assertEqual(len(syl), 413)
         import re
-        ranker = Path("app/src/main/java/com/milanime/CandidateRanker.kt").read_text(encoding="utf-8")
-        m = re.search(r'SYLLABLES\s*=\s*"([^"]+)"', ranker)
+        segmenter = Path("app/src/main/java/com/milanime/PinyinSegmenter.kt").read_text(encoding="utf-8")
+        m = re.search(r'SYLLABLES\s*=\s*"([^"]+)"', segmenter)
         self.assertIsNotNone(m)
         self.assertEqual(syl, frozenset(m.group(1).split()))
 
