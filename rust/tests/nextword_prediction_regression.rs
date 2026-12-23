@@ -74,3 +74,29 @@ fn one_off_single_char_personal_pair_is_hidden() {
     let two = prediction_words_for_test("会议", "hui'yi", vec![("痪".to_string(), 2)], vec![]);
     assert!(two.iter().any(|w| w == "痪"), "重复两次的单字词对应保留: {:?}", two);
 }
+
+#[test]
+fn borrowed_nextword_visit_matches_lookup_and_honours_limit() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict/msime-nextword.bin");
+    let index = msime_engine::NextWordIndex::load(&path).expect("load shipped NWX1");
+    let owned = index.lookup("会议", 24);
+    let mut borrowed: Vec<(String, String, i64)> = Vec::new();
+    index.visit("会议", 24, |pinyin, next, score| {
+        borrowed.push((pinyin.to_owned(), next.to_owned(), score));
+        true
+    });
+    assert!(!owned.is_empty());
+    assert_eq!(borrowed.len(), owned.len());
+    for (row, (pinyin, next, score)) in owned.iter().zip(borrowed.iter()) {
+        assert_eq!(row.key, pinyin.as_str());
+        assert_eq!(row.value, next.as_str());
+        assert_eq!(row.weight, *score);
+    }
+    let mut counted = 0usize;
+    index.visit("会议", 3, |_, _, _| {
+        counted += 1;
+        true
+    });
+    assert_eq!(counted, 3);
+    assert!(index.visit("不存在的词组", 24, |_, _, _| panic!("不应命中")) == ());
+}

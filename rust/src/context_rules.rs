@@ -67,7 +67,11 @@ fn move_word_to_front(candidates: &mut Vec<String>, sources: &mut Vec<u8>, word:
     let Some(pos) = candidates.iter().position(|w| w == word) else {
         return false;
     };
-    if pos == 0 {
+    move_index_to_front(candidates, sources, pos)
+}
+
+fn move_index_to_front(candidates: &mut Vec<String>, sources: &mut Vec<u8>, pos: usize) -> bool {
+    if pos == 0 || pos >= candidates.len() {
         return false;
     }
     let w = candidates.remove(pos);
@@ -98,26 +102,43 @@ pub fn promote_context_next_word(
     if candidates.is_empty() || context.is_empty() {
         return false;
     }
-    let trailing_rev: Vec<char> = context
-        .chars()
-        .rev()
-        .take_while(|c| is_han(*c))
-        .take(4)
-        .collect();
-    if trailing_rev.is_empty() {
+    // 末尾最多 4 个汉字；trailing[0] 是紧跟光标的末字。栈上缓冲构造后缀，零分配。
+    let mut trailing = ['\0'; 4];
+    let mut trailing_len = 0usize;
+    for ch in context.chars().rev() {
+        if !is_han(ch) {
+            break;
+        }
+        trailing[trailing_len] = ch;
+        trailing_len += 1;
+        if trailing_len == trailing.len() {
+            break;
+        }
+    }
+    if trailing_len == 0 {
         return false;
     }
-    let trailing: Vec<char> = trailing_rev.into_iter().rev().collect();
-    for len in (1..=trailing.len()).rev() {
-        let suffix: String = trailing[trailing.len() - len..].iter().collect();
-        let rows = index.lookup(&suffix, 24);
-        if rows.is_empty() {
-            continue;
+    let mut suffix_buf = [0u8; 16];
+    for len in (1..=trailing_len).rev() {
+        let mut suffix_len = 0usize;
+        for idx in (0..len).rev() {
+            let mut ch_buf = [0u8; 4];
+            let encoded = trailing[idx].encode_utf8(&mut ch_buf).as_bytes();
+            suffix_buf[suffix_len..suffix_len + encoded.len()].copy_from_slice(encoded);
+            suffix_len += encoded.len();
         }
-        for row in rows {
-            if candidates.iter().any(|w| *w == row.value) {
-                return move_word_to_front(candidates, sources, &row.value);
+        let suffix = std::str::from_utf8(&suffix_buf[..suffix_len]).unwrap_or("");
+        let mut hit_pos = None;
+        index.visit(suffix, 24, |_, next, _| {
+            if let Some(pos) = candidates.iter().position(|w| w == next) {
+                hit_pos = Some(pos);
+                false
+            } else {
+                true
             }
+        });
+        if let Some(pos) = hit_pos {
+            return move_index_to_front(candidates, sources, pos);
         }
         // 最长匹配前词没有任何候选命中时，再尝试更短后缀（例如「今天天气」→「天气」）。
     }
@@ -177,6 +198,28 @@ mod tests {
         let mut s2 = vec![0u8, 0, 0];
         assert!(!promote_classifier("jin", "今天天气", &mut c2, &mut s2));
         assert_eq!(c2[0], "近");
+    }
+
+    fn shipped_nextword() -> NextWordIndex {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../app/src/main/assets/dict/msime-nextword.bin");
+        NextWordIndex::load(&path).expect("load shipped NWX1")
+    }
+
+    #[test]
+    fn context_next_word_promotes_ranked_match_without_adding_candidates() {
+        let index = shipped_nextword();
+        let mut c = vec!["经理".to_string(), "记录".to_string(), "纪律".to_string()];
+        let mut s = vec![0u8, 0, 0];
+        assert!(promote_context_next_word(&index, "会议", &mut c, &mut s));
+        assert_eq!(c[0], "记录");
+        assert_eq!(c.len(), 3);
+        let before = c.clone();
+        let mut c2 = vec!["无关词".to_string(), "另一个".to_string()];
+        let mut s2 = vec![0u8, 0];
+        assert!(!promote_context_next_word(&index, "会议", &mut c2, &mut s2));
+        assert_eq!(c2, ["无关词", "另一个"]);
+        assert_eq!(before, ["记录", "经理", "纪律"]);
     }
 
     #[test]

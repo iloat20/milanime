@@ -4,6 +4,7 @@
 //! 与旧 Kotlin 产品管线 `filter → ranker + quota → corrections → remembered` 保持等价。
 //! 依赖的本机预测候选由 JNI `setContextPredictions` 同步到引擎线程。
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 pub const EXACT: u8 = 0;
@@ -23,11 +24,11 @@ const DYNAMIC_CAP: usize = 48;
 const INTERJECTION_CHARS: &str = "哦噢喔嗯呃啊呀哈嘿喂哎诶唉";
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Plan {
+pub struct Plan<'a> {
     pub total_syllables: i32,
     pub double_tail: bool,
-    pub lower: String,
-    pub raw: String,
+    pub lower: Cow<'a, str>,
+    pub raw: Cow<'a, str>,
     pub collapsed_syllables: i32,
 }
 
@@ -55,7 +56,16 @@ pub fn segment_count(s: &str) -> i32 {
         return 0;
     }
     let inf = 99i32;
-    let mut dp = vec![inf; n + 1];
+    // 热路径不分配：长度不超过 128 的输入在栈上做 DP，超长输入才回退堆。
+    const STACK_DP: usize = 128;
+    let mut stack = [inf; STACK_DP + 1];
+    let mut heap: Vec<i32> = Vec::new();
+    let dp: &mut [i32] = if n < STACK_DP {
+        &mut stack[..=n]
+    } else {
+        heap.resize(n + 1, inf);
+        &mut heap
+    };
     dp[0] = 0;
     for j in 0..n {
         let cur = dp[j];
@@ -84,19 +94,18 @@ fn letter_count(s: &str) -> usize {
     s.chars().filter(|ch| ch.is_ascii_lowercase()).count()
 }
 
-pub fn plan(preedit: &str) -> Plan {
+pub fn plan(preedit: &str) -> Plan<'_> {
     let needs_lower = preedit.chars().any(|ch| ch.is_uppercase());
-    let lower_owned;
-    let lower: &str = if needs_lower {
-        lower_owned = preedit.to_lowercase();
-        &lower_owned
+    let lower: Cow<'_, str> = if needs_lower {
+        Cow::Owned(preedit.to_lowercase())
     } else {
-        preedit
+        Cow::Borrowed(preedit)
     };
+    let lower_ref = lower.as_ref();
     let mut count = 0i32;
     let mut seg = 0i32;
     let mut ok = true;
-    for ch in lower.chars() {
+    for ch in lower_ref.chars() {
         match ch {
             '\'' => {
                 if seg > 0 {
@@ -115,25 +124,30 @@ pub fn plan(preedit: &str) -> Plan {
         count += 1;
     }
     let mut total = if ok { count } else { 0 };
-    if total <= 1 && letter_count(lower) > 6 {
+    if total <= 1 && letter_count(lower_ref) > 6 {
         total = 0;
     }
-    let raw = lower.replace('\'', "");
+    let raw: Cow<'_, str> = if lower_ref.contains('\'') {
+        Cow::Owned(lower_ref.replace('\'', ""))
+    } else {
+        lower.clone()
+    };
+    let raw_ref = raw.as_ref();
     let double_tail = ok
-        && raw.len() >= 2
-        && raw.as_bytes()[raw.len() - 1] == raw.as_bytes()[raw.len() - 2];
+        && raw_ref.len() >= 2
+        && raw_ref.as_bytes()[raw_ref.len() - 1] == raw_ref.as_bytes()[raw_ref.len() - 2];
     let mut has_dup = false;
-    for i in 1..raw.len() {
-        if raw.as_bytes()[i] == raw.as_bytes()[i - 1] {
+    for i in 1..raw_ref.len() {
+        if raw_ref.as_bytes()[i] == raw_ref.as_bytes()[i - 1] {
             has_dup = true;
             break;
         }
     }
     let mut collapsed_syllables = 0i32;
     if has_dup {
-        let mut collapsed = String::with_capacity(raw.len());
+        let mut collapsed = String::with_capacity(raw_ref.len());
         let mut last = '\0';
-        for ch in raw.chars() {
+        for ch in raw_ref.chars() {
             if ch != last {
                 collapsed.push(ch);
                 last = ch;
@@ -147,7 +161,7 @@ pub fn plan(preedit: &str) -> Plan {
     Plan {
         total_syllables: total,
         double_tail,
-        lower: lower.to_owned(),
+        lower: lower.clone(),
         raw,
         collapsed_syllables,
     }
@@ -334,7 +348,7 @@ pub fn rerank_in_place(
     }
     let plan = plan(preedit);
     let lower = if !plan.lower.is_empty() {
-        plan.lower.as_str()
+        plan.lower.as_ref()
     } else {
         preedit
     };
@@ -347,7 +361,7 @@ pub fn rerank_in_place(
     };
     let raw_buf;
     let raw = if !plan.raw.is_empty() {
-        plan.raw.as_str()
+        plan.raw.as_ref()
     } else if lower.contains('\'') {
         raw_buf = lower.replace('\'', "");
         raw_buf.as_str()
