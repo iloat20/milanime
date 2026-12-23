@@ -139,7 +139,7 @@ class BuildCleanLexiconTest(unittest.TestCase):
                 "tbl_2_h": [("hui'yi", "hy", "会议", 5364), ("hui'yi", "hy", "回以", 0)],
             })
             tsv = Path(td) / "common.tsv"
-            tsv.write_text("会议\thui yi\t12000\t日常\n石坚\tshi jian\t6000\t人名\n", encoding="utf-8")
+            tsv.write_text("会议\thui yi\t12000\t日常\n石坚\tshi jian\t2000\t人名\n", encoding="utf-8")
             lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
             l1 = Path(td) / "l1.tsv"
             l1.write_text(
@@ -155,7 +155,7 @@ class BuildCleanLexiconTest(unittest.TestCase):
             self.assertNotIn("视后", by_val)
             self.assertNotIn("回以", by_val)
             self.assertEqual(by_val["会议"], 36_000)
-            self.assertEqual(by_val["石坚"], mod.CORE_MIN)
+            self.assertEqual(by_val["石坚"], 6_000)
             self.assertLess(by_val["会议"], by_val["时间"])
 
     def test_refuses_base_equals_out(self):
