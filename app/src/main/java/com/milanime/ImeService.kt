@@ -235,6 +235,7 @@ class ImeService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         if (!glassReceiverRegistered) {
             try {
                 registerReceiver(glassPrefsReceiver, IntentFilter(ACTION_GLASS_PREFS_CHANGED))
@@ -2723,8 +2724,61 @@ class ImeService : InputMethodService() {
         }
     }
 
+    enum class LearningResetDispatch { ACCEPTED, SERVICE_NOT_READY, NO_SERVICE }
+
+    /**
+     * 在拥有 native Session 的引擎线程执行重置：Rust 会先释放当前会话/共享租约，再取独占维护租约清空学习库并重建会话。
+     * 设置页绝不能在自己的主线程直接调用 NativeBridge.init/resetLearning，否则会创建第二个 Engine 并因租约互斥失败。
+     */
+    private fun queueLearningReset(onResult: (Boolean) -> Unit): Boolean {
+        if (destroyed || !engineReady || !NativeBridge.isLoaded || engineWorker.isShutdown) return false
+        return try {
+            engineWorker.execute {
+                val ok = try {
+                    NativeBridge.resetLearning()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "重置学习数据失败", t)
+                    false
+                }
+                mainHandler.post {
+                    if (ok && !destroyed) {
+                        composingNow = false
+                        currentPreedit = ""
+                        correctionPreedit = ""
+                        correctionWords = emptyList()
+                        clearPresentation()
+                        refreshCandidateBar()
+                    }
+                    onResult(ok)
+                }
+            }
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "提交重置学习任务失败", t)
+            false
+        }
+    }
+
+    /**
+     * 设置页递增 hidden_words_ver 后通知服务：本地联想词对、已上屏记忆与隐藏词缓存立即失效并同步给引擎，
+     * 避免重置后仍从内存/旧 SharedPreferences 缓存里冒出旧候选。
+     */
+    private fun applyExternalLearningReset() {
+        if (destroyed) return
+        try { if (localPredictorInitialized) localPredictor.reload() } catch (t: Throwable) { Log.w(TAG, "重载本地预测失败", t) }
+        try { if (typedHistoryInitialized) typedHistoryStore.reload() } catch (t: Throwable) { Log.w(TAG, "重载已上屏记忆失败", t) }
+        lastCommittedToken = ""
+        contextHistory.setLength(0)
+        hiddenWordsVer = -1
+        syncHiddenWordsIfChanged()
+        syncTypedHistoryToEngine()
+        syncContextPredictionsToEngine()
+        refreshCandidateBar()
+    }
+
     override fun onDestroy() {
         destroyed = true
+        if (activeInstance === this) activeInstance = null
         if (localPredictorInitialized) localPredictor.flush()
         if (typedHistoryInitialized) typedHistoryStore.flush()
         unregisterClipboardListener()
@@ -2781,6 +2835,25 @@ class ImeService : InputMethodService() {
     companion object {
         private const val TAG = "milanime"
         const val ACTION_GLASS_PREFS_CHANGED = "com.milanime.ACTION_GLASS_PREFS_CHANGED"
+
+        /** 同进程内当前存活的输入法服务实例；设置页重置学习数据只允许路由到它的引擎线程。 */
+        @Volatile
+        private var activeInstance: ImeService? = null
+
+        /**
+         * 设置页请求重置学习数据。返回 ACCEPTED 表示已投递到服务引擎线程（结果经回调返回）；
+         * NO_SERVICE 表示服务未存活，可由调用方在独立后台线程 init→reset→shutdown。
+         */
+        fun requestLearningReset(onResult: (Boolean) -> Unit): LearningResetDispatch {
+            val svc = activeInstance ?: return LearningResetDispatch.NO_SERVICE
+            return if (svc.queueLearningReset(onResult)) LearningResetDispatch.ACCEPTED
+            else LearningResetDispatch.SERVICE_NOT_READY
+        }
+
+        /** 设置页清掉隐藏词并递增版本后调用，让服务内存缓存与 native 侧同步失效。 */
+        fun notifyLearningReset() {
+            activeInstance?.applyExternalLearningReset()
+        }
 
         /** 不透明面板底色 */
         private val COLOR_PANEL_SOLID = 0xFF060606.toInt()

@@ -7,10 +7,8 @@ object PreferenceRules {
     const val CAND_MIN = 4
     const val CAND_MAX = 8
     const val CAND_DEFAULT = 8
-    const val CAND_FONT_DEFAULT = 19f
+    const val CAND_FONT_DEFAULT = 19f // 产品决策：候选字号固定 19.0sp（不提供滑杆调节）
     const val CAND_ROW_GAP_DP = 19f // 用户最终拍板固定 19dp 单一常量，所有候选类型共用，不重算/微调
-    const val CAND_FONT_MIN = 12f
-    const val CAND_FONT_MAX = 20f
     const val HEIGHT_DEFAULT = 1.00f
     const val HEIGHT_MIN = 0.92f
     const val HEIGHT_MAX = 1.4f
@@ -44,8 +42,8 @@ object PreferenceRules {
         return cp == 3 || cp == 4
     }
 
-    /** 候选字号（sp）：12~20，步进 0.5，缺省 19.5（真机反馈字号偏小，比旧默认 17.5 大约 11%），损坏/越界回退默认值。 */
-    fun normalizeCandFontSp(raw: Float): Float = CAND_FONT_DEFAULT
+    /** 候选字号固定 19.0sp（产品决策）：忽略输入与旧持久化值，全部候选类型统一使用该常量。 */
+    fun normalizeCandFontSp(@Suppress("UNUSED_PARAMETER") raw: Float): Float = CAND_FONT_DEFAULT
 
     /**
      * 键盘高度倍率归一：v0.9.120 起默认档再调低（1.10→1.00），可调 0.92~1.40。

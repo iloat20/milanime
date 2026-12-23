@@ -37,9 +37,8 @@ class PreferenceRulesTest {
     }
 
     @Test fun fontAndHeightNormalization() {
-        assertTrue(PreferenceRules.CAND_FONT_DEFAULT >= 19f) // v0.9.86：固定候选字号 20sp
         assertEquals(19f, PreferenceRules.CAND_FONT_DEFAULT, 0.0001f)
-        // 产品决策：字号彻底固定单一常量，任何历史设置值均归一为 20sp
+        // 产品决策：候选字号固定单一常量 19.0sp，任何历史设置值均归一为 19.0
         assertEquals(19f, PreferenceRules.normalizeCandFontSp(17.5f), 0.0001f)
         assertEquals(19f, PreferenceRules.normalizeCandFontSp(13.2f), 0.0001f)
         assertEquals(19f, PreferenceRules.normalizeCandFontSp(19f), 0.0001f)

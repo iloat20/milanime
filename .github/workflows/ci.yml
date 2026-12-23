@@ -31,13 +31,15 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0"
 
+      - uses: dtolnay/rust-toolchain@stable
+
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: JVM unit tests and release APK (no debug APK)
+      - name: JVM unit tests and unsigned release verification APK
         run: |
           for attempt in 1 2 3; do
             echo "Gradle attempt ${attempt}/3"
-            if ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace; then
+            if ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace -PallowUnsignedRelease=true; then
               exit 0
             fi
             if [ "${attempt}" -lt 3 ]; then
@@ -46,22 +48,35 @@ jobs:
           done
           exit 1
 
+      - name: Rust engine tests
+        run: |
+          cd rust
+          cargo test --quiet
+
+      - name: Python lexicon tool tests
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
+
+      - name: One-shot verification gate (JNI / data version / Rust / JVM selftest)
+        run: bash scripts/verify-all.sh
+
       - name: Privacy contract
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
           export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH"
-          bash scripts/check-privacy.sh app/build/outputs/apk/release/app-release.apk
+          APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -1)
+          echo "Checking APK: $APK"
+          bash scripts/check-privacy.sh "$APK"
 
       - name: Release APK size gate
         run: |
-          APK=app/build/outputs/apk/release/app-release.apk
+          APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -1)
           SIZE=$(stat -c%s "$APK")
           LIMIT=$(( $(cat .apk-size-limit-mb) * 1024 * 1024 ))
-          echo "Release APK: $SIZE bytes (limit $LIMIT)"
+          echo "Release APK: $APK $SIZE bytes (limit $LIMIT)"
           [ "$SIZE" -le "$LIMIT" ]
 
       - uses: actions/upload-artifact@v4
         with:
-          name: milanime-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: milanime-release-verification-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error

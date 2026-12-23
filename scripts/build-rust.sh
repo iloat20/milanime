@@ -27,3 +27,5 @@ cargo ndk -t arm64-v8a -o "$OUT_DIR" build --release
 SO="$OUT_DIR/arm64-v8a/libmilanime.so"
 ls -lh "$SO"
 echo "构建完成：$SO"
+
+bash "$ROOT/scripts/write-rust-stamp.sh" "$SO"

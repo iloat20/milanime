@@ -19,6 +19,19 @@ val releaseStorePassword = releaseSigningValue("MILANIME_RELEASE_STORE_PASSWORD"
 val releaseKeyAlias = releaseSigningValue("MILANIME_RELEASE_KEY_ALIAS", "keyAlias")
 val releaseKeyPassword = releaseSigningValue("MILANIME_RELEASE_KEY_PASSWORD", "keyPassword")
 val hasReleaseSigning = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword).all { !it.isNullOrBlank() }
+// CI 可在没有发布密钥时显式产出未签名验证包；默认任何 release 构建缺少签名都直接失败，绝不静默回退 debug 签名。
+val allowUnsignedRelease = (project.findProperty("allowUnsignedRelease") as String?)?.toBoolean() == true
+
+val releaseArtifactRequested = gradle.startParameter.taskNames.any { raw ->
+    val name = raw.substringAfterLast(':').lowercase()
+    name == "assemblerelease" || name == "bundlerelease" || name == "build" || name == "assemble"
+}
+if (releaseArtifactRequested && !hasReleaseSigning && !allowUnsignedRelease) {
+    throw GradleException(
+        "缺少 release 签名配置：请提供 keystore.properties 或 MILANIME_RELEASE_* 环境变量；" +
+            "仅 CI 验证包可显式传 -PallowUnsignedRelease=true。"
+    )
+}
 
 android {
     namespace = "com.milanime"
@@ -36,8 +49,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 207
-        versionName = "0.9.166"
+        versionCode = 208
+        versionName = "0.9.167"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；
@@ -62,8 +75,8 @@ android {
 
     buildTypes {
         release {
-            // 0.9.24 起开启 R8 代码压缩与资源缩减；v0.9.123 起使用独立 release 签名配置
-            // （缺密钥时回退 debug 以便本地/CI 无密构建；发布机必须注入 keystore.properties 或环境变量）
+            // 0.9.24 起开启 R8 代码压缩与资源缩减；v0.9.123 起使用独立 release 签名配置。
+            // 缺密钥时不再回退 debug 签名：发布构建 fail-fast；CI 验证包必须显式传 -PallowUnsignedRelease=true。
             // 诊断对照：-PnoMinify=true 时产出未混淆的 release 变体，用来一次性排除 R8 裁剪因素
             val noMinify = (project.findProperty("noMinify") as String?)?.toBoolean() == true
             isMinifyEnabled = !noMinify
@@ -72,7 +85,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
         }
     }
 
@@ -93,6 +106,17 @@ android {
         }
     }
 
+}
+
+// 预编译 Rust 引擎归属校验：Rust 源码或 .so 与 stamp 不一致时阻止 release/单测构建，防止旧引擎随包。
+val verifyRustNativeLib = tasks.register<Exec>("verifyRustNativeLib") {
+    group = "verification"
+    description = "Verify libmilanime.so matches current Rust source fingerprint"
+    workingDir = rootProject.projectDir
+    commandLine("bash", "scripts/verify-rust-lib.sh")
+}
+tasks.named("preBuild") {
+    dependsOn(verifyRustNativeLib)
 }
 
 dependencies {

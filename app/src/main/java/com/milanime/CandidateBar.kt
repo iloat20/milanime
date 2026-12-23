@@ -68,10 +68,9 @@ class CandidateBar(context: Context) : View(context) {
         invalidate()
     }
 
-    /** 设置折叠态候选字号（sp，12~18）：全行统一字号，变化时重测宽度并重排槽位 */
+    /** 折叠态候选字号固定 19.0sp（产品决策）：全行统一字号，变化时重测宽度并重排槽位 */
     fun setCandTextSize(sp: Float) {
-        // 产品决策：候选字号固定单一常量 19.5sp，不再跟随设置滑杆变化
-        val v = PreferenceRules.CAND_FONT_DEFAULT
+        val v = PreferenceRules.normalizeCandFontSp(sp)
         if (candTextSize == v) return
         candTextSize = v
         cachedWidthsTextSize = -1f
@@ -423,7 +422,7 @@ class CandidateBar(context: Context) : View(context) {
     /** 剪贴板圆钮与右侧下拉圆钮的圆心距：参考图 149px = 42.6dp */
     private val toolGapClipboardToHide = CandidateSpacing.TOOLBAR_GAP_CLIPBOARD_TO_HIDE_DP
 
-    /** 候选字号（sp，参考截图 17.5sp；设置页可调，全行统一字号） */
+    /** 候选字号固定 19.0sp（产品决策，全行统一字号） */
     private var candTextSize = PreferenceRules.CAND_FONT_DEFAULT
     private val preTextSize = 11.5f
     private val gridTextSize = PreferenceRules.CAND_FONT_DEFAULT
