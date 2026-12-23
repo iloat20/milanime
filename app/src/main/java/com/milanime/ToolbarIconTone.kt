@@ -1,32 +1,28 @@
 package com.milanime
 
 /**
- * v0.9.100：候选栏空闲态工具栏图标与候选展开/收起箭头的统一“轻/虚”色调。
+ * 候选栏空闲态工具栏图标与候选展开/收起箭头的统一色调。
  *
- * 设计目标（对照 v0.9.99）：
- *  - 浅色液态玻璃：原 `#181818` 100% 实黑（对比约 16:1）→ 中性炭灰 `#2C2C32` 58% (0x94) 叠在玻璃上约 3.6:1；
- *  - 深色主题：原 `#DEDEDE` 100% 实白（对比约 10.7:1）→ 柔白 `#E8E8EC` 60% (0x99) 叠在 #2A2A2A 上约 5.2:1；
- *  - 候选行展开/收起小箭头：浅色 80%→60%，深色 100%→65%；
- *  - 线稿线宽：玻璃工具栏 2.4dp→1.8dp；深色 1.55dp→1.45dp；箭头 1.15dp→1.05dp。
- * 保持圆钮背景/毛玻璃、投影、圆钮几何、图标包围盒、可点击热区与布局坐标完全不变；
- * 两个主题的合成对比均 ≥3:1（非文本图标可辨下限），避免“虚到看不清”。
+ * v0.9.100 曾把浅色图标压成 58% 炭灰；v0.9.157 按用户提供的白天键盘参考图改为
+ * `#151515` 实色（参考图工具图标实测 #151515），与字母/候选文字主墨色一致；
+ * 深色主题保持 60% 柔白 `#E8E8EC`，不改变深色外观。
  */
 object ToolbarIconTone {
-    /** 浅色玻璃工具栏图标：ARGB，alpha 0x94=148/255≈58% */
-    const val GLASS_STROKE_ARGB: Int = 0x942C2C32.toInt()
+    /** 浅色玻璃工具栏图标：参考图实测 #151515 */
+    const val GLASS_STROKE_ARGB: Int = 0xFF151515.toInt()
     /** 深色主题工具栏图标：alpha 0x99=153/255=60% */
     const val DARK_STROKE_ARGB: Int = 0x99E8E8EC.toInt()
-    /** 浅色玻璃工具栏按压态：比常态略深但仍不满黑 */
-    const val GLASS_PRESSED_ARGB: Int = 0xBF242428.toInt()
+    /** 浅色玻璃工具栏按压态 */
+    const val GLASS_PRESSED_ARGB: Int = 0xFF000000.toInt()
     /** 深色主题工具栏按压态 */
     const val DARK_PRESSED_ARGB: Int = 0xCCFFFFFF.toInt()
 
-    /** 浅色候选展开/收起箭头：原 0xCC17171A（80% 近黑）→ 0x992A2A2E（60% 柔和炭灰） */
-    const val GLASS_CHEVRON_ARGB: Int = 0x992A2A2E.toInt()
+    /** 浅色候选展开/收起箭头：参考图实测 #151515 */
+    const val GLASS_CHEVRON_ARGB: Int = 0xFF151515.toInt()
     /** 深色候选展开/收起箭头：原 0xFFE7E7E7（100%）→ 0xA6E7E7EA（65%） */
     const val DARK_CHEVRON_ARGB: Int = 0xA6E7E7EA.toInt()
     /** 浅色候选箭头按压态 */
-    const val GLASS_CHEVRON_PRESSED_ARGB: Int = 0xBF242428.toInt()
+    const val GLASS_CHEVRON_PRESSED_ARGB: Int = 0xFF000000.toInt()
     /** 深色候选箭头按压态 */
     const val DARK_CHEVRON_PRESSED_ARGB: Int = 0xCCFFFFFF.toInt()
 

@@ -1127,7 +1127,7 @@ class ImeService : InputMethodService() {
     /**
      * 面板底色：深浅色 + 不透明度滑杆 + 模糊可用性统一由 [GlassSettingsPolicy] 计算。
      * - 深色：#060606 半透明，模糊不可用/降级时压到可读底线，保证白字清晰；
-     * - 浅色：#E2E3E8 面板基色，按不透明度映射。
+     * - 浅色：#F8F8F8 面板基色，按不透明度映射。
      */
     private fun panelColor(): Int {
         val style = GlassSettingsPolicy.panelStyle(

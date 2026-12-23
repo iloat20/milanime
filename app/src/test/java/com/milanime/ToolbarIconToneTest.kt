@@ -8,31 +8,28 @@ import java.io.File
 
 /** v0.9.100：工具栏图标“虚一点、轻一点”，但必须仍清晰可辨；且不破坏玻璃背景/几何/热区。 */
 class ToolbarIconToneTest {
-    @Test fun toolbarToneIsSofterThanV099ButStaysLegibleInBothThemes() {
-        val glassAlpha = ToolbarIconTone.alpha(ToolbarIconTone.GLASS_STROKE_ARGB)
+    @Test fun daytimeToolbarMatchesReferenceAndDarkStaysSoft() {
+        // v0.9.157：白天（浅色玻璃）工具栏与候选箭头按用户参考图改为 #151515 实色
+        assertEquals(0xFF151515.toInt(), ToolbarIconTone.GLASS_STROKE_ARGB)
+        assertEquals(0xFF000000.toInt(), ToolbarIconTone.GLASS_PRESSED_ARGB)
+        assertEquals(0xFF151515.toInt(), ToolbarIconTone.GLASS_CHEVRON_ARGB)
+        assertEquals(0xFF000000.toInt(), ToolbarIconTone.GLASS_CHEVRON_PRESSED_ARGB)
+        // 深色保持 v0.9.100 的柔白 60% 图标与 65% 箭头
         val darkAlpha = ToolbarIconTone.alpha(ToolbarIconTone.DARK_STROKE_ARGB)
-        // 浅色旧值 0xFF181818（100% 实黑）→ 新值 58% 左右柔和炭灰
-        assertTrue("浅色工具图标应明显变虚 alpha=$glassAlpha", glassAlpha in 120..160)
-        assertTrue("浅色工具图标 alpha < 0xCC", glassAlpha < 0xCC)
-        // 深色旧值 0xFFDEDEDE（100%）→ 新值 60% 左右柔白
+        val chevDarkA = ToolbarIconTone.alpha(ToolbarIconTone.DARK_CHEVRON_ARGB)
         assertTrue("深色工具图标应明显变虚 alpha=$darkAlpha", darkAlpha in 135..175)
         assertTrue("深色工具图标 alpha < 0xCC", darkAlpha < 0xCC)
-        // 候选展开/收起箭头：旧浅色 0xCC/旧深色 0xFF → 均降到 60%~65%
-        val chevLightA = ToolbarIconTone.alpha(ToolbarIconTone.GLASS_CHEVRON_ARGB)
-        val chevDarkA = ToolbarIconTone.alpha(ToolbarIconTone.DARK_CHEVRON_ARGB)
-        assertTrue("浅色箭头更虚 alpha=$chevLightA", chevLightA in 120..175)
         assertTrue("深色箭头更虚 alpha=$chevDarkA", chevDarkA in 140..190)
-        assertTrue(chevLightA < 0xCC && chevDarkA < 0xE0)
-        // 合成后对比：浅色玻璃 ≥3:1（非文本图标下限）、且远低于旧 16:1；深色 ≥4.5:1、低于旧 10.7:1
-        val lightContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.GLASS_STROKE_ARGB, 0xFFF4F4F6.toInt())
+        assertTrue(chevDarkA < 0xE0)
+        val lightContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.GLASS_STROKE_ARGB, 0xFFF8F8F8.toInt())
         val darkContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.DARK_STROKE_ARGB, 0xFF2A2A2A.toInt())
-        val lightChevContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.GLASS_CHEVRON_ARGB, 0xFFF4F4F6.toInt())
+        val lightChevContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.GLASS_CHEVRON_ARGB, 0xFFF8F8F8.toInt())
         val darkChevContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.DARK_CHEVRON_ARGB, 0xFF050505.toInt())
-        assertTrue("浅色工具对比 $lightContrast", lightContrast >= 3.0 && lightContrast < 6.0)
+        assertTrue("白天工具对比 $lightContrast", lightContrast >= 15.0)
         assertTrue("深色工具对比 $darkContrast", darkContrast >= 4.5 && darkContrast < 7.0)
-        assertTrue("浅色箭头对比 $lightChevContrast", lightChevContrast >= 3.0 && lightChevContrast < 6.0)
+        assertTrue("白天箭头对比 $lightChevContrast", lightChevContrast >= 15.0)
         assertTrue("深色箭头对比 $darkChevContrast", darkChevContrast >= 4.5 && darkChevContrast < 9.0)
-        // 线宽更轻：玻璃 2.4→1.8dp；深色 1.55→1.45dp；候选箭头 1.15→1.05dp
+        // 线宽保持不变
         assertTrue(ToolbarIconTone.GLASS_TOOL_STROKE_DP <= 1.85f)
         assertTrue(ToolbarIconTone.DARK_TOOL_STROKE_DP <= 1.5f)
         assertTrue(ToolbarIconTone.CHEVRON_STROKE_DP <= 1.1f)

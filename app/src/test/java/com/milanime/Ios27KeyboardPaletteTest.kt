@@ -17,12 +17,13 @@ class Ios27KeyboardPaletteTest {
         assertEquals(0xFF3A3C3D.toInt(), KeyboardPalette.DARK_ACTION_DISABLED)
         assertEquals(0xFF737576.toInt(), KeyboardPalette.DARK_ACTION_DISABLED_TEXT)
 
-        assertEquals(0xFFE2E3E8.toInt(), KeyboardPalette.LIGHT_PLATTER)
-        assertEquals(0xFFFFFFFF.toInt(), KeyboardPalette.LIGHT_KEY_FILL)
-        assertEquals(0xFFD8DCE4.toInt(), KeyboardPalette.LIGHT_KEY_PRESSED)
-        assertEquals(0xFF4A4A4C.toInt(), KeyboardPalette.LIGHT_CANDIDATE_TEXT)
-        assertEquals(0xFFD3D4D9.toInt(), KeyboardPalette.LIGHT_DIVIDER)
-        assertEquals(0xFFEBEDF0.toInt(), KeyboardPalette.LIGHT_PREDICTION_CAPSULE)
+        // v0.9.157 白天键盘按用户参考图实测校准：中性白底、近白键帽、近黑主文字
+        assertEquals(0xFFF8F8F8.toInt(), KeyboardPalette.LIGHT_PLATTER)
+        assertEquals(0xFFFDFDFD.toInt(), KeyboardPalette.LIGHT_KEY_FILL)
+        assertEquals(0xFFE9E9E9.toInt(), KeyboardPalette.LIGHT_KEY_PRESSED)
+        assertEquals(0xFF151515.toInt(), KeyboardPalette.LIGHT_CANDIDATE_TEXT)
+        assertEquals(0xFFE3E3E3.toInt(), KeyboardPalette.LIGHT_DIVIDER)
+        assertEquals(0xFFFDFDFD.toInt(), KeyboardPalette.LIGHT_PREDICTION_CAPSULE)
 
         assertEquals(0xFF007AFF.toInt(), KeyboardPalette.SYSTEM_ACTION_BLUE)
     }
