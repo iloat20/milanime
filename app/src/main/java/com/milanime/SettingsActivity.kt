@@ -29,6 +29,7 @@ class SettingsActivity : Activity() {
     private lateinit var heightRow: LinearLayout
     private lateinit var candRow: LinearLayout
     private var activeDialog: AlertDialog? = null
+    @Volatile private var resetInProgress = false
     private val ioWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "milanime-settings-io")
     }
@@ -242,32 +243,6 @@ class SettingsActivity : Activity() {
         root.addView(candRow)
         root.addView(hintText("单字候选显示所选个数（默认 8 个），词语候选显示 6 个（与参考截图一致）；按候选实际文字宽度分配槽位并等距排布，字多时自然右移、不压缩字号；三/四字词固定 5 槽。"))
 
-        // ---- 候选字号 ----
-        root.addView(sectionTitle("候选字号"))
-        val fontLabel = TextView(this).apply {
-            text = String.format(Locale.ROOT, "候选字号：%.1f sp", Prefs.candFontSp(this@SettingsActivity))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(0xFFECECEC.toInt())
-        }
-        root.addView(fontLabel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
-        val fontSeek = SeekBar(this).apply {
-            max = ((PreferenceRules.CAND_FONT_MAX - PreferenceRules.CAND_FONT_MIN) * 2f).toInt()
-            progress = ((Prefs.candFontSp(this@SettingsActivity) - PreferenceRules.CAND_FONT_MIN) * 2f).toInt()
-                .coerceIn(0, max)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                    val v = PreferenceRules.CAND_FONT_MIN + progress * 0.5f
-                    fontLabel.text = String.format(Locale.ROOT, "候选字号：%.1f sp", v)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {
-                    Prefs.setCandFontSp(this@SettingsActivity, PreferenceRules.CAND_FONT_MIN + (sb?.progress ?: 0) * 0.5f)
-                }
-            })
-        }
-        root.addView(fontSeek, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        root.addView(hintText("默认 19.5 sp（比旧默认大约 11%），可调 12~20 sp；全行统一字号、不压缩不缩小，返回键盘后生效。"))
-
         // ---- 按键预览 ----
         val sw = Switch(this).apply {
             text = "按下按键时显示放大预览"
@@ -432,20 +407,39 @@ class SettingsActivity : Activity() {
                 .setMessage("将清空个人词频、联想学习记录与「不再推荐」词表，确定继续？")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重置") { _, _ ->
-                    val ok = resetNativeLearning()
-                    if (ok) {
-                        val sp = Prefs.prefs(this)
-                        sp.edit()
-                            .remove("hidden_words")
-                            .putInt("hidden_words_ver", sp.getInt("hidden_words_ver", 0) + 1)
-                            .apply()
+                    if (resetInProgress) return@setPositiveButton
+                    resetInProgress = true
+                    val finish: (Boolean) -> Unit = { ok ->
+                        resetInProgress = false
+                        if (ok) {
+                            val sp = Prefs.prefs(applicationContext)
+                            sp.edit()
+                                .remove("hidden_words")
+                                .putInt("hidden_words_ver", sp.getInt("hidden_words_ver", 0) + 1)
+                                .apply()
+                            ImeService.notifyLearningReset()
+                        }
+                        if (!isFinishing && !isDestroyed) {
+                            Toast.makeText(
+                                this,
+                                if (ok) "已清空学习数据" else "重置失败，请稍后再试",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            refreshLearningSize(sizeText)
+                        }
                     }
-                    Toast.makeText(
-                        this,
-                        if (ok) "已清空学习数据" else "重置失败，请稍后再试",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    refreshLearningSize(sizeText)
+                    when (ImeService.requestLearningReset { ok -> runOnUiThread { finish(ok) } }) {
+                        ImeService.LearningResetDispatch.ACCEPTED -> {
+                            Toast.makeText(this@SettingsActivity, "正在重置学习数据…", Toast.LENGTH_SHORT).show()
+                        }
+                        ImeService.LearningResetDispatch.SERVICE_NOT_READY -> {
+                            finish(false)
+                            Toast.makeText(this@SettingsActivity, "键盘正在初始化，请稍后再试", Toast.LENGTH_SHORT).show()
+                        }
+                        ImeService.LearningResetDispatch.NO_SERVICE -> {
+                            runResetStandaloneAsync(finish)
+                        }
+                    }
                 })
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)
@@ -538,19 +532,29 @@ class SettingsActivity : Activity() {
     }
 
     /**
-     * 重置引擎学习数据。设置页可能在没有输入法会话（引擎未 init）时单独打开：
-     * 此时先用已安装词典初始化原生引擎再重置，避免按钮永远提示失败。
+     * 服务未存活时在本 Activity 的 IO 线程完成 init → reset → shutdown：
+     * msime-engine Session 是线程亲和的；这里固定在一个后台线程上初始化与重置，结束后立即 shutdown 释放引擎与租约。
+     * 绝不能在主线程调用 NativeBridge.init/resetLearning。
      */
-    private fun resetNativeLearning(): Boolean {
-        if (!NativeBridge.isLoaded) return false
-        try {
-            if (NativeBridge.resetLearning()) return true
-            if (!DictInstaller.isInstalled(this)) return false
-            val dir = DictInstaller.targetDir(this).absolutePath
-            if (!NativeBridge.init(dir)) return false
-            return NativeBridge.resetLearning()
-        } catch (t: Throwable) {
-            return false
+    private fun runResetStandaloneAsync(onDone: (Boolean) -> Unit) {
+        ioWorker.execute {
+            val ok = try {
+                if (!NativeBridge.isLoaded || !DictInstaller.isInstalled(this)) {
+                    false
+                } else {
+                    val dir = DictInstaller.targetDir(this).absolutePath
+                    if (!NativeBridge.init(dir)) {
+                        false
+                    } else {
+                        NativeBridge.resetLearning()
+                    }
+                }
+            } catch (t: Throwable) {
+                false
+            } finally {
+                try { NativeBridge.shutdown() } catch (_: Throwable) {}
+            }
+            runOnUiThread { onDone(ok) }
         }
     }
 

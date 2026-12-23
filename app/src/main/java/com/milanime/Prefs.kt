@@ -9,15 +9,14 @@ object Prefs {
     private const val FILE = "milanime_prefs"
 
     /**
-     * 输入法服务运行在独立 :ime 进程，设置页在主进程；兼容文件名 milanime_prefs 由两边共同读写。
-     * MODE_MULTI_PROCESS 已废弃但 ContextImpl 仍会在每次读取时按文件 mtime 重载，
-     * 是零权限前提下让设置改动对 :ime 进程即时生效的最小改动。
+     * 输入法服务与设置页当前同进程（AndroidManifest 未声明 android:process），共用 milanime_prefs。
+     * 同进程 MODE_PRIVATE 即可共享同一份内存缓存与落盘；若未来拆分独立 :ime 进程，需改用显式跨进程同步，
+     * 不能依赖已废弃且不再保证 mtime 重载语义的 MODE_MULTI_PROCESS。
      */
-    @Suppress("DEPRECATION")
-    private val CROSS_PROCESS_MODE = Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS
+    private val PREFS_MODE = Context.MODE_PRIVATE
 
-    fun prefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences(FILE, CROSS_PROCESS_MODE)
-    fun prefs(ctx: Context, name: String): SharedPreferences = ctx.getSharedPreferences(name, CROSS_PROCESS_MODE)
+    fun prefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences(FILE, PREFS_MODE)
+    fun prefs(ctx: Context, name: String): SharedPreferences = ctx.getSharedPreferences(name, PREFS_MODE)
     private const val KEY_HEIGHT = "kb_height_scale"
     private const val KEY_CAND_MAX = "cand_max"
     private const val KEY_PREVIEW = "key_preview"
@@ -30,7 +29,6 @@ object Prefs {
     private const val KEY_FUZZY = "fuzzy_pinyin_enabled"
     private const val KEY_AUTOCORRECT = "autocorrect_enabled"
     private const val KEY_NEURAL_RERANK = "neural_rerank_enabled"
-    private const val KEY_CAND_FONT = "cand_font_sp"
     private const val KEY_DIAG_TOAST = "diag_toast"
     private const val KEY_DIAG_TOAST_COUNT = "diag_toast_count"
     private const val KEY_FAIL_TOAST_COUNT = "fail_toast_count"
@@ -113,15 +111,8 @@ object Prefs {
         prefs(ctx).edit().putInt(KEY_CAND_MAX, v.coerceIn(4, 8)).apply()
     }
 
-    /** 候选字号（sp）：默认 17.5sp，范围 12~18sp，步进 0.5sp。 */
-    fun candFontSp(ctx: Context): Float {
-        return PreferenceRules.CAND_FONT_DEFAULT
-    }
-
-    fun setCandFontSp(ctx: Context, v: Float) {
-        val normalized = PreferenceRules.normalizeCandFontSp(v)
-        prefs(ctx).edit().putFloat(KEY_CAND_FONT, normalized).apply()
-    }
+    /** 候选字号固定 19.0sp（产品决策，设置页不提供调节）；保留统一读取入口，忽略旧版遗留的 cand_font_sp 值。 */
+    fun candFontSp(@Suppress("UNUSED_PARAMETER") ctx: Context): Float = PreferenceRules.CAND_FONT_DEFAULT
 
     /** 上屏后是否显示下一词联想（默认开；关闭后不再请求/展示联想候选） */
     fun predictionEnabled(ctx: Context): Boolean =
