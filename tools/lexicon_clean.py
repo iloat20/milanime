@@ -21,7 +21,7 @@ except Exception:  # pragma: no cover
     OpenCC = None
 
 Row = collections.namedtuple("Row", "key jp value weight")
-SourceRow = collections.namedtuple("SourceRow", "word pinyin weight category source_id")
+SourceRow = collections.namedtuple("SourceRow", "word pinyin category priority source_id")
 TsvSource = collections.namedtuple("TsvSource", "id path license")
 SourceLock = collections.namedtuple("SourceLock", "base_db tsv_sources wordfreq_lang")
 
@@ -172,26 +172,90 @@ def _split_pinyin(raw: str) -> str:
     return "'".join(strip_tone(t) for t in tokens if t)
 
 
+PROJECT_AUTO_BASE = 24_000
+PROJECT_AUTO_ZIPF_ANCHOR = 4.0
+PROJECT_AUTO_MIN = 1_000
+PROJECT_AUTO_MAX = 400_000
+PROJECT_PIN_WEIGHT = 400_000
+PROJECT_LONG_PHRASE_MIN = 12_000
+PROJECT_LONG_PHRASE_LEN = 4
+PROJECT_LONG_PHRASE_STEP = 2_000
+
+# 类别语义先验：只做粗粒度的领域/用法倾斜，不替代词频。
+# 同一类别内完全由 wordfreq zipf 决定相对顺序；新增词条无需再手写权重档位。
+CATEGORY_PRIOR: dict[str, float] = {
+    "人名": 0.6,
+    "联想短语": 1.2,
+    "成语": 4.0,
+    "常用短语": 1.0,
+    "地名": 1.0,
+    "品牌": 1.8,
+    "科技流行": 1.8,
+    "金融经济": 1.8,
+    "日常高频": 1.0,
+    "日常常用": 1.5,
+    "日常问候": 0.9,
+    "日常地点": 0.8,
+    "常用词": 1.4,
+    "低优先补充": 0.15,
+    "书面常用": 1.2,
+    "技术常用": 1.2,
+    "文化常用": 1.2,
+    "政治常用": 1.0,
+    "金融常用": 1.8,
+    "股市交易": 2.2,
+    "公司财报": 2.5,
+    "交易盘口": 2.0,
+    "基金理财": 2.4,
+    "银行宏观": 2.2,
+    "商品衍生品": 1.8,
+    "常用公司": 3.5,
+    "热门公司": 3.0,
+}
+DEFAULT_CATEGORY_PRIOR = 1.0
+
+
+def project_auto_weight(word: str, zipf: float, category: str, priority: str = "") -> int:
+    """项目词自动权重：external zipf 指数 + 类别先验；pin 仅作少量显式置顶。"""
+    if priority == "pin":
+        return PROJECT_PIN_WEIGHT
+    z = min(8.0, max(0.0, float(zipf)))
+    base = PROJECT_AUTO_BASE * (2.0 ** (z - PROJECT_AUTO_ZIPF_ANCHOR))
+    prior = CATEGORY_PRIOR.get(category, DEFAULT_CATEGORY_PRIOR)
+    weight = base * prior
+    # 长句在 wordfreq 中常缺统计（zipf=0），按长度给短语类别一个温和下限，避免被压成噪声。
+    if (
+        category == "常用短语"
+        and len(word) >= PROJECT_LONG_PHRASE_LEN
+        and z < 0.5
+    ):
+        phrase_floor = (
+            PROJECT_LONG_PHRASE_MIN
+            + max(0, len(word) - PROJECT_LONG_PHRASE_LEN) * PROJECT_LONG_PHRASE_STEP
+        )
+        weight = max(weight, phrase_floor)
+    return int(round(min(PROJECT_AUTO_MAX, max(PROJECT_AUTO_MIN, weight))))
+
+
 def load_tsv_sources(lock: SourceLock) -> list[SourceRow]:
+    """读取项目 TSV：词<TAB>全拼<TAB>类别<TAB>priority(可选，pin 或留空)。"""
     rows: list[SourceRow] = []
     for src in lock.tsv_sources:
         with open(src.path, encoding="utf-8") as fh:
-            for line in fh:
+            for lineno, line in enumerate(fh, 1):
                 line = line.rstrip("\n")
                 if not line or line.startswith("#"):
                     continue
                 parts = line.split("\t")
                 if len(parts) < 3:
-                    continue
+                    raise ValueError(f"TSV 列数不足（{src.path}:{lineno}）: {line!r}")
                 word = parts[0].strip()
                 pinyin = _split_pinyin(parts[1])
-                weight_raw = parts[2].strip()
-                if not word or not pinyin:
-                    continue
-                try:
-                    weight = int(weight_raw)
-                except ValueError:
-                    continue
-                category = parts[3].strip() if len(parts) > 3 else ""
-                rows.append(SourceRow(word, pinyin, weight, category, src.id))
+                category = parts[2].strip()
+                priority = parts[3].strip().lower() if len(parts) > 3 else ""
+                if priority not in ("", "pin"):
+                    raise ValueError(f"未知 priority {priority!r}（{src.path}:{lineno}）")
+                if not word or not pinyin or not category:
+                    raise ValueError(f"TSV 字段为空（{src.path}:{lineno}）")
+                rows.append(SourceRow(word, pinyin, category, priority, src.id))
     return rows

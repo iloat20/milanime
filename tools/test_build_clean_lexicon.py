@@ -45,37 +45,43 @@ class BuildCleanLexiconTest(unittest.TestCase):
             mod.calibrate_weight("你好", 4.69, 0, 2, base_weight=705916),
             mod.calibrate_weight("你会", 5.27, 0, 2, base_weight=643108),
         )
-        self.assertEqual(
-            mod.calibrate_weight("项目长词", 0.0, 12000 * mod.PROJECT_WEIGHT_SCALE, 4),
-            36_000,
-        )
-        self.assertEqual(
-            mod.calibrate_weight("超长项目词条", 0.0, 12000 * mod.PROJECT_WEIGHT_SCALE, 9),
-            36_000,
-        )
+        self.assertEqual(mod.calibrate_weight("项目长词", 0.0, 32_000, 4), 32_000)
+        self.assertEqual(mod.calibrate_weight("超长项目词条", 0.0, 32_000, 9), 32_000)
         self.assertEqual(mod.calibrate_weight("超长无来源词条", 5.0, 0, 9), 0)
+        # 项目词权重由 zipf + 类别先验自动生成，不再需要手写档位。
+        self.assertGreater(
+            mod.project_auto_weight("会议", 5.5, "日常高频"),
+            mod.project_auto_weight("何欢", 2.73, "人名"),
+        )
+        self.assertGreater(
+            mod.project_auto_weight("会议", 5.5, "日常高频"),
+            mod.project_auto_weight("会议", 4.5, "日常高频"),
+        )
+        self.assertEqual(mod.project_auto_weight("招商银行", 1.0, "热门公司", "pin"), 400_000)
+        self.assertGreaterEqual(
+            mod.project_auto_weight("请帮我开一下窗", 0.0, "常用短语"), 12_000
+        )
+        self.assertLessEqual(
+            mod.project_auto_weight("极端高频词", 8.0, "常用词"), mod.PROJECT_WEIGHT_CAP
+        )
 
     def test_project_weights_are_monotonic_and_absence_does_not_boost(self):
         mod = load_module()
-        weights = [
-            mod.calibrate_weight("联想", 0.0, 5000 * mod.PROJECT_WEIGHT_SCALE, 2),
-            mod.calibrate_weight("成语", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 2),
-            mod.calibrate_weight("日常", 0.0, 12000 * mod.PROJECT_WEIGHT_SCALE, 2),
-            mod.calibrate_weight("科技", 0.0, 20000 * mod.PROJECT_WEIGHT_SCALE, 2),
-        ]
-        self.assertEqual(weights, [15_000, 24_000, 36_000, 60_000])
+        person = mod.project_auto_weight("人名", 4.0, "人名")
+        assoc = mod.project_auto_weight("联想", 4.0, "联想短语")
+        daily = mod.project_auto_weight("日常", 4.0, "日常高频")
+        tech = mod.project_auto_weight("科技", 4.0, "科技流行")
+        self.assertEqual([person, assoc, daily, tech], [14_400, 28_800, 24_000, 43_200])
+        auto = mod.project_auto_weight("布林线", 2.42, "金融经济")
         self.assertEqual(
-            mod.calibrate_weight("沪深三百", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 4, base_weight=0),
-            mod.calibrate_weight("布林线", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 3, base_weight=113),
+            mod.calibrate_weight("沪深三百", 2.42, auto, 4, base_weight=0),
+            mod.calibrate_weight("布林线", 2.42, auto, 3, base_weight=113),
         )
         self.assertEqual(
-            mod.calibrate_weight("北京", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 2, base_weight=900_000),
+            mod.calibrate_weight("北京", 5.75, mod.project_auto_weight("北京", 5.75, "地名"), 2, base_weight=900_000),
             900_000,
         )
-        self.assertLess(
-            mod.calibrate_weight("联想", 0.0, 5000 * mod.PROJECT_WEIGHT_SCALE, 2),
-            mod.calibrate_weight("成语", 0.0, 8000 * mod.PROJECT_WEIGHT_SCALE, 2),
-        )
+        self.assertLess(person, daily)
 
     def test_project_pinyin_rejects_wrong_char_reading_and_reports_stats(self):
         mod = load_module()
@@ -83,9 +89,9 @@ class BuildCleanLexiconTest(unittest.TestCase):
             base = make_base(td)
             tsv = Path(td) / "common.tsv"
             tsv.write_text(
-                "精益求精\tjing yi jing qiu\t8000\t成语\n"
-                "天作之合\ttian zhi zhi he\t8000\t成语\n"
-                "栩栩如生\txu xu ru sheng\t8000\t成语\n",
+                "精益求精\tjing yi jing qiu\t成语\n"
+                "天作之合\ttian zhi zhi he\t成语\n"
+                "栩栩如生\txu xu ru sheng\t成语\n",
                 encoding="utf-8",
             )
             lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
@@ -133,7 +139,7 @@ class BuildCleanLexiconTest(unittest.TestCase):
                 "tbl_3_j": [("ji'𭎂'z", "jjz", "鸡𭎂子", 9), ("wan'mei'jin", "wmj", "万美金", 9)],
             })
             tsv = Path(td) / "common.tsv"
-            tsv.write_text("# h\n会议\thui yi\t12000\t日常\n大佬\tda lao\t12000\t日常\n北京\tbei jing\t8000\t地名\n", encoding="utf-8")
+            tsv.write_text("# h\n会议\thui yi\t日常高频\n大佬\tda lao\t日常高频\n北京\tbei jing\t地名\n", encoding="utf-8")
             lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
             l1 = Path(td) / "l1.tsv"
             l1.write_text("1\t爱\tai\n2\t会\thui\n3\t议\tyi\n4\t世\tshi\n5\t界\tjie\n6\t罕\than\n7\t词\tci\n8\t大\tda\n9\t佬\tlao\n10\t万\twan\n11\t美\tmei\n12\t金\tjin\n13\t北\tbei\n14\t京\tjing\n", encoding="utf-8")
@@ -196,7 +202,7 @@ class BuildCleanLexiconTest(unittest.TestCase):
             self.assertIn("给", vals)
             self.assertIn("过", vals)
 
-    def test_rime_frost_low_weight_pruned_and_project_scale_keeps_common_words(self):
+    def test_rime_frost_low_weight_pruned_and_project_auto_weights_keep_common_words(self):
         mod = load_module()
         with tempfile.TemporaryDirectory() as td:
             base = make_base(td, {
@@ -204,7 +210,7 @@ class BuildCleanLexiconTest(unittest.TestCase):
                 "tbl_2_h": [("hui'yi", "hy", "会议", 5364), ("hui'yi", "hy", "回以", 0)],
             })
             tsv = Path(td) / "common.tsv"
-            tsv.write_text("会议\thui yi\t12000\t日常\n石坚\tshi jian\t2000\t人名\n", encoding="utf-8")
+            tsv.write_text("会议\thui yi\t日常高频\n石坚\tshi jian\t人名\n", encoding="utf-8")
             lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
             l1 = Path(td) / "l1.tsv"
             l1.write_text(
@@ -219,9 +225,37 @@ class BuildCleanLexiconTest(unittest.TestCase):
             by_val = {r.value: r.weight for r in rows if r.value in ("时间", "视后", "回以", "会议", "石坚")}
             self.assertNotIn("视后", by_val)
             self.assertNotIn("回以", by_val)
-            self.assertEqual(by_val["会议"], 36_000)
-            self.assertEqual(by_val["石坚"], 6_000)
+            self.assertEqual(by_val["会议"], 24_000)
+            self.assertEqual(by_val["石坚"], 14_400)
             self.assertLess(by_val["会议"], by_val["时间"])
+
+    def test_project_non_han_stats_and_pin_wins_duplicate(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td, {"tbl_2_g": [("gong'si", "gs", "公司", 100)]})
+            tsv = Path(td) / "common.tsv"
+            tsv.write_text(
+                "公司\tgong si\t常用公司\n"
+                "公司\tgong si\t热门公司\tpin\n"
+                "ETF\tetf\t英文缩写\n",
+                encoding="utf-8",
+            )
+            lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text("1\t公\tgong\n2\t司\tsi\n", encoding="utf-8")
+            stats = {}
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "overrides.tsv",
+                zipf_fn=lambda w: 4.0, stats=stats,
+            )
+            by_val = {r.value: r.weight for r in rows}
+            self.assertEqual(by_val["公司"], 400_000)
+            self.assertEqual(stats["project_rows_input"], 3)
+            self.assertEqual(stats["project_non_han_skipped"], 1)
+            self.assertEqual(stats["project_rows_unique"], 1)
+            self.assertEqual(stats["project_duplicates_collapsed"], 1)
+            self.assertEqual(stats["project_rows_kept"], 1)
 
     def test_refuses_base_equals_out(self):
         mod = load_module()

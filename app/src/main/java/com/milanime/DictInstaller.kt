@@ -26,7 +26,7 @@ object DictInstaller {
     private const val TAG = "milanime"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.3.2"
+    const val DATA_VERSION = "2.3.3"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"

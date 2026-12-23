@@ -51,6 +51,15 @@ class LexiconCleanTest(unittest.TestCase):
         pinyin_by_word = {r.word: r.pinyin for r in rows}
         self.assertEqual(pinyin_by_word["会议"], "hui'yi")
 
+    def test_project_tsv_uses_category_schema_and_limited_pins(self):
+        mod = load_module()
+        lock = mod.load_source_lock(Path("tools/lexicon/sources.lock.json"))
+        rows = mod.load_tsv_sources(lock)
+        self.assertTrue(all(r.category and r.priority in ("", "pin") for r in rows))
+        pins = [r for r in rows if r.priority == "pin"]
+        self.assertEqual(len(pins), 14)
+        self.assertTrue(all(r.category == "热门公司" for r in pins))
+
     def test_source_lock_rejects_bad_sha(self):
         mod = load_module()
         with tempfile.TemporaryDirectory() as td:

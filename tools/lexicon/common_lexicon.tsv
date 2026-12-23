@@ -1,1252 +1,1252 @@
 # 米兰键盘（milanime）原创常用/流行/金融经济词库（可审计数据源）
-# 列：词 <TAB> 全拼（音节空格分隔，可带声调，ü 写 v） <TAB> 权重 <TAB> 类别
-# 全部为本项目原创手写精选，无第三方版权；合并脚本 scripts/merge-common-lexicon.py 幂等可复现。
-# 权重档位：高频专有名词/金融核心 20000；日常常用 12000；成语/地名 8000；品牌 15000；人名 2000（仅作候选补充，不压过常用词）。
+# 列：词 <TAB> 全拼（音节空格分隔，可带声调，ü 写 v） <TAB> 类别 <TAB> priority（可选：pin 表示少量显式置顶；默认留空）
+# 全部为本项目原创手写精选，无第三方版权；最终权重由 wordfreq + 类别语义先验自动计算，不再手写权重档位。
+# 权重来源：wordfreq 外部词频（zipf）+ 类别语义先验；人名等补充词先验较低；pin 仅用于少量明确置顶。
 
 # ===== 科技/流行/现代高频 =====
-人工智能	ren gong zhi neng	20000	科技流行
-机器人	ji qi ren	20000	科技流行
-新能源	xin neng yuan	20000	科技流行
-算力	suan li	20000	科技流行
-多模态	duo mo tai	20000	科技流行
-智能体	zhi neng ti	20000	科技流行
-新质生产力	xin zhi sheng chan li	20000	科技流行
-大语言模型	da yu yan mo xing	20000	科技流行
-具身智能	ju shen zhi neng	20000	科技流行
-信创	xin chuang	15000	科技流行
-生成式	sheng cheng shi	15000	科技流行
-提示词	ti shi ci	15000	科技流行
-智能驾驶	zhi neng jia shi	20000	科技流行
-云原生	yun yuan sheng	12000	科技流行
-鸿蒙	hong meng	15000	科技流行
-国产化	guo chan hua	12000	科技流行
-网络安全	wang luo an quan	15000	科技流行
-数据安全	shu ju an quan	15000	科技流行
-隐私保护	yin si bao hu	15000	科技流行
-低空经济	di kong jing ji	15000	科技流行
-数字经济	shu zi jing ji	15000	科技流行
-数字人	shu zi ren	12000	科技流行
-无人机	wu ren ji	20000	科技流行
-自动驾驶	zi dong jia shi	20000	科技流行
-物联网	wu lian wang	15000	科技流行
-云计算	yun ji suan	15000	科技流行
-大数据	da shu ju	15000	科技流行
-区块链	qu kuai lian	15000	科技流行
-元宇宙	yuan yu zhou	15000	科技流行
-量子计算	liang zi ji suan	15000	科技流行
-芯片	xin pian	15000	科技流行
-半导体	ban dao ti	15000	科技流行
-移动支付	yi dong zhi fu	15000	科技流行
-跨境电商	kua jing dian shang	15000	科技流行
-直播带货	zhi bo dai huo	20000	科技流行
-短视频	duan shi pin	15000	科技流行
-开源	kai yuan	12000	科技流行
+人工智能	ren gong zhi neng	科技流行
+机器人	ji qi ren	科技流行
+新能源	xin neng yuan	科技流行
+算力	suan li	科技流行
+多模态	duo mo tai	科技流行
+智能体	zhi neng ti	科技流行
+新质生产力	xin zhi sheng chan li	科技流行
+大语言模型	da yu yan mo xing	科技流行
+具身智能	ju shen zhi neng	科技流行
+信创	xin chuang	科技流行
+生成式	sheng cheng shi	科技流行
+提示词	ti shi ci	科技流行
+智能驾驶	zhi neng jia shi	科技流行
+云原生	yun yuan sheng	科技流行
+鸿蒙	hong meng	科技流行
+国产化	guo chan hua	科技流行
+网络安全	wang luo an quan	科技流行
+数据安全	shu ju an quan	科技流行
+隐私保护	yin si bao hu	科技流行
+低空经济	di kong jing ji	科技流行
+数字经济	shu zi jing ji	科技流行
+数字人	shu zi ren	科技流行
+无人机	wu ren ji	科技流行
+自动驾驶	zi dong jia shi	科技流行
+物联网	wu lian wang	科技流行
+云计算	yun ji suan	科技流行
+大数据	da shu ju	科技流行
+区块链	qu kuai lian	科技流行
+元宇宙	yuan yu zhou	科技流行
+量子计算	liang zi ji suan	科技流行
+芯片	xin pian	科技流行
+半导体	ban dao ti	科技流行
+移动支付	yi dong zhi fu	科技流行
+跨境电商	kua jing dian shang	科技流行
+直播带货	zhi bo dai huo	科技流行
+短视频	duan shi pin	科技流行
+开源	kai yuan	科技流行
 
-深度学习	shen du xue xi	12000	科技流行
-机器学习	ji qi xue xi	12000	科技流行
-自然语言处理	zi ran yu yan chu li	10000	科技流行
-计算机视觉	ji suan ji shi jue	10000	科技流行
-数字化	shu zi hua	12000	科技流行
-智能化	zhi neng hua	12000	科技流行
-产业链	chan ye lian	12000	科技流行
-供应链	gong ying lian	12000	科技流行
+深度学习	shen du xue xi	科技流行
+机器学习	ji qi xue xi	科技流行
+自然语言处理	zi ran yu yan chu li	科技流行
+计算机视觉	ji suan ji shi jue	科技流行
+数字化	shu zi hua	科技流行
+智能化	zhi neng hua	科技流行
+产业链	chan ye lian	科技流行
+供应链	gong ying lian	科技流行
 
 # ===== AI 中英混输短语（展示词含拉丁字母，走 english 表；拼音连写为 word） =====
-AI写作	ai xie zuo	20000	中英混输
-AI绘画	ai hui hua	20000	中英混输
-AI编程	ai bian cheng	20000	中英混输
-AI办公	ai ban gong	15000	中英混输
-AI搜索	ai sou suo	15000	中英混输
-AI助手	ai zhu shou	15000	中英混输
-AI手机	ai shou ji	15000	中英混输
-AI眼镜	ai yan jing	12000	中英混输
-AI医疗	ai yi liao	12000	中英混输
-AI教育	ai jiao yu	12000	中英混输
-AI会议纪要	ai hui yi ji yao	12000	中英混输
-AI修图	ai xiu tu	12000	中英混输
-AI翻译	ai fan yi	12000	中英混输
-AI字幕	ai zi mu	12000	中英混输
-AI视频	ai shi pin	12000	中英混输
-AI客服	ai ke fu	12000	中英混输
-AI机器人	ai ji qi ren	12000	中英混输
-AI大模型	ai da mo xing	12000	中英混输
-AI金龙	ai jin long	12000	中英混输
+AI写作	ai xie zuo	中英混输
+AI绘画	ai hui hua	中英混输
+AI编程	ai bian cheng	中英混输
+AI办公	ai ban gong	中英混输
+AI搜索	ai sou suo	中英混输
+AI助手	ai zhu shou	中英混输
+AI手机	ai shou ji	中英混输
+AI眼镜	ai yan jing	中英混输
+AI医疗	ai yi liao	中英混输
+AI教育	ai jiao yu	中英混输
+AI会议纪要	ai hui yi ji yao	中英混输
+AI修图	ai xiu tu	中英混输
+AI翻译	ai fan yi	中英混输
+AI字幕	ai zi mu	中英混输
+AI视频	ai shi pin	中英混输
+AI客服	ai ke fu	中英混输
+AI机器人	ai ji qi ren	中英混输
+AI大模型	ai da mo xing	中英混输
+AI金龙	ai jin long	中英混输
 
 # ===== 日常高频 =====
-起床	qi chuang	12000	日常高频
-刷牙	shua ya	12000	日常高频
-洗脸	xi lian	12000	日常高频
-洗澡	xi zao	12000	日常高频
-做饭	zuo fan	12000	日常高频
-家务	jia wu	12000	日常高频
-逛街	guang jie	12000	日常高频
-购物	gou wu	12000	日常高频
-散步	san bu	12000	日常高频
-跑步	pao bu	12000	日常高频
-游泳	you yong	12000	日常高频
-爬山	pa shan	12000	日常高频
-露营	lu ying	12000	日常高频
-自驾	zi jia	12000	日常高频
-民宿	min su	12000	日常高频
-门票	men piao	12000	日常高频
-酒店	jiu dian	12000	日常高频
-航班	hang ban	12000	日常高频
-火车	huo che	12000	日常高频
-高铁	gao tie	12000	日常高频
-公交	gong jiao	12000	日常高频
-导航	dao hang	12000	日常高频
-充电	chong dian	12000	日常高频
-停车	ting che	12000	日常高频
-报销	bao xiao	12000	日常高频
-出差	chu chai	12000	日常高频
-请假	qing jia	12000	日常高频
-考勤	kao qin	12000	日常高频
-工资	gong zi	12000	日常高频
-奖金	jiang jin	12000	日常高频
-存款	cun kuan	12000	日常高频
-贷款	dai kuan	12000	日常高频
-房租	fang zu	12000	日常高频
-水电	shui dian	12000	日常高频
-物业	wu ye	12000	日常高频
-装修	zhuang xiu	12000	日常高频
-搬家	ban jia	12000	日常高频
-身份证	shen fen zheng	12000	日常高频
-银行卡	yin hang ka	12000	日常高频
-流量	liu liang	12000	日常高频
-话费	hua fei	12000	日常高频
-外卖员	wai mai yuan	12000	日常高频
-骑手	qi shou	12000	日常高频
-客服	ke fu	12000	日常高频
-评价	ping jia	12000	日常高频
-好评	hao ping	12000	日常高频
-差评	cha ping	12000	日常高频
-收藏	shou cang	12000	日常高频
-点赞	dian zan	12000	日常高频
-评论	ping lun	12000	日常高频
-转发	zhuan fa	12000	日常高频
-关注	guan zhu	12000	日常高频
-粉丝	fen si	12000	日常高频
-博主	bo zhu	12000	日常高频
-主播	zhu bo	12000	日常高频
-评论区	ping lun qu	12000	日常高频
-热门	re men	12000	日常高频
-热搜	re sou	12000	日常高频
-话题	hua ti	12000	日常高频
-弹幕	dan mu	12000	日常高频
-美食	mei shi	12000	日常高频
-旅游	lv you	12000	日常高频
-租房	zu fang	12000	日常高频
-看病	kan bing	12000	日常高频
-医保	yi bao	12000	日常高频
-社保	she bao	12000	日常高频
-网购	wang gou	12000	日常高频
-退款	tui kuan	12000	日常高频
-密码	mi ma	12000	日常高频
-验证码	yan zheng ma	12000	日常高频
-会议	hui yi	12000	日常高频
-加班	jia ban	12000	日常高频
-周报	zhou bao	12000	日常高频
-简历	jian li	12000	日常高频
-面试	mian shi	12000	日常高频
-入职	ru zhi	12000	日常高频
-离职	li zhi	12000	日常高频
-咖啡	ka fei	12000	日常高频
-奶茶	nai cha	12000	日常高频
-健身	jian shen	12000	日常高频
-外卖	wai mai	12000	日常高频
-打车	da che	12000	日常高频
-快递	kuai di	12000	日常高频
-地铁	di tie	12000	日常高频
-天气	tian qi	12000	日常高频
-吃饭	chi fan	12000	日常高频
-工作	gong zuo	12000	日常高频
-学习	xue xi	12000	日常高频
-今天	jin tian	12000	日常高频
-明天	ming tian	12000	日常高频
-睡觉	shui jiao	12000	日常高频
-手机	shou ji	12000	日常高频
-时间	shi jian	12000	日常高频
-早晨	zao chen	12000	日常高频
-上午	shang wu	12000	日常高频
-下午	xia wu	12000	日常高频
-晚上	wan shang	12000	日常高频
-周末	zhou mo	12000	日常高频
-假期	jia qi	12000	日常高频
-节日	jie ri	12000	日常高频
-春节	chun jie	12000	日常高频
-中秋	zhong qiu	12000	日常高频
-端午	duan wu	12000	日常高频
-清明	qing ming	12000	日常高频
-元旦	yuan dan	12000	日常高频
-国庆	guo qing	12000	日常高频
-童年	tong nian	12000	日常高频
-青春	qing chun	12000	日常高频
-生活	sheng huo	12000	日常高频
-幸福	xing fu	12000	日常高频
-快乐	kuai le	12000	日常高频
-健康	jian kang	12000	日常高频
-平安	ping an	12000	日常高频
-好运	hao yun	12000	日常高频
-梦想	meng xiang	12000	日常高频
-未来	wei lai	12000	日常高频
-努力	nu li	12000	日常高频
-奋斗	fen dou	12000	日常高频
-坚持	jian chi	12000	日常高频
-勇敢	yong gan	12000	日常高频
-自信	zi xin	12000	日常高频
-善良	shan liang	12000	日常高频
-真诚	zhen cheng	12000	日常高频
-守信	shou xin	12000	日常高频
-礼貌	li mao	12000	日常高频
-整洁	zheng jie	12000	日常高频
-节约	jie yue	12000	日常高频
-环保	huan bao	12000	日常高频
+起床	qi chuang	日常高频
+刷牙	shua ya	日常高频
+洗脸	xi lian	日常高频
+洗澡	xi zao	日常高频
+做饭	zuo fan	日常高频
+家务	jia wu	日常高频
+逛街	guang jie	日常高频
+购物	gou wu	日常高频
+散步	san bu	日常高频
+跑步	pao bu	日常高频
+游泳	you yong	日常高频
+爬山	pa shan	日常高频
+露营	lu ying	日常高频
+自驾	zi jia	日常高频
+民宿	min su	日常高频
+门票	men piao	日常高频
+酒店	jiu dian	日常高频
+航班	hang ban	日常高频
+火车	huo che	日常高频
+高铁	gao tie	日常高频
+公交	gong jiao	日常高频
+导航	dao hang	日常高频
+充电	chong dian	日常高频
+停车	ting che	日常高频
+报销	bao xiao	日常高频
+出差	chu chai	日常高频
+请假	qing jia	日常高频
+考勤	kao qin	日常高频
+工资	gong zi	日常高频
+奖金	jiang jin	日常高频
+存款	cun kuan	日常高频
+贷款	dai kuan	日常高频
+房租	fang zu	日常高频
+水电	shui dian	日常高频
+物业	wu ye	日常高频
+装修	zhuang xiu	日常高频
+搬家	ban jia	日常高频
+身份证	shen fen zheng	日常高频
+银行卡	yin hang ka	日常高频
+流量	liu liang	日常高频
+话费	hua fei	日常高频
+外卖员	wai mai yuan	日常高频
+骑手	qi shou	日常高频
+客服	ke fu	日常高频
+评价	ping jia	日常高频
+好评	hao ping	日常高频
+差评	cha ping	日常高频
+收藏	shou cang	日常高频
+点赞	dian zan	日常高频
+评论	ping lun	日常高频
+转发	zhuan fa	日常高频
+关注	guan zhu	日常高频
+粉丝	fen si	日常高频
+博主	bo zhu	日常高频
+主播	zhu bo	日常高频
+评论区	ping lun qu	日常高频
+热门	re men	日常高频
+热搜	re sou	日常高频
+话题	hua ti	日常高频
+弹幕	dan mu	日常高频
+美食	mei shi	日常高频
+旅游	lv you	日常高频
+租房	zu fang	日常高频
+看病	kan bing	日常高频
+医保	yi bao	日常高频
+社保	she bao	日常高频
+网购	wang gou	日常高频
+退款	tui kuan	日常高频
+密码	mi ma	日常高频
+验证码	yan zheng ma	日常高频
+会议	hui yi	日常高频
+加班	jia ban	日常高频
+周报	zhou bao	日常高频
+简历	jian li	日常高频
+面试	mian shi	日常高频
+入职	ru zhi	日常高频
+离职	li zhi	日常高频
+咖啡	ka fei	日常高频
+奶茶	nai cha	日常高频
+健身	jian shen	日常高频
+外卖	wai mai	日常高频
+打车	da che	日常高频
+快递	kuai di	日常高频
+地铁	di tie	日常高频
+天气	tian qi	日常高频
+吃饭	chi fan	日常高频
+工作	gong zuo	日常高频
+学习	xue xi	日常高频
+今天	jin tian	日常高频
+明天	ming tian	日常高频
+睡觉	shui jiao	日常高频
+手机	shou ji	日常高频
+时间	shi jian	日常高频
+早晨	zao chen	日常高频
+上午	shang wu	日常高频
+下午	xia wu	日常高频
+晚上	wan shang	日常高频
+周末	zhou mo	日常高频
+假期	jia qi	日常高频
+节日	jie ri	日常高频
+春节	chun jie	日常高频
+中秋	zhong qiu	日常高频
+端午	duan wu	日常高频
+清明	qing ming	日常高频
+元旦	yuan dan	日常高频
+国庆	guo qing	日常高频
+童年	tong nian	日常高频
+青春	qing chun	日常高频
+生活	sheng huo	日常高频
+幸福	xing fu	日常高频
+快乐	kuai le	日常高频
+健康	jian kang	日常高频
+平安	ping an	日常高频
+好运	hao yun	日常高频
+梦想	meng xiang	日常高频
+未来	wei lai	日常高频
+努力	nu li	日常高频
+奋斗	fen dou	日常高频
+坚持	jian chi	日常高频
+勇敢	yong gan	日常高频
+自信	zi xin	日常高频
+善良	shan liang	日常高频
+真诚	zhen cheng	日常高频
+守信	shou xin	日常高频
+礼貌	li mao	日常高频
+整洁	zheng jie	日常高频
+节约	jie yue	日常高频
+环保	huan bao	日常高频
 
 # ===== 金融/经济/股票证券 =====
-股票	gu piao	20000	金融经济
-证券	zheng quan	20000	金融经济
-基金	ji jin	20000	金融经济
-债券	zhai quan	20000	金融经济
-期货	qi huo	20000	金融经济
-期权	qi quan	20000	金融经济
-港股	gang gu	15000	金融经济
-美股	mei gu	15000	金融经济
-科创板	ke chuang ban	15000	金融经济
-创业板	chuang ye ban	15000	金融经济
-涨停	zhang ting	20000	金融经济
-跌停	die ting	20000	金融经济
-开盘	kai pan	15000	金融经济
-收盘	shou pan	15000	金融经济
-成交量	cheng jiao liang	15000	金融经济
-换手率	huan shou lv	15000	金融经济
-市盈率	shi ying lv	15000	金融经济
-市净率	shi jing lv	12000	金融经济
-市值	shi zhi	15000	金融经济
-估值	gu zhi	15000	金融经济
-财报	cai bao	15000	金融经济
-营收	ying shou	15000	金融经济
-净利润	jing li run	15000	金融经济
-毛利率	mao li lv	12000	金融经济
-净资产	jing zi chan	12000	金融经济
-分红	fen hong	15000	金融经济
-派息	pai xi	12000	金融经济
-股息	gu xi	12000	金融经济
-股价	gu jia	15000	金融经济
-行情	hang qing	15000	金融经济
-大盘	da pan	15000	金融经济
-板块	ban kuai	12000	金融经济
-题材	ti cai	12000	金融经济
-龙头股	long tou gu	12000	金融经济
-白马股	bai ma gu	12000	金融经济
-蓝筹股	lan chou gu	12000	金融经济
-新股	xin gu	12000	金融经济
-次新股	ci xin gu	10000	金融经济
-题材股	ti cai gu	10000	金融经济
-妖股	yao gu	10000	金融经济
-牛市	niu shi	20000	金融经济
-熊市	xiong shi	20000	金融经济
-震荡	zhen dang	15000	金融经济
-回调	hui tiao	15000	金融经济
-反弹	fan tan	15000	金融经济
-拉升	la sheng	12000	金融经济
-跳水	tiao shui	12000	金融经济
-止盈	zhi ying	15000	金融经济
-止损	zhi sun	15000	金融经济
-仓位	cang wei	15000	金融经济
-建仓	jian cang	15000	金融经济
-平仓	ping cang	15000	金融经济
-加仓	jia cang	15000	金融经济
-减仓	jian cang	15000	金融经济
-清仓	qing cang	12000	金融经济
-补仓	bu cang	12000	金融经济
-满仓	man cang	12000	金融经济
-空仓	kong cang	12000	金融经济
-定投	ding tou	15000	金融经济
-复利	fu li	15000	金融经济
-单利	dan li	10000	金融经济
-年化收益率	nian hua shou yi lv	10000	金融经济
-资产配置	zi chan pei zhi	15000	金融经济
-风险溢价	feng xian yi jia	10000	金融经济
-流动性	liu dong xing	15000	金融经济
-量化宽松	liang hua kuan song	12000	金融经济
-紧缩	jin suo	10000	金融经济
-通货膨胀	tong huo peng zhang	12000	金融经济
-通货紧缩	tong huo jin suo	10000	金融经济
-通胀	tong zhang	15000	金融经济
-通缩	tong suo	15000	金融经济
-降息	jiang xi	15000	金融经济
-加息	jia xi	15000	金融经济
-存款准备金	cun kuan zhun bei jin	10000	金融经济
-汇率	hui lv	15000	金融经济
-利率	li lv	15000	金融经济
-货币政策	huo bi zheng ce	12000	金融经济
-财政政策	cai zheng zheng ce	12000	金融经济
-宏观经济	hong guan jing ji	12000	金融经济
-微观经济	wei guan jing ji	10000	金融经济
-宏观调控	hong guan tiao kong	12000	金融经济
-市场经济	shi chang jing ji	12000	金融经济
-实体经济	shi ti jing ji	12000	金融经济
-虚拟经济	xu ni jing ji	10000	金融经济
-内需	nei xu	12000	金融经济
-出口	chu kou	12000	金融经济
-消费	xiao fei	12000	金融经济
-投资	tou zi	12000	金融经济
-供给侧	gong ji ce	10000	金融经济
-注册制	zhu ce zhi	10000	金融经济
-上市	shang shi	12000	金融经济
-退市	tui shi	10000	金融经济
-并购重组	bing gou chong zu	10000	金融经济
-分拆上市	fen chai shang shi	10000	金融经济
-北向资金	bei xiang zi jin	15000	金融经济
-南向资金	nan xiang zi jin	10000	金融经济
-主力资金	zhu li zi jin	15000	金融经济
-散户	san hu	12000	金融经济
-机构	ji gou	12000	金融经济
-投行	tou hang	10000	金融经济
-券商	quan shang	12000	金融经济
-交易所	jiao yi suo	10000	金融经济
-证监会	zheng jian hui	10000	金融经济
-上市公司	shang shi gong si	12000	金融经济
-年报	nian bao	12000	金融经济
-季报	ji bao	10000	金融经济
-半年报	ban nian bao	10000	金融经济
-业绩	ye ji	12000	金融经济
-业绩预告	ye ji yu gao	10000	金融经济
-商誉	shang yu	10000	金融经济
-负债率	fu zhai lv	10000	金融经济
-现金流	xian jin liu	12000	金融经济
-每股收益	mei gu shou yi	10000	金融经济
-净资产收益率	jing zi chan shou yi lv	8000	金融经济
-收益率	shou yi lv	12000	金融经济
-风险	feng xian	12000	金融经济
-风险控制	feng xian kong zhi	10000	金融经济
-投资组合	tou zi zu he	10000	金融经济
-对冲	dui chong	10000	金融经济
-做多	zuo duo	10000	金融经济
-做空	zuo kong	10000	金融经济
-抄底	chao di	10000	金融经济
-逃顶	tao ding	10000	金融经济
-解套	jie tao	10000	金融经济
-套牢	tao lao	10000	金融经济
-支撑位	zhi cheng wei	10000	金融经济
-压力位	ya li wei	10000	金融经济
-趋势	qu shi	12000	金融经济
-均线	jun xian	10000	金融经济
-布林线	bu lin xian	8000	金融经济
-国债	guo zhai	10000	金融经济
-央行	yang hang	12000	金融经济
-房贷	fang dai	12000	金融经济
-车贷	che dai	10000	金融经济
-公积金	gong ji jin	12000	金融经济
-养老金	yang lao jin	12000	金融经济
-保险	bao xian	12000	金融经济
-投保	tou bao	10000	金融经济
-理赔	li pei	10000	金融经济
-保单	bao dan	10000	金融经济
-年金	nian jin	10000	金融经济
-可转债	ke zhuan zhai	10000	金融经济
-股指期货	gu zhi qi huo	8000	金融经济
-外汇	wai hui	12000	金融经济
-黄金	huang jin	12000	金融经济
-白银	bai yin	10000	金融经济
-原油	yuan you	12000	金融经济
-大宗商品	da zong shang pin	10000	金融经济
-纳斯达克	na si da ke	10000	金融经济
-道琼斯	dao qiong si	10000	金融经济
-恒生指数	heng sheng zhi shu	10000	金融经济
-上证指数	shang zheng zhi shu	10000	金融经济
-深证成指	shen zheng cheng zhi	8000	金融经济
-沪深三百	hu shen san bai	8000	金融经济
+股票	gu piao	金融经济
+证券	zheng quan	金融经济
+基金	ji jin	金融经济
+债券	zhai quan	金融经济
+期货	qi huo	金融经济
+期权	qi quan	金融经济
+港股	gang gu	金融经济
+美股	mei gu	金融经济
+科创板	ke chuang ban	金融经济
+创业板	chuang ye ban	金融经济
+涨停	zhang ting	金融经济
+跌停	die ting	金融经济
+开盘	kai pan	金融经济
+收盘	shou pan	金融经济
+成交量	cheng jiao liang	金融经济
+换手率	huan shou lv	金融经济
+市盈率	shi ying lv	金融经济
+市净率	shi jing lv	金融经济
+市值	shi zhi	金融经济
+估值	gu zhi	金融经济
+财报	cai bao	金融经济
+营收	ying shou	金融经济
+净利润	jing li run	金融经济
+毛利率	mao li lv	金融经济
+净资产	jing zi chan	金融经济
+分红	fen hong	金融经济
+派息	pai xi	金融经济
+股息	gu xi	金融经济
+股价	gu jia	金融经济
+行情	hang qing	金融经济
+大盘	da pan	金融经济
+板块	ban kuai	金融经济
+题材	ti cai	金融经济
+龙头股	long tou gu	金融经济
+白马股	bai ma gu	金融经济
+蓝筹股	lan chou gu	金融经济
+新股	xin gu	金融经济
+次新股	ci xin gu	金融经济
+题材股	ti cai gu	金融经济
+妖股	yao gu	金融经济
+牛市	niu shi	金融经济
+熊市	xiong shi	金融经济
+震荡	zhen dang	金融经济
+回调	hui tiao	金融经济
+反弹	fan tan	金融经济
+拉升	la sheng	金融经济
+跳水	tiao shui	金融经济
+止盈	zhi ying	金融经济
+止损	zhi sun	金融经济
+仓位	cang wei	金融经济
+建仓	jian cang	金融经济
+平仓	ping cang	金融经济
+加仓	jia cang	金融经济
+减仓	jian cang	金融经济
+清仓	qing cang	金融经济
+补仓	bu cang	金融经济
+满仓	man cang	金融经济
+空仓	kong cang	金融经济
+定投	ding tou	金融经济
+复利	fu li	金融经济
+单利	dan li	金融经济
+年化收益率	nian hua shou yi lv	金融经济
+资产配置	zi chan pei zhi	金融经济
+风险溢价	feng xian yi jia	金融经济
+流动性	liu dong xing	金融经济
+量化宽松	liang hua kuan song	金融经济
+紧缩	jin suo	金融经济
+通货膨胀	tong huo peng zhang	金融经济
+通货紧缩	tong huo jin suo	金融经济
+通胀	tong zhang	金融经济
+通缩	tong suo	金融经济
+降息	jiang xi	金融经济
+加息	jia xi	金融经济
+存款准备金	cun kuan zhun bei jin	金融经济
+汇率	hui lv	金融经济
+利率	li lv	金融经济
+货币政策	huo bi zheng ce	金融经济
+财政政策	cai zheng zheng ce	金融经济
+宏观经济	hong guan jing ji	金融经济
+微观经济	wei guan jing ji	金融经济
+宏观调控	hong guan tiao kong	金融经济
+市场经济	shi chang jing ji	金融经济
+实体经济	shi ti jing ji	金融经济
+虚拟经济	xu ni jing ji	金融经济
+内需	nei xu	金融经济
+出口	chu kou	金融经济
+消费	xiao fei	金融经济
+投资	tou zi	金融经济
+供给侧	gong ji ce	金融经济
+注册制	zhu ce zhi	金融经济
+上市	shang shi	金融经济
+退市	tui shi	金融经济
+并购重组	bing gou chong zu	金融经济
+分拆上市	fen chai shang shi	金融经济
+北向资金	bei xiang zi jin	金融经济
+南向资金	nan xiang zi jin	金融经济
+主力资金	zhu li zi jin	金融经济
+散户	san hu	金融经济
+机构	ji gou	金融经济
+投行	tou hang	金融经济
+券商	quan shang	金融经济
+交易所	jiao yi suo	金融经济
+证监会	zheng jian hui	金融经济
+上市公司	shang shi gong si	金融经济
+年报	nian bao	金融经济
+季报	ji bao	金融经济
+半年报	ban nian bao	金融经济
+业绩	ye ji	金融经济
+业绩预告	ye ji yu gao	金融经济
+商誉	shang yu	金融经济
+负债率	fu zhai lv	金融经济
+现金流	xian jin liu	金融经济
+每股收益	mei gu shou yi	金融经济
+净资产收益率	jing zi chan shou yi lv	金融经济
+收益率	shou yi lv	金融经济
+风险	feng xian	金融经济
+风险控制	feng xian kong zhi	金融经济
+投资组合	tou zi zu he	金融经济
+对冲	dui chong	金融经济
+做多	zuo duo	金融经济
+做空	zuo kong	金融经济
+抄底	chao di	金融经济
+逃顶	tao ding	金融经济
+解套	jie tao	金融经济
+套牢	tao lao	金融经济
+支撑位	zhi cheng wei	金融经济
+压力位	ya li wei	金融经济
+趋势	qu shi	金融经济
+均线	jun xian	金融经济
+布林线	bu lin xian	金融经济
+国债	guo zhai	金融经济
+央行	yang hang	金融经济
+房贷	fang dai	金融经济
+车贷	che dai	金融经济
+公积金	gong ji jin	金融经济
+养老金	yang lao jin	金融经济
+保险	bao xian	金融经济
+投保	tou bao	金融经济
+理赔	li pei	金融经济
+保单	bao dan	金融经济
+年金	nian jin	金融经济
+可转债	ke zhuan zhai	金融经济
+股指期货	gu zhi qi huo	金融经济
+外汇	wai hui	金融经济
+黄金	huang jin	金融经济
+白银	bai yin	金融经济
+原油	yuan you	金融经济
+大宗商品	da zong shang pin	金融经济
+纳斯达克	na si da ke	金融经济
+道琼斯	dao qiong si	金融经济
+恒生指数	heng sheng zhi shu	金融经济
+上证指数	shang zheng zhi shu	金融经济
+深证成指	shen zheng cheng zhi	金融经济
+沪深三百	hu shen san bai	金融经济
 
 # ===== 经典成语（四字，本项目原创选录） =====
-一心一意	yi xin yi yi	8000	成语
-三心二意	san xin er yi	8000	成语
-十全十美	shi quan shi mei	8000	成语
-不可思议	bu ke si yi	8000	成语
-实事求是	shi shi qiu shi	8000	成语
-一如既往	yi ru ji wang	8000	成语
-举一反三	ju yi fan san	8000	成语
-脱颖而出	tuo ying er chu	8000	成语
-按部就班	an bu jiu ban	8000	成语
-循序渐进	xun xu jian jin	8000	成语
-未雨绸缪	wei yu chou mou	8000	成语
-一帆风顺	yi fan feng shun	8000	成语
-万事如意	wan shi ru yi	8000	成语
-心想事成	xin xiang shi cheng	8000	成语
-恭喜发财	gong xi fa cai	8000	成语
-岁岁平安	sui sui ping an	8000	成语
-风调雨顺	feng tiao yu shun	8000	成语
-安居乐业	an ju le ye	8000	成语
-国泰民安	guo tai min an	8000	成语
-繁荣昌盛	fan rong chang sheng	8000	成语
-春华秋实	chun hua qiu shi	8000	成语
-鸟语花香	niao yu hua xiang	8000	成语
-山清水秀	shan qing shui xiu	8000	成语
-湖光山色	hu guang shan se	8000	成语
-名山大川	ming shan da chuan	8000	成语
-崇山峻岭	chong shan jun ling	8000	成语
-百花齐放	bai hua qi fang	8000	成语
-万紫千红	wan zi qian hong	8000	成语
-桃红柳绿	tao hong liu lv	8000	成语
-生机勃勃	sheng ji bo bo	8000	成语
-朝气蓬勃	zhao qi peng bo	8000	成语
-意气风发	yi qi feng fa	8000	成语
-再接再厉	zai jie zai li	8000	成语
-精益求精	jing yi qiu jing	8000	成语
-一丝不苟	yi si bu gou	8000	成语
-脚踏实地	jiao ta shi di	8000	成语
-持之以恒	chi zhi yi heng	8000	成语
-锲而不舍	qie er bu she	8000	成语
-滴水穿石	di shui chuan shi	8000	成语
-笨鸟先飞	ben niao xian fei	8000	成语
-勤能补拙	qin neng bu zhuo	8000	成语
-废寝忘食	fei qin wang shi	8000	成语
-夜以继日	ye yi ji ri	8000	成语
-孜孜不倦	zi zi bu juan	8000	成语
-学而不厌	xue er bu yan	8000	成语
-诲人不倦	hui ren bu juan	8000	成语
-温故知新	wen gu zhi xin	8000	成语
-触类旁通	chu lei pang tong	8000	成语
-融会贯通	rong hui guan tong	8000	成语
-博古通今	bo gu tong jin	8000	成语
-见多识广	jian duo shi guang	8000	成语
-博学多才	bo xue duo cai	8000	成语
-才华横溢	cai hua heng yi	8000	成语
-才思敏捷	cai si min jie	8000	成语
-出口成章	chu kou cheng zhang	8000	成语
-下笔成章	xia bi cheng zhang	8000	成语
-文思泉涌	wen si quan yong	8000	成语
-妙笔生花	miao bi sheng hua	8000	成语
-栩栩如生	xu xu ru sheng	8000	成语
-活灵活现	huo ling huo xian	8000	成语
-惟妙惟肖	wei miao wei xiao	8000	成语
-绘声绘色	hui sheng hui se	8000	成语
-有声有色	you sheng you se	8000	成语
-脍炙人口	kuai zhi ren kou	8000	成语
-朗朗上口	lang lang shang kou	8000	成语
-意味深长	yi wei shen chang	8000	成语
-耐人寻味	nai ren xun wei	8000	成语
-发人深省	fa ren shen xing	8000	成语
-振聋发聩	zhen long fa kui	8000	成语
-醍醐灌顶	ti hu guan ding	8000	成语
-茅塞顿开	mao se dun kai	8000	成语
-恍然大悟	huang ran da wu	8000	成语
-豁然开朗	huo ran kai lang	8000	成语
-名不虚传	ming bu xu chuan	8000	成语
-货真价实	huo zhen jia shi	8000	成语
-物美价廉	wu mei jia lian	8000	成语
-诚实守信	cheng shi shou xin	8000	成语
-一诺千金	yi nuo qian jin	8000	成语
-言而有信	yan er you xin	8000	成语
-言行一致	yan xing yi zhi	8000	成语
-表里如一	biao li ru yi	8000	成语
-光明磊落	guang ming lei luo	8000	成语
-大公无私	da gong wu si	8000	成语
-克己奉公	ke ji feng gong	8000	成语
-舍己为人	she ji wei ren	8000	成语
-助人为乐	zhu ren wei le	8000	成语
-见义勇为	jian yi yong wei	8000	成语
-拾金不昧	shi jin bu mei	8000	成语
-严于律己	yan yu lv ji	8000	成语
-宽以待人	kuan yi dai ren	8000	成语
-以德报怨	yi de bao yuan	8000	成语
-知恩图报	zhi en tu bao	8000	成语
-饮水思源	yin shui si yuan	8000	成语
-尊老爱幼	zun lao ai you	8000	成语
-相敬如宾	xiang jing ru bin	8000	成语
-举案齐眉	ju an qi mei	8000	成语
-天伦之乐	tian lun zhi le	8000	成语
-阖家欢乐	he jia huan le	8000	成语
-骨肉相连	gu rou xiang lian	8000	成语
-血浓于水	xue nong yu shui	8000	成语
-手足之情	shou zu zhi qing	8000	成语
-情同手足	qing tong shou zu	8000	成语
-患难与共	huan nan yu gong	8000	成语
-风雨同舟	feng yu tong zhou	8000	成语
-同舟共济	tong zhou gong ji	8000	成语
-同甘共苦	tong gan gong ku	8000	成语
-莫逆之交	mo ni zhi jiao	8000	成语
-忘年之交	wang nian zhi jiao	8000	成语
-深情厚谊	shen qing hou yi	8000	成语
-情深似海	qing shen si hai	8000	成语
-依依不舍	yi yi bu she	8000	成语
-恋恋不舍	lian lian bu she	8000	成语
-流连忘返	liu lian wang fan	8000	成语
-心花怒放	xin hua nu fang	8000	成语
-喜笑颜开	xi xiao yan kai	8000	成语
-眉开眼笑	mei kai yan xiao	8000	成语
-笑逐颜开	xiao zhu yan kai	8000	成语
-欢天喜地	huan tian xi di	8000	成语
-喜气洋洋	xi qi yang yang	8000	成语
-兴高采烈	xing gao cai lie	8000	成语
-兴致勃勃	xing zhi bo bo	8000	成语
-心满意足	xin man yi zu	8000	成语
-称心如意	chen xin ru yi	8000	成语
-如愿以偿	ru yuan yi chang	8000	成语
-皆大欢喜	jie da huan xi	8000	成语
-垂头丧气	chui tou sang qi	8000	成语
-灰心丧气	hui xin sang qi	8000	成语
-心灰意冷	xin hui yi leng	8000	成语
-无精打采	wu jing da cai	8000	成语
-愁眉苦脸	chou mei ku lian	8000	成语
-忧心忡忡	you xin chong chong	8000	成语
-忐忑不安	tan te bu an	8000	成语
-坐立不安	zuo li bu an	8000	成语
-焦躁不安	jiao zao bu an	8000	成语
-心急如焚	xin ji ru fen	8000	成语
-惊慌失措	jing huang shi cuo	8000	成语
-胆战心惊	dan zhan xin jing	8000	成语
-心惊肉跳	xin jing rou tiao	8000	成语
-目瞪口呆	mu deng kou dai	8000	成语
-不知所措	bu zhi suo cuo	8000	成语
-手足无措	shou zu wu cuo	8000	成语
-六神无主	liu shen wu zhu	8000	成语
-安然无恙	an ran wu yang	8000	成语
-平安无事	ping an wu shi	8000	成语
-化险为夷	hua xian wei yi	8000	成语
-转危为安	zhuan wei wei an	8000	成语
-逢凶化吉	feng xiong hua ji	8000	成语
-绝处逢生	jue chu feng sheng	8000	成语
-柳暗花明	liu an hua ming	8000	成语
-峰回路转	feng hui lu zhuan	8000	成语
-苦尽甘来	ku jin gan lai	8000	成语
-否极泰来	pi ji tai lai	8000	成语
-时来运转	shi lai yun zhuan	8000	成语
-雨过天晴	yu guo tian qing	8000	成语
-东山再起	dong shan zai qi	8000	成语
-卷土重来	juan tu chong lai	8000	成语
-重整旗鼓	chong zheng qi gu	8000	成语
-卧薪尝胆	wo xin chang dan	8000	成语
-发愤图强	fa fen tu qiang	8000	成语
-励精图治	li jing tu zhi	8000	成语
-自强不息	zi qiang bu xi	8000	成语
-自力更生	zi li geng sheng	8000	成语
-白手起家	bai shou qi jia	8000	成语
-厚积薄发	hou ji bo fa	8000	成语
-审时度势	shen shi duo shi	8000	成语
-扬长避短	yang chang bi duan	8000	成语
-因势利导	yin shi li dao	8000	成语
-顺水推舟	shun shui tui zhou	8000	成语
-随机应变	sui ji ying bian	8000	成语
-察言观色	cha yan guan se	8000	成语
-运筹帷幄	yun chou wei wo	8000	成语
-决胜千里	jue sheng qian li	8000	成语
-胸有成竹	xiong you cheng zhu	8000	成语
-成竹在胸	cheng zhu zai xiong	8000	成语
-心中有数	xin zhong you shu	8000	成语
-了如指掌	liao ru zhi zhang	8000	成语
-洞若观火	dong ruo guan huo	8000	成语
-明察秋毫	ming cha qiu hao	8000	成语
-火眼金睛	huo yan jin jing	8000	成语
-独具慧眼	du ju hui yan	8000	成语
-别具匠心	bie ju jiang xin	8000	成语
-别出心裁	bie chu xin cai	8000	成语
-独树一帜	du shu yi zhi	8000	成语
-标新立异	biao xin li yi	8000	成语
-革故鼎新	ge gu ding xin	8000	成语
-推陈出新	tui chen chu xin	8000	成语
-与时俱进	yu shi ju jin	8000	成语
-勇往直前	yong wang zhi qian	8000	成语
-一往无前	yi wang wu qian	8000	成语
-乘风破浪	cheng feng po lang	8000	成语
-披荆斩棘	pi jing zhan ji	8000	成语
-攻坚克难	gong jian ke nan	8000	成语
-迎难而上	ying nan er shang	8000	成语
-不屈不挠	bu qu bu nao	8000	成语
-百折不挠	bai zhe bu nao	8000	成语
-坚韧不拔	jian ren bu ba	8000	成语
-坚持不懈	jian chi bu xie	8000	成语
-始终如一	shi zhong ru yi	8000	成语
-善始善终	shan shi shan zhong	8000	成语
-有始有终	you shi you zhong	8000	成语
-兢兢业业	jing jing ye ye	8000	成语
-勤勤恳恳	qin qin ken ken	8000	成语
-任劳任怨	ren lao ren yuan	8000	成语
-尽善尽美	jin shan jin mei	8000	成语
-完美无缺	wan mei wu que	8000	成语
-恰到好处	qia dao hao chu	8000	成语
-恰如其分	qia ru qi fen	8000	成语
-不偏不倚	bu pian bu yi	8000	成语
-四平八稳	si ping ba wen	8000	成语
-稳扎稳打	wen zha wen da	8000	成语
-步步为营	bu bu wei ying	8000	成语
-循规蹈矩	xun gui dao ju	8000	成语
-墨守成规	mo shou cheng gui	8000	成语
-一成不变	yi cheng bu bian	8000	成语
-刻舟求剑	ke zhou qiu jian	8000	成语
-守株待兔	shou zhu dai tu	8000	成语
-掩耳盗铃	yan er dao ling	8000	成语
-自欺欺人	zi qi qi ren	8000	成语
-拔苗助长	ba miao zhu zhang	8000	成语
-急于求成	ji yu qiu cheng	8000	成语
-南辕北辙	nan yuan bei zhe	8000	成语
-缘木求鱼	yuan mu qiu yu	8000	成语
-亡羊补牢	wang yang bu lao	8000	成语
-迷途知返	mi tu zhi fan	8000	成语
-知错就改	zhi cuo jiu gai	8000	成语
-改邪归正	gai xie gui zheng	8000	成语
-痛改前非	tong gai qian fei	8000	成语
-洗心革面	xi xin ge mian	8000	成语
-脱胎换骨	tuo tai huan gu	8000	成语
-悔过自新	hui guo zi xin	8000	成语
-幡然醒悟	fan ran xing wu	8000	成语
-马到成功	ma dao cheng gong	8000	成语
-旗开得胜	qi kai de sheng	8000	成语
-两全其美	liang quan qi mei	8000	成语
-七上八下	qi shang ba xia	8000	成语
-七嘴八舌	qi zui ba she	8000	成语
-五花八门	wu hua ba men	8000	成语
-五光十色	wu guang shi se	8000	成语
-五颜六色	wu yan liu se	8000	成语
-五湖四海	wu hu si hai	8000	成语
-四通八达	si tong ba da	8000	成语
-四面八方	si mian ba fang	8000	成语
-颠三倒四	dian san dao si	8000	成语
-朝三暮四	zhao san mu si	8000	成语
-丢三落四	diu san la si	8000	成语
-说三道四	shuo san dao si	8000	成语
-不三不四	bu san bu si	8000	成语
-横七竖八	heng qi shu ba	8000	成语
-成千上万	cheng qian shang wan	8000	成语
-万无一失	wan wu yi shi	8000	成语
-十拿九稳	shi na jiu wen	8000	成语
-百发百中	bai fa bai zhong	8000	成语
-百战百胜	bai zhan bai sheng	8000	成语
-百依百顺	bai yi bai shun	8000	成语
-一唱一和	yi chang yi he	8000	成语
-一朝一夕	yi zhao yi xi	8000	成语
-一点一滴	yi dian yi di	8000	成语
-一丝一毫	yi si yi hao	8000	成语
-一举一动	yi ju yi dong	8000	成语
-一年一度	yi nian yi du	8000	成语
-一言一行	yi yan yi xing	8000	成语
-一草一木	yi cao yi mu	8000	成语
-人山人海	ren shan ren hai	8000	成语
-人来人往	ren lai ren wang	8000	成语
-大材小用	da cai xiao yong	8000	成语
-大惊小怪	da jing xiao guai	8000	成语
-大同小异	da tong xiao yi	8000	成语
-大摇大摆	da yao da bai	8000	成语
-小题大做	xiao ti da zuo	8000	成语
-因小失大	yin xiao shi da	8000	成语
-阴差阳错	yin cha yang cuo	8000	成语
-阳奉阴违	yang feng yin wei	8000	成语
-刚柔并济	gang rou bing ji	8000	成语
-软硬兼施	ruan ying jian shi	8000	成语
-左右为难	zuo you wei nan	8000	成语
-左右逢源	zuo you feng yuan	8000	成语
-东张西望	dong zhang xi wang	8000	成语
-东奔西走	dong ben xi zou	8000	成语
-东倒西歪	dong dao xi wai	8000	成语
-南腔北调	nan qiang bei diao	8000	成语
-南征北战	nan zheng bei zhan	8000	成语
-上行下效	shang xing xia xiao	8000	成语
-左顾右盼	zuo gu you pan	8000	成语
-左邻右舍	zuo lin you she	8000	成语
-前赴后继	qian fu hou ji	8000	成语
-前因后果	qian yin hou guo	8000	成语
-里应外合	li ying wai he	8000	成语
-内忧外患	nei you wai huan	8000	成语
-古往今来	gu wang jin lai	8000	成语
-今非昔比	jin fei xi bi	8000	成语
-日新月异	ri xin yue yi	8000	成语
-日积月累	ri ji yue lei	8000	成语
-日复一日	ri fu yi ri	8000	成语
-年复一年	nian fu yi nian	8000	成语
-日理万机	ri li wan ji	8000	成语
-日落西山	ri luo xi shan	8000	成语
-夜深人静	ye shen ren jing	8000	成语
-半夜三更	ban ye san geng	8000	成语
-朝夕相处	zhao xi xiang chu	8000	成语
-改头换面	gai tou huan mian	8000	成语
-改天换地	gai tian huan di	8000	成语
-天长地久	tian chang di jiu	8000	成语
-天翻地覆	tian fan di fu	8000	成语
-天经地义	tian jing di yi	8000	成语
-天罗地网	tian luo di wang	8000	成语
-天衣无缝	tian yi wu feng	8000	成语
-天作之合	tian zuo zhi he	8000	成语
-天灾人祸	tian zai ren huo	8000	成语
-天壤之别	tian rang zhi bie	8000	成语
-天差地别	tian cha di bie	8000	成语
-人定胜天	ren ding sheng tian	8000	成语
-人满为患	ren man wei huan	8000	成语
-人情世故	ren qing shi gu	8000	成语
-人声鼎沸	ren sheng ding fei	8000	成语
-人微言轻	ren wei yan qing	8000	成语
-人心惶惶	ren xin huang huang	8000	成语
-人云亦云	ren yun yi yun	8000	成语
-人之常情	ren zhi chang qing	8000	成语
-人走茶凉	ren zou cha liang	8000	成语
-知人善任	zhi ren shan ren	8000	成语
-知书达理	zhi shu da li	8000	成语
-知无不言	zhi wu bu yan	8000	成语
-知己知彼	zhi ji zhi bi	8000	成语
-知足常乐	zhi zu chang le	8000	成语
-家喻户晓	jia yu hu xiao	8000	成语
-妇孺皆知	fu ru jie zhi	8000	成语
-尽人皆知	jin ren jie zhi	8000	成语
-众所周知	zhong suo zhou zhi	8000	成语
-有目共睹	you mu gong du	8000	成语
-显而易见	xian er yi jian	8000	成语
-不言而喻	bu yan er yu	8000	成语
-一目了然	yi mu liao ran	8000	成语
-一览无余	yi lan wu yu	8000	成语
-一清二楚	yi qing er chu	8000	成语
-一清二白	yi qing er bai	8000	成语
-一穷二白	yi qiong er bai	8000	成语
-黑白分明	hei bai fen ming	8000	成语
-黑白不分	hei bai bu fen	8000	成语
-混淆黑白	hun xiao hei bai	8000	成语
-颠倒黑白	dian dao hei bai	8000	成语
-是非分明	shi fei fen ming	8000	成语
-似是而非	si shi er fei	8000	成语
-触目惊心	chu mu jing xin	8000	成语
-触景生情	chu jing sheng qing	8000	成语
-一触即发	yi chu ji fa	8000	成语
-熟视无睹	shu shi wu du	8000	成语
-视而不见	shi er bu jian	8000	成语
-听而不闻	ting er bu wen	8000	成语
-见怪不怪	jian guai bu guai	8000	成语
-见风使舵	jian feng shi duo	8000	成语
-见缝插针	jian feng cha zhen	8000	成语
-见利忘义	jian li wang yi	8000	成语
-见仁见智	jian ren jian zhi	8000	成语
-见异思迁	jian yi si qian	8000	成语
-各抒己见	ge shu ji jian	8000	成语
-各奔前程	ge ben qian cheng	8000	成语
-各行其是	ge xing qi shi	8000	成语
-各有千秋	ge you qian qiu	8000	成语
-各自为政	ge zi wei zheng	8000	成语
-各得其所	ge de qi suo	8000	成语
-各尽所能	ge jin suo neng	8000	成语
-各种各样	ge zhong ge yang	8000	成语
-各式各样	ge shi ge yang	8000	成语
-各色各样	ge se ge yang	8000	成语
+一心一意	yi xin yi yi	成语
+三心二意	san xin er yi	成语
+十全十美	shi quan shi mei	成语
+不可思议	bu ke si yi	成语
+实事求是	shi shi qiu shi	成语
+一如既往	yi ru ji wang	成语
+举一反三	ju yi fan san	成语
+脱颖而出	tuo ying er chu	成语
+按部就班	an bu jiu ban	成语
+循序渐进	xun xu jian jin	成语
+未雨绸缪	wei yu chou mou	成语
+一帆风顺	yi fan feng shun	成语
+万事如意	wan shi ru yi	成语
+心想事成	xin xiang shi cheng	成语
+恭喜发财	gong xi fa cai	成语
+岁岁平安	sui sui ping an	成语
+风调雨顺	feng tiao yu shun	成语
+安居乐业	an ju le ye	成语
+国泰民安	guo tai min an	成语
+繁荣昌盛	fan rong chang sheng	成语
+春华秋实	chun hua qiu shi	成语
+鸟语花香	niao yu hua xiang	成语
+山清水秀	shan qing shui xiu	成语
+湖光山色	hu guang shan se	成语
+名山大川	ming shan da chuan	成语
+崇山峻岭	chong shan jun ling	成语
+百花齐放	bai hua qi fang	成语
+万紫千红	wan zi qian hong	成语
+桃红柳绿	tao hong liu lv	成语
+生机勃勃	sheng ji bo bo	成语
+朝气蓬勃	zhao qi peng bo	成语
+意气风发	yi qi feng fa	成语
+再接再厉	zai jie zai li	成语
+精益求精	jing yi qiu jing	成语
+一丝不苟	yi si bu gou	成语
+脚踏实地	jiao ta shi di	成语
+持之以恒	chi zhi yi heng	成语
+锲而不舍	qie er bu she	成语
+滴水穿石	di shui chuan shi	成语
+笨鸟先飞	ben niao xian fei	成语
+勤能补拙	qin neng bu zhuo	成语
+废寝忘食	fei qin wang shi	成语
+夜以继日	ye yi ji ri	成语
+孜孜不倦	zi zi bu juan	成语
+学而不厌	xue er bu yan	成语
+诲人不倦	hui ren bu juan	成语
+温故知新	wen gu zhi xin	成语
+触类旁通	chu lei pang tong	成语
+融会贯通	rong hui guan tong	成语
+博古通今	bo gu tong jin	成语
+见多识广	jian duo shi guang	成语
+博学多才	bo xue duo cai	成语
+才华横溢	cai hua heng yi	成语
+才思敏捷	cai si min jie	成语
+出口成章	chu kou cheng zhang	成语
+下笔成章	xia bi cheng zhang	成语
+文思泉涌	wen si quan yong	成语
+妙笔生花	miao bi sheng hua	成语
+栩栩如生	xu xu ru sheng	成语
+活灵活现	huo ling huo xian	成语
+惟妙惟肖	wei miao wei xiao	成语
+绘声绘色	hui sheng hui se	成语
+有声有色	you sheng you se	成语
+脍炙人口	kuai zhi ren kou	成语
+朗朗上口	lang lang shang kou	成语
+意味深长	yi wei shen chang	成语
+耐人寻味	nai ren xun wei	成语
+发人深省	fa ren shen xing	成语
+振聋发聩	zhen long fa kui	成语
+醍醐灌顶	ti hu guan ding	成语
+茅塞顿开	mao se dun kai	成语
+恍然大悟	huang ran da wu	成语
+豁然开朗	huo ran kai lang	成语
+名不虚传	ming bu xu chuan	成语
+货真价实	huo zhen jia shi	成语
+物美价廉	wu mei jia lian	成语
+诚实守信	cheng shi shou xin	成语
+一诺千金	yi nuo qian jin	成语
+言而有信	yan er you xin	成语
+言行一致	yan xing yi zhi	成语
+表里如一	biao li ru yi	成语
+光明磊落	guang ming lei luo	成语
+大公无私	da gong wu si	成语
+克己奉公	ke ji feng gong	成语
+舍己为人	she ji wei ren	成语
+助人为乐	zhu ren wei le	成语
+见义勇为	jian yi yong wei	成语
+拾金不昧	shi jin bu mei	成语
+严于律己	yan yu lv ji	成语
+宽以待人	kuan yi dai ren	成语
+以德报怨	yi de bao yuan	成语
+知恩图报	zhi en tu bao	成语
+饮水思源	yin shui si yuan	成语
+尊老爱幼	zun lao ai you	成语
+相敬如宾	xiang jing ru bin	成语
+举案齐眉	ju an qi mei	成语
+天伦之乐	tian lun zhi le	成语
+阖家欢乐	he jia huan le	成语
+骨肉相连	gu rou xiang lian	成语
+血浓于水	xue nong yu shui	成语
+手足之情	shou zu zhi qing	成语
+情同手足	qing tong shou zu	成语
+患难与共	huan nan yu gong	成语
+风雨同舟	feng yu tong zhou	成语
+同舟共济	tong zhou gong ji	成语
+同甘共苦	tong gan gong ku	成语
+莫逆之交	mo ni zhi jiao	成语
+忘年之交	wang nian zhi jiao	成语
+深情厚谊	shen qing hou yi	成语
+情深似海	qing shen si hai	成语
+依依不舍	yi yi bu she	成语
+恋恋不舍	lian lian bu she	成语
+流连忘返	liu lian wang fan	成语
+心花怒放	xin hua nu fang	成语
+喜笑颜开	xi xiao yan kai	成语
+眉开眼笑	mei kai yan xiao	成语
+笑逐颜开	xiao zhu yan kai	成语
+欢天喜地	huan tian xi di	成语
+喜气洋洋	xi qi yang yang	成语
+兴高采烈	xing gao cai lie	成语
+兴致勃勃	xing zhi bo bo	成语
+心满意足	xin man yi zu	成语
+称心如意	chen xin ru yi	成语
+如愿以偿	ru yuan yi chang	成语
+皆大欢喜	jie da huan xi	成语
+垂头丧气	chui tou sang qi	成语
+灰心丧气	hui xin sang qi	成语
+心灰意冷	xin hui yi leng	成语
+无精打采	wu jing da cai	成语
+愁眉苦脸	chou mei ku lian	成语
+忧心忡忡	you xin chong chong	成语
+忐忑不安	tan te bu an	成语
+坐立不安	zuo li bu an	成语
+焦躁不安	jiao zao bu an	成语
+心急如焚	xin ji ru fen	成语
+惊慌失措	jing huang shi cuo	成语
+胆战心惊	dan zhan xin jing	成语
+心惊肉跳	xin jing rou tiao	成语
+目瞪口呆	mu deng kou dai	成语
+不知所措	bu zhi suo cuo	成语
+手足无措	shou zu wu cuo	成语
+六神无主	liu shen wu zhu	成语
+安然无恙	an ran wu yang	成语
+平安无事	ping an wu shi	成语
+化险为夷	hua xian wei yi	成语
+转危为安	zhuan wei wei an	成语
+逢凶化吉	feng xiong hua ji	成语
+绝处逢生	jue chu feng sheng	成语
+柳暗花明	liu an hua ming	成语
+峰回路转	feng hui lu zhuan	成语
+苦尽甘来	ku jin gan lai	成语
+否极泰来	pi ji tai lai	成语
+时来运转	shi lai yun zhuan	成语
+雨过天晴	yu guo tian qing	成语
+东山再起	dong shan zai qi	成语
+卷土重来	juan tu chong lai	成语
+重整旗鼓	chong zheng qi gu	成语
+卧薪尝胆	wo xin chang dan	成语
+发愤图强	fa fen tu qiang	成语
+励精图治	li jing tu zhi	成语
+自强不息	zi qiang bu xi	成语
+自力更生	zi li geng sheng	成语
+白手起家	bai shou qi jia	成语
+厚积薄发	hou ji bo fa	成语
+审时度势	shen shi duo shi	成语
+扬长避短	yang chang bi duan	成语
+因势利导	yin shi li dao	成语
+顺水推舟	shun shui tui zhou	成语
+随机应变	sui ji ying bian	成语
+察言观色	cha yan guan se	成语
+运筹帷幄	yun chou wei wo	成语
+决胜千里	jue sheng qian li	成语
+胸有成竹	xiong you cheng zhu	成语
+成竹在胸	cheng zhu zai xiong	成语
+心中有数	xin zhong you shu	成语
+了如指掌	liao ru zhi zhang	成语
+洞若观火	dong ruo guan huo	成语
+明察秋毫	ming cha qiu hao	成语
+火眼金睛	huo yan jin jing	成语
+独具慧眼	du ju hui yan	成语
+别具匠心	bie ju jiang xin	成语
+别出心裁	bie chu xin cai	成语
+独树一帜	du shu yi zhi	成语
+标新立异	biao xin li yi	成语
+革故鼎新	ge gu ding xin	成语
+推陈出新	tui chen chu xin	成语
+与时俱进	yu shi ju jin	成语
+勇往直前	yong wang zhi qian	成语
+一往无前	yi wang wu qian	成语
+乘风破浪	cheng feng po lang	成语
+披荆斩棘	pi jing zhan ji	成语
+攻坚克难	gong jian ke nan	成语
+迎难而上	ying nan er shang	成语
+不屈不挠	bu qu bu nao	成语
+百折不挠	bai zhe bu nao	成语
+坚韧不拔	jian ren bu ba	成语
+坚持不懈	jian chi bu xie	成语
+始终如一	shi zhong ru yi	成语
+善始善终	shan shi shan zhong	成语
+有始有终	you shi you zhong	成语
+兢兢业业	jing jing ye ye	成语
+勤勤恳恳	qin qin ken ken	成语
+任劳任怨	ren lao ren yuan	成语
+尽善尽美	jin shan jin mei	成语
+完美无缺	wan mei wu que	成语
+恰到好处	qia dao hao chu	成语
+恰如其分	qia ru qi fen	成语
+不偏不倚	bu pian bu yi	成语
+四平八稳	si ping ba wen	成语
+稳扎稳打	wen zha wen da	成语
+步步为营	bu bu wei ying	成语
+循规蹈矩	xun gui dao ju	成语
+墨守成规	mo shou cheng gui	成语
+一成不变	yi cheng bu bian	成语
+刻舟求剑	ke zhou qiu jian	成语
+守株待兔	shou zhu dai tu	成语
+掩耳盗铃	yan er dao ling	成语
+自欺欺人	zi qi qi ren	成语
+拔苗助长	ba miao zhu zhang	成语
+急于求成	ji yu qiu cheng	成语
+南辕北辙	nan yuan bei zhe	成语
+缘木求鱼	yuan mu qiu yu	成语
+亡羊补牢	wang yang bu lao	成语
+迷途知返	mi tu zhi fan	成语
+知错就改	zhi cuo jiu gai	成语
+改邪归正	gai xie gui zheng	成语
+痛改前非	tong gai qian fei	成语
+洗心革面	xi xin ge mian	成语
+脱胎换骨	tuo tai huan gu	成语
+悔过自新	hui guo zi xin	成语
+幡然醒悟	fan ran xing wu	成语
+马到成功	ma dao cheng gong	成语
+旗开得胜	qi kai de sheng	成语
+两全其美	liang quan qi mei	成语
+七上八下	qi shang ba xia	成语
+七嘴八舌	qi zui ba she	成语
+五花八门	wu hua ba men	成语
+五光十色	wu guang shi se	成语
+五颜六色	wu yan liu se	成语
+五湖四海	wu hu si hai	成语
+四通八达	si tong ba da	成语
+四面八方	si mian ba fang	成语
+颠三倒四	dian san dao si	成语
+朝三暮四	zhao san mu si	成语
+丢三落四	diu san la si	成语
+说三道四	shuo san dao si	成语
+不三不四	bu san bu si	成语
+横七竖八	heng qi shu ba	成语
+成千上万	cheng qian shang wan	成语
+万无一失	wan wu yi shi	成语
+十拿九稳	shi na jiu wen	成语
+百发百中	bai fa bai zhong	成语
+百战百胜	bai zhan bai sheng	成语
+百依百顺	bai yi bai shun	成语
+一唱一和	yi chang yi he	成语
+一朝一夕	yi zhao yi xi	成语
+一点一滴	yi dian yi di	成语
+一丝一毫	yi si yi hao	成语
+一举一动	yi ju yi dong	成语
+一年一度	yi nian yi du	成语
+一言一行	yi yan yi xing	成语
+一草一木	yi cao yi mu	成语
+人山人海	ren shan ren hai	成语
+人来人往	ren lai ren wang	成语
+大材小用	da cai xiao yong	成语
+大惊小怪	da jing xiao guai	成语
+大同小异	da tong xiao yi	成语
+大摇大摆	da yao da bai	成语
+小题大做	xiao ti da zuo	成语
+因小失大	yin xiao shi da	成语
+阴差阳错	yin cha yang cuo	成语
+阳奉阴违	yang feng yin wei	成语
+刚柔并济	gang rou bing ji	成语
+软硬兼施	ruan ying jian shi	成语
+左右为难	zuo you wei nan	成语
+左右逢源	zuo you feng yuan	成语
+东张西望	dong zhang xi wang	成语
+东奔西走	dong ben xi zou	成语
+东倒西歪	dong dao xi wai	成语
+南腔北调	nan qiang bei diao	成语
+南征北战	nan zheng bei zhan	成语
+上行下效	shang xing xia xiao	成语
+左顾右盼	zuo gu you pan	成语
+左邻右舍	zuo lin you she	成语
+前赴后继	qian fu hou ji	成语
+前因后果	qian yin hou guo	成语
+里应外合	li ying wai he	成语
+内忧外患	nei you wai huan	成语
+古往今来	gu wang jin lai	成语
+今非昔比	jin fei xi bi	成语
+日新月异	ri xin yue yi	成语
+日积月累	ri ji yue lei	成语
+日复一日	ri fu yi ri	成语
+年复一年	nian fu yi nian	成语
+日理万机	ri li wan ji	成语
+日落西山	ri luo xi shan	成语
+夜深人静	ye shen ren jing	成语
+半夜三更	ban ye san geng	成语
+朝夕相处	zhao xi xiang chu	成语
+改头换面	gai tou huan mian	成语
+改天换地	gai tian huan di	成语
+天长地久	tian chang di jiu	成语
+天翻地覆	tian fan di fu	成语
+天经地义	tian jing di yi	成语
+天罗地网	tian luo di wang	成语
+天衣无缝	tian yi wu feng	成语
+天作之合	tian zuo zhi he	成语
+天灾人祸	tian zai ren huo	成语
+天壤之别	tian rang zhi bie	成语
+天差地别	tian cha di bie	成语
+人定胜天	ren ding sheng tian	成语
+人满为患	ren man wei huan	成语
+人情世故	ren qing shi gu	成语
+人声鼎沸	ren sheng ding fei	成语
+人微言轻	ren wei yan qing	成语
+人心惶惶	ren xin huang huang	成语
+人云亦云	ren yun yi yun	成语
+人之常情	ren zhi chang qing	成语
+人走茶凉	ren zou cha liang	成语
+知人善任	zhi ren shan ren	成语
+知书达理	zhi shu da li	成语
+知无不言	zhi wu bu yan	成语
+知己知彼	zhi ji zhi bi	成语
+知足常乐	zhi zu chang le	成语
+家喻户晓	jia yu hu xiao	成语
+妇孺皆知	fu ru jie zhi	成语
+尽人皆知	jin ren jie zhi	成语
+众所周知	zhong suo zhou zhi	成语
+有目共睹	you mu gong du	成语
+显而易见	xian er yi jian	成语
+不言而喻	bu yan er yu	成语
+一目了然	yi mu liao ran	成语
+一览无余	yi lan wu yu	成语
+一清二楚	yi qing er chu	成语
+一清二白	yi qing er bai	成语
+一穷二白	yi qiong er bai	成语
+黑白分明	hei bai fen ming	成语
+黑白不分	hei bai bu fen	成语
+混淆黑白	hun xiao hei bai	成语
+颠倒黑白	dian dao hei bai	成语
+是非分明	shi fei fen ming	成语
+似是而非	si shi er fei	成语
+触目惊心	chu mu jing xin	成语
+触景生情	chu jing sheng qing	成语
+一触即发	yi chu ji fa	成语
+熟视无睹	shu shi wu du	成语
+视而不见	shi er bu jian	成语
+听而不闻	ting er bu wen	成语
+见怪不怪	jian guai bu guai	成语
+见风使舵	jian feng shi duo	成语
+见缝插针	jian feng cha zhen	成语
+见利忘义	jian li wang yi	成语
+见仁见智	jian ren jian zhi	成语
+见异思迁	jian yi si qian	成语
+各抒己见	ge shu ji jian	成语
+各奔前程	ge ben qian cheng	成语
+各行其是	ge xing qi shi	成语
+各有千秋	ge you qian qiu	成语
+各自为政	ge zi wei zheng	成语
+各得其所	ge de qi suo	成语
+各尽所能	ge jin suo neng	成语
+各种各样	ge zhong ge yang	成语
+各式各样	ge shi ge yang	成语
+各色各样	ge se ge yang	成语
 
 # ===== 地名（省份/城市/景区/区域） =====
-北京	bei jing	12000	地名
-天津	tian jin	12000	地名
-河北	he bei	10000	地名
-山西	shan xi	10000	地名
-内蒙古	nei meng gu	10000	地名
-辽宁	liao ning	10000	地名
-吉林	ji lin	10000	地名
-黑龙江	hei long jiang	10000	地名
-上海	shang hai	12000	地名
-江苏	jiang su	10000	地名
-浙江	zhe jiang	10000	地名
-安徽	an hui	10000	地名
-福建	fu jian	10000	地名
-江西	jiang xi	10000	地名
-山东	shan dong	10000	地名
-河南	he nan	10000	地名
-湖北	hu bei	10000	地名
-湖南	hu nan	10000	地名
-广东	guang dong	10000	地名
-广西	guang xi	10000	地名
-海南	hai nan	10000	地名
-重庆	chong qing	12000	地名
-四川	si chuan	10000	地名
-贵州	gui zhou	10000	地名
-云南	yun nan	10000	地名
-西藏	xi zang	10000	地名
-陕西	shan xi	10000	地名
-甘肃	gan su	10000	地名
-青海	qing hai	10000	地名
-宁夏	ning xia	10000	地名
-新疆	xin jiang	10000	地名
-台湾	tai wan	10000	地名
-香港	xiang gang	12000	地名
-澳门	ao men	12000	地名
-广州	guang zhou	12000	地名
-深圳	shen zhen	12000	地名
-杭州	hang zhou	12000	地名
-成都	cheng du	12000	地名
-武汉	wu han	12000	地名
-西安	xi an	12000	地名
-南京	nan jing	12000	地名
-苏州	su zhou	12000	地名
-厦门	xia men	12000	地名
-长沙	chang sha	12000	地名
-青岛	qing dao	12000	地名
-郑州	zheng zhou	12000	地名
-昆明	kun ming	10000	地名
-哈尔滨	ha er bin	10000	地名
-乌鲁木齐	wu lu mu qi	10000	地名
-拉萨	la sa	10000	地名
-沈阳	shen yang	10000	地名
-大连	da lian	10000	地名
-宁波	ning bo	10000	地名
-无锡	wu xi	10000	地名
-佛山	fo shan	10000	地名
-东莞	dong guan	10000	地名
-珠海	zhu hai	10000	地名
-温州	wen zhou	10000	地名
-泉州	quan zhou	10000	地名
-福州	fu zhou	10000	地名
-济南	ji nan	10000	地名
-合肥	he fei	10000	地名
-南昌	nan chang	10000	地名
-贵阳	gui yang	10000	地名
-南宁	nan ning	10000	地名
-海口	hai kou	10000	地名
-兰州	lan zhou	10000	地名
-银川	yin chuan	10000	地名
-西宁	xi ning	10000	地名
-太原	tai yuan	10000	地名
-石家庄	shi jia zhuang	10000	地名
-呼和浩特	hu he hao te	10000	地名
-台北	tai bei	10000	地名
-高雄	gao xiong	10000	地名
-三亚	san ya	10000	地名
-丽江	li jiang	10000	地名
-大理	da li	10000	地名
-桂林	gui lin	10000	地名
-黄山	huang shan	10000	地名
-张家界	zhang jia jie	10000	地名
-洛阳	luo yang	10000	地名
-延安	yan an	10000	地名
-遵义	zun yi	10000	地名
-阳朔	yang shuo	10000	地名
-凤凰	feng huang	10000	地名
-平遥	ping yao	10000	地名
-乌镇	wu zhen	10000	地名
-周庄	zhou zhuang	10000	地名
-九寨沟	jiu zhai gou	10000	地名
-西湖	xi hu	10000	地名
-千岛湖	qian dao hu	10000	地名
-太湖	tai hu	10000	地名
-长江	chang jiang	10000	地名
-黄河	huang he	10000	地名
-珠江	zhu jiang	10000	地名
-东北	dong bei	10000	地名
-华北	hua bei	10000	地名
-华东	hua dong	10000	地名
-华南	hua nan	10000	地名
-西南	xi nan	10000	地名
-西北	xi bei	10000	地名
-华中	hua zhong	10000	地名
-江南	jiang nan	10000	地名
-岭南	ling nan	10000	地名
-中原	zhong yuan	10000	地名
+北京	bei jing	地名
+天津	tian jin	地名
+河北	he bei	地名
+山西	shan xi	地名
+内蒙古	nei meng gu	地名
+辽宁	liao ning	地名
+吉林	ji lin	地名
+黑龙江	hei long jiang	地名
+上海	shang hai	地名
+江苏	jiang su	地名
+浙江	zhe jiang	地名
+安徽	an hui	地名
+福建	fu jian	地名
+江西	jiang xi	地名
+山东	shan dong	地名
+河南	he nan	地名
+湖北	hu bei	地名
+湖南	hu nan	地名
+广东	guang dong	地名
+广西	guang xi	地名
+海南	hai nan	地名
+重庆	chong qing	地名
+四川	si chuan	地名
+贵州	gui zhou	地名
+云南	yun nan	地名
+西藏	xi zang	地名
+陕西	shan xi	地名
+甘肃	gan su	地名
+青海	qing hai	地名
+宁夏	ning xia	地名
+新疆	xin jiang	地名
+台湾	tai wan	地名
+香港	xiang gang	地名
+澳门	ao men	地名
+广州	guang zhou	地名
+深圳	shen zhen	地名
+杭州	hang zhou	地名
+成都	cheng du	地名
+武汉	wu han	地名
+西安	xi an	地名
+南京	nan jing	地名
+苏州	su zhou	地名
+厦门	xia men	地名
+长沙	chang sha	地名
+青岛	qing dao	地名
+郑州	zheng zhou	地名
+昆明	kun ming	地名
+哈尔滨	ha er bin	地名
+乌鲁木齐	wu lu mu qi	地名
+拉萨	la sa	地名
+沈阳	shen yang	地名
+大连	da lian	地名
+宁波	ning bo	地名
+无锡	wu xi	地名
+佛山	fo shan	地名
+东莞	dong guan	地名
+珠海	zhu hai	地名
+温州	wen zhou	地名
+泉州	quan zhou	地名
+福州	fu zhou	地名
+济南	ji nan	地名
+合肥	he fei	地名
+南昌	nan chang	地名
+贵阳	gui yang	地名
+南宁	nan ning	地名
+海口	hai kou	地名
+兰州	lan zhou	地名
+银川	yin chuan	地名
+西宁	xi ning	地名
+太原	tai yuan	地名
+石家庄	shi jia zhuang	地名
+呼和浩特	hu he hao te	地名
+台北	tai bei	地名
+高雄	gao xiong	地名
+三亚	san ya	地名
+丽江	li jiang	地名
+大理	da li	地名
+桂林	gui lin	地名
+黄山	huang shan	地名
+张家界	zhang jia jie	地名
+洛阳	luo yang	地名
+延安	yan an	地名
+遵义	zun yi	地名
+阳朔	yang shuo	地名
+凤凰	feng huang	地名
+平遥	ping yao	地名
+乌镇	wu zhen	地名
+周庄	zhou zhuang	地名
+九寨沟	jiu zhai gou	地名
+西湖	xi hu	地名
+千岛湖	qian dao hu	地名
+太湖	tai hu	地名
+长江	chang jiang	地名
+黄河	huang he	地名
+珠江	zhu jiang	地名
+东北	dong bei	地名
+华北	hua bei	地名
+华东	hua dong	地名
+华南	hua nan	地名
+西南	xi nan	地名
+西北	xi bei	地名
+华中	hua zhong	地名
+江南	jiang nan	地名
+岭南	ling nan	地名
+中原	zhong yuan	地名
 
 # ===== 常见人名（中性常用名，仅作候选补充） =====
-张伟	zhang wei	2000	人名
-王芳	wang fang	2000	人名
-李娜	li na	2000	人名
-刘洋	liu yang	2000	人名
-陈静	chen jing	2000	人名
-王强	wang qiang	2000	人名
-李伟	li wei	2000	人名
-张敏	zhang min	2000	人名
-李静	li jing	2000	人名
-王磊	wang lei	2000	人名
-刘强	liu qiang	2000	人名
-陈晨	chen chen	2000	人名
-杨帆	yang fan	2000	人名
-赵磊	zhao lei	2000	人名
-黄丽	huang li	2000	人名
-周涛	zhou tao	2000	人名
-吴倩	wu qian	2000	人名
-徐强	xu qiang	2000	人名
-孙悦	sun yue	2000	人名
-马超	ma chao	2000	人名
-朱琳	zhu lin	2000	人名
-胡军	hu jun	2000	人名
-郭涛	guo tao	2000	人名
-何欢	he huan	2000	人名
-高翔	gao xiang	2000	人名
-林芳	lin fang	2000	人名
-罗浩	luo hao	2000	人名
-郑爽	zheng shuang	2000	人名
-梁雪	liang xue	2000	人名
-宋佳	song jia	2000	人名
-唐欣	tang xin	2000	人名
-许晴	xu qing	2000	人名
-韩雪	han xue	2000	人名
-冯远	feng yuan	2000	人名
-邓丽	deng li	2000	人名
-曹阳	cao yang	2000	人名
-彭博	peng bo	2000	人名
-曾颖	zeng ying	2000	人名
-肖磊	xiao lei	2000	人名
-田甜	tian tian	2000	人名
-董洁	dong jie	2000	人名
-袁媛	yuan yuan	2000	人名
-蒋欣	jiang xin	2000	人名
-杜飞	du fei	2000	人名
-叶倩	ye qian	2000	人名
-程琳	cheng lin	2000	人名
-魏巍	wei wei	2000	人名
-苏杭	su hang	2000	人名
-吕方	lv fang	2000	人名
-丁一	ding yi	2000	人名
-任泉	ren quan	2000	人名
-姚晨	yao chen	2000	人名
-卢静	lu jing	2000	人名
-姜文	jiang wen	2000	人名
-崔健	cui jian	2000	人名
-钟丽	zhong li	2000	人名
-陆毅	lu yi	2000	人名
-汪峰	wang feng	2000	人名
-戴娆	dai rao	2000	人名
-石坚	shi jian	2000	人名
-夏雪	xia xue	2000	人名
-付强	fu qiang	2000	人名
-邹凯	zou kai	2000	人名
-熊伟	xiong wei	2000	人名
-秦岚	qin lan	2000	人名
-邱明	qiu ming	2000	人名
-江珊	jiang shan	2000	人名
-尹力	yin li	2000	人名
-闫妮	yan ni	2000	人名
-薛峰	xue feng	2000	人名
-段军	duan jun	2000	人名
-雷蕾	lei lei	2000	人名
-侯勇	hou yong	2000	人名
-龙飞	long fei	2000	人名
-史强	shi qiang	2000	人名
-陶然	tao ran	2000	人名
-贺鹏	he peng	2000	人名
-顾盼	gu pan	2000	人名
-毛宁	mao ning	2000	人名
-郝健	hao jian	2000	人名
-龚洁	gong jie	2000	人名
-邵兵	shao bing	2000	人名
-万茜	wan qian	2000	人名
-钱伟	qian wei	2000	人名
-严华	yan hua	2000	人名
-孔杰	kong jie	2000	人名
-汤唯	tang wei	2000	人名
-康辉	kang hui	2000	人名
-文轩	wen xuan	2000	人名
-桑榆	sang yu	2000	人名
-池莉	chi li	2000	人名
-乔安	qiao an	2000	人名
-殷桃	yin tao	2000	人名
-庄静	zhuang jing	2000	人名
-左琳	zuo lin	2000	人名
-申奥	shen ao	2000	人名
-柴静	chai jing	2000	人名
-简宁	jian ning	2000	人名
+张伟	zhang wei	人名
+王芳	wang fang	人名
+李娜	li na	人名
+刘洋	liu yang	人名
+陈静	chen jing	人名
+王强	wang qiang	人名
+李伟	li wei	人名
+张敏	zhang min	人名
+李静	li jing	人名
+王磊	wang lei	人名
+刘强	liu qiang	人名
+陈晨	chen chen	人名
+杨帆	yang fan	人名
+赵磊	zhao lei	人名
+黄丽	huang li	人名
+周涛	zhou tao	人名
+吴倩	wu qian	人名
+徐强	xu qiang	人名
+孙悦	sun yue	人名
+马超	ma chao	人名
+朱琳	zhu lin	人名
+胡军	hu jun	人名
+郭涛	guo tao	人名
+何欢	he huan	人名
+高翔	gao xiang	人名
+林芳	lin fang	人名
+罗浩	luo hao	人名
+郑爽	zheng shuang	人名
+梁雪	liang xue	人名
+宋佳	song jia	人名
+唐欣	tang xin	人名
+许晴	xu qing	人名
+韩雪	han xue	人名
+冯远	feng yuan	人名
+邓丽	deng li	人名
+曹阳	cao yang	人名
+彭博	peng bo	人名
+曾颖	zeng ying	人名
+肖磊	xiao lei	人名
+田甜	tian tian	人名
+董洁	dong jie	人名
+袁媛	yuan yuan	人名
+蒋欣	jiang xin	人名
+杜飞	du fei	人名
+叶倩	ye qian	人名
+程琳	cheng lin	人名
+魏巍	wei wei	人名
+苏杭	su hang	人名
+吕方	lv fang	人名
+丁一	ding yi	人名
+任泉	ren quan	人名
+姚晨	yao chen	人名
+卢静	lu jing	人名
+姜文	jiang wen	人名
+崔健	cui jian	人名
+钟丽	zhong li	人名
+陆毅	lu yi	人名
+汪峰	wang feng	人名
+戴娆	dai rao	人名
+石坚	shi jian	人名
+夏雪	xia xue	人名
+付强	fu qiang	人名
+邹凯	zou kai	人名
+熊伟	xiong wei	人名
+秦岚	qin lan	人名
+邱明	qiu ming	人名
+江珊	jiang shan	人名
+尹力	yin li	人名
+闫妮	yan ni	人名
+薛峰	xue feng	人名
+段军	duan jun	人名
+雷蕾	lei lei	人名
+侯勇	hou yong	人名
+龙飞	long fei	人名
+史强	shi qiang	人名
+陶然	tao ran	人名
+贺鹏	he peng	人名
+顾盼	gu pan	人名
+毛宁	mao ning	人名
+郝健	hao jian	人名
+龚洁	gong jie	人名
+邵兵	shao bing	人名
+万茜	wan qian	人名
+钱伟	qian wei	人名
+严华	yan hua	人名
+孔杰	kong jie	人名
+汤唯	tang wei	人名
+康辉	kang hui	人名
+文轩	wen xuan	人名
+桑榆	sang yu	人名
+池莉	chi li	人名
+乔安	qiao an	人名
+殷桃	yin tao	人名
+庄静	zhuang jing	人名
+左琳	zuo lin	人名
+申奥	shen ao	人名
+柴静	chai jing	人名
+简宁	jian ning	人名
 
 # ===== 常见品牌名 =====
-华为	hua wei	15000	品牌
-小米	xiao mi	15000	品牌
-苹果	ping guo	15000	品牌
-微信	wei xin	15000	品牌
-支付宝	zhi fu bao	15000	品牌
-淘宝	tao bao	15000	品牌
-京东	jing dong	15000	品牌
-拼多多	pin duo duo	15000	品牌
-抖音	dou yin	15000	品牌
-美团	mei tuan	15000	品牌
-滴滴	di di	15000	品牌
-比亚迪	bi ya di	15000	品牌
-宁德时代	ning de shi dai	12000	品牌
-腾讯	teng xun	15000	品牌
-阿里	a li	15000	品牌
-百度	bai du	15000	品牌
-网易	wang yi	15000	品牌
-快手	kuai shou	15000	品牌
-小红书	xiao hong shu	15000	品牌
-天猫	tian mao	12000	品牌
-闲鱼	xian yu	12000	品牌
-饿了么	e le me	12000	品牌
-大众点评	da zhong dian ping	10000	品牌
-携程	xie cheng	12000	品牌
-飞猪	fei zhu	10000	品牌
-高德地图	gao de di tu	12000	品牌
-茅台	mao tai	12000	品牌
-五粮液	wu liang ye	10000	品牌
-格力	ge li	12000	品牌
-美的	mei di	12000	品牌
-海尔	hai er	12000	品牌
-长虹	chang hong	10000	品牌
-海信	hai xin	12000	品牌
-创维	chuang wei	10000	品牌
-荣耀	rong yao	12000	品牌
-三星	san xing	12000	品牌
-特斯拉	te si la	12000	品牌
-理想	li xiang	12000	品牌
-蔚来	wei lai	12000	品牌
-小鹏	xiao peng	12000	品牌
-安卓	an zhuo	12000	品牌
-微软	wei ruan	12000	品牌
-谷歌	gu ge	12000	品牌
-亚马逊	ya ma xun	10000	品牌
-英伟达	ying wei da	10000	品牌
-英特尔	ying te er	10000	品牌
-台积电	tai ji dian	10000	品牌
-大疆	da jiang	12000	品牌
-联想	lian xiang	12000	品牌
-惠普	hui pu	10000	品牌
-戴尔	dai er	10000	品牌
-佳能	jia neng	10000	品牌
-尼康	ni kang	10000	品牌
-索尼	suo ni	10000	品牌
-松下	song xia	10000	品牌
-西门子	xi men zi	10000	品牌
-飞利浦	fei li pu	10000	品牌
-星巴克	xing ba ke	10000	品牌
-肯德基	ken de ji	10000	品牌
-麦当劳	mai dang lao	10000	品牌
-可口可乐	ke kou ke le	10000	品牌
-伊利	yi li	10000	品牌
-蒙牛	meng niu	10000	品牌
-农夫山泉	nong fu shan quan	10000	品牌
-老干妈	lao gan ma	10000	品牌
-旺旺	wang wang	10000	品牌
+华为	hua wei	品牌
+小米	xiao mi	品牌
+苹果	ping guo	品牌
+微信	wei xin	品牌
+支付宝	zhi fu bao	品牌
+淘宝	tao bao	品牌
+京东	jing dong	品牌
+拼多多	pin duo duo	品牌
+抖音	dou yin	品牌
+美团	mei tuan	品牌
+滴滴	di di	品牌
+比亚迪	bi ya di	品牌
+宁德时代	ning de shi dai	品牌
+腾讯	teng xun	品牌
+阿里	a li	品牌
+百度	bai du	品牌
+网易	wang yi	品牌
+快手	kuai shou	品牌
+小红书	xiao hong shu	品牌
+天猫	tian mao	品牌
+闲鱼	xian yu	品牌
+饿了么	e le me	品牌
+大众点评	da zhong dian ping	品牌
+携程	xie cheng	品牌
+飞猪	fei zhu	品牌
+高德地图	gao de di tu	品牌
+茅台	mao tai	品牌
+五粮液	wu liang ye	品牌
+格力	ge li	品牌
+美的	mei di	品牌
+海尔	hai er	品牌
+长虹	chang hong	品牌
+海信	hai xin	品牌
+创维	chuang wei	品牌
+荣耀	rong yao	品牌
+三星	san xing	品牌
+特斯拉	te si la	品牌
+理想	li xiang	品牌
+蔚来	wei lai	品牌
+小鹏	xiao peng	品牌
+安卓	an zhuo	品牌
+微软	wei ruan	品牌
+谷歌	gu ge	品牌
+亚马逊	ya ma xun	品牌
+英伟达	ying wei da	品牌
+英特尔	ying te er	品牌
+台积电	tai ji dian	品牌
+大疆	da jiang	品牌
+联想	lian xiang	品牌
+惠普	hui pu	品牌
+戴尔	dai er	品牌
+佳能	jia neng	品牌
+尼康	ni kang	品牌
+索尼	suo ni	品牌
+松下	song xia	品牌
+西门子	xi men zi	品牌
+飞利浦	fei li pu	品牌
+星巴克	xing ba ke	品牌
+肯德基	ken de ji	品牌
+麦当劳	mai dang lao	品牌
+可口可乐	ke kou ke le	品牌
+伊利	yi li	品牌
+蒙牛	meng niu	品牌
+农夫山泉	nong fu shan quan	品牌
+老干妈	lao gan ma	品牌
+旺旺	wang wang	品牌
 
 # ===== 英文/缩写展示词（含拉丁字母，进入 english_words；word=小写全拼连写） =====
-ETF	etf	20000	英文缩写
-CPI	cpi	20000	英文缩写
-PE	pe	20000	英文缩写
-PB	pb	20000	英文缩写
-ROE	roe	20000	英文缩写
-A股	agu	20000	英文缩写
-K线	kxian	20000	英文缩写
-KDJ	kdj	15000	英文缩写
-MACD	macd	15000	英文缩写
-RSI	rsi	15000	英文缩写
-B站	bzhan	15000	英文缩写
-IPO	ipo	20000	英文缩写
-GDP	gdp	20000	英文缩写
-AI	ai	20000	英文缩写
-AIGC	aigc	20000	英文缩写
-ChatGPT	chatgpt	15000	英文缩写
-WiFi	wifi	15000	英文缩写
+ETF	etf	英文缩写
+CPI	cpi	英文缩写
+PE	pe	英文缩写
+PB	pb	英文缩写
+ROE	roe	英文缩写
+A股	agu	英文缩写
+K线	kxian	英文缩写
+KDJ	kdj	英文缩写
+MACD	macd	英文缩写
+RSI	rsi	英文缩写
+B站	bzhan	英文缩写
+IPO	ipo	英文缩写
+GDP	gdp	英文缩写
+AI	ai	英文缩写
+AIGC	aigc	英文缩写
+ChatGPT	chatgpt	英文缩写
+WiFi	wifi	英文缩写
 
 # ===== 常用短语补充（自然短语搭配，支持全拼/简拼/混合简拼） =====
-不丰富	bu feng fu	20000	常用短语
-不准确	bu zhun que	12000	常用短语
-不完整	bu wan zheng	12000	常用短语
-不稳定	bu wen ding	12000	常用短语
-不确定	bu que ding	12000	常用短语
-不舒服	bu shu fu	12000	常用短语
-不容易	bu rong yi	12000	常用短语
-不一样	bu yi yang	12000	常用短语
-不重要	bu zhong yao	12000	常用短语
-不公平	bu gong ping	12000	常用短语
-不合理	bu he li	12000	常用短语
-不科学	bu ke xue	12000	常用短语
-不专业	bu zhuan ye	12000	常用短语
-不靠谱	bu kao pu	12000	常用短语
-不便宜	bu pian yi	12000	常用短语
-不简单	bu jian dan	12000	常用短语
-不复杂	bu fu za	12000	常用短语
-不乐观	bu le guan	12000	常用短语
+不丰富	bu feng fu	常用短语
+不准确	bu zhun que	常用短语
+不完整	bu wan zheng	常用短语
+不稳定	bu wen ding	常用短语
+不确定	bu que ding	常用短语
+不舒服	bu shu fu	常用短语
+不容易	bu rong yi	常用短语
+不一样	bu yi yang	常用短语
+不重要	bu zhong yao	常用短语
+不公平	bu gong ping	常用短语
+不合理	bu he li	常用短语
+不科学	bu ke xue	常用短语
+不专业	bu zhuan ye	常用短语
+不靠谱	bu kao pu	常用短语
+不便宜	bu pian yi	常用短语
+不简单	bu jian dan	常用短语
+不复杂	bu fu za	常用短语
+不乐观	bu le guan	常用短语
 
 # ===== v0.9.127 常用长句/口语搭配（路线 1 词库补充） =====
-请帮我开一下窗	qing bang wo kai yi xia chuang	30000	常用短语
-我们需要一个更清晰的解决方案	wo men xu yao yi ge geng qing xi de jie jue fang an	30000	常用短语
-我要订一下飞机票	wo yao ding yi xia fei ji piao	30000	常用短语
-这个手机的性能非常流畅	zhe ge shou ji de xing neng fei chang liu chang	30000	常用短语
-我们明天早上九点开始开会	wo men ming tian zao shang jiu dian kai shi kai hui	30000	常用短语
-晚上一起吃个饭吧	wan shang yi qi chi ge fan ba	30000	常用短语
-我们一起去公园	wo men yi qi qu gong yuan	30000	常用短语
-请帮我把窗户打开	qing bang wo ba chuang hu da kai	20000	常用短语
-请帮我把门打开	qing bang wo ba men da kai	20000	常用短语
-我想订一张机票	wo xiang ding yi zhang ji piao	20000	常用短语
-这个手机用起来很流畅	zhe ge shou ji yong qi lai hen liu chang	20000	常用短语
-我们明天早上八点见	wo men ming tian zao shang ba dian jian	20000	常用短语
-晚上一起吃饭吧	wan shang yi qi chi fan ba	20000	常用短语
-周末一起去公园吧	zhou mo yi qi qu gong yuan ba	20000	常用短语
-请帮我查一下快递	qing bang wo cha yi xia kuai di	20000	常用短语
-记得按时吃饭	ji de an shi chi fan	16000	常用短语
-路上注意安全	lu shang zhu yi an quan	16000	常用短语
-到了给我发消息	dao le gei wo fa xiao xi	16000	常用短语
-我先走了拜拜	wo xian zou le bai bai	16000	常用短语
-辛苦你了谢谢	xin ku ni le xie xie	16000	常用短语
+请帮我开一下窗	qing bang wo kai yi xia chuang	常用短语
+我们需要一个更清晰的解决方案	wo men xu yao yi ge geng qing xi de jie jue fang an	常用短语
+我要订一下飞机票	wo yao ding yi xia fei ji piao	常用短语
+这个手机的性能非常流畅	zhe ge shou ji de xing neng fei chang liu chang	常用短语
+我们明天早上九点开始开会	wo men ming tian zao shang jiu dian kai shi kai hui	常用短语
+晚上一起吃个饭吧	wan shang yi qi chi ge fan ba	常用短语
+我们一起去公园	wo men yi qi qu gong yuan	常用短语
+请帮我把窗户打开	qing bang wo ba chuang hu da kai	常用短语
+请帮我把门打开	qing bang wo ba men da kai	常用短语
+我想订一张机票	wo xiang ding yi zhang ji piao	常用短语
+这个手机用起来很流畅	zhe ge shou ji yong qi lai hen liu chang	常用短语
+我们明天早上八点见	wo men ming tian zao shang ba dian jian	常用短语
+晚上一起吃饭吧	wan shang yi qi chi fan ba	常用短语
+周末一起去公园吧	zhou mo yi qi qu gong yuan ba	常用短语
+请帮我查一下快递	qing bang wo cha yi xia kuai di	常用短语
+记得按时吃饭	ji de an shi chi fan	常用短语
+路上注意安全	lu shang zhu yi an quan	常用短语
+到了给我发消息	dao le gei wo fa xiao xi	常用短语
+我先走了拜拜	wo xian zou le bai bai	常用短语
+辛苦你了谢谢	xin ku ni le xie xie	常用短语
 
 # ===== v0.9.127 常用词联想续词（每个种子 14 条自然搭配，低权重不抢主候选） =====
-对不起啊	dui bu qi a	5000	联想短语
-对不起呀	dui bu qi ya	5000	联想短语
-对不起哦	dui bu qi o	5000	联想短语
-对不起嘛	dui bu qi ma	5000	联想短语
-对不起啦	dui bu qi la	5000	联想短语
-对不起你	dui bu qi ni	5000	联想短语
-对不起大家	dui bu qi da jia	5000	联想短语
-对不起老师	dui bu qi lao shi	5000	联想短语
-对不起妈妈	dui bu qi ma ma	5000	联想短语
-对不起老板	dui bu qi lao ban	5000	联想短语
-对不起我错了	dui bu qi wo cuo le	5000	联想短语
-对不起打扰了	dui bu qi da rao le	5000	联想短语
-对不起我来晚了	dui bu qi wo lai wan le	5000	联想短语
-对不起让你久等了	dui bu qi rang ni jiu deng le	5000	联想短语
-没关系啊	mei guan xi a	5000	联想短语
-没关系呀	mei guan xi ya	5000	联想短语
-没关系哦	mei guan xi o	5000	联想短语
-没关系啦	mei guan xi la	5000	联想短语
-没关系嘛	mei guan xi ma	5000	联想短语
-没关系吧	mei guan xi ba	5000	联想短语
-没关系呢	mei guan xi ne	5000	联想短语
-没关系我理解	mei guan xi wo li jie	5000	联想短语
-没关系我不介意	mei guan xi wo bu jie yi	5000	联想短语
-没关系别放在心上	mei guan xi bie fang zai xin shang	5000	联想短语
-没关系慢慢来	mei guan xi man man lai	5000	联想短语
-没关系不用谢	mei guan xi bu yong xie	5000	联想短语
-没关系别担心	mei guan xi bie dan xin	5000	联想短语
-没关系有我在	mei guan xi you wo zai	5000	联想短语
-恭喜你	gong xi ni	5000	联想短语
-恭喜恭喜	gong xi gong xi	5000	联想短语
-恭喜发财	gong xi fa cai	5000	联想短语
-恭喜你啊	gong xi ni a	5000	联想短语
-恭喜呀	gong xi ya	5000	联想短语
-恭喜哦	gong xi o	5000	联想短语
-恭喜啦	gong xi la	5000	联想短语
-恭喜大家	gong xi da jia	5000	联想短语
-恭喜你们	gong xi ni men	5000	联想短语
-恭喜毕业	gong xi bi ye	5000	联想短语
-恭喜上岸	gong xi shang an	5000	联想短语
-恭喜通过	gong xi tong guo	5000	联想短语
-恭喜升职	gong xi sheng zhi	5000	联想短语
-恭喜乔迁之喜	gong xi qiao qian zhi xi	5000	联想短语
-早上好	zao shang hao	5000	联想短语
-早上好啊	zao shang hao a	5000	联想短语
-早上好呀	zao shang hao ya	5000	联想短语
-早上好各位	zao shang hao ge wei	5000	联想短语
-早上好大家	zao shang hao da jia	5000	联想短语
-早上好老板	zao shang hao lao ban	5000	联想短语
-早上好老师	zao shang hao lao shi	5000	联想短语
-早上好朋友们	zao shang hao peng you men	5000	联想短语
-早上起来	zao shang qi lai	5000	联想短语
-早上起床	zao shang qi chuang	5000	联想短语
-早上八点	zao shang ba dian	5000	联想短语
-早上九点	zao shang jiu dian	5000	联想短语
-早上出门	zao shang chu men	5000	联想短语
-早上精神好	zao shang jing shen hao	5000	联想短语
-起床了	qi chuang le	5000	联想短语
-起床啦	qi chuang la	5000	联想短语
-起床呀	qi chuang ya	5000	联想短语
-起床咯	qi chuang ge	5000	联想短语
-起床气	qi chuang qi	5000	联想短语
-起床后	qi chuang hou	5000	联想短语
-起床时间	qi chuang shi jian	5000	联想短语
-起床困难户	qi chuang kun nan hu	5000	联想短语
-起床吃早饭	qi chuang chi zao fan	5000	联想短语
-起床洗漱	qi chuang xi shu	5000	联想短语
-起床跑步	qi chuang pao bu	5000	联想短语
-起床做饭	qi chuang zuo fan	5000	联想短语
-起床了吗	qi chuang le ma	5000	联想短语
-起床干活	qi chuang gan huo	5000	联想短语
-顺利通过	shun li tong guo	5000	联想短语
-顺利完成	shun li wan cheng	5000	联想短语
-顺利毕业	shun li bi ye	5000	联想短语
-顺利抵达	shun li di da	5000	联想短语
-顺利到达	shun li dao da	5000	联想短语
-顺利入职	shun li ru zhi	5000	联想短语
-顺利签约	shun li qian yue	5000	联想短语
-顺利拿下	shun li na xia	5000	联想短语
-顺利推进	shun li tui jin	5000	联想短语
-顺利结束	shun li jie shu	5000	联想短语
-顺利开展	shun li kai zhan	5000	联想短语
-顺利归来	shun li gui lai	5000	联想短语
-顺利通关	shun li tong guan	5000	联想短语
-请问你	qing wen ni	5000	联想短语
-请问您	qing wen nin	5000	联想短语
-请问一下	qing wen yi xia	5000	联想短语
-请问一下你	qing wen yi xia ni	5000	联想短语
-请问一下您	qing wen yi xia nin	5000	联想短语
-请问这是什么	qing wen zhe shi shen me	5000	联想短语
-请问怎么走	qing wen zen me zou	5000	联想短语
-请问在哪里	qing wen zai na li	5000	联想短语
-请问几点	qing wen ji dian	5000	联想短语
-请问多少钱	qing wen duo shao qian	5000	联想短语
-请问有没有	qing wen you mei you	5000	联想短语
-请问可以吗	qing wen ke yi ma	5000	联想短语
-请问怎么办理	qing wen zen me ban li	5000	联想短语
-祝福你	zhu fu ni	5000	联想短语
-祝福你们	zhu fu ni men	5000	联想短语
-祝福大家	zhu fu da jia	5000	联想短语
-祝福语	zhu fu yu	5000	联想短语
-祝福你生日快乐	zhu fu ni sheng ri kuai le	5000	联想短语
-祝福你幸福	zhu fu ni xing fu	5000	联想短语
-祝福你健康	zhu fu ni jian kang	5000	联想短语
-祝福你快乐	zhu fu ni kuai le	5000	联想短语
-祝福你顺利	zhu fu ni shun li	5000	联想短语
-祝福你平安	zhu fu ni ping an	5000	联想短语
-祝福新人	zhu fu xin ren	5000	联想短语
-祝福朋友	zhu fu peng you	5000	联想短语
-祝福身体健康	zhu fu shen ti jian kang	5000	联想短语
-祝福万事如意	zhu fu wan shi ru yi	5000	联想短语
-晚上好	wan shang hao	5000	联想短语
-晚上好啊	wan shang hao a	5000	联想短语
-晚上好呀	wan shang hao ya	5000	联想短语
-晚上好各位	wan shang hao ge wei	5000	联想短语
-晚上好大家	wan shang hao da jia	5000	联想短语
-晚上好老师	wan shang hao lao shi	5000	联想短语
-晚上好老板	wan shang hao lao ban	5000	联想短语
-晚上好朋友们	wan shang hao peng you men	5000	联想短语
-晚上一起	wan shang yi qi	5000	联想短语
-晚上一起吃饭	wan shang yi qi chi fan	5000	联想短语
-晚上有空吗	wan shang you kong ma	5000	联想短语
-晚上吃什么	wan shang chi shen me	5000	联想短语
-晚上见	wan shang jian	5000	联想短语
-晚上早点休息	wan shang zao dian xiu xi	5000	联想短语
-睡觉了	shui jiao le	5000	联想短语
-睡觉啦	shui jiao la	5000	联想短语
-睡觉吧	shui jiao ba	5000	联想短语
-睡觉去	shui jiao qu	5000	联想短语
-睡觉喽	shui jiao lou	5000	联想短语
-睡觉时间	shui jiao shi jian	5000	联想短语
-睡觉前	shui jiao qian	5000	联想短语
-睡觉做梦	shui jiao zuo meng	5000	联想短语
-睡觉打呼噜	shui jiao da hu lu	5000	联想短语
-睡觉流口水	shui jiao liu kou shui	5000	联想短语
-睡觉盖好被子	shui jiao gai hao bei zi	5000	联想短语
-睡觉别玩手机	shui jiao bie wan shou ji	5000	联想短语
-睡觉晚安	shui jiao wan an	5000	联想短语
-睡觉了吗	shui jiao le ma	5000	联想短语
-好的呢	hao de ne	5000	联想短语
-好的呀	hao de ya	5000	联想短语
-好的哦	hao de o	5000	联想短语
-好的吧	hao de ba	5000	联想短语
-好的啊	hao de a	5000	联想短语
-好的啦	hao de la	5000	联想短语
-好的收到	hao de shou dao	5000	联想短语
-好的明白	hao de ming bai	5000	联想短语
-好的知道了	hao de zhi dao le	5000	联想短语
-好的没问题	hao de mei wen ti	5000	联想短语
-好的可以	hao de ke yi	5000	联想短语
-好的马上	hao de ma shang	5000	联想短语
-好的我这就去	hao de wo zhe jiu qu	5000	联想短语
-好的我帮您	hao de wo bang nin	5000	联想短语
-吃饭了吗	chi fan le ma	5000	联想短语
-吃饭了没	chi fan le mei	5000	联想短语
-吃饭去吧	chi fan qu ba	5000	联想短语
-吃饭啦	chi fan la	5000	联想短语
-吃饭时间	chi fan shi jian	5000	联想短语
-吃饭了么	chi fan le me	5000	联想短语
-吃饭了嘛	chi fan le ma	5000	联想短语
-吃饭聊天	chi fan liao tian	5000	联想短语
-吃饭逛街	chi fan guang jie	5000	联想短语
-吃饭看电影	chi fan kan dian ying	5000	联想短语
-吃饭休息	chi fan xiu xi	5000	联想短语
-吃饭喝水	chi fan he shui	5000	联想短语
-吃饭排队	chi fan pai dui	5000	联想短语
-吃饭买单	chi fan mai dan	5000	联想短语
-所以呢	suo yi ne	5000	联想短语
-所以啊	suo yi a	5000	联想短语
-所以呀	suo yi ya	5000	联想短语
-所以嘛	suo yi ma	5000	联想短语
-所以吧	suo yi ba	5000	联想短语
-所以我说	suo yi wo shuo	5000	联想短语
-所以我们要	suo yi wo men yao	5000	联想短语
-所以你需要	suo yi ni xu yao	5000	联想短语
-所以大家	suo yi da jia	5000	联想短语
-所以我觉得	suo yi wo jue de	5000	联想短语
-所以现在	suo yi xian zai	5000	联想短语
-所以还是	suo yi hai shi	5000	联想短语
-所以不用担心	suo yi bu yong dan xin	5000	联想短语
-所以结论是	suo yi jie lun shi	5000	联想短语
+对不起啊	dui bu qi a	联想短语
+对不起呀	dui bu qi ya	联想短语
+对不起哦	dui bu qi o	联想短语
+对不起嘛	dui bu qi ma	联想短语
+对不起啦	dui bu qi la	联想短语
+对不起你	dui bu qi ni	联想短语
+对不起大家	dui bu qi da jia	联想短语
+对不起老师	dui bu qi lao shi	联想短语
+对不起妈妈	dui bu qi ma ma	联想短语
+对不起老板	dui bu qi lao ban	联想短语
+对不起我错了	dui bu qi wo cuo le	联想短语
+对不起打扰了	dui bu qi da rao le	联想短语
+对不起我来晚了	dui bu qi wo lai wan le	联想短语
+对不起让你久等了	dui bu qi rang ni jiu deng le	联想短语
+没关系啊	mei guan xi a	联想短语
+没关系呀	mei guan xi ya	联想短语
+没关系哦	mei guan xi o	联想短语
+没关系啦	mei guan xi la	联想短语
+没关系嘛	mei guan xi ma	联想短语
+没关系吧	mei guan xi ba	联想短语
+没关系呢	mei guan xi ne	联想短语
+没关系我理解	mei guan xi wo li jie	联想短语
+没关系我不介意	mei guan xi wo bu jie yi	联想短语
+没关系别放在心上	mei guan xi bie fang zai xin shang	联想短语
+没关系慢慢来	mei guan xi man man lai	联想短语
+没关系不用谢	mei guan xi bu yong xie	联想短语
+没关系别担心	mei guan xi bie dan xin	联想短语
+没关系有我在	mei guan xi you wo zai	联想短语
+恭喜你	gong xi ni	联想短语
+恭喜恭喜	gong xi gong xi	联想短语
+恭喜发财	gong xi fa cai	联想短语
+恭喜你啊	gong xi ni a	联想短语
+恭喜呀	gong xi ya	联想短语
+恭喜哦	gong xi o	联想短语
+恭喜啦	gong xi la	联想短语
+恭喜大家	gong xi da jia	联想短语
+恭喜你们	gong xi ni men	联想短语
+恭喜毕业	gong xi bi ye	联想短语
+恭喜上岸	gong xi shang an	联想短语
+恭喜通过	gong xi tong guo	联想短语
+恭喜升职	gong xi sheng zhi	联想短语
+恭喜乔迁之喜	gong xi qiao qian zhi xi	联想短语
+早上好	zao shang hao	联想短语
+早上好啊	zao shang hao a	联想短语
+早上好呀	zao shang hao ya	联想短语
+早上好各位	zao shang hao ge wei	联想短语
+早上好大家	zao shang hao da jia	联想短语
+早上好老板	zao shang hao lao ban	联想短语
+早上好老师	zao shang hao lao shi	联想短语
+早上好朋友们	zao shang hao peng you men	联想短语
+早上起来	zao shang qi lai	联想短语
+早上起床	zao shang qi chuang	联想短语
+早上八点	zao shang ba dian	联想短语
+早上九点	zao shang jiu dian	联想短语
+早上出门	zao shang chu men	联想短语
+早上精神好	zao shang jing shen hao	联想短语
+起床了	qi chuang le	联想短语
+起床啦	qi chuang la	联想短语
+起床呀	qi chuang ya	联想短语
+起床咯	qi chuang ge	联想短语
+起床气	qi chuang qi	联想短语
+起床后	qi chuang hou	联想短语
+起床时间	qi chuang shi jian	联想短语
+起床困难户	qi chuang kun nan hu	联想短语
+起床吃早饭	qi chuang chi zao fan	联想短语
+起床洗漱	qi chuang xi shu	联想短语
+起床跑步	qi chuang pao bu	联想短语
+起床做饭	qi chuang zuo fan	联想短语
+起床了吗	qi chuang le ma	联想短语
+起床干活	qi chuang gan huo	联想短语
+顺利通过	shun li tong guo	联想短语
+顺利完成	shun li wan cheng	联想短语
+顺利毕业	shun li bi ye	联想短语
+顺利抵达	shun li di da	联想短语
+顺利到达	shun li dao da	联想短语
+顺利入职	shun li ru zhi	联想短语
+顺利签约	shun li qian yue	联想短语
+顺利拿下	shun li na xia	联想短语
+顺利推进	shun li tui jin	联想短语
+顺利结束	shun li jie shu	联想短语
+顺利开展	shun li kai zhan	联想短语
+顺利归来	shun li gui lai	联想短语
+顺利通关	shun li tong guan	联想短语
+请问你	qing wen ni	联想短语
+请问您	qing wen nin	联想短语
+请问一下	qing wen yi xia	联想短语
+请问一下你	qing wen yi xia ni	联想短语
+请问一下您	qing wen yi xia nin	联想短语
+请问这是什么	qing wen zhe shi shen me	联想短语
+请问怎么走	qing wen zen me zou	联想短语
+请问在哪里	qing wen zai na li	联想短语
+请问几点	qing wen ji dian	联想短语
+请问多少钱	qing wen duo shao qian	联想短语
+请问有没有	qing wen you mei you	联想短语
+请问可以吗	qing wen ke yi ma	联想短语
+请问怎么办理	qing wen zen me ban li	联想短语
+祝福你	zhu fu ni	联想短语
+祝福你们	zhu fu ni men	联想短语
+祝福大家	zhu fu da jia	联想短语
+祝福语	zhu fu yu	联想短语
+祝福你生日快乐	zhu fu ni sheng ri kuai le	联想短语
+祝福你幸福	zhu fu ni xing fu	联想短语
+祝福你健康	zhu fu ni jian kang	联想短语
+祝福你快乐	zhu fu ni kuai le	联想短语
+祝福你顺利	zhu fu ni shun li	联想短语
+祝福你平安	zhu fu ni ping an	联想短语
+祝福新人	zhu fu xin ren	联想短语
+祝福朋友	zhu fu peng you	联想短语
+祝福身体健康	zhu fu shen ti jian kang	联想短语
+祝福万事如意	zhu fu wan shi ru yi	联想短语
+晚上好	wan shang hao	联想短语
+晚上好啊	wan shang hao a	联想短语
+晚上好呀	wan shang hao ya	联想短语
+晚上好各位	wan shang hao ge wei	联想短语
+晚上好大家	wan shang hao da jia	联想短语
+晚上好老师	wan shang hao lao shi	联想短语
+晚上好老板	wan shang hao lao ban	联想短语
+晚上好朋友们	wan shang hao peng you men	联想短语
+晚上一起	wan shang yi qi	联想短语
+晚上一起吃饭	wan shang yi qi chi fan	联想短语
+晚上有空吗	wan shang you kong ma	联想短语
+晚上吃什么	wan shang chi shen me	联想短语
+晚上见	wan shang jian	联想短语
+晚上早点休息	wan shang zao dian xiu xi	联想短语
+睡觉了	shui jiao le	联想短语
+睡觉啦	shui jiao la	联想短语
+睡觉吧	shui jiao ba	联想短语
+睡觉去	shui jiao qu	联想短语
+睡觉喽	shui jiao lou	联想短语
+睡觉时间	shui jiao shi jian	联想短语
+睡觉前	shui jiao qian	联想短语
+睡觉做梦	shui jiao zuo meng	联想短语
+睡觉打呼噜	shui jiao da hu lu	联想短语
+睡觉流口水	shui jiao liu kou shui	联想短语
+睡觉盖好被子	shui jiao gai hao bei zi	联想短语
+睡觉别玩手机	shui jiao bie wan shou ji	联想短语
+睡觉晚安	shui jiao wan an	联想短语
+睡觉了吗	shui jiao le ma	联想短语
+好的呢	hao de ne	联想短语
+好的呀	hao de ya	联想短语
+好的哦	hao de o	联想短语
+好的吧	hao de ba	联想短语
+好的啊	hao de a	联想短语
+好的啦	hao de la	联想短语
+好的收到	hao de shou dao	联想短语
+好的明白	hao de ming bai	联想短语
+好的知道了	hao de zhi dao le	联想短语
+好的没问题	hao de mei wen ti	联想短语
+好的可以	hao de ke yi	联想短语
+好的马上	hao de ma shang	联想短语
+好的我这就去	hao de wo zhe jiu qu	联想短语
+好的我帮您	hao de wo bang nin	联想短语
+吃饭了吗	chi fan le ma	联想短语
+吃饭了没	chi fan le mei	联想短语
+吃饭去吧	chi fan qu ba	联想短语
+吃饭啦	chi fan la	联想短语
+吃饭时间	chi fan shi jian	联想短语
+吃饭了么	chi fan le me	联想短语
+吃饭了嘛	chi fan le ma	联想短语
+吃饭聊天	chi fan liao tian	联想短语
+吃饭逛街	chi fan guang jie	联想短语
+吃饭看电影	chi fan kan dian ying	联想短语
+吃饭休息	chi fan xiu xi	联想短语
+吃饭喝水	chi fan he shui	联想短语
+吃饭排队	chi fan pai dui	联想短语
+吃饭买单	chi fan mai dan	联想短语
+所以呢	suo yi ne	联想短语
+所以啊	suo yi a	联想短语
+所以呀	suo yi ya	联想短语
+所以嘛	suo yi ma	联想短语
+所以吧	suo yi ba	联想短语
+所以我说	suo yi wo shuo	联想短语
+所以我们要	suo yi wo men yao	联想短语
+所以你需要	suo yi ni xu yao	联想短语
+所以大家	suo yi da jia	联想短语
+所以我觉得	suo yi wo jue de	联想短语
+所以现在	suo yi xian zai	联想短语
+所以还是	suo yi hai shi	联想短语
+所以不用担心	suo yi bu yong dan xin	联想短语
+所以结论是	suo yi jie lun shi	联想短语
 # ===== 白霜拼音回归保护词（日常/地名/常用短语） =====
-你好	ni hao	12000	日常问候
-公园	gong yuan	12000	日常地点
-津贴表	jin tie biao	6000	日常常用
-公路大桥	gong lu da qiao	6000	地名
-高利贷	gao li dai	8000	常用词
-回来了	hui lai le	10000	常用短语
-安息	an xi	1000	常用词
-安详	an xiang	1000	常用词
+你好	ni hao	日常问候
+公园	gong yuan	日常地点
+津贴表	jin tie biao	日常常用
+公路大桥	gong lu da qiao	地名
+高利贷	gao li dai	常用词
+回来了	hui lai le	常用短语
+安息	an xi	低优先补充
+安详	an xiang	低优先补充

@@ -21,13 +21,13 @@ try:
     from lexicon_clean import (
         Row, SourceRow, SourceLock, TsvSource,
         load_base_rows, load_level1, load_source_lock, load_stoplist, load_syllables,
-        load_tsv_sources, normalize_word, is_stopped, strip_tone,
+        load_tsv_sources, normalize_word, is_stopped, strip_tone, project_auto_weight,
     )
 except ImportError:  # package-style import from repo root
     from tools.lexicon_clean import (
         Row, SourceRow, SourceLock, TsvSource,
         load_base_rows, load_level1, load_source_lock, load_stoplist, load_syllables,
-        load_tsv_sources, normalize_word, is_stopped, strip_tone,
+        load_tsv_sources, normalize_word, is_stopped, strip_tone, project_auto_weight,
     )
 
 CORE_MIN = 100_000
@@ -35,9 +35,6 @@ EXTENDED_MAX = 50_000
 SINGLE_BASE = 500_000
 MAX_WEIGHT = 9_000_000
 PROJECT_WEIGHT_CAP = 400_000
-# rime-frost 基础词频量级（常见双字词约 1e4~6e5）与项目 TSV 档位（1000~30000）不同；
-# 项目词统一 ×3 换算，再与基础权重取较大值，保持原始档位差且不因基础库缺词额外抬升。
-PROJECT_WEIGHT_SCALE = 3
 
 
 def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, base_weight: int = 0) -> int:
@@ -46,9 +43,9 @@ def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, b
     if length == 1:
         return min(MAX_WEIGHT, SINGLE_BASE + int(max(zipf, 0.0) * SINGLE_BASE))
     if project_weight > 0:
-        # 项目词：调用方已按 PROJECT_WEIGHT_SCALE 换算项目权重。
-        # 使用单调映射并限制上限，不再用 CORE_MIN 兜底：同档词不会因基础库是否收录而跳档，
-        # 低档补充词（人名/联想短语）也不会被压平成核心层 100000 压过常用词。
+        # 项目词：调用方已按 wordfreq zipf + 类别先验计算自动权重，或标记少量 pin。
+        # 使用单调映射并限制上限，不再用 CORE_MIN 兜底：不会因基础库是否收录而跳档，
+        # 低先验补充词（人名/联想短语）也不会被抬到核心层压过常用词。
         eff = min(max(project_weight, 1_000), PROJECT_WEIGHT_CAP)
         if base_weight > 0:
             return min(MAX_WEIGHT, max(base_weight, eff))
@@ -189,16 +186,23 @@ def build_clean_rows(
     base_rows = load_base_rows(lock.base_db)
     project_rows = load_tsv_sources(lock)
     project_by_word: dict[str, SourceRow] = {}
+    project_han_rows = 0
     for pr in project_rows:
+        if any(not _is_han_char(ch) for ch in pr.word):
+            bump("project_non_han_skipped")
+            continue
         norm = normalize_word(pr.word)
         if not norm:
+            bump("project_invalid_skipped")
             continue
+        project_han_rows += 1
         old = project_by_word.get(norm)
-        if old is None or pr.weight > old.weight:
+        # 同词重复时 pin 优先；同级保持源清单顺序，避免再依赖手工数值权重。
+        if old is None or (pr.priority == "pin" and old.priority != "pin"):
             project_by_word[norm] = pr
     bump("project_rows_input", len(project_rows))
     bump("project_rows_unique", len(project_by_word))
-    bump("project_duplicates_collapsed", len(project_rows) - len(project_by_word))
+    bump("project_duplicates_collapsed", project_han_rows - len(project_by_word))
 
     result: dict[tuple[str, str], int] = {}
 
@@ -257,18 +261,16 @@ def build_clean_rows(
             continue
         key = pinyin_key_for(word, None, pr.pinyin, overrides, syllables)
         if not key:
-            if any(not _is_han_char(ch) for ch in word):
-                bump("project_non_han_skipped")
-            else:
-                bump("project_rejected_pinyin")
+            bump("project_rejected_pinyin")
             continue
         if not _project_pinyin_matches(word, key):
             bump("project_rejected_pinyin")
             continue
         z = max(0.0, float(zipf_fn(word)))
         base_best = max((r.weight for r in base_by_word.get(word, [])), default=0)
+        auto_weight = project_auto_weight(word, z, pr.category, pr.priority)
         w = calibrate_weight(
-            word, z, pr.weight * PROJECT_WEIGHT_SCALE, len(word), base_weight=base_best
+            word, z, auto_weight, len(word), base_weight=base_best
         )
         if w == 0:
             continue
@@ -404,6 +406,7 @@ def main() -> int:
         f"kept={stats.get('project_rows_kept', 0)} "
         f"pinyin_rejected={stats.get('project_rejected_pinyin', 0)} "
         f"non_han_skipped={stats.get('project_non_han_skipped', 0)} "
+        f"invalid_skipped={stats.get('project_invalid_skipped', 0)} "
         f"short_skipped={stats.get('project_short_skipped', 0)}"
     )
     return 0
