@@ -1,0 +1,149 @@
+//! 万象式轻量上下文规则（v0.9.155）：
+//! 1. 数字后量词调频：刚上屏内容以阿拉伯数字结尾时，输入匹配量词拼音的候选提到首位（1 + jin → 斤）；
+//! 2. 回头码掉头：上屏一个词后整段退格删光，再重打同一编码时把上次选中的词放到第二位，
+//!    方便用户直接改选之前被排序压住的另一个候选。
+
+use crate::cuoyin::normalize_code;
+
+/// 数字后常用量词/单位：无调拼音码 → 目标词。
+const CLASSIFIER_BY_CODE: &[(&str, &str)] = &[
+    ("ge", "个"),
+    ("jin", "斤"),
+    ("sui", "岁"),
+    ("tian", "天"),
+    ("ri", "日"),
+    ("yue", "月"),
+    ("nian", "年"),
+    ("hao", "号"),
+    ("yuan", "元"),
+    ("jiao", "角"),
+    ("fen", "分"),
+    ("miao", "秒"),
+    ("mi", "米"),
+    ("li", "里"),
+    ("gongli", "公里"),
+    ("ke", "克"),
+    ("gongjin", "公斤"),
+    ("dun", "吨"),
+    ("kuai", "块"),
+    ("zhang", "张"),
+    ("tiao", "条"),
+    ("ben", "本"),
+    ("wei", "位"),
+    ("ming", "名"),
+    ("ci", "次"),
+    ("bei", "倍"),
+    ("zhou", "周"),
+    ("dian", "点"),
+    ("liang", "辆"),
+    ("jian", "件"),
+    ("tao", "套"),
+    ("shuang", "双"),
+    ("dui", "对"),
+    ("tou", "头"),
+    ("xiaoshi", "小时"),
+    ("fenzhong", "分钟"),
+    ("pingfangmi", "平方米"),
+];
+
+pub fn classifier_for_code(code: &str) -> Option<&'static str> {
+    CLASSIFIER_BY_CODE
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, w)| *w)
+}
+
+fn context_ends_with_digit(context: &str) -> bool {
+    context
+        .chars()
+        .rev()
+        .find(|c| !c.is_whitespace())
+        .map(|c| c.is_ascii_digit() || ('０'..='９').contains(&c))
+        .unwrap_or(false)
+}
+
+fn move_word_to_front(candidates: &mut Vec<String>, sources: &mut Vec<u8>, word: &str) -> bool {
+    let Some(pos) = candidates.iter().position(|w| w == word) else {
+        return false;
+    };
+    if pos == 0 {
+        return false;
+    }
+    let w = candidates.remove(pos);
+    candidates.insert(0, w);
+    if pos < sources.len() {
+        let s = sources.remove(pos);
+        sources.insert(0, s);
+    } else if !sources.is_empty() {
+        sources.insert(0, 0);
+    }
+    true
+}
+
+/// 数字后量词调频：仅当上下文（最近上屏文本）以数字结尾且当前预编辑码正好是量词拼音时，
+/// 将对应量词候选提到首位；候选不在当前池里时不动，避免引入生词。
+pub fn promote_classifier(
+    preedit: &str,
+    context: &str,
+    candidates: &mut Vec<String>,
+    sources: &mut Vec<u8>,
+) -> bool {
+    if candidates.is_empty() || !context_ends_with_digit(context) {
+        return false;
+    }
+    let Some(code) = normalize_code(preedit) else { return false; };
+    let Some(word) = classifier_for_code(&code) else { return false; };
+    move_word_to_front(candidates, sources, word)
+}
+
+/// 回头码掉头：仅当最近一条上屏记录已整段删光（remaining_chars == 0）、编码与当前一致，
+/// 且当前首选正是上次选中的词时，与第二位互换；调用方保证 remaining_chars==0 才传 previous_word。
+pub fn swap_fallback(
+    preedit: &str,
+    previous_word: Option<&str>,
+    candidates: &mut Vec<String>,
+    sources: &mut Vec<u8>,
+) -> bool {
+    let Some(previous) = previous_word else { return false; };
+    if candidates.len() < 2 || candidates[0] != previous {
+        return false;
+    }
+    let code = normalize_code(preedit);
+    if code.is_none() {
+        return false;
+    }
+    candidates.swap(0, 1);
+    if sources.len() >= 2 {
+        sources.swap(0, 1);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifier_recognizes_digits_but_not_plain_context() {
+        let mut c = vec!["近".to_string(), "进".to_string(), "斤".to_string()];
+        let mut s = vec![0u8, 0, 0];
+        assert!(promote_classifier("jin", "买了3", &mut c, &mut s));
+        assert_eq!(c[0], "斤");
+        let mut c2 = vec!["近".to_string(), "进".to_string(), "斤".to_string()];
+        let mut s2 = vec![0u8, 0, 0];
+        assert!(!promote_classifier("jin", "今天天气", &mut c2, &mut s2));
+        assert_eq!(c2[0], "近");
+    }
+
+    #[test]
+    fn fallback_swaps_only_when_previous_word_is_top() {
+        let mut c = vec!["你好".to_string(), "拟好".to_string()];
+        let mut s = vec![0u8, 0];
+        assert!(swap_fallback("nihao", Some("你好"), &mut c, &mut s));
+        assert_eq!(c[0], "拟好");
+        assert_eq!(c[1], "你好");
+        let mut c2 = vec!["你好".to_string(), "拟好".to_string()];
+        let mut s2 = vec![0u8, 0];
+        assert!(!swap_fallback("nihao", Some("别的词"), &mut c2, &mut s2));
+    }
+}
