@@ -49,6 +49,10 @@ def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, b
         if base_weight > 0:
             return min(MAX_WEIGHT, max(base_weight, min(project_weight, 400_000)))
         eff = min(project_weight, 400_000)
+        # 低权重项目补充词（如人名 2000×3=6000）仅作候选补充，保留低权重不进核心层，
+        # 避免「何欢」这类人名以 100000 压过「还会/黄河/很好/哈哈」等常用词。
+        if eff < 10_000:
+            return min(MAX_WEIGHT, max(1_000, eff))
         return min(MAX_WEIGHT, max(CORE_MIN, eff))
     if base_weight > 0:
         # rime-frost 中 weight<10 的长词是极低频名/短语碎片（约 28 万条），统一裁剪以控体积与候选噪声；
