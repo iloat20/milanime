@@ -7,11 +7,12 @@
   输出 2：app/src/main/assets/dict/msime-english.db （含拉丁字母/数字的展示词，如 ETF、A股、K线）
 
 TSV 列（TAB 分隔，`#` 开头为注释，空行跳过）：
-  词 <TAB> 全拼（音节空格或单引号分隔，可带声调） <TAB> 权重 <TAB> 类别
+  词 <TAB> 全拼（音节空格或单引号分隔，可带声调） <TAB> 类别 <TAB> priority（可选：pin）
+  weight 不再手写，统一由 wordfreq zipf + 类别先验自动计算。
 
 规则：
   * 已存在相同 (key, value)：只在现有权重低于新词时提升权重，绝不下调、不覆盖既有候选；
-  * 新词按表内现有常用词权重区间取中低位，避免抢占「你好」「丢失」等既有首选；
+  * 新词权重由 wordfreq + 类别先验自动计算，避免手工档位漂移；
   * 纯汉字词条进入 tbl_<音节数>_<首字母>（>7 音节进 tbl_others_<首字母>）；
   * 含拉丁字母/数字的展示词进入 english_words（word=小写全拼连写，display=词）；
   * 有实际写入时才 VACUUM/ANALYZE（幂等重跑不重排页，保持产物哈希稳定）；结束做 integrity_check。
@@ -27,19 +28,19 @@ import sqlite3
 import sys
 import unicodedata
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from tools.lexicon_clean import project_auto_weight  # noqa: E402
+from wordfreq import zipf_frequency  # noqa: E402
+
 TABLE_RE = re.compile(r"^tbl_(\d+)_([a-z])$")
 SYL_RE = re.compile(r"^[a-z]+$")
 HANZI_RE = re.compile(r"^[\u4e00-\u9fff]+$")
 # 展示词里允许出现的拉丁字母/数字/常见间隔符
 LATIN_OK = re.compile(r"[A-Za-z0-9]")
 
-# 新词权重上限：低于库里顶级常用词（单字百万级、双字十万级），防止抢首选
-NEW_WEIGHT_CAP = 30_000
-# 高频专有名词（热门公司/银行）需要压过同简拼的普通高频词（如 zgdx：中国电信 vs 这个东西），
-# 仅对明确标注为「热门公司」的显式高权重词条放宽上限，普通新增词仍受 NEW_WEIGHT_CAP 约束。
-PINNED_WEIGHT_CAP = 400_000
-PINNED_CATEGORIES = {"热门公司"}
-DEFAULT_WEIGHT = 12_000
 
 
 def strip_tone(s: str) -> str:
@@ -55,24 +56,27 @@ def strip_tone(s: str) -> str:
 
 
 def parse_tsv(path: str):
-    """产出 (value, segments, weight, category)。"""
+    """产出 (value, segments, weight, category)；weight 由词频 + 类别先验计算。"""
     rows = []
     with open(path, encoding="utf-8") as fh:
-        for line in fh:
+        for lineno, line in enumerate(fh, 1):
             line = line.rstrip("\n")
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
             parts = line.split("\t")
-            if len(parts) < 2:
-                continue
+            if len(parts) < 3:
+                sys.exit(f"TSV 列数不足（{path}:{lineno}）: {line!r}")
             value = parts[0].strip()
             pinyin = parts[1].strip()
-            weight = int(parts[2]) if len(parts) >= 3 and parts[2].strip() else DEFAULT_WEIGHT
-            category = parts[3].strip() if len(parts) >= 4 else "未分类"
+            category = parts[2].strip() or "未分类"
+            priority = parts[3].strip().lower() if len(parts) > 3 else ""
+            if priority not in ("", "pin"):
+                sys.exit(f"未知 priority {priority!r}（{path}:{lineno}）")
             if not value:
                 continue
             segments = [strip_tone(x) for x in re.split(r"[\s']+", pinyin) if x]
             segments = [s for s in segments if s]
+            weight = project_auto_weight(value, zipf_frequency(value, "zh"), category, priority)
             rows.append((value, segments, weight, category))
     return rows
 
@@ -135,8 +139,6 @@ def main() -> int:
             continue
         seen.add(tag)
 
-        cap = PINNED_WEIGHT_CAP if category in PINNED_CATEGORIES else NEW_WEIGHT_CAP
-        weight = min(max(weight, 1), cap)
         by_category.setdefault(category, {"added": 0, "skipped": 0})
 
         is_hanzi = bool(HANZI_RE.match(value))
