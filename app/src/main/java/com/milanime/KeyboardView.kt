@@ -1002,30 +1002,25 @@ class KeyboardView(context: Context) : View(context) {
         return (a shl 24) or (base and 0x00FFFFFF)
     }
 
-    /** 键帽玻璃白：随透明度档位变化（默认 50 档约 57% 白，透出背后内容） */
-    private fun glassWhiteColor(): Int {
-        val a = ((0.30f + 0.55f * glassOpacity) * 255f).toInt().coerceIn(60, 235)
-        return (a shl 24) or 0x00FFFFFF
-    }
+    /** 白天键帽：参考图为不透明近白 #FDFDFD，不再让背景内容透染键色 */
+    private fun glassWhiteColor(): Int = KeyboardPalette.LIGHT_KEY_FILL
 
-    /** 启用态动作键与 Shift 的半透明蓝（保持玻璃透感） */
-    private fun glassBlueColor(): Int {
-        val a = ((0.58f + 0.32f * glassOpacity) * 255f).toInt().coerceIn(150, 240)
-        return (a shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)
-    }
+    /** 启用态动作键与 Shift：使用不透明系统动作蓝，与参考图实色键帽一致 */
+    private fun glassBlueColor(): Int = KeyboardPalette.SYSTEM_ACTION_BLUE
 
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
         val radius = keyGlassRadiusDp * density
         // 1) 中性灰柔和投影（静态烘焙，热路径零开销）
-        glassShadowPaint.color = 0x18000000
+        // 参考图键帽投影更轻更窄：6% 黑、2.2dp 模糊，只留贴边柔和轮廓
+        glassShadowPaint.color = 0x10000000
         glassShadowPaint.style = Paint.Style.FILL
-        glassShadowPaint.setMaskFilter(BlurMaskFilter(3.0f * density, BlurMaskFilter.Blur.NORMAL))
+        glassShadowPaint.setMaskFilter(BlurMaskFilter(2.2f * density, BlurMaskFilter.Blur.NORMAL))
         glassTmp.set(
-            r.left + 0.6f * density,
-            r.top + 1.0f * density,
-            r.right - 0.6f * density,
-            r.bottom + 1.9f * density,
+            r.left + 0.5f * density,
+            r.top + 0.8f * density,
+            r.right - 0.5f * density,
+            r.bottom + 1.4f * density,
         )
         canvas.drawRoundRect(glassTmp, radius, radius, glassShadowPaint)
         glassShadowPaint.setMaskFilter(null)
@@ -1051,7 +1046,7 @@ class KeyboardView(context: Context) : View(context) {
             if (key.value == KEY_SHIFT || key.style == KeyStyle.ACTION) {
                 keyPaint.color = when {
                     softActive -> KeyHighlightPolicy.activeFill(glassMode = true)
-                    key.style == KeyStyle.ACTION && !actionEnabled -> 0xD9C7CBCF.toInt()
+                    key.style == KeyStyle.ACTION && !actionEnabled -> colorGlassActionDisabled
                     key.style == KeyStyle.ACTION -> glassBlueColor()
                     else -> glassWhiteColor()
                 }
