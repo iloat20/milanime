@@ -35,6 +35,17 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Install Python lexicon tool dependencies
+        run: |
+          python3 -m pip install --disable-pip-version-check --no-input \
+            --retries 5 --timeout 30 -r tools/requirements.txt
+
       - name: JVM unit tests and unsigned release verification APK
         run: |
           for attempt in 1 2 3; do
