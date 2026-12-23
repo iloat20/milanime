@@ -1,0 +1,5 @@
+# CI / 本地 Python 词库工具测试依赖（与本地验证版本一致）
+opencc-python-reimplemented==0.1.7
+pypinyin==0.55.0
+jieba==0.42.1
+wordfreq==3.1.1
