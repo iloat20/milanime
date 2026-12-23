@@ -40,7 +40,7 @@ abstract class ImeInputView(context: Context) : FrameLayout(context) {
     open fun setCandTextSize(sp: Float) {}
     open fun setBackdropBlur(radiusPx: Float) {}
     open fun setWindowVisible(visible: Boolean) {}
-    open fun setState(preedit: String, candidates: List<String>, prediction: Boolean = false) {}
+    open fun setState(preedit: String, candidates: List<String>, prediction: Boolean = false, hint: String = "") {}
     /** 当前输入视图实际展示的预编辑原文（发送键兜底：即使 currentPreedit 被异步竞态清空也能取回原文） */
     open fun displayedPreedit(): String = ""
     open fun candidateAt(index: Int): String? = null

@@ -2639,6 +2639,14 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                 }
             });
         }
+        // v0.9.154：万象式错音/错字提示——命中错误码时把目标词提到首位，并在收尾后不再重排。
+        if snap.composing && !snap.prediction && !snap.preedit.is_empty()
+            && crate::cuoyin::promote_candidates(snap.preedit.as_str(), &mut snap.candidates, &mut snap.sources)
+        {
+            let limit = MAX_CANDIDATES.min(snap.sources.len());
+            snap.candidates.truncate(limit);
+            snap.sources.truncate(limit);
+        }
     }
 }
 
@@ -2748,6 +2756,12 @@ pub fn candidates() -> Vec<String> {
     })
 }
 
+/// v0.9.154：若展示下标指向错音提示合成的目标词，返回其词面。
+fn cuoyin_phrase_at(engine: &Engine, display_index: usize) -> Option<String> {
+    let word = engine.snapshot_buf.candidates.get(display_index)?;
+    crate::cuoyin::is_target_word(engine.snapshot_buf.preedit.as_str(), word).then(|| word.clone())
+}
+
 /// v0.9.135：若展示下标指向混合缩写组合层合成的整句，返回其词面；
 /// 否则 None，继续走引擎原始候选选择。只读取当前快照，不触发展开。
 fn synthetic_phrase_at(engine: &Engine, display_index: usize) -> Option<String> {
@@ -2776,6 +2790,14 @@ pub fn select(index: usize) -> String {
         } else {
             String::new()
         };
+        if let Some(word) = cuoyin_phrase_at(engine, index) {
+            engine.session.command(Command::Cancel);
+            engine.expanded_initial = None;
+            if !usage_context.is_empty() {
+                learn_selected_candidate(engine, &usage_context, &word);
+            }
+            return word;
+        }
         if let Some(word) = synthetic_phrase_at(engine, index) {
             engine.session.command(Command::Cancel);
             engine.expanded_initial = None;
@@ -2823,6 +2845,26 @@ pub fn select_snapshot_with<R>(index: usize, f: impl FnOnce(&str, &UiSnapshot) -
             let empty = UiSnapshot::default();
             return f("", &empty);
         };
+        // v0.9.154：错音提示目标词可能不在原始候选表里，直接上屏并清空本次组字。
+        if let Some(word) = cuoyin_phrase_at(engine, index) {
+            let context = if engine.learning && !engine.snapshot_buf.preedit.is_empty() {
+                normalize_usage_context(&engine.snapshot_buf.preedit).into_owned()
+            } else {
+                String::new()
+            };
+            engine.session.command(Command::Cancel);
+            engine.expanded_initial = None;
+            engine.snapshot_valid = false;
+            engine.sentence_pending = false;
+            engine.last_key_at = None;
+            engine.rescore_started_at = None;
+            engine.synth_phrases.clear();
+            if !context.is_empty() {
+                learn_selected_candidate(engine, &context, &word);
+            }
+            refresh_snapshot(engine, true);
+            return f(&word, &engine.snapshot_buf);
+        }
         // v0.9.135：混合缩写组合整句不在引擎原始候选表里，直接上屏并清空本次组字。
         // 必须在 resolve_display_index 改写快照前处理，避免按词面反查落到别的同音/下标候选。
         if let Some(word) = synthetic_phrase_at(engine, index) {
@@ -2883,6 +2925,11 @@ pub fn remove_candidate_snapshot_with<R>(index: usize, f: impl FnOnce(bool, &UiS
             let empty = UiSnapshot::default();
             return f(false, &empty);
         };
+        if cuoyin_phrase_at(engine, index).is_some() {
+            // 错音提示词是快照收尾合成的，不在引擎原始候选表中，直接忽略删除并回传当前快照。
+            refresh_snapshot(engine, true);
+            return f(false, &engine.snapshot_buf);
+        }
         let raw_index = resolve_display_index(engine, index);
         engine.snapshot_valid = false;
         engine.sentence_pending = false;

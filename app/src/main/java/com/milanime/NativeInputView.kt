@@ -176,8 +176,8 @@ class NativeInputView(context: Context) : ImeInputView(context) {
 
     override fun setWindowVisible(visible: Boolean) = bar.setWindowVisible(visible)
 
-    override fun setState(preedit: String, candidates: List<String>, prediction: Boolean) {
-        bar.setState(preedit, candidates, prediction)
+    override fun setState(preedit: String, candidates: List<String>, prediction: Boolean, hint: String) {
+        bar.setState(preedit, candidates, prediction, hint)
         // v0.9.131：候选/拼音落到主线程后，键盘把上一次字母抬起挂起的“清高亮”一起 invalidate，
         // 与候选栏更新合并到同一帧，单键从 3 帧降为 2 帧（按下反馈 + 抬起/候选更新）。
         keyboard.onCandidateStateUpdated()
