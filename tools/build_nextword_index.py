@@ -33,6 +33,8 @@ TOP_PER_PREV = 16
 # rime-frost 的长词词频量级低于旧 msime 基线（4~8 字词常见 10~500），
 # 门槛从 500 调整为 50，既保留足够搭配覆盖，又由 TOP_PER_PREV 限制每前词候选数。
 MIN_SCORE = 50
+# 手写搭配表只用 pin 表示少量明确置顶；普通搭配分由右词在完整词库中的权重自动给出。
+PINNED_SCORE = 400_000
 RIGHT_MIN_LEN = 2
 RIGHT_MAX_LEN = 4
 BAD_START = set("的了着过地得之型式性化")
@@ -91,7 +93,11 @@ def _normalize_pinyin(raw: str) -> str:
 
 def build_entries(db_path: str, collocations_path: str | None) -> list[Entry]:
     rows = _load_rows(db_path)
-    words = {value for _, value, _ in rows}
+    row_weights: dict[str, int] = {}
+    for _, value, weight in rows:
+        if weight > row_weights.get(value, 0):
+            row_weights[value] = weight
+    words = set(row_weights)
     best: dict[tuple[str, str], Entry] = {}
 
     for key, value, weight in rows:
@@ -116,24 +122,38 @@ def build_entries(db_path: str, collocations_path: str | None) -> list[Entry]:
                 best[pair] = Entry(prev, nxt, pinyin, weight)
 
     if collocations_path:
-        for line in Path(collocations_path).read_text(encoding="utf-8").splitlines():
+        manual: dict[tuple[str, str], Entry] = {}
+        for lineno, line in enumerate(Path(collocations_path).read_text(encoding="utf-8").splitlines(), 1):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
             cols = line.split("\t")
             if len(cols) < 4:
-                continue
-            prev, nxt, raw_pinyin = cols[0].strip(), cols[1].strip(), cols[2].strip()
-            try:
-                score = int(cols[3].strip())
-            except ValueError:
-                continue
-            if score < MIN_SCORE or not _pairs_ok(prev, nxt):
+                raise ValueError(f"搭配表列数不足（{collocations_path}:{lineno}）: {line!r}")
+            prev = cols[0].strip()
+            nxt = cols[1].strip()
+            raw_pinyin = cols[2].strip()
+            category = cols[3].strip()
+            priority = cols[4].strip().lower() if len(cols) > 4 else ""
+            if priority not in ("", "pin"):
+                raise ValueError(f"未知 priority {priority!r}（{collocations_path}:{lineno}）")
+            if not category:
+                raise ValueError(f"搭配表类别为空（{collocations_path}:{lineno}）")
+            if not _pairs_ok(prev, nxt):
                 continue
             pinyin = _normalize_pinyin(raw_pinyin)
             if not pinyin:
                 continue
-            best[(prev, nxt)] = Entry(prev, nxt, pinyin, score)
+            if priority == "pin":
+                score = PINNED_SCORE
+            else:
+                score = max(MIN_SCORE, row_weights.get(nxt, 0))
+            pair = (prev, nxt)
+            old = manual.get(pair)
+            if old is None or priority == "pin" or score > old.score:
+                manual[pair] = Entry(prev, nxt, pinyin, score)
+        # 手写搭配覆盖词典自动切出的同一搭配；普通项按右词权重定分，pin 仅用于少量置顶。
+        best.update(manual)
 
     grouped: dict[str, list[Entry]] = collections.defaultdict(list)
     for entry in best.values():
