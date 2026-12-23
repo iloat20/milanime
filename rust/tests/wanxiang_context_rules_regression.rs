@@ -1,0 +1,62 @@
+//! v0.9.155：数字后量词调频 + 回头码掉头回归。
+use std::path::{Path, PathBuf};
+
+fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
+    let work = std::env::temp_dir().join(format!("milanime-wanrules-{}-{}", tag, std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    let dict = work.join("dict");
+    std::fs::create_dir_all(&dict).unwrap();
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_file() { continue; }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".db") || name.ends_with(".qj") || name.ends_with(".bin") || name.ends_with(".safetensors") {
+            std::fs::copy(entry.path(), dict.join(&name)).unwrap();
+        }
+    }
+    (work, dict)
+}
+
+fn type_snapshot(text: &str) -> milanime::engine::UiSnapshot {
+    milanime::engine::reset();
+    let mut snap = milanime::engine::UiSnapshot::default();
+    for ch in text.chars() { snap = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    snap
+}
+
+#[test]
+fn classifier_after_digit_promotes_unit_word_only_with_numeric_context() {
+    let (work, dict) = setup_dict("classifier");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    milanime::engine::set_rescoring_context("买了3");
+    let snap = type_snapshot("jin");
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("斤"), "数字后 jin 首选应为斤: {:?}", snap.candidates.iter().take(8).collect::<Vec<_>>());
+    milanime::engine::set_rescoring_context("今天天气很好");
+    let snap2 = type_snapshot("jin");
+    assert_ne!(snap2.candidates.first().map(String::as_str), Some("斤"), "非数字上下文不应把斤提到首位: {:?}", snap2.candidates.iter().take(8).collect::<Vec<_>>());
+    milanime::engine::reset();
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
+
+#[test]
+fn backspace_delete_all_then_retype_same_code_swaps_previous_word_down() {
+    let (work, dict) = setup_dict("fallback");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    milanime::engine::set_rescoring_context("");
+    milanime::engine::reset();
+    for ch in "nihao".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    let (text, _) = milanime::engine::select_snapshot(0);
+    assert_eq!(text, "你好");
+    // 模拟用户把刚上屏的「你好」两字整段退格删光。
+    milanime::engine::note_backspace();
+    milanime::engine::note_backspace();
+    let mut snap = milanime::engine::UiSnapshot::default();
+    for ch in "nihao".chars() { snap = milanime::engine::push_key_snapshot(&ch.to_string()); }
+    assert!(snap.candidates.len() >= 2, "候选不足两个无法掉头: {:?}", snap.candidates);
+    assert_eq!(snap.candidates[1], "你好", "回头重打同码后上次选中的词应降到第二位: {:?}", snap.candidates.iter().take(6).collect::<Vec<_>>());
+    assert_ne!(snap.candidates.first().map(String::as_str), Some("你好"));
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}

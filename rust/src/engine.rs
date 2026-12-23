@@ -2582,7 +2582,7 @@ pub fn poll_rescoring() -> i32 {
 /// v0.9.148：Rust 引擎侧候选卫生过滤（原 Kotlin CandidateFilter 迁入）。
 /// 在静态/神经/句模型重排与累计词频排序之后执行，保持其余候选相对顺序不变。
 fn finalize_snapshot_buf(engine: &mut Engine) {
-    let Engine { snapshot_buf: snap, synth_phrases, .. } = engine;
+    let Engine { snapshot_buf: snap, synth_phrases, context, recent_commits, .. } = engine;
     HIDDEN_WORDS.with(|hidden| {
         let hidden = hidden.borrow();
         crate::candidate_policy::filter_in_place(
@@ -2639,13 +2639,34 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                 }
             });
         }
-        // v0.9.154：万象式错音/错字提示——命中错误码时把目标词提到首位，并在收尾后不再重排。
-        if snap.composing && !snap.prediction && !snap.preedit.is_empty()
-            && crate::cuoyin::promote_candidates(snap.preedit.as_str(), &mut snap.candidates, &mut snap.sources)
-        {
-            let limit = MAX_CANDIDATES.min(snap.sources.len());
-            snap.candidates.truncate(limit);
-            snap.sources.truncate(limit);
+        if snap.composing && !snap.prediction && !snap.preedit.is_empty() {
+            // v0.9.155：数字后量词调频（1 + jin → 斤），复用已上屏上下文最后几位。
+            let _ = crate::context_rules::promote_classifier(
+                snap.preedit.as_str(),
+                context.as_str(),
+                &mut snap.candidates,
+                &mut snap.sources,
+            );
+            // v0.9.155：回头码掉头——上屏后整段退格删光，重打同一编码时把上次所选词降到第二位。
+            let deleted_previous = recent_commits.back().and_then(|last| {
+                if last.remaining_chars == 0 && last.context.as_str() == normalize_usage_context(snap.preedit.as_str()).as_ref() {
+                    Some(last.word.as_str())
+                } else {
+                    None
+                }
+            });
+            let _ = crate::context_rules::swap_fallback(
+                snap.preedit.as_str(),
+                deleted_previous,
+                &mut snap.candidates,
+                &mut snap.sources,
+            );
+            // v0.9.154：万象式错音/错字提示——命中错误码时把目标词提到首位，并在收尾后不再重排。
+            if crate::cuoyin::promote_candidates(snap.preedit.as_str(), &mut snap.candidates, &mut snap.sources) {
+                let limit = MAX_CANDIDATES.min(snap.sources.len());
+                snap.candidates.truncate(limit);
+                snap.sources.truncate(limit);
+            }
         }
     }
 }

@@ -14,6 +14,7 @@ pub mod candidate_policy;
 pub mod candidate_ranker;
 pub mod correction;
 pub mod cuoyin;
+pub mod context_rules;
 pub mod correction_merge;
 pub mod engine;
 pub mod typed_history;
