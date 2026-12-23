@@ -60,3 +60,25 @@ fn backspace_delete_all_then_retype_same_code_swaps_previous_word_down() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn previous_committed_word_promotes_its_following_word() {
+    let (work, dict) = setup_dict("nextwordctx");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    milanime::engine::set_rescoring_context("今天天气很好");
+    let baseline = type_snapshot("jiyao");
+    assert_eq!(baseline.candidates.first().map(String::as_str), Some("既要"), "无前词上下文时 jiyao 首选应为既要: {:?}", baseline.candidates.iter().take(8).collect::<Vec<_>>());
+
+    milanime::engine::set_rescoring_context("会议室开会议");
+    let contextual = type_snapshot("jiyao");
+    assert_eq!(contextual.candidates.first().map(String::as_str), Some("纪要"), "「会议」后 jiyao 应提升下一词「纪要」: {:?}", contextual.candidates.iter().take(8).collect::<Vec<_>>());
+    assert_eq!(contextual.candidates.iter().filter(|w| *w == "纪要").count(), 1, "候选不应重复: {:?}", contextual.candidates.iter().take(8).collect::<Vec<_>>());
+
+    milanime::engine::set_rescoring_context("今天天气很好");
+    assert_eq!(type_snapshot("haoma").candidates.first().map(String::as_str), Some("好吗"));
+    milanime::engine::set_rescoring_context("我的手机");
+    assert_eq!(type_snapshot("haoma").candidates.first().map(String::as_str), Some("号码"), "「手机」后 haoma 应提升号码: {:?}", type_snapshot("haoma").candidates.iter().take(8).collect::<Vec<_>>());
+    milanime::engine::reset();
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}

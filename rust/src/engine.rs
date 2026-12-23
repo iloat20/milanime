@@ -352,6 +352,8 @@ struct Engine {
     synth_phrases: Vec<String>,
     /// v0.9.135 词对连贯性表（离线稀疏 bigram；资源缺失时为 None，组合排序自动退化为词频）。
     bigram_table: Option<Arc<NgramTable>>,
+    /// v0.9.156 前词语境调频：NWX1 下一词只读索引（mmap；缺失时为 None 自动跳过）。
+    next_word_index: Option<msime_engine::NextWordIndex>,
     /// v0.9.96 热路径复用：当前输出快照（候选 Vec/sources/preedit 容量跨键保留），JNI/基准直接借用填充。
     snapshot_buf: UiSnapshot,
     /// v0.9.96 热路径复用：快照词面去重哈希桶（hash -> 候选下标列表，精确比较词面避免哈希碰撞误删），
@@ -785,6 +787,8 @@ pub fn init(dict_dir: &str) -> bool {
             .as_ref()
             .map(|_| model_path.to_string_lossy().into_owned());
         let bigram_table = NgramTable::shared(&paths.dictionary("msime-bigram.bin"));
+        let next_word_index = msime_engine::NextWordIndex::load(&paths.dictionary("msime-nextword.bin"))
+            .or_else(|| msime_engine::NextWordIndex::load(&resources.join("msime-nextword.bin")));
         *cell.borrow_mut() = Some(Engine {
             dict_dir: dict_dir.to_owned(),
             paths,
@@ -803,6 +807,7 @@ pub fn init(dict_dir: &str) -> bool {
             sentence_pending: false,
             synth_phrases: Vec::new(),
             bigram_table,
+            next_word_index,
             snapshot_buf: UiSnapshot::default(),
             seen_buckets: CandidateDedup::new(),
             usage_db_path: user_db_path,
@@ -2582,7 +2587,7 @@ pub fn poll_rescoring() -> i32 {
 /// v0.9.148：Rust 引擎侧候选卫生过滤（原 Kotlin CandidateFilter 迁入）。
 /// 在静态/神经/句模型重排与累计词频排序之后执行，保持其余候选相对顺序不变。
 fn finalize_snapshot_buf(engine: &mut Engine) {
-    let Engine { snapshot_buf: snap, synth_phrases, context, recent_commits, .. } = engine;
+    let Engine { snapshot_buf: snap, synth_phrases, context, recent_commits, next_word_index, .. } = engine;
     HIDDEN_WORDS.with(|hidden| {
         let hidden = hidden.borrow();
         crate::candidate_policy::filter_in_place(
@@ -2647,6 +2652,15 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                 &mut snap.candidates,
                 &mut snap.sources,
             );
+            // v0.9.156：前词语境调频——按已上屏前词查 NWX1 下一词表，提升搭配候选。
+            if let Some(index) = next_word_index.as_ref() {
+                let _ = crate::context_rules::promote_context_next_word(
+                    index,
+                    context.as_str(),
+                    &mut snap.candidates,
+                    &mut snap.sources,
+                );
+            }
             // v0.9.155：回头码掉头——上屏后整段退格删光，重打同一编码时把上次所选词降到第二位。
             let deleted_previous = recent_commits.back().and_then(|last| {
                 if last.remaining_chars == 0 && last.context.as_str() == normalize_usage_context(snap.preedit.as_str()).as_ref() {
