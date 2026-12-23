@@ -123,10 +123,13 @@ class ImeService : InputMethodService() {
     private var neuralRerankOn: Boolean? = null
     /** 当前引擎会话的模糊音开关（与设置页 Prefs.fuzzyPinyinEnabled 同步） */
     private var fuzzyOn: Boolean? = null
+    /** 当前引擎会话的自动纠错开关（与设置页 Prefs.autocorrectEnabled 同步） */
+    private var autocorrectOn: Boolean? = null
 
     /** 学习/联想偏好缓存：按键、上屏与候选刷新热路径只读字段，进入输入框时刷新一次，避免每键读 SharedPreferences */
     @Volatile private var cachedLearning = true
     @Volatile private var cachedPrediction = true
+    @Volatile private var cachedAutocorrect = true
 
     /** 当前输入框期望的动作（发送/搜索/完成…），由 onStartInput 的 EditorInfo 决定 */
     private var actionId: Int = EditorInfo.IME_ACTION_DONE
@@ -456,6 +459,7 @@ class ImeService : InputMethodService() {
         val wantLearning = learningAllowed()
         val wantNeural = Prefs.neuralRerankEnabled(this)
         val wantFuzzy = Prefs.fuzzyPinyinEnabled(this)
+        val wantAutocorrect = Prefs.autocorrectEnabled(this)
         CrashJournal.markStage(applicationContext, "engine.init.start")
         try {
             engineWorker.execute {
@@ -465,6 +469,7 @@ class ImeService : InputMethodService() {
                         NativeBridge.setLearningEnabled(wantLearning)
                         NativeBridge.setNeuralRerankEnabled(wantNeural)
                         NativeBridge.setFuzzyEnabled(wantFuzzy)
+                        NativeBridge.setAutocorrectEnabled(wantAutocorrect)
                     } catch (t: Throwable) {
                         Log.w(TAG, "预设引擎开关失败", t)
                     }
@@ -483,6 +488,8 @@ class ImeService : InputMethodService() {
                         learningOn = wantLearning
                         neuralRerankOn = wantNeural
                         fuzzyOn = wantFuzzy
+                        autocorrectOn = wantAutocorrect
+                        cachedAutocorrect = wantAutocorrect
                         applyLearningMode()
                         applyFuzzyMode()
                         syncHiddenWordsIfChanged()
@@ -582,6 +589,30 @@ class ImeService : InputMethodService() {
         }) { NativeBridge.setFuzzyEnabled(want) }
     }
 
+    /** 同步设置页的自动纠错开关；变化时重建会话（保留个人短语），关闭后清空当前纠错缓存 */
+    private fun applyAutocorrectMode() {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        val want = Prefs.autocorrectEnabled(this)
+        cachedAutocorrect = want
+        if (autocorrectOn == want) return
+        val session = inputSessionToken
+        enginePostResult({ res ->
+            val ok = res.getOrDefault(false)
+            if (session != inputSessionToken) return@enginePostResult
+            if (ok) {
+                autocorrectOn = want
+                if (!want) {
+                    correctionPreedit = ""
+                    correctionWords = emptyList()
+                    try { NativeBridge.setCorrectionWords("", emptyArray()) } catch (_: Throwable) {}
+                }
+                refreshCandidateBar()
+            } else {
+                Log.w(TAG, "切换自动纠错未生效 want=$want")
+            }
+        }) { NativeBridge.setAutocorrectEnabled(want) }
+    }
+
     /** 同步设置页的神经整句重排开关；变化时重建会话（保留个人短语），模型缺失时引擎自动回退 */
     private fun applyNeuralRerankMode() {
         if (!NativeBridge.isLoaded || !engineReady) return
@@ -605,6 +636,7 @@ class ImeService : InputMethodService() {
     private fun refreshCachedPrefs() {
         cachedLearning = Prefs.learningEnabled(this)
         cachedPrediction = Prefs.predictionEnabled(this)
+        cachedAutocorrect = Prefs.autocorrectEnabled(this)
     }
 
     /** 当前是否允许学习：非敏感输入框 + 设置页未关闭「自动学习」 */
@@ -646,7 +678,10 @@ class ImeService : InputMethodService() {
         privateInput = isSensitiveInput(attribute)
         refreshCachedPrefs()
 
-        if (engineReady) applyFuzzyMode()
+        if (engineReady) {
+            applyFuzzyMode()
+            applyAutocorrectMode()
+        }
         // 新输入框：按 hintLocales 预切换语言（手动切换后同输入框 restart 不会被覆盖）
         applyHintedLanguage(attribute, restarting)
         // 切换输入框时丢弃上一次的未完成组字与联想上下文，避免拼音串/上下文带到新输入框
@@ -757,7 +792,10 @@ class ImeService : InputMethodService() {
             return
         }
         CrashJournal.markStage(applicationContext, "ImeService.onStartInputView")
-        if (engineReady) applyFuzzyMode()
+        if (engineReady) {
+            applyFuzzyMode()
+            applyAutocorrectMode()
+        }
         clearInlineSuggestions()
         // 合并为一条主线程消息：视图挂到窗口后再量底部避让、同步词库与外观（少两次消息调度）
         mainHandler.post {
@@ -2261,7 +2299,7 @@ class ImeService : InputMethodService() {
     }
 
     private fun scheduleCorrectionProbe(preedit: String) {
-        if (!NativeBridge.isLoaded || !engineReady) return
+        if (!NativeBridge.isLoaded || !engineReady || !cachedAutocorrect) return
         // 内置注意力 Seq2Seq 拼音纠错：只读预计算缓存，未命中时后台计算并在完成后刷新候选
         val modelHint = pinyinModelHint(preedit).orEmpty()
         val gen = engineInputGeneration

@@ -394,6 +394,8 @@ thread_local! {
     // v0.9.96：按用户明确要求恢复默认开启（Prefs/设置页开关保留，可手动关闭）。
     static NEURAL_ENABLED: Cell<bool> = const { Cell::new(true) };
     static FUZZY_ENABLED: Cell<bool> = const { Cell::new(true) };
+    /// 是否启用拼音自动纠错（相邻键误触/字母颠倒/漏打多打）；设置页可关闭。
+    static AUTOCORRECT_ENABLED: Cell<bool> = const { Cell::new(true) };
     /// 宿主同步的「不再推荐」隐藏词集合；过滤策略已从 Kotlin 候选层迁入 Rust。
     static HIDDEN_WORDS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// 宿主同步的本机上下文预测候选（LocalPredictor 的上一词→下一词排序提示），供 Rust CandidateRanker 使用。
@@ -669,7 +671,11 @@ pub fn init(dict_dir: &str) -> bool {
     // 自动纠错（拼音打字容错）：开启「相邻键误触 + 字母颠倒」，并自动附带漏打/多打字母纠错
     // （引擎的 request_autocorrect_mask：开启任一主项即同时启用 MISSING_OR_EXTRA；
     // 三个及以上完整音节输入时还会给出整句纠错候选；用户按原样上屏时引擎会记住不再纠正该串）
-    let mut autocorrect_types = request_autocorrect_mask(true, true);
+    let mut autocorrect_types = if AUTOCORRECT_ENABLED.with(|c| c.get()) {
+        request_autocorrect_mask(true, true)
+    } else {
+        0
+    };
     // 逐类诊断开关（默认全开）：可单独关闭换位/邻键/漏打/多打，用于定位是哪类规则贡献了纠错召回或误改。
     if diag("MILANIME_NO_TRANSPOSE") {
         autocorrect_types &= !msime_engine::autocorrect_type::TRANSPOSITION;
@@ -3055,6 +3061,9 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
 /// 纠错变体生成 + 代价排序 + 探测的一体化入口（v0.9.151 起运行时不再依赖 Kotlin PinyinCorrection）：
 /// Rust 根据当前预编辑串生成一处编辑变体，合并离线 Seq2Seq 模型给出的 `model_hint` 后统一试算。
 pub fn probe_auto_correction(model_hint: &str) -> Vec<String> {
+    if !AUTOCORRECT_ENABLED.with(|c| c.get()) {
+        return Vec::new();
+    }
     probe_corrections_impl("", true, model_hint)
 }
 
@@ -3477,6 +3486,33 @@ pub fn set_neural_rerank_enabled(enabled: bool) -> bool {
 }
 
 /// setFuzzyEnabled(enabled)：开关全拼模糊音（需重建会话，保留个人短语表，并沿用当前学习开关）。
+/// set_autocorrect_enabled(enabled)：开关拼音自动纠错（引擎纠错选项 + Rust 纠错探测门控）。
+/// 返回最终是否已处于目标状态；引擎尚未 init 时只记录偏好，下次 init 生效。
+pub fn set_autocorrect_enabled(enabled: bool) -> bool {
+    let has_engine = ENGINE.with(|cell| cell.borrow().is_some());
+    AUTOCORRECT_ENABLED.with(|c| c.set(enabled));
+    if !has_engine {
+        return true;
+    }
+    let taken = ENGINE.with(|cell| cell.borrow_mut().take());
+    let Some(mut engine) = taken else {
+        return false;
+    };
+    let dict_dir = engine.dict_dir.clone();
+    let phrases = std::mem::take(&mut engine.phrases);
+    drop(engine);
+    let ok = init(&dict_dir);
+    if ok {
+        restore_phrases(&phrases);
+        ENGINE.with(|cell| {
+            if let Some(engine) = cell.borrow_mut().as_mut() {
+                engine.phrases = phrases;
+            }
+        });
+    }
+    ok
+}
+
 /// 返回最终是否已处于目标状态；引擎尚未 init 时只记录偏好，下次 init 生效。
 pub fn set_fuzzy_enabled(enabled: bool) -> bool {
     let has_engine = ENGINE.with(|cell| cell.borrow().is_some());
@@ -3799,6 +3835,16 @@ mod tests {
         assert!(!FUZZY_ENABLED.with(|c| c.get()));
         assert!(set_fuzzy_enabled(true));
         assert!(FUZZY_ENABLED.with(|c| c.get()));
+    }
+
+    #[test]
+    fn autocorrect_switch_threads_preference_and_gates_probe() {
+        assert!(AUTOCORRECT_ENABLED.with(|c| c.get()));
+        assert!(set_autocorrect_enabled(false));
+        assert!(!AUTOCORRECT_ENABLED.with(|c| c.get()));
+        assert!(probe_auto_correction("").is_empty());
+        assert!(set_autocorrect_enabled(true));
+        assert!(AUTOCORRECT_ENABLED.with(|c| c.get()));
     }
 
     #[test]

@@ -28,6 +28,7 @@ object Prefs {
     private const val KEY_PREDICTION = "prediction_enabled"
     private const val KEY_LEARNING = "learning_enabled"
     private const val KEY_FUZZY = "fuzzy_pinyin_enabled"
+    private const val KEY_AUTOCORRECT = "autocorrect_enabled"
     private const val KEY_NEURAL_RERANK = "neural_rerank_enabled"
     private const val KEY_CAND_FONT = "cand_font_sp"
     private const val KEY_DIAG_TOAST = "diag_toast"
@@ -199,5 +200,13 @@ object Prefs {
 
     fun setFuzzyPinyinEnabled(ctx: Context, v: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_FUZZY, v).apply()
+    }
+
+    /** 自动纠正拼音笔误开关（相邻键误触/字母颠倒/漏打多打），默认开启；关闭后不生成也不合并纠错候选 */
+    fun autocorrectEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_AUTOCORRECT, true)
+
+    fun setAutocorrectEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_AUTOCORRECT, v).apply()
     }
 }
