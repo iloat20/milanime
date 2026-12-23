@@ -80,13 +80,13 @@ fn typed_history_promotes_remembered_word_and_respects_private_switch() {
     milanime::engine::set_correction_words(String::new(), Vec::new());
 
     // 合成记忆词（不在原始候选里）：插入首位、来源 DYNAMIC、可被显示下标正确选中
-    milanime::engine::set_typed_history(vec!["nihao\u{1}你好世界".to_owned()]);
+    milanime::engine::set_typed_history(vec!["nihao\u{1}你好宇宙".to_owned()]);
     milanime::engine::set_typed_history_allowed(true);
     let snap = type_snapshot("nihao");
-    assert_eq!(snap.candidates.first().map(String::as_str), Some("你好世界"), "记忆词应提升到首位: {:?}", snap.candidates);
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("你好宇宙"), "记忆词应提升到首位: {:?}", snap.candidates);
     assert_eq!(snap.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_DYNAMIC));
     let (text, _) = milanime::engine::select_snapshot(0);
-    assert_eq!(text, "你好世界", "合成记忆候选按显示下标应上屏正确词");
+    assert_eq!(text, "你好宇宙", "合成记忆候选按显示下标应上屏正确词");
 
     // 已有候选里的记忆词：移动到首位并保持来源
     milanime::engine::set_typed_history(vec!["nihao\u{1}你好".to_owned()]);
@@ -96,7 +96,7 @@ fn typed_history_promotes_remembered_word_and_respects_private_switch() {
     // 私有输入/关闭学习：宿主同步 allowed=false，读取候选照常但不提升记忆
     milanime::engine::set_typed_history_allowed(false);
     let muted = type_snapshot("nihao");
-    assert!(!muted.candidates.contains(&"你好世界".to_owned()));
+    assert!(!muted.candidates.contains(&"你好宇宙".to_owned()));
     if let Some(pos) = muted.candidates.iter().position(|w| w == "你好") {
         if pos != 0 {
             assert_ne!(muted.candidates.first().map(String::as_str), Some("你好"), "禁用记忆提升后不应把记忆词提到首位");
