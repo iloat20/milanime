@@ -1493,7 +1493,9 @@ fn is_pure_initial_preedit(preedit: &str) -> bool {
 fn synthesize_jianpin_particle_completion(preedit: &str, item: &msime_engine::WordItem) -> Option<String> {
     if !item.sentence_association && item.source == msime_engine::CandidateSource::Database
         && !item.fuzzy && item.corrected_from.is_empty()
-        && item.word.chars().count() >= 2
+        // 只给 2~3 字词补虚词（高利贷→高利贷的）；4 字词本身已是完整缩写，
+        // 再拼“了/的”会造出「神火股份了」这类不存在的 5 字短语并挤掉真实词库整词（申购费率）。
+        && (2..=3).contains(&item.word.chars().count())
         && is_pure_initial_preedit(preedit)
         && is_pure_initial_preedit(&item.pinyin)
     {
@@ -1516,7 +1518,11 @@ fn synthesize_jianpin_particle_completion(preedit: &str, item: &msime_engine::Wo
 /// 纠错桶内的质量纪律：同一层里，词库整词（Database，如 nihkao→你好）排在生成猜句
 /// （Generated，如 您靠）之前；其余相对顺序保持不变。必须在 enforce_snapshot_layers 之前调用，
 /// 此时 `dict_rows` 与候选一一对应；分层稳定排序会保留桶内新顺序。
-fn prefer_dictionary_rows_in_correction_bucket(snap: &mut UiSnapshot, dict_rows: &[bool]) {
+fn prefer_dictionary_rows_in_correction_bucket(
+    snap: &mut UiSnapshot,
+    dict_rows: &[bool],
+    dict_hits: &mut [bool],
+) {
     let n = snap.candidates.len().min(snap.sources.len()).min(dict_rows.len()).min(CANDIDATE_POOL_LIMIT);
     let mut order = [0usize; CANDIDATE_POOL_LIMIT];
     let mut m = 0usize;
@@ -1545,6 +1551,49 @@ fn prefer_dictionary_rows_in_correction_bucket(snap: &mut UiSnapshot, dict_rows:
     }
     apply_permutation(&mut snap.candidates[..n], &dest[..n]);
     apply_permutation(&mut snap.sources[..n], &dest[..n]);
+    if dict_hits.len() >= n {
+        apply_permutation(&mut dict_hits[..n], &dest[..n]);
+    }
+}
+
+/// 简拼桶内的质量纪律：同一层里，词库整词（Database，如 `sh'g'f'l`→申购费率）排在
+/// 多词拼接的合成简拼整句（Generated，如 上海国富论）之前；无词库整词时合成句顺序保持不变。
+fn prefer_dictionary_rows_in_jianpin_bucket(
+    snap: &mut UiSnapshot,
+    dict_rows: &[bool],
+    dict_hits: &mut [bool],
+) {
+    let n = snap.candidates.len().min(snap.sources.len()).min(dict_rows.len()).min(CANDIDATE_POOL_LIMIT);
+    let mut positions = [0usize; CANDIDATE_POOL_LIMIT];
+    let mut m = 0usize;
+    for i in 0..n {
+        if snap.sources.get(i).copied() == Some(CAND_SOURCE_JIANPIN) {
+            positions[m] = i;
+            m += 1;
+        }
+    }
+    if m < 2 {
+        return;
+    }
+    let mut dest = [0usize; CANDIDATE_POOL_LIMIT];
+    for i in 0..n {
+        dest[i] = i;
+    }
+    let mut next = 0usize;
+    for want_dict in [true, false] {
+        for &pos in &positions[..m] {
+            if dict_rows[pos] == want_dict {
+                // dest[旧下标] = 新下标；apply_permutation 按旧下标写入新位置。
+                dest[pos] = positions[next];
+                next += 1;
+            }
+        }
+    }
+    apply_permutation(&mut snap.candidates[..n], &dest[..n]);
+    apply_permutation(&mut snap.sources[..n], &dest[..n]);
+    if dict_hits.len() >= n {
+        apply_permutation(&mut dict_hits[..n], &dest[..n]);
+    }
 }
 
 /// v0.9.135：把 `ni'h'b'j` 这类混合缩写切块查词并合成整句候选，插到快照最前。
@@ -1847,7 +1896,16 @@ fn snapshot_of_into(engine: &mut Engine) {
     }
     out.candidates.truncate(out_count);
     out.sources.truncate(out_count);
-    prefer_dictionary_rows_in_correction_bucket(out, &dict_row_flags[..out_count]);
+    prefer_dictionary_rows_in_correction_bucket(
+        out,
+        &dict_row_flags[..out_count],
+        &mut dict_hit_flags[..out_count],
+    );
+    prefer_dictionary_rows_in_jianpin_bucket(
+        out,
+        &dict_row_flags[..out_count],
+        &mut dict_hit_flags[..out_count],
+    );
     let dict_leader = promote_full_dictionary_hits(out, &dict_hit_flags);
     let mut synth_added = false;
     // 已有完整匹配输入的词库简拼整词（如 w's'm -> 为什么）时不再合成“我是吗”；仅在没有全输入整词时补全。
@@ -1930,7 +1988,15 @@ fn enforce_snapshot_layers(snap: &mut UiSnapshot) {
 fn pure_initial_long_skip_rerank(preedit: &str) -> bool {
     let mut count = 0usize;
     for seg in preedit.split('\'').filter(|s| !s.is_empty()) {
-        if seg.len() != 1 || !seg.bytes().all(|b| b.is_ascii_lowercase()) {
+        // 双字母声母（zh/ch/sh）同样属于纯简拼：分段明确但同音词/合成短语竞争激烈，
+        // 36KB 小模型易把低频词库整词（申购费率）压到多词合成短语（上海国富论）之后。
+        // 不能把 ni/zh 类的完整音节（如 ni'h'b'j）算进来：那些要继续走重排。
+        let is_initial = match seg.len() {
+            1 => seg.bytes().all(|b| b.is_ascii_lowercase()),
+            2 => matches!(seg, "zh" | "ch" | "sh"),
+            _ => false,
+        };
+        if !is_initial {
             return false;
         }
         count += 1;
@@ -2040,6 +2106,13 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
     }
     // v0.9.135：混合缩写组合候选已带词频+词对/命名实体先验，不再让逐字小模型改写其排序。
     if !synth_phrases.is_empty() {
+        *sentence_pending = false;
+        return;
+    }
+    // 纯声母长简拼（4 段及以上，含 zh/ch/sh）歧义来自同声母词条竞争，4.5MiB 逐字句模型
+    // 会把「上海国富论」这类多词合成句顶到真实词库整词（申购费率）之前；此类输入跳过句模型。
+    if pure_initial_long_skip_rerank(&snap.preedit) {
+        *last_sentence_key = None;
         *sentence_pending = false;
         return;
     }

@@ -268,3 +268,45 @@ fn two_char_word_coverage_expands_for_mixed_initial_and_sparse_exact_keys() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn dense_exact_keys_and_jianpin_still_surface_lexicon_words() {
+    let (work, dict) = setup_dict("dense-lexicon-longer");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // shou'ji / you'xi 精确同音词很多，但词库里的真实续接长词不能因此被近音补全词挤光。
+    // 旧实现把 30+ 个近音二字节词排在长词续接之前，40 槽截断后手机上/手机号/游戏里等整批消失。
+    let shouji = type_snapshot("shouji");
+    assert_eq!(shouji.candidates.first().map(String::as_str), Some("手机"));
+    for good in ["手机上", "手机里", "手机端", "手机号", "手机壳", "手机号码", "手机厂商"] {
+        assert!(
+            shouji.candidates.iter().take(40).any(|w| w == good),
+            "shouji 前 40 应出现词库长词 {good}: {:?}",
+            &shouji.candidates.iter().take(40).collect::<Vec<_>>()
+        );
+    }
+    let youxi = type_snapshot("youxi");
+    assert_eq!(youxi.candidates.first().map(String::as_str), Some("游戏"));
+    for good in ["游戏里", "游戏中", "游戏机", "游戏公司", "游戏规则", "游戏玩家"] {
+        assert!(
+            youxi.candidates.iter().take(40).any(|w| w == good),
+            "youxi 前 40 应出现词库长词 {good}: {:?}",
+            &youxi.candidates.iter().take(40).collect::<Vec<_>>()
+        );
+    }
+
+    // 遗留治理：sh'g'f'l 不再出现 4+1 合成的「神火股份了」，且真实词库整词「申购费率」优先于
+    // 多词合成短语「上海国富论」；sgf 的 神火股份 自身不受影响。
+    let shgfl = type_snapshot("sh'g'f'l");
+    assert_eq!(shgfl.candidates.first().map(String::as_str), Some("申购费率"));
+    assert!(
+        !shgfl.candidates.iter().any(|w| w == "神火股份了"),
+        "sh'g'f'l 不应再合成 神火股份了: {:?}",
+        shgfl.candidates.iter().take(12).collect::<Vec<_>>()
+    );
+    let sgf = type_snapshot("sgf");
+    assert_eq!(sgf.candidates.first().map(String::as_str), Some("神火股份"));
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
