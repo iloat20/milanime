@@ -3,6 +3,7 @@ package com.milanime
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class InputViewHealthPolicyTest {
     @Test fun normalSizeWithShownFalseDoesNotFallback() {
@@ -11,6 +12,15 @@ class InputViewHealthPolicyTest {
         assertFalse(InputViewHealthPolicy.shouldFallback(1256, 1132, shown = false, screenHeightPx = 2760, windowVisible = false))
         assertFalse(InputViewHealthPolicy.shouldFallback(1256, 1132, shown = true, screenHeightPx = 2760, windowVisible = true))
     }
+    @Test fun fullscreenExtractModeIsDisabledToAvoidSafeFallback() {
+        // 横屏/全屏 App 默认进入 extract 全屏布局会把输入视图拉高，误触发 tooTall 切安全键盘
+        val src = listOf(
+            File("src/main/java/com/milanime/ImeService.kt"),
+            File("app/src/main/java/com/milanime/ImeService.kt"),
+        ).first { it.exists() }.readText()
+        assertTrue(src.contains("override fun onEvaluateFullscreenMode(): Boolean = false"))
+    }
+
     @Test fun zeroSizeOrTooTallFallsBack() {
         assertTrue("w=0 兜底", InputViewHealthPolicy.shouldFallback(0, 1132, shown = true, screenHeightPx = 2760, windowVisible = true))
         assertTrue("h=0 兜底", InputViewHealthPolicy.shouldFallback(1256, 0, shown = true, screenHeightPx = 2760, windowVisible = true))
