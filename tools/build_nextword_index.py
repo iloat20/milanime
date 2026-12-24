@@ -35,6 +35,8 @@ TOP_PER_PREV = 16
 MIN_SCORE = 50
 # 手写搭配表只用 pin 表示少量明确置顶；普通搭配分由右词在完整词库中的权重自动给出。
 PINNED_SCORE = 400_000
+# 「补充搭配」用于已有联想的前词：以最低有效分追加，保持原有搭配顺序不被打乱。
+SUPPLEMENT_SCORE = 50
 RIGHT_MIN_LEN = 2
 RIGHT_MAX_LEN = 4
 BAD_START = set("的了着过地得之型式性化")
@@ -146,6 +148,8 @@ def build_entries(db_path: str, collocations_path: str | None) -> list[Entry]:
                 continue
             if priority == "pin":
                 score = PINNED_SCORE
+            elif category == "补充搭配":
+                score = SUPPLEMENT_SCORE
             else:
                 score = max(MIN_SCORE, row_weights.get(nxt, 0))
             pair = (prev, nxt)

@@ -15,3 +15,499 @@
 会议	制度	zhi du	会议
 会议	服务	fu wu	会议
 会议	系统	xi tong	会议
+
+# v0.9.178：设备/支付/社交/办公/日常动作高频下一词补全。
+# 类别「常用搭配」用于原本无联想的前词（按右词权重排序）；「补充搭配」用于已有联想的前词（低分追加，保持既有排序不变）。
+手机	充电	chong dian	补充搭配
+手机	丢了	diu le	补充搭配
+手机	卡了	ka le	补充搭配
+手机	坏了	huai le	补充搭配
+手机	信号	xin hao	补充搭配
+手机	内存	nei cun	补充搭配
+手机	相册	xiang ce	补充搭配
+手机	备份	bei fen	补充搭配
+手机	扫码	sao ma	补充搭配
+手机	定位	ding wei	补充搭配
+手机	静音	jing yin	补充搭配
+手机	关机	guan ji	补充搭配
+手机	重启	chong qi	补充搭配
+手机	放哪了	fang na le	补充搭配
+手机	在哪	zai na	补充搭配
+手机	借我	jie wo	补充搭配
+微信	消息	xiao xi	补充搭配
+微信	语音	yu yin	补充搭配
+微信	视频	shi pin	补充搭配
+微信	电话	dian hua	补充搭配
+微信	转账	zhuan zhang	补充搭配
+微信	二维码	er wei ma	补充搭配
+微信	扫码	sao ma	补充搭配
+微信	登录	deng lu	补充搭配
+微信	掉线	diao xian	补充搭配
+微信	通知	tong zhi	补充搭配
+微信	头像	tou xiang	补充搭配
+微信	昵称	ni cheng	补充搭配
+微信	群聊	qun liao	补充搭配
+微信	好友	hao you	补充搭配
+微信	联系人	lian xi ren	补充搭配
+电话	没电	mei dian	补充搭配
+电话	关机	guan ji	补充搭配
+电话	静音	jing yin	补充搭配
+电话	响了	xiang le	补充搭配
+电话	挂了	gua le	补充搭配
+电话	回拨	hui bo	补充搭配
+电话	多少	duo shao	补充搭配
+快递	到了	dao le	补充搭配
+快递	到了吗	dao le ma	补充搭配
+快递	派送	pai song	补充搭配
+快递	签收	qian shou	补充搭配
+快递	发货	fa huo	补充搭配
+快递	物流	wu liu	补充搭配
+快递	地址	di zhi	补充搭配
+快递	电话	dian hua	补充搭配
+外卖	到了	dao le	补充搭配
+外卖	到了吗	dao le ma	补充搭配
+外卖	订单	ding dan	补充搭配
+外卖	送达	song da	补充搭配
+外卖	取餐	qu can	补充搭配
+外卖	超时	chao shi	补充搭配
+外卖	取消	qu xiao	补充搭配
+外卖	退款	tui kuan	补充搭配
+外卖	好评	hao ping	补充搭配
+外卖	包装	bao zhuang	补充搭配
+充电	发热	fa re	补充搭配
+充电	快充	kuai chong	补充搭配
+充电	无线	wu xian	补充搭配
+充电	充满	chong man	补充搭配
+充电	没电	mei dian	补充搭配
+付款	成功	cheng gong	常用搭配
+付款	失败	shi bai	常用搭配
+付款	方式	fang shi	常用搭配
+付款	密码	mi ma	常用搭配
+付款	页面	ye mian	常用搭配
+付款	金额	jin e	常用搭配
+付款	记录	ji lu	常用搭配
+付款	账户	zhang hu	常用搭配
+付款	遇到问题	yu dao wen ti	常用搭配
+收款	成功	cheng gong	常用搭配
+收款	账户	zhang hu	常用搭配
+收款	记录	ji lu	常用搭配
+收款	通知	tong zhi	常用搭配
+收款	金额	jin e	常用搭配
+收款	二维码	er wei ma	常用搭配
+转账	成功	cheng gong	补充搭配
+转账	失败	shi bai	补充搭配
+转账	到账	dao zhang	补充搭配
+转账	限额	xian e	补充搭配
+转账	手续费	shou xu fei	补充搭配
+转账	对方	dui fang	补充搭配
+转账	账户	zhang hu	补充搭配
+转账	备注	bei zhu	补充搭配
+截图	保存	bao cun	补充搭配
+截图	发我	fa wo	补充搭配
+截图	发给你	fa gei ni	补充搭配
+截图	一下	yi xia	补充搭配
+截图	看看	kan kan	补充搭配
+截图	分享	fen xiang	补充搭配
+截图	图片	tu pian	补充搭配
+截图	屏幕	ping mu	补充搭配
+截图	尺寸	chi cun	补充搭配
+截图	给我	gei wo	补充搭配
+保存	成功	cheng gong	补充搭配
+保存	失败	shi bai	补充搭配
+保存	设置	she zhi	补充搭配
+保存	草稿	cao gao	补充搭配
+保存	地址	di zhi	补充搭配
+保存	密码	mi ma	补充搭配
+保存	修改	xiu gai	补充搭配
+打开	设置	she zhi	补充搭配
+打开	应用	ying yong	补充搭配
+打开	相机	xiang ji	补充搭配
+打开	相册	xiang ce	补充搭配
+打开	蓝牙	lan ya	补充搭配
+打开	通知	tong zhi	补充搭配
+打开	权限	quan xian	补充搭配
+打开	页面	ye mian	补充搭配
+关闭	通知	tong zhi	补充搭配
+关闭	蓝牙	lan ya	补充搭配
+关闭	后台	hou tai	补充搭配
+关闭	应用	ying yong	补充搭配
+关闭	自动续费	zi dong xu fei	补充搭配
+关闭	免打扰	mian da rao	补充搭配
+关闭	定位	ding wei	补充搭配
+关闭	声音	sheng yin	补充搭配
+关闭	屏幕	ping mu	补充搭配
+关闭	设置	she zhi	补充搭配
+关闭	窗口	chuang kou	补充搭配
+发送	文件	wen jian	补充搭配
+发送	图片	tu pian	补充搭配
+发送	文字	wen zi	补充搭配
+发送	语音	yu yin	补充搭配
+发送	成功	cheng gong	补充搭配
+发送	失败	shi bai	补充搭配
+发送	给好友	gei hao you	补充搭配
+删除	记录	ji lu	补充搭配
+删除	消息	xiao xi	补充搭配
+删除	图片	tu pian	补充搭配
+删除	缓存	huan cun	补充搭配
+删除	账号	zhang hao	补充搭配
+删除	聊天记录	liao tian ji lu	补充搭配
+删除	好友	hao you	补充搭配
+删除	内容	nei rong	补充搭配
+删除	确认	que ren	补充搭配
+下载	完成	wan cheng	补充搭配
+下载	失败	shi bai	补充搭配
+下载	安装包	an zhuang bao	补充搭配
+下载	视频	shi pin	补充搭配
+安装	完成	wan cheng	补充搭配
+安装	失败	shi bai	补充搭配
+安装	权限	quan xian	补充搭配
+安装	驱动	qu dong	补充搭配
+登录	成功	cheng gong	补充搭配
+登录	失败	shi bai	补充搭配
+登录	验证码	yan zheng ma	补充搭配
+登录	微信	wei xin	补充搭配
+登录	手机号	shou ji hao	补充搭配
+登录	账号密码	zhang hao mi ma	补充搭配
+退出	登录	deng lu	补充搭配
+退出	账号	zhang hao	补充搭配
+退出	群聊	qun liao	补充搭配
+退出	应用	ying yong	补充搭配
+退出	程序	cheng xu	补充搭配
+退出	全屏	quan ping	补充搭配
+退出	编辑	bian ji	补充搭配
+退出	页面	ye mian	补充搭配
+开启	通知	tong zhi	常用搭配
+开启	权限	quan xian	常用搭配
+开启	蓝牙	lan ya	常用搭配
+开启	定位	ding wei	常用搭配
+开启	自动续费	zi dong xu fei	常用搭配
+开启	免打扰	mian da rao	常用搭配
+开启	省电模式	sheng dian mo shi	常用搭配
+开启	键盘	jian pan	常用搭配
+开启	功能	gong neng	常用搭配
+搜索	记录	ji lu	补充搭配
+搜索	内容	nei rong	补充搭配
+搜索	关键词	guan jian ci	补充搭配
+搜索	附近	fu jin	补充搭配
+搜索	联系人	lian xi ren	补充搭配
+搜索	聊天记录	liao tian ji lu	补充搭配
+搜索	图片	tu pian	补充搭配
+搜索	号码	hao ma	补充搭配
+搜索	历史	li shi	补充搭配
+添加	联系人	lian xi ren	补充搭配
+添加	好友	hao you	补充搭配
+添加	地址	di zhi	补充搭配
+添加	文件	wen jian	补充搭配
+添加	备注	bei zhu	补充搭配
+添加	标签	biao qian	补充搭配
+添加	日程	ri cheng	补充搭配
+添加	提醒	ti xing	补充搭配
+添加	设备	she bei	补充搭配
+设置	权限	quan xian	补充搭配
+设置	通知	tong zhi	补充搭配
+设置	键盘	jian pan	补充搭配
+设置	语言	yu yan	补充搭配
+设置	字体	zi ti	补充搭配
+设置	备份	bei fen	补充搭配
+设置	恢复	hui fu	补充搭配
+设置	网络	wang luo	补充搭配
+设置	隐私	yin si	补充搭配
+设置	声音	sheng yin	补充搭配
+设置	亮度	liang du	补充搭配
+查看	订单	ding dan	补充搭配
+查看	记录	ji lu	补充搭配
+查看	物流	wu liu	补充搭配
+查看	图片	tu pian	补充搭配
+查看	文件	wen jian	补充搭配
+查看	消息	xiao xi	补充搭配
+查看	通知	tong zhi	补充搭配
+查看	结果	jie guo	补充搭配
+查看	状态	zhuang tai	补充搭配
+更新	应用	ying yong	补充搭配
+更新	日志	ri zhi	补充搭配
+更新	失败	shi bai	补充搭配
+更新	成功	cheng gong	补充搭配
+更新	最新版本	zui xin ban ben	补充搭配
+会议	时间	shi jian	补充搭配
+会议	地点	di dian	补充搭配
+会议	议题	yi ti	补充搭配
+会议	通知	tong zhi	补充搭配
+会议	安排	an pai	补充搭配
+会议	准备	zhun bei	补充搭配
+会议	材料	cai liao	补充搭配
+会议	开始	kai shi	补充搭配
+会议	推迟	tui chi	补充搭配
+会议	取消	qu xiao	补充搭配
+会议	参会人员	can hui ren yuan	补充搭配
+会议	链接	lian jie	补充搭配
+工作	计划	ji hua	补充搭配
+工作	总结	zong jie	补充搭配
+工作	安排	an pai	补充搭配
+工作	汇报	hui bao	补充搭配
+工作	交接	jiao jie	补充搭配
+工作	进度	jin du	补充搭配
+工作	任务	ren wu	补充搭配
+工作	重点	zhong dian	补充搭配
+工作	压力	ya li	补充搭配
+工作	顺利	shun li	补充搭配
+项目	启动	qi dong	补充搭配
+项目	完成	wan cheng	补充搭配
+项目	交付	jiao fu	补充搭配
+项目	验收	yan shou	补充搭配
+项目	延期	yan qi	补充搭配
+项目	预算	yu suan	补充搭配
+项目	需求	xu qiu	补充搭配
+项目	文档	wen dang	补充搭配
+项目	方案	fang an	补充搭配
+项目	团队	tuan dui	补充搭配
+项目	里程碑	li cheng bei	补充搭配
+学习	进度	jin du	补充搭配
+学习	笔记	bi ji	补充搭配
+学习	课程	ke cheng	补充搭配
+学习	编程	bian cheng	补充搭配
+明天	有空	you kong	补充搭配
+明天	出发	chu fa	补充搭配
+明天	开会	kai hui	补充搭配
+明天	休息	xiu xi	补充搭配
+今天	天气	tian qi	补充搭配
+今天	加班	jia ban	补充搭配
+今天	休息	xiu xi	补充搭配
+今天	值班	zhi ban	补充搭配
+今天	开会	kai hui	补充搭配
+今天	怎么样	zen me yang	补充搭配
+晚上	吃饭	chi fan	补充搭配
+晚上	回家	hui jia	补充搭配
+晚上	加班	jia ban	补充搭配
+晚上	值班	zhi ban	补充搭配
+晚上	熬夜	ao ye	补充搭配
+晚上	睡不着	shui bu zhao	补充搭配
+晚上	下雨	xia yu	补充搭配
+早上	几点	ji dian	补充搭配
+早上	吃饭	chi fan	补充搭配
+早上	上班	shang ban	补充搭配
+早上	开会	kai hui	补充搭配
+早上	下雨	xia yu	补充搭配
+早上	堵车	du che	补充搭配
+早上	醒来	xing lai	补充搭配
+早上	起床了吗	qi chuang le ma	补充搭配
+先这样	明天见	ming tian jian	常用搭配
+先这样	拜拜	bai bai	常用搭配
+先这样	谢谢	xie xie	常用搭配
+先这样	挂了	gua le	常用搭配
+先这样	回头聊	hui tou liao	常用搭配
+有空	再说	zai shuo	补充搭配
+有空	一起	yi qi	补充搭配
+有空	吃饭	chi fan	补充搭配
+有空	聊聊	liao liao	补充搭配
+有空	来玩	lai wan	补充搭配
+有空	联系	lian xi	补充搭配
+有空	回来	hui lai	补充搭配
+注意	保存	bao cun	补充搭配
+注意	查收	cha shou	补充搭配
+注意	查看	cha kan	补充搭配
+注意	接听	jie ting	补充搭配
+注意	快递	kuai di	补充搭配
+谢谢	老板	lao ban	补充搭配
+谢谢	帮忙	bang mang	补充搭配
+谢谢	支持	zhi chi	补充搭配
+谢谢	理解	li jie	补充搭配
+谢谢	配合	pei he	补充搭配
+谢谢	分享	fen xiang	补充搭配
+谢谢	提醒	ti xing	补充搭配
+好的	我知道	wo zhi dao	补充搭配
+好的	我看看	wo kan kan	补充搭配
+好的	谢谢	xie xie	补充搭配
+好的	稍等	shao deng	补充搭配
+收到	快递	kuai di	补充搭配
+收到	通知	tong zhi	补充搭配
+收到	提醒	ti xing	补充搭配
+收到	反馈	fan kui	补充搭配
+收到	资料	zi liao	补充搭配
+收到	文件	wen jian	补充搭配
+收到	截图	jie tu	补充搭配
+收到	谢谢	xie xie	补充搭配
+回来	再说	zai shuo	补充搭配
+回来	给你	gei ni	补充搭配
+回来	看看	kan kan	补充搭配
+回来	吃饭	chi fan	补充搭配
+回来	再聊	zai liao	补充搭配
+回来	告诉	gao su	补充搭配
+回来	联系	lian xi	补充搭配
+出门	记得带伞	ji de dai san	补充搭配
+出门	注意安全	zhu yi an quan	补充搭配
+出门	小心	xiao xin	补充搭配
+出门	买东西	mai dong xi	补充搭配
+出门	上班	shang ban	补充搭配
+出门	办事	ban shi	补充搭配
+出门	吃饭	chi fan	补充搭配
+到家	告诉我	gao su wo	补充搭配
+到家	联系	lian xi	补充搭配
+到家	吃饭	chi fan	补充搭配
+到家	休息	xiu xi	补充搭配
+到家	没有	mei you	补充搭配
+晚点	发你	fa ni	常用搭配
+晚点	给你	gei ni	常用搭配
+晚点	过来	guo lai	常用搭配
+晚点	再聊	zai liao	常用搭配
+晚点	联系	lian xi	常用搭配
+晚点	见面	jian mian	常用搭配
+晚点	吃饭	chi fan	常用搭配
+马上	过去	guo qu	补充搭配
+马上	处理	chu li	补充搭配
+马上	搞定	gao ding	补充搭配
+一会	给你	gei ni	常用搭配
+一会	发你	fa ni	常用搭配
+一会	吃饭	chi fan	常用搭配
+记得	充电	chong dian	补充搭配
+记得	休息	xiu xi	补充搭配
+记得	锁门	suo men	补充搭配
+记得	关灯	guan deng	补充搭配
+记得	回复	hui fu	补充搭配
+记得	发我	fa wo	补充搭配
+记得	告诉我	gao su wo	补充搭配
+记得	早点休息	zao dian xiu xi	补充搭配
+首选	模式	mo shi	常用搭配
+首选	语言	yu yan	常用搭配
+首选	输入法	shu ru fa	常用搭配
+首选	候选	hou xuan	常用搭配
+首选	功能	gong neng	常用搭配
+候选	结果	jie guo	常用搭配
+候选	排序	pai xu	常用搭配
+评论	一下	yi xia	补充搭配
+评论	回复	hui fu	补充搭配
+评论	点赞	dian zan	补充搭配
+评论	功能	gong neng	补充搭配
+评论	留言	liu yan	补充搭配
+点赞	评论	ping lun	补充搭配
+点赞	支持	zhi chi	补充搭配
+点赞	一下	yi xia	补充搭配
+收藏	一下	yi xia	补充搭配
+收藏	内容	nei rong	补充搭配
+收藏	列表	lie biao	补充搭配
+展开	菜单	cai dan	补充搭配
+展开	更多	geng duo	补充搭配
+展开	全文	quan wen	补充搭配
+展开	列表	lie biao	补充搭配
+展开	全部	quan bu	补充搭配
+展开	候选	hou xuan	补充搭配
+收起	面板	mian ban	常用搭配
+收起	候选	hou xuan	常用搭配
+收起	菜单	cai dan	常用搭配
+刷新	列表	lie biao	补充搭配
+刷新	数据	shu ju	补充搭配
+刷新	一下	yi xia	补充搭配
+刷新	缓存	huan cun	补充搭配
+确认	支付	zhi fu	补充搭配
+确认	按钮	an niu	补充搭配
+确认	密码	mi ma	补充搭配
+确认	订单	ding dan	补充搭配
+确认	提交	ti jiao	补充搭配
+确认	取消	qu xiao	补充搭配
+取消	关注	guan zhu	补充搭配
+取消	收藏	shou cang	补充搭配
+取消	支付	zhi fu	补充搭配
+取消	预约	yu yue	补充搭配
+取消	会议	hui yi	补充搭配
+取消	发送	fa song	补充搭配
+预约	时间	shi jian	补充搭配
+预约	体检	ti jian	补充搭配
+预约	看房	kan fang	补充搭配
+预约	服务	fu wu	补充搭配
+预约	成功	cheng gong	补充搭配
+预约	取消	qu xiao	补充搭配
+物流	查询	cha xun	补充搭配
+物流	更新	geng xin	补充搭配
+物流	显示	xian shi	补充搭配
+物流	进度	jin du	补充搭配
+物流	跟踪	gen zong	补充搭配
+退款	申请	shen qing	补充搭配
+退款	成功	cheng gong	补充搭配
+退款	原因	yuan yin	补充搭配
+退款	金额	jin e	补充搭配
+退款	完成	wan cheng	补充搭配
+收货	地址	di zhi	常用搭配
+收货	确认	que ren	常用搭配
+收货	信息	xin xi	常用搭配
+收货	成功	cheng gong	常用搭配
+收货	电话	dian hua	常用搭配
+订单	状态	zhuang tai	补充搭配
+订单	取消	qu xiao	补充搭配
+订单	支付	zhi fu	补充搭配
+订单	信息	xin xi	补充搭配
+订单	记录	ji lu	补充搭配
+订单	查询	cha xun	补充搭配
+订单	完成	wan cheng	补充搭配
+账号	安全	an quan	补充搭配
+账号	注销	zhu xiao	补充搭配
+账号	登录	deng lu	补充搭配
+账号	绑定	bang ding	补充搭配
+账号	信息	xin xi	补充搭配
+账号	管理	guan li	补充搭配
+账号	异常	yi chang	补充搭配
+密码	错误	cuo wu	补充搭配
+密码	忘记	wang ji	补充搭配
+密码	修改	xiu gai	补充搭配
+密码	支付	zhi fu	补充搭配
+密码	输入	shu ru	补充搭配
+密码	设置	she zhi	补充搭配
+密码	正确	zheng que	补充搭配
+密码	重置	chong zhi	补充搭配
+键盘	设置	she zhi	补充搭配
+键盘	输入法	shu ru fa	补充搭配
+键盘	弹出	tan chu	补充搭配
+键盘	收起	shou qi	补充搭配
+键盘	皮肤	pi fu	补充搭配
+键盘	字体	zi ti	补充搭配
+输入法	键盘	jian pan	常用搭配
+输入法	候选	hou xuan	常用搭配
+输入法	切换	qie huan	常用搭配
+输入法	默认	mo ren	常用搭配
+输入法	输入	shu ru	常用搭配
+输入法	词库	ci ku	常用搭配
+输入法	语言	yu yan	常用搭配
+模式	切换	qie huan	补充搭配
+模式	开启	kai qi	补充搭配
+模式	关闭	guan bi	补充搭配
+模式	飞行	fei xing	补充搭配
+模式	省电	sheng dian	补充搭配
+模式	深色	shen se	补充搭配
+模式	浅色	qian se	补充搭配
+模式	夜间	ye jian	补充搭配
+模式	护眼	hu yan	补充搭配
+模式	免打扰	mian da rao	补充搭配
+电量	充满	chong man	补充搭配
+电量	显示	xian shi	补充搭配
+电量	百分比	bai fen bi	补充搭配
+电量	消耗	xiao hao	补充搭配
+电量	续航	xu hang	补充搭配
+网络	连接	lian jie	补充搭配
+网络	信号	xin hao	补充搭配
+网络	断开	duan kai	补充搭配
+网络	设置	she zhi	补充搭配
+网络	异常	yi chang	补充搭配
+网络	速度	su du	补充搭配
+网络	不可用	bu ke yong	补充搭配
+网络	已连接	yi lian jie	补充搭配
+信号	满格	man ge	补充搭配
+信号	断了	duan le	补充搭配
+信号	恢复	hui fu	补充搭配
+内存	清理	qing li	补充搭配
+内存	卡顿	ka dun	补充搭配
+内存	满了	man le	补充搭配
+空间	清理	qing li	补充搭配
+空间	存储	cun chu	补充搭配
+空间	剩余	sheng yu	补充搭配
+空间	占用	zhan yong	补充搭配
+蓝牙	音箱	yin xiang	补充搭配
+蓝牙	断开	duan kai	补充搭配
+蓝牙	开启	kai qi	补充搭配
+蓝牙	关闭	guan bi	补充搭配
+蓝牙	设置	she zhi	补充搭配
+蓝牙	配对	pei dui	补充搭配
+验证码	注册	zhu ce	补充搭配
+验证码	短信	duan xin	补充搭配
+验证码	输入	shu ru	补充搭配
+验证码	错误	cuo wu	补充搭配
+验证码	发送	fa song	补充搭配
+验证码	过期	guo qi	补充搭配
+验证码	手机号	shou ji hao	补充搭配

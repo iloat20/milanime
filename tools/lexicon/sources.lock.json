@@ -25,6 +25,11 @@
       "id": "daily_v3",
       "path": "tools/lexicon/daily_common_v3.tsv",
       "license": "project"
+    },
+    {
+      "id": "modern_v4",
+      "path": "tools/lexicon/modern_common_v4.tsv",
+      "license": "project"
     }
   ],
   "wordfreq_lang": "zh"

@@ -1,0 +1,159 @@
+# 米兰键盘现代数字生活/支付/办公/口语补全表 v4（审计自设备设置、支付电商、办公协作与日常对话清单）
+# 列：词 <TAB> 全拼 <TAB> 类别 <TAB> priority（可选）
+# 仅收录基础词库缺失或 4 字以上低权（<12,000）的高频整词/短语；全部拼音由 pypinyin 生成并逐字校验。
+
+# ===== 现代常用 =====
+输入区域	shu ru qu yu	现代常用
+候选列表	hou xuan lie biao	现代常用
+候选面板	hou xuan mian ban	现代常用
+展开面板	zhan kai mian ban	现代常用
+收起键盘	shou qi jian pan	现代常用
+键盘高度	jian pan gao du	现代常用
+暗色模式	an se mo shi	现代常用
+性能模式	xing neng mo shi	现代常用
+飞行模式	fei xing mo shi	现代常用
+自动亮度	zi dong liang du	现代常用
+屏幕亮度	ping mu liang du	现代常用
+屏幕刷新率	ping mu shua xin lv	现代常用
+高刷新率	gao shua xin lv	现代常用
+字体大小	zi ti da xiao	现代常用
+显示大小	xian shi da xiao	现代常用
+系统语言	xi tong yu yan	现代常用
+输入语言	shu ru yu yan	现代常用
+默认键盘	mo ren jian pan	现代常用
+输入法设置	shu ru fa she zhi	现代常用
+应用管理	ying yong guan li	现代常用
+运行内存	yun xing nei cun	现代常用
+电池健康	dian chi jian kang	现代常用
+充电功率	chong dian gong lv	现代常用
+无线充电	wu xian chong dian	现代常用
+快速充电	kuai su chong dian	现代常用
+耳机孔	er ji kong	现代常用
+蓝牙连接	lan ya lian jie	现代常用
+移动网络	yi dong wang luo	现代常用
+蜂窝网络	feng wo wang luo	现代常用
+信号强度	xin hao qiang du	现代常用
+网络延迟	wang luo yan chi	现代常用
+扫码登录	sao ma deng lu	现代常用
+验证码登录	yan zheng ma deng lu	现代常用
+密码登录	mi ma deng lu	现代常用
+自动登录	zi dong deng lu	现代常用
+记住密码	ji zhu mi ma	现代常用
+注册账号	zhu ce zhang hao	现代常用
+注销账号	zhu xiao zhang hao	现代常用
+绑定手机	bang ding shou ji	现代常用
+解绑手机	jie bang shou ji	现代常用
+换绑手机	huan bang shou ji	现代常用
+实名认证	shi ming ren zheng	现代常用
+指纹识别	zhi wen shi bie	现代常用
+通知管理	tong zhi guan li	现代常用
+自启动管理	zi qi dong guan li	现代常用
+电池优化	dian chi you hua	现代常用
+清理垃圾	qing li la ji	现代常用
+系统设置	xi tong she zhi	现代常用
+桌面设置	zhuo mian she zhi	现代常用
+锁屏密码	suo ping mi ma	现代常用
+# ===== 生活常用 =====
+交易记录	jiao yi ji lu	生活常用
+账单详情	zhang dan xiang qing	生活常用
+订单详情	ding dan xiang qing	生活常用
+物流信息	wu liu xin xi	生活常用
+物流单号	wu liu dan hao	生活常用
+运费险	yun fei xian	生活常用
+七天无理由	qi tian wu li you	生活常用
+退款进度	tui kuan jin du	生活常用
+确认收货	que ren shou huo	生活常用
+待收货	dai shou huo	生活常用
+待发货	dai fa huo	生活常用
+待付款	dai fu kuan	生活常用
+满减券	man jian quan	生活常用
+下单成功	xia dan cheng gong	生活常用
+支付成功	zhi fu cheng gong	生活常用
+支付失败	zhi fu shi bai	生活常用
+余额支付	yu e zhi fu	生活常用
+分期付款	fen qi fu kuan	生活常用
+货到付款	huo dao fu kuan	生活常用
+付款成功	fu kuan cheng gong	生活常用
+收款成功	shou kuan cheng gong	生活常用
+直播回放	zhi bo hui fang	生活常用
+关注列表	guan zhu lie biao	生活常用
+粉丝列表	fen si lie biao	生活常用
+群文件	qun wen jian	生活常用
+语音通话	yu yin tong hua	生活常用
+视频通话	shi pin tong hua	生活常用
+视频消息	shi pin xiao xi	生活常用
+手写输入	shou xie shu ru	生活常用
+拼音输入	pin yin shu ru	生活常用
+全拼输入	quan pin shu ru	生活常用
+简拼输入	jian pin shu ru	生活常用
+短信验证码	duan xin yan zheng ma	生活常用
+语音验证码	yu yin yan zheng ma	生活常用
+图形验证码	tu xing yan zheng ma	生活常用
+提货码	ti huo ma	生活常用
+核销码	he xiao ma	生活常用
+排队号	pai dui hao	生活常用
+预约码	yu yue ma	生活常用
+入场码	ru chang ma	生活常用
+乘车码	cheng che ma	生活常用
+付款记录	fu kuan ji lu	生活常用
+收款记录	shou kuan ji lu	生活常用
+消费记录	xiao fei ji lu	生活常用
+充值记录	chong zhi ji lu	生活常用
+提现记录	ti xian ji lu	生活常用
+账单日	zhang dan ri	生活常用
+还款计划	hai kuan ji hua	生活常用
+# ===== 日常常用 =====
+会议议题	hui yi yi ti	日常常用
+会议时间	hui yi shi jian	日常常用
+会议地点	hui yi di dian	日常常用
+参会人员	can hui ren yuan	日常常用
+汇报材料	hui bao cai liao	日常常用
+工作总结	gong zuo zong jie	日常常用
+工作计划	gong zuo ji hua	日常常用
+项目计划	xiang mu ji hua	日常常用
+任务清单	ren wu qing dan	日常常用
+待办事项	dai ban shi xiang	日常常用
+截止时间	jie zhi shi jian	日常常用
+提交时间	ti jiao shi jian	日常常用
+审批通过	shen pi tong guo	日常常用
+驳回原因	bo hui yuan yin	日常常用
+需求文档	xu qiu wen dang	日常常用
+设计方案	she ji fang an	日常常用
+测试报告	ce shi bao gao	日常常用
+发布说明	fa bu shuo ming	日常常用
+更新日志	geng xin ri zhi	日常常用
+问题反馈	wen ti fan kui	日常常用
+意见反馈	yi jian fan kui	日常常用
+联系客服	lian xi ke fu	日常常用
+客户经理	ke hu jing li	日常常用
+通话记录	tong hua ji lu	日常常用
+未接来电	wei jie lai dian	日常常用
+来电显示	lai dian xian shi	日常常用
+骚扰电话	sao rao dian hua	日常常用
+拦截记录	lan jie ji lu	日常常用
+短信记录	duan xin ji lu	日常常用
+# ===== 日常口语 =====
+我现在过去	wo xian zai guo qu	日常口语
+我马上过去	wo ma shang guo qu	日常口语
+你在干嘛呢	ni zai gan ma ne	日常口语
+我先回去了	wo xian hui qu le	日常口语
+慢点开车	man dian kai che	日常口语
+到了告诉我	dao le gao su wo	日常口语
+有空再聊	you kong zai liao	日常口语
+下次再说	xia ci zai shuo	日常口语
+别太晚了	bie tai wan le	日常口语
+好好睡	hao hao shui	日常口语
+天气转凉	tian qi zhuan liang	日常口语
+多注意身体	duo zhu yi shen ti	日常口语
+有需要告诉我	you xu yao gao su wo	日常口语
+有事联系我	you shi lian xi wo	日常口语
+随时联系我	sui shi lian xi wo	日常口语
+等你回来	deng ni hui lai	日常口语
+等你消息	deng ni xiao xi	日常口语
+方便接电话吗	fang bian jie dian hua ma	日常口语
+现在方便吗	xian zai fang bian ma	日常口语
+在忙吗	zai mang ma	日常口语
+忙完了吗	mang wan le ma	日常口语
+下班了吗	xia ban le ma	日常口语
+出门了吗	chu men le ma	日常口语
+快到了吗	kuai dao le ma	日常口语
