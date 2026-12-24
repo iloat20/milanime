@@ -81,3 +81,9 @@ bash scripts/rebuild-lexicon.sh              # 合并原创词表并重建 full.
 - `tools/lexicon/nextword_collocations.tsv` 去掉手工「搭配分」列，统一为 `前词 <TAB> 下一词 <TAB> 拼音 <TAB> 类别 <TAB> priority(可选：pin)`；不再出现 790 万~900 万与 15000 混用。
 - `tools/build_nextword_index.py`：普通搭配分取下一词在完整词库中的权重（缺失时用 `MIN_SCORE=50`），`pin` 固定 `PINNED_SCORE=400000`；手写搭配覆盖词典自动切出的同一 `(前词, 下一词)`；`会议 纪要` 保留 pin 以保持「会议」后首选，其余会议搭配按右词权重自然排序。
 - 重建 NWX1：42,993 条 / 16,619 前词 / 2,103,303 B；`微信支付`、`电话联系` 继续分别排在「微信」「电话」联想首位。
+
+## v0.9.171 词库权重校准（DATA_VERSION 2.3.5）
+
+- `lexicon_clean.py`：`地名` 1.0→2.0；`公司财报` 2.5→1.4、`股市交易` 2.2→1.5、`交易盘口` 2.0→1.4、`基金理财` 2.4→1.6、`银行宏观` 2.2→1.6。
+- `common_lexicon.tsv`：补入「日期」「星期」「我喜欢你」。
+- 重建后 `.qj` 18,908,032 B（SHA-256 `7a44a3dbbaa71287492e71ce2582ead3d7a3f8bc58fd1f5abdec13decfc918a0`），`msime-nextword.bin` 2,103,303 B（SHA-256 `81e1d455dac913ad66ca1eb884cf07ba90d0df445351dab0948980c705eeadfa`），完整词库 407,858 行。

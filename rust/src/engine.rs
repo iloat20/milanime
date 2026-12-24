@@ -29,7 +29,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_3_4";
+pub const DICT_CONTENT_ID: &str = "dict-v2_3_5";
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -1724,6 +1724,8 @@ fn snapshot_of_into(engine: &mut Engine) {
     let mut kept_sentence = [false; 5];
     let mut out_count = 0usize;
     let mut layer0_count = 0usize;
+    let mut top_fuzzy_weight = i64::MIN;
+    let mut top_strong_weight = i64::MIN;
     // 纠错只能“加”不能“盖”：非法/重复尾字母等疑似错拼输入时，精确桶最多占 36 席，
     // 余下至少 4 席留给模糊/纠错桶；层 0 满额后继续扫描低层候选（不能直接 break，
     // 否则供应商候选表前面 40 条整句同音垃圾会把后面真正想纠的「晚上好」永久挡在池外）。
@@ -1811,6 +1813,14 @@ fn snapshot_of_into(engine: &mut Engine) {
             continue;
         }
         let src_code = classify_candidate(preedit, &shape, item, src, prediction);
+        if src_code == CAND_SOURCE_FUZZY {
+            top_fuzzy_weight = top_fuzzy_weight.max(item.weight);
+        } else if matches!(
+            src_code,
+            CAND_SOURCE_EXACT | CAND_SOURCE_COMPLETION | CAND_SOURCE_CORRECTION
+        ) {
+            top_strong_weight = top_strong_weight.max(item.weight);
+        }
         let bucket = candidate_layer(src_code) as usize;
         if bucket == 0 && layer0_count >= layer0_limit {
             continue;
@@ -1864,6 +1874,18 @@ fn snapshot_of_into(engine: &mut Engine) {
         out.sources.truncate(CANDIDATE_POOL_LIMIT);
     }
     out.exact_dict_leader = dict_leader || synth_added;
+    // 权重感知的模糊后置：强候选（精确/补全/纠错）实际权重高于模糊候选时才后置，
+    // 既让 pengyo→朋友 这类高权补全胜过低权模糊串，也保留 zongguo→中国 这类高权模糊整词。
+    let defer_fuzzy_weighted = top_fuzzy_weight != i64::MIN
+        && !shape.pure_initial
+        && (top_strong_weight > top_fuzzy_weight || !shape.complete);
+    if defer_fuzzy_weighted {
+        for src in &mut out.sources {
+            if *src == CAND_SOURCE_FUZZY {
+                *src = CAND_SOURCE_FUZZY_DEFERRED;
+            }
+        }
+    }
     enforce_snapshot_layers(out);
     out.candidates.truncate(MAX_CANDIDATES);
     out.sources.truncate(MAX_CANDIDATES);
