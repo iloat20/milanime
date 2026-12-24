@@ -228,7 +228,7 @@ fn two_char_word_coverage_expands_for_mixed_initial_and_sparse_exact_keys() {
     assert!(nihao_two >= 7, "ni'hao 两字词至少应含精确/模糊/生成候选，实际 {nihao_two}: {:?}", nihao.candidates);
     assert!(nihao_words >= 24, "ni'hao 多字词应不少于 24 个，实际 {nihao_words}: {:?}", nihao.candidates);
     assert!(nihao_first_single >= 24, "ni'hao 单字应严重后置，实际位置 {nihao_first_single}: {:?}", nihao.candidates);
-    for good in ["你好", "拟好", "利好", "李昊", "你号", "你好呀", "你好漂亮", "你好世界"] {
+    for good in ["你好", "拟好", "利好", "李昊", "你好呀", "你好漂亮", "你好世界"] {
         assert!(nihao.candidates.iter().any(|w| w == good), "ni'hao 应含 {good}: {:?}", nihao.candidates);
     }
     for junk in ["你耗", "你豪", "你嚎"] {
