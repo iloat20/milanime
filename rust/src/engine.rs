@@ -188,18 +188,56 @@ pub const CAND_SOURCE_DYNAMIC: u8 = 6;
 pub const CAND_SOURCE_COMPLETION: u8 = 7;
 pub const CAND_SOURCE_INLINE: u8 = 8;
 pub const CAND_SOURCE_PREFIX: u8 = 9;
+/// 完整多音节输入且已有精确词时，模糊同音/人名从主层后置到补全之后，优先露出真正的前缀补全短语。
+pub const CAND_SOURCE_FUZZY_DEFERRED: u8 = 10;
 
-/// v0.9.125 分层：精确/简拼/模糊/行内建议同属主层 → 补全 → 纠错 → 混输/联想/动态/前缀。
-/// 模糊不再整体排在精确之后：供应商已按词频把模糊与精确竞争（单音节按词频合并、
-/// 多音节整词优先于替补整句），若这里再把模糊整体后置会让 s/sh、un/ong 等实际不可见。
+/// 分层：精确/简拼/行内建议 → 补全 → 纠错 → 后置模糊 → 混输/联想/动态/前缀。
+/// 模糊在单音节/输入未成完整多音节时仍与精确竞争（保证 s/sh、un/ong 可见）；
+/// 但完整多音节且已有精确词时，低质模糊同音/人名后置，避免挤掉真正有用的补全短语（ni'hao → 你好像）。
 #[inline]
 fn candidate_layer(source: u8) -> u8 {
     match source {
         CAND_SOURCE_EXACT | CAND_SOURCE_JIANPIN | CAND_SOURCE_FUZZY | CAND_SOURCE_INLINE => 0,
         CAND_SOURCE_COMPLETION => 1,
         CAND_SOURCE_CORRECTION => 2,
-        _ => 3,
+        CAND_SOURCE_FUZZY_DEFERRED => 3,
+        _ => 4,
         // 前缀（9）及混输/联想/动态同属最低辅助桶；精确/模糊/纠错不足时才展示。
+    }
+}
+
+/// 完整多音节输入且已有精确候选时，把模糊候选后置到补全短语之后。
+fn defer_fuzzy_when_exact(snap: &mut UiSnapshot, preedit: &str) {
+    let shape = InputShape::from_preedit(preedit);
+    if shape.pure_initial {
+        return;
+    }
+    let syllables = preedit.split('\'').filter(|s| !s.is_empty()).count();
+    if syllables < 2 {
+        return;
+    }
+    // 不完整多音节（如 pengyo）先让补全词（朋友）占主层，模糊同音整体后置。
+    if !shape.complete {
+        for src in &mut snap.sources {
+            if *src == CAND_SOURCE_FUZZY {
+                *src = CAND_SOURCE_FUZZY_DEFERRED;
+            }
+        }
+        return;
+    }
+    let first_strong = snap.sources.iter().position(|&s| {
+        s == CAND_SOURCE_EXACT || s == CAND_SOURCE_COMPLETION || s == CAND_SOURCE_CORRECTION
+    });
+    let first_fuzzy = snap.sources.iter().position(|&s| s == CAND_SOURCE_FUZZY);
+    // 只有精确/补全/纠错原本就排在模糊候选之前时才后置模糊；
+    // 若高权重模糊整词（zongguo → 中国）已排在低权精确词之前，保留其主层竞争位置。
+    if !matches!((first_strong, first_fuzzy), (Some(s), Some(f)) if s < f) {
+        return;
+    }
+    for src in &mut snap.sources {
+        if *src == CAND_SOURCE_FUZZY {
+            *src = CAND_SOURCE_FUZZY_DEFERRED;
+        }
     }
 }
 
@@ -1083,7 +1121,19 @@ fn classify_candidate(
         if !item.canonical_pinyin.is_empty() {
             let canon = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase());
             if raw.clone().eq(canon) {
-                return CAND_SOURCE_EXACT;
+                // 短生成整句（如 zongguo →「纵谷哦」）不得冒充精确词压住模糊/补全词；
+                // 但重复尾字母笔误的字面句（zhongguoo →「中国哦」）仍保留精确首位，
+                // 长整句（≥4 字）与词库成词照常保持精确来源。
+                let mut last = 0u8;
+                let mut prev = 0u8;
+                for b in preedit.bytes().filter(|b| b.is_ascii_lowercase()) {
+                    prev = last;
+                    last = b;
+                }
+                let repeated_tail = prev != 0 && prev == last;
+                if repeated_tail || word.chars().count() >= 4 || source == CandidateSource::Database {
+                    return CAND_SOURCE_EXACT;
+                }
             }
         }
         // v0.9.99：不再每候选分配 Vec<u8> 收集 raw_letters；直接流式判断 4..=8 位纯声母简拼。
@@ -1566,7 +1616,7 @@ fn snapshot_of_into(engine: &mut Engine) {
         let preedit = snap.preedit.as_str();
         let pre_composing = !preedit.is_empty();
         let syllable_count = preedit.split('\'').filter(|seg| !seg.is_empty()).count();
-        let keep_all_sentences = syllable_count >= 4;
+        let keep_all_sentences = syllable_count >= 5;
         out.composing = pre_composing;
         out.prediction = snap.prediction;
         out.preedit.clear();
@@ -1576,7 +1626,7 @@ fn snapshot_of_into(engine: &mut Engine) {
         out.sources.clear();
         seen_buckets.clear();
         // 每个分桶最多保留一条短整句（避免纠错整句先出现而把精确整句过滤掉）。
-        let mut kept_sentence = [false; 4];
+        let mut kept_sentence = [false; 5];
         let mut out_count = 0usize;
         let mut layer0_count = 0usize;
         for (idx, item) in snap.candidates.iter().enumerate() {
@@ -1588,6 +1638,13 @@ fn snapshot_of_into(engine: &mut Engine) {
                 continue;
             }
             if item.sentence_association && crate::candidate_hygiene::has_rare_han(word) {
+                continue;
+            }
+            if item.sentence_association
+                && matches!(item.source, CandidateSource::Generated)
+                && word.chars().count() <= 3
+                && item.weight < 0
+            {
                 continue;
             }
             let (ah, bh) = hash_bytes_pair(word.as_bytes(), 0xcbf29ce484222325, 0x243f6a8885a308d3);
@@ -1629,7 +1686,6 @@ fn snapshot_of_into(engine: &mut Engine) {
     let preedit = preedit_cow.as_ref();
     let pre_composing = !preedit.is_empty();
     let syllable_count = preedit.split('\'').filter(|seg| !seg.is_empty()).count();
-    let keep_all_sentences = syllable_count >= 4;
     out.composing = pre_composing;
     out.prediction = prediction;
     out.preedit.clear();
@@ -1639,6 +1695,13 @@ fn snapshot_of_into(engine: &mut Engine) {
     out.sources.clear();
     seen_buckets.clear();
     let shape = InputShape::from_preedit(preedit);
+    // 简拼（每段单字母，如 mtyqq）即使出现相邻相同字母也不是笔误，仍需保留多条整句供排序。
+    // 仅完整拼音的重复字母笔误（含长句尾多打 o）收敛为一条字面整句，避免近形整句把纠错词挤出前 5。
+    let pure_initial_simplified = preedit
+        .split('\'')
+        .filter(|seg| !seg.is_empty())
+        .all(|seg| seg.len() == 1);
+    let keep_all_sentences = syllable_count >= 5 && (!shape.has_repeat || pure_initial_simplified);
     let mixed_trailing_initial = mixed_trailing_initial_segments(preedit);
     let mut mixed_initial_two_char_kept = 0usize;
     // 完整单音节且未显式隔音：若同时存在 canonical 无撇号、与 raw 完全相等的单字，
@@ -1658,7 +1721,7 @@ fn snapshot_of_into(engine: &mut Engine) {
     let mut dict_row_flags = [false; CANDIDATE_POOL_LIMIT];
     let mut synth_front: Vec<String> = Vec::new();
     // 每个分桶最多保留一条短整句（避免纠错整句先出现而把精确整句过滤掉）。
-    let mut kept_sentence = [false; 4];
+    let mut kept_sentence = [false; 5];
     let mut out_count = 0usize;
     let mut layer0_count = 0usize;
     // 纠错只能“加”不能“盖”：非法/重复尾字母等疑似错拼输入时，精确桶最多占 36 席，
@@ -1732,13 +1795,21 @@ fn snapshot_of_into(engine: &mut Engine) {
         if item.sentence_association && crate::candidate_hygiene::has_rare_han(word) {
             continue;
         }
+        let src = item.source;
+        if item.sentence_association
+            && matches!(src, CandidateSource::Generated)
+            && word.chars().count() <= 3
+            && item.weight < 0
+        {
+            // 负权生成整句只是词库兜底的低质拼接（如 peng'yo → 捧哟 -11601），不得压住补全词。
+            continue;
+        }
         let (ah, bh) = hash_bytes_pair(word.as_bytes(), 0xcbf29ce484222325, 0x243f6a8885a308d3);
         let h = ah ^ bh.rotate_left(29) ^ (word.len() as u64).wrapping_mul(0x9e3779b97f4a7c15);
         let (slot, duplicate) = seen_buckets.find(h, word, &out.candidates[..out_count]);
         if duplicate {
             continue;
         }
-        let src = item.source;
         let src_code = classify_candidate(preedit, &shape, item, src, prediction);
         let bucket = candidate_layer(src_code) as usize;
         if bucket == 0 && layer0_count >= layer0_limit {
@@ -1806,13 +1877,13 @@ fn enforce_snapshot_layers(snap: &mut UiSnapshot) {
         return;
     }
     let mut order = [0usize; CANDIDATE_POOL_LIMIT];
-    let mut next = [0usize; 4];
+    let mut next = [0usize; 5];
     for &src in &snap.sources[..n] {
         next[candidate_layer(src) as usize] += 1;
     }
-    let mut cursor = [0usize; 4];
+    let mut cursor = [0usize; 5];
     cursor[0] = 0;
-    for b in 1..4 {
+    for b in 1..5 {
         cursor[b] = cursor[b - 1] + next[b - 1];
     }
     for (i, &src) in snap.sources[..n].iter().enumerate() {
@@ -2156,6 +2227,9 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                 );
             });
         }
+        // Ranker 已在精确/模糊同层按权重排序：只有精确/补全/纠错确实领先时才把模糊后置，
+        // 避免低权精确词（zongguo→纵谷）压掉高权模糊整词（中国）。
+        defer_fuzzy_when_exact(snap, preedit.as_str());
         // 纠错合并：仅当宿主同步的纠错结果对应当前 preedit 时生效（含空候选从纠错补出）。
         CORRECTION_STATE.with(|cell| {
             let state = cell.borrow();
@@ -2169,6 +2243,8 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                 );
             }
         });
+        // 合并可能把纠错词/既有纠错候选插在精确与辅助桶之间；收尾恢复硬分层，避免 0→2→辅助→2 回跳。
+        enforce_snapshot_layers(snap);
         // 已上屏记忆提升：私有输入 / 关闭学习时宿主把 allowed 置 false。
         if TYPED_HISTORY_ALLOWED.with(|c| c.get()) {
             TYPED_HISTORY.with(|history| {
@@ -2627,18 +2703,30 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
         // 期望词长（汉字数）：取当前组字候选里第一个纯汉字词的长度（如 nihkao 的「您靠」=2），
         // 用于排除删字后变短的错误变体（如 hao 的「好」字频权重很高，但只有 1 字，不应压过「你好」）。
         let is_han_word = |w: &str| !w.is_empty() && w.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
-        let expected_len = snap
+        let orig_segments = preedit.split('\'').filter(|s| !s.is_empty()).count();
+        // 本身切不成合法拼音的输入（如 nihoa/xiexe/nihkao/zhonnguo）没有可守住的正确原读法：
+        // 原候选可能只是「中」这种单字残片，不能拿它的超高频权重压掉正确的多字纠错词。
+        let invalid_input = !msime_engine::is_complete_pinyin_input(&original);
+        let first_han_len = snap
             .candidates
             .iter()
             .find(|c| is_han_word(&c.word))
             .map(|c| c.word.chars().count())
-            .unwrap_or_else(|| preedit.split('\'').filter(|seg| !seg.is_empty()).count());
-        let orig_score = snap
+            .unwrap_or(orig_segments);
+        let expected_len = if invalid_input {
+            first_han_len.max(orig_segments)
+        } else {
+            first_han_len
+        };
+        let orig_expected = snap
             .candidates
             .iter()
-            .find(|c| is_han_word(&c.word) && c.word.chars().count() == expected_len)
-            .map(|c| c.weight)
-            .unwrap_or(i64::MIN);
+            .find(|c| is_han_word(&c.word) && c.word.chars().count() == expected_len);
+        let orig_score = orig_expected.map(|c| c.weight).unwrap_or(i64::MIN);
+        // 原输入已有同词长的词库强词（如 刘德华/北京大学）：不得被生成整句的虚高 LM 权重或换位变体覆盖。
+        let orig_has_strong_dict_word = orig_expected.is_some_and(|c| {
+            c.source == CandidateSource::Database && !c.sentence_association
+        });
         // v0.9.95：末尾重复字母笔误（zhongguoo / jintiantianqizhenhaoo）的纠错串是删掉最后一个重复字母，
         // 其正确整句通常比原串少 1 个字（中国哦→中国、…真好哦→…真好）；该变体允许按 expected_len-1 比较。
         let collapsed_original: Option<&str> = {
@@ -2649,10 +2737,6 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 None
             }
         };
-        let orig_segments = preedit.split('\'').filter(|s| !s.is_empty()).count();
-        // 本身切不成合法拼音的输入（如 nihoa/xiexe/nihkao）没有可守住的正确原读法：
-        // 探测结果只需与当前整词候选不弱且同一目标词，就允许后续提升。
-        let invalid_input = !msime_engine::is_complete_pinyin_input(&original);
         let orig_top_han: Option<String> = snap
             .candidates
             .iter()
@@ -2699,25 +2783,49 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
             }
             let probe = engine.session.display_snapshot();
             let probe_segments = probe.preedit.split('\'').filter(|s| !s.is_empty()).count();
-            // 以变体自身的音节数为目标词长，但仅当它与原预编辑分段数一致时采用；
-            // 避免删除类变体（nih'kao→niao 只剩 1 段）拿高频单字「你」压过正确整词，
-            // 同时覆盖 ni'hoa→nihao 这类正确词字数与原首选（3 字误召回）不同的情况。
+            // 以变体自身的音节数为目标词长。同长度且合法的变体（换位/替换/单字母修复）以自身切分为准：
+            // ming'ti'na → ming'tian、zhon'n'guo → zhon'guo 的切分变化正是纠错目标，不能沿用原错误分段数。
+            // 删除/插入类变体仍受原期望词长约束，避免 nih'kao→niao 只剩 1 段时拿高频单字「你」压过整词。
+            let same_length_valid = variant.len() == original.len()
+                && msime_engine::is_complete_pinyin_input(variant);
             let target_len = if collapsed_original == Some(variant) {
                 if probe_segments > 0 {
                     probe_segments
                 } else {
                     expected_len.saturating_sub(1).max(1)
                 }
-            } else if probe_segments > 0 && probe_segments == orig_segments {
+            } else if probe_segments > 0
+                && (probe_segments == orig_segments
+                    || (same_length_valid && !orig_has_strong_dict_word))
+            {
                 probe_segments
             } else {
                 expected_len
             };
-            let Some(top) = probe
+            // 1~3 字纠错只信词库成词，避免生成整句的虚高 LM 权重（如 woabini 的「我啊比你」55k）
+            // 压过真正词库词（woaini 的「我爱你」）；4 字以上才允许生成整句参与（长句纠错）。
+            let is_dict_word = |c: &msime_engine::WordItem| {
+                c.source == CandidateSource::Database && !c.sentence_association
+            };
+            let top = probe
                 .candidates
                 .iter()
-                .find(|c| is_han_word(&c.word) && c.word.chars().count() == target_len)
-            else {
+                .find(|c| {
+                    is_han_word(&c.word)
+                        && c.word.chars().count() == target_len
+                        && is_dict_word(c)
+                })
+                .or_else(|| {
+                    if target_len >= 4 {
+                        probe
+                            .candidates
+                            .iter()
+                            .find(|c| is_han_word(&c.word) && c.word.chars().count() == target_len)
+                    } else {
+                        None
+                    }
+                });
+            let Some(top) = top else {
                 continue;
             };
             let score = top.weight;
@@ -2725,11 +2833,14 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
             // 避免 xie'x'e 这种已被纠正成「谢谢」的输入被「写的」这类更高频错词抢走。
             if invalid_input
                 && collapsed_original != Some(variant)
-                && orig_top_han.as_deref().is_some_and(|w| w != top.word.as_str())
+                && orig_top_han.as_deref().is_some_and(|w| {
+                    w != top.word.as_str() && w.chars().count() == target_len
+                })
                 && score < orig_score.saturating_mul(3)
             {
                 continue;
             }
+            let is_collapsed = collapsed_original == Some(variant);
             if score > best_score {
                 best_score = score;
                 best_variant = variant.to_owned();
@@ -2738,10 +2849,18 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 best_words = probe
                     .candidates
                     .iter()
-                    .filter(|c| !c.word.is_empty())
+                    .filter(|c| is_han_word(&c.word))
                     .take(6)
                     .map(|c| c.word.to_string())
                     .collect();
+            }
+            // 末尾重复字母笔误：删掉多打字母的变体是唯一高置信读法；只要其词频不弱于字面句的一半，
+            // 就锁定它，避免后续换位变体凭略高的整句 LM 权重（jintiantianqizhenhaoo）抢走 best。
+            if is_collapsed
+                && score > 0
+                && (orig_score == i64::MIN || score.saturating_mul(2) >= orig_score)
+            {
+                break;
             }
         }
         // 恢复原组字状态：先 Cancel 再按原字母重放，保证引擎里的候选下标仍然对应用户当前组字
@@ -2755,7 +2874,9 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
         // 口径一致：正确整句与带语气词尾的错串词频接近时（≥0.5 倍）也接受，避免 …真好哦 压住 …真好。
         let collapsed_variant = collapsed_original == Some(best_variant.as_str());
         let clearly_better = orig_score == i64::MIN
-            || (orig_score >= 0 && best_score >= orig_score.saturating_mul(3))
+            || (orig_score >= 0
+                && best_score >= orig_score.saturating_mul(3)
+                && (!orig_has_strong_dict_word || best_top_is_dictionary))
             || (collapsed_variant && orig_score >= 0 && best_score.saturating_mul(2) >= orig_score)
             || (collapsed_variant && best_top_is_dictionary && best_score > 0)
             || (invalid_input && best_top_is_dictionary && best_score > orig_score && best_score > 0)
@@ -2764,6 +2885,11 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 && best_score == orig_score
                 && best_score > 0
                 && is_adjacent_transposition(&original, &best_variant))
+            || (best_top_is_dictionary
+                && !orig_has_strong_dict_word
+                && is_adjacent_transposition(&original, &best_variant)
+                && best_score > orig_score
+                && best_score > 0)
             || (orig_score < 0 && best_score > orig_score);
         if best_words.is_empty() || !clearly_better {
             return Vec::new();

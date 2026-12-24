@@ -81,7 +81,6 @@ fn is_recoverable_transposition(preedit: &str) -> bool {
             return false;
         }
     }
-    let raw_syllables = segment_count(&raw);
     for i in 0..bytes.len().saturating_sub(1) {
         if bytes[i] == bytes[i + 1] {
             continue;
@@ -91,7 +90,9 @@ fn is_recoverable_transposition(preedit: &str) -> bool {
         let Ok(swapped_str) = std::str::from_utf8(&swapped) else {
             continue;
         };
-        if is_valid_pinyin(swapped_str) && segment_count(swapped_str) == raw_syllables {
+        // 只要求换成合法拼音即可：ming'ti'na → ming'tian 这类笔误的音节数会从 3 变 2，
+        // 与 engine::correction_probe_allowed 的换位门控保持一致，不能再被旧音节数条件挡掉。
+        if is_valid_pinyin(swapped_str) {
             return true;
         }
     }
@@ -119,7 +120,7 @@ pub fn is_recoverable_valid_typo(preedit: &str) -> bool {
 
 /// 对应 Kotlin `PinyinCorrection.correctionOrder`：返回 (前置纠错词, 尾部纠错词)。
 pub fn correction_order(
-    preedit: &str,
+    _preedit: &str,
     corr: &[String],
     existing: &[String],
     allow_promote: bool,
@@ -135,8 +136,9 @@ pub fn correction_order(
         return (Vec::new(), Vec::new());
     }
     let existing_set: HashSet<&str> = existing.iter().map(|s| s.as_str()).collect();
-    let promote = allow_promote
-        && (should_promote_short_correction(preedit) || is_recoverable_valid_typo(preedit));
+    // allow_promote 已由调用方保证「没有强精确候选」或「可恢复换位/重复笔误」；
+    // 非法长串（zhonnguo/pendyou）探测出的正确整词也必须前置，不能再被 buried 到单字残片之后。
+    let promote = allow_promote;
     if promote {
         let front_n = cands.len().min(2);
         let front_set: HashSet<&str> = cands[..front_n].iter().copied().collect();
@@ -173,7 +175,9 @@ pub fn apply_corrections(
     let has_sources = sources.len() == words.len();
     let strong_exact = has_sources
         && sources.iter().any(|&s| matches!(s, EXACT | JIANPIN | INLINE));
-    let allow_promote = !strong_exact || is_recoverable_valid_typo(preedit);
+    // 只允许在不存在强精确候选时把纠错前置；否则保持「精确 → 纠错」的硬分层（纠错词仍进层 2 靠前位置）。
+    let allow_promote = !strong_exact;
+    let _ = preedit;
     let (front, tail) = correction_order(preedit, corrections, words, allow_promote);
     if front.is_empty() && tail.is_empty() {
         return false;
@@ -202,16 +206,32 @@ pub fn apply_corrections(
             new_synthetics.push(w.clone());
         }
     }
+    // 尾部纠错词并入纠错层（层 2）：放在第一个低优先层（模糊后置/前缀/联想/动态）之前，
+    // 不能简单追加到整表末尾，否则来源桶号 2→3→2 破坏硬分层。
+    let corr_layer = layer_of(CORRECTION);
+    let mut tail_iter = tail.iter().peekable();
+    let mut tail_flushed = false;
     for (i, existing) in words.iter().enumerate() {
         if !consumed[i] {
+            let src = if has_sources { sources[i] } else { EXACT };
+            if !tail_flushed && layer_of(src) > corr_layer {
+                while let Some(w) = tail_iter.next() {
+                    new_words.push((*w).clone());
+                    new_sources.push(CORRECTION);
+                    new_synthetics.push((*w).clone());
+                }
+                tail_flushed = true;
+            }
             new_words.push(existing.clone());
-            new_sources.push(if has_sources { sources[i] } else { EXACT });
+            new_sources.push(src);
         }
     }
-    for w in &tail {
-        new_words.push(w.clone());
-        new_sources.push(CORRECTION);
-        new_synthetics.push(w.clone());
+    if !tail_flushed {
+        while let Some(w) = tail_iter.next() {
+            new_words.push((*w).clone());
+            new_sources.push(CORRECTION);
+            new_synthetics.push((*w).clone());
+        }
     }
     if new_words == old_words && (new_sources == old_sources || !has_sources) {
         // 词序未变化时仍可能新增来源？若词序完全相同则来源也对应一致，无实际改动。
@@ -237,7 +257,7 @@ pub fn layer_for_source(source: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::candidate_ranker::PREDICTION;
+    use crate::candidate_ranker::{PREFIX, PREDICTION};
 
     fn s(items: &[&str]) -> Vec<String> {
         items.iter().map(|x| (*x).to_owned()).collect()
@@ -286,6 +306,16 @@ mod tests {
     }
 
     #[test]
+    fn tail_corrections_are_inserted_before_low_priority_layers() {
+        let mut words = s(&["中国", "中", "种"]);
+        let mut sources = vec![CORRECTION, PREFIX, PREDICTION];
+        let mut synth = Vec::new();
+        apply_corrections("zhonnguo", &s(&["中国", "中过", "中锅"]), &mut words, &mut sources, &mut synth);
+        assert_eq!(words, s(&["中国", "中过", "中锅", "中", "种"]));
+        assert_eq!(sources, vec![CORRECTION, CORRECTION, CORRECTION, PREFIX, PREDICTION]);
+    }
+
+    #[test]
     fn merge_fronts_existing_and_registers_synthetic() {
         let mut words = s(&["您靠", "您好"]);
         // 来源不是强精确层时允许短错拼纠错前置
@@ -299,8 +329,8 @@ mod tests {
             &mut synth,
         );
         assert!(changed);
-        assert_eq!(words, s(&["你好", "你好像", "您靠", "您好", "泥靠"]));
-        assert_eq!(sources, vec![CORRECTION, CORRECTION, PREDICTION, PREDICTION, CORRECTION]);
+        assert_eq!(words, s(&["你好", "你好像", "泥靠", "您靠", "您好"]));
+        assert_eq!(sources, vec![CORRECTION, CORRECTION, CORRECTION, PREDICTION, PREDICTION]);
         assert_eq!(synth, s(&["你好", "你好像", "泥靠"]));
         assert_eq!(layer_for_source(EXACT), 0);
         assert!(layer_for_source(CORRECTION) > 0);
@@ -316,13 +346,13 @@ mod tests {
         assert_eq!(words, s(&["您靠", "你好", "你好像"]));
         assert_eq!(sources, vec![EXACT, CORRECTION, CORRECTION]);
 
-        // zhong'gou 是可恢复换位笔误 → allowPromote = true → 前置
+        // 强精确候选存在时一律不跨层前置，纠错词进入精确层之后的纠错层。
         let mut words = s(&["您靠"]);
         let mut sources = vec![EXACT];
         let mut synth = Vec::new();
         apply_corrections("zhong'gou", &s(&["中国", "种过"]), &mut words, &mut sources, &mut synth);
-        assert_eq!(words, s(&["中国", "种过", "您靠"]));
-        assert_eq!(sources, vec![CORRECTION, CORRECTION, EXACT]);
+        assert_eq!(words, s(&["您靠", "中国", "种过"]));
+        assert_eq!(sources, vec![EXACT, CORRECTION, CORRECTION]);
     }
 
     #[test]

@@ -215,79 +215,117 @@ fn apply_fuzzy_single(s: &str, raw: &str, cost: u32, ranked: &mut Vec<(String, u
     }
 }
 
-fn segment_candidates(seg: &str, rules: u32) -> Vec<(String, u32)> {
-    let mut out: Vec<(String, u32)> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let put = |cand: String, cost: u32, out: &mut Vec<(String, u32)>, seen: &mut HashSet<String>| {
-        if !cand.is_empty() && is_valid(&cand) {
-            if let Some(existing) = out.iter_mut().find(|(s, _)| *s == cand) {
-                existing.1 = existing.1.min(cost);
-            } else if seen.insert(cand.clone()) {
-                out.push((cand, cost));
+/// 只修复供应商切分出的无效片段，合法音节一律原样保留；避免把 guo 之类正常音节改成 gou。
+/// 单字母声母片段按「换一个声母 / 补成两字母音节」尝试，如 zhon'n'guo → zhong'guo、pen'd'you → peng'you。
+fn repair_invalid_segments(
+    segments: &[String],
+    raw: &str,
+    rules: u32,
+    ranked: &mut Vec<(String, u32)>,
+    seen: &mut HashSet<String>,
+) {
+    if segments.len() < 2 {
+        return;
+    }
+    let replace_segment = |idx: usize, alt: &str, cost: u32, ranked: &mut Vec<(String, u32)>, seen: &mut HashSet<String>| {
+        let mut cand = String::with_capacity(raw.len() + alt.len());
+        for (j, seg) in segments.iter().enumerate() {
+            if j > 0 {
+                // 拼接后不保留撇号，候选串始终是纯字母，与 raw 口径一致。
             }
+            cand.push_str(if j == idx { alt } else { seg.as_str() });
         }
+        offer(ranked, seen, raw, cand, cost);
     };
-    if rules & RULE_FUZZY != 0 {
-        let mut temp: Vec<(String, u32)> = Vec::new();
-        let mut tseen: HashSet<String> = HashSet::new();
-        apply_fuzzy_multi(seg, seg, 2, &mut temp, &mut tseen);
-        apply_fuzzy_single(seg, seg, 2, &mut temp, &mut tseen);
-        for (c, cost) in temp { put(c, cost, &mut out, &mut seen); }
-    }
-    let chars: Vec<char> = seg.chars().collect();
-    if rules & RULE_TRANSPOSITION != 0 {
-        for i in 0..chars.len().saturating_sub(1) {
-            if chars[i] == chars[i + 1] { continue; }
-            let mut swapped = chars.clone();
-            swapped.swap(i, i + 1);
-            put(swapped.into_iter().collect(), 4, &mut out, &mut seen);
+    for (idx, seg) in segments.iter().enumerate() {
+        // 合法音节永远不碰：guo/you/xie 等被误当错拼改掉，是 zhonnguo→zhongnuo 的根因。
+        if is_valid(seg) {
+            continue;
         }
-    }
-    if rules & RULE_DELETION != 0 {
-        for i in 0..chars.len() {
-            let cand: String = chars.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| *c).collect();
-            put(cand, 5, &mut out, &mut seen);
+        if seg.len() == 1 {
+            if rules & RULE_NEIGHBOR != 0 {
+                let b = seg.as_bytes()[0];
+                for ch in b'a'..=b'z' {
+                    if ch == b {
+                        continue;
+                    }
+                    replace_segment(idx, &(ch as char).to_string(), 2, ranked, seen);
+                }
+            }
+            if rules & RULE_INSERTION != 0 {
+                for ch in INSERT_LETTERS.chars() {
+                    for pos in 0..=1usize {
+                        let mut alt = String::with_capacity(2);
+                        if pos == 0 {
+                            alt.push(ch);
+                            alt.push_str(seg);
+                        } else {
+                            alt.push_str(seg);
+                            alt.push(ch);
+                        }
+                        replace_segment(idx, &alt, 3, ranked, seen);
+                    }
+                }
+            }
+            continue;
         }
-    }
-    if rules & RULE_INSERTION != 0 {
-        for i in 0..=chars.len() {
-            for ch in INSERT_LETTERS.chars() {
-                let mut cand: String = chars[..i].iter().collect();
-                cand.push(ch);
-                cand.extend(chars[i..].iter());
-                put(cand, 6, &mut out, &mut seen);
+        let chars: Vec<char> = seg.chars().collect();
+        if rules & RULE_TRANSPOSITION != 0 {
+            for i in 0..chars.len().saturating_sub(1) {
+                if chars[i] == chars[i + 1] {
+                    continue;
+                }
+                let mut alt = chars.clone();
+                alt.swap(i, i + 1);
+                let alt: String = alt.into_iter().collect();
+                if is_valid(&alt) {
+                    replace_segment(idx, &alt, 2, ranked, seen);
+                }
             }
         }
-    }
-    if rules & RULE_NEIGHBOR != 0 {
-        for i in 0..chars.len() {
-            for alt in neighbor_letters(chars[i]) {
-                let mut cand = chars.clone();
-                cand[i] = alt;
-                put(cand.into_iter().collect(), 7, &mut out, &mut seen);
+        if rules & RULE_DELETION != 0 {
+            for i in 0..chars.len() {
+                let alt: String = chars
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, c)| *c)
+                    .collect();
+                if is_valid(&alt) {
+                    replace_segment(idx, &alt, 2, ranked, seen);
+                }
             }
         }
-    }
-    out.sort_by_key(|(_, cost)| *cost);
-    out
-}
-
-fn segment_level_correct(segments: &[String], raw: &str, rules: u32, ranked: &mut Vec<(String, u32)>, seen: &mut HashSet<String>) {
-    let alts: Vec<Vec<(String, u32)>> = segments.iter().map(|s| segment_candidates(s, rules)).collect();
-    let baseline: Vec<String> = segments.iter().enumerate().map(|(i, seg)| {
-        alts[i].first().map(|(s, _)| s.clone()).unwrap_or_else(|| seg.clone())
-    }).collect();
-    let base_cost: u32 = alts.iter().map(|v| v.first().map(|(_, c)| *c).unwrap_or(0)).sum();
-    let base = baseline.concat();
-    if base != raw { offer(ranked, seen, raw, base, base_cost); }
-    for (i, list) in alts.iter().enumerate() {
-        if list.len() <= 1 { continue; }
-        let keep_cost = list[0].1;
-        for (alt, cost) in list.iter().skip(1) {
-            let mut parts = baseline.clone();
-            parts[i] = alt.clone();
-            let cand = parts.concat();
-            offer(ranked, seen, raw, cand, base_cost - keep_cost + cost);
+        if rules & RULE_NEIGHBOR != 0 {
+            for i in 0..chars.len() {
+                for ch in b'a'..=b'z' {
+                    if ch == chars[i] as u8 {
+                        continue;
+                    }
+                    let mut alt = chars.clone();
+                    alt[i] = ch as char;
+                    let alt: String = alt.into_iter().collect();
+                    if is_valid(&alt) {
+                        replace_segment(idx, &alt, 3, ranked, seen);
+                    }
+                    if rules & RULE_INSERTION == 0 {
+                        continue;
+                    }
+                }
+            }
+        }
+        if rules & RULE_INSERTION != 0 {
+            for i in 0..=chars.len() {
+                for ch in INSERT_LETTERS.chars() {
+                    let mut alt = String::with_capacity(seg.len() + 1);
+                    alt.extend(chars[..i].iter());
+                    alt.push(ch);
+                    alt.extend(chars[i..].iter());
+                    if is_valid(&alt) {
+                        replace_segment(idx, &alt, 4, ranked, seen);
+                    }
+                }
+            }
         }
     }
 }
@@ -347,6 +385,9 @@ pub fn generate_variants(preedit: &str, rules: u32) -> Vec<String> {
 
     let n = raw.len();
     let bytes = raw.as_bytes();
+    if has_separator && segments.len() > 1 {
+        repair_invalid_segments(&segments, &raw, rules, &mut ranked, &mut seen);
+    }
     if rules & RULE_FUZZY != 0 {
         apply_fuzzy_multi(&raw, &raw, 2, &mut ranked, &mut seen);
         apply_fuzzy_single(&raw, &raw, 2, &mut ranked, &mut seen);
@@ -384,9 +425,6 @@ pub fn generate_variants(preedit: &str, rules: u32) -> Vec<String> {
             }
         }
     }
-    if has_separator && segments.len() > 1 {
-        segment_level_correct(&segments, &raw, rules, &mut ranked, &mut seen);
-    }
     ranked.sort_by(|a, b| {
         a.1.cmp(&b.1)
             .then_with(|| edit_distance(&raw, &a.0, rules)
@@ -407,6 +445,21 @@ mod tests {
         assert!(generate_variants("xiexe", RULE_ALL).iter().any(|v| v == "xiexie"));
         assert!(generate_variants("zhonggou", RULE_ALL).iter().any(|v| v == "zhongguo"));
         assert!(generate_variants("jintiantianqizhenhaoo", RULE_ALL).iter().any(|v| v == "jintiantianqizhenhao"));
+    }
+
+    #[test]
+    fn repairs_invalid_segments_without_touching_valid_syllables() {
+        // 单字母声母片段的整键替换：n→g、d→g 必须进入变体，且合法音节 guo/you 不被改动。
+        let zhonnguo = generate_variants("zhon'n'guo", RULE_ALL);
+        assert!(zhonnguo.iter().any(|v| v == "zhongguo"), "zhonnguo variants: {zhonnguo:?}");
+        assert!(!zhonnguo.iter().any(|v| v == "zhonggou"), "合法 guo 不应被改成 gou");
+        let pendyou = generate_variants("pen'd'you", RULE_ALL);
+        assert!(pendyou.iter().any(|v| v == "pengyou"), "pendyou variants: {pendyou:?}");
+        // 无效片段本身的一处编辑：guu→guo、aii→ai。
+        let zhongguu = generate_variants("zhong'guu", RULE_ALL);
+        assert!(zhongguu.iter().any(|v| v == "zhongguo"), "zhongguu variants: {zhongguu:?}");
+        let woaiini = generate_variants("wo'aii'ni", RULE_ALL);
+        assert!(woaiini.iter().any(|v| v == "woaini"), "woaiini variants: {woaiini:?}");
     }
 
     #[test]
