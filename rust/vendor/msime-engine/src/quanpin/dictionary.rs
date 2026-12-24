@@ -706,6 +706,11 @@ impl QuanpinDictionary {
                 let end = pos + span_len;
                 for p in &prefixes {
                     for (key, word, log_w) in &rows {
+                        // 4 字整词后不再接单字：避免「神火股份」+「了」这类 4+1 合成 5 字短语
+                        // 压过真实简拼整词（如 sh'g'f'l 的「申购费率」）。
+                        if span_len == 1 && p.words.last().is_some_and(|w| w.chars().count() >= 4) {
+                            continue;
+                        }
                         let score = p.score + log_w + 20.0 * (span_len as f64 - 1.0) - 1.0;
                         let mut nw = p.words.clone();
                         nw.push(word.clone());
@@ -1823,10 +1828,14 @@ impl QuanpinDictionary {
                         }
                     }
                 }
-                // 精确词与同音节补全词加起来仍低于目标词数（如 yi'ge 6+6、huo'zhe 2+2）时，
-                // 放宽词库长词上限到 24；da'yu 这类两字词已足够多的键保持默认 3 条长词上限。
-                let sparse_words = exact_rows.saturating_add(sibling_extras);
+                // 精确同音词本身稀疏（如 yi'ge 6、huo'zhe 2）时，放宽词库长词上限到 24；
+                // 同音节近音补全词不计入稀疏判断，否则几十个近音词会把真正的长词续接整批挤出候选池
+                // （shouji 的 手机上/手机号、youxi 的 游戏里/游戏中 曾因此完全不可见）。
+                let sparse_words = exact_rows;
                 let expand_longer = complete_exact_key && sparse_words < SPARSE_PHRASE_WORD_TARGET;
+                // 与近音补全词合计已够一页（da'yu 28、shouji 40）的键，长词只替换低权近音词，
+                // 不额外增加候选总量，保留原本留给单字兜底的槽位；稀疏键则允许长词填满整页。
+                let dense_before = exact_rows.saturating_add(sibling_extras) >= SPARSE_PHRASE_WORD_TARGET;
                 let longer = if expand_longer {
                     // ni'hao / yi'ge 这类精确与补全词稀疏的完整输入，多给词库已有的真实长词，
                     // 而不是让首音节单字填满剩余候选格。
@@ -1839,16 +1848,35 @@ impl QuanpinDictionary {
                     self.longer_phrase_candidates(partial_segmentation, partial)
                 };
                 if !longer.is_empty() {
-                    if exact_rows < self.first_page_rows.get() {
-                        // `query_database` 和 `segment_row_cache` 都保持词典按权重降序的顺序；这里的页只来自这条路径，不能再被其它来源打乱，所以无需为长词合并重新排序。
-                        let lead = usize::from(
-                            rows.first()
-                                .is_some_and(|item| item.canonical_pinyin == partial_segmentation),
-                        );
-                        rows.extend(longer);
-                        rows[lead..].sort_by_key(|item| std::cmp::Reverse(item.weight));
+                    // 精确同音词保持原有词频顺序并留在前部；同音节近音补全与长词续接按词频竞争，
+                    // 避免几十个近音词占满 40 个候选槽，把词库里权重更高的续接长词整批挤掉。
+                    let exact_prefix = rows
+                        .iter()
+                        .take_while(|item| item.canonical_pinyin == partial_segmentation)
+                        .count();
+                    let non_exact_before = rows.len().saturating_sub(exact_prefix);
+                    if dense_before {
+                        // 稠密键先保底 24 个两字词（da'yu 约 14 个近音补全 + 10 个精确词），
+                        // 剩余旧总量槽位再让长词与其余近音词按词频竞争，既补上长词也保留单字兜底。
+                        let two_char_target = 24usize;
+                        let guarantee = sibling_extras
+                            .min(two_char_target.saturating_sub(exact_rows))
+                            .min(rows.len().saturating_sub(exact_prefix));
+                        let mut tail = rows.split_off(exact_prefix);
+                        tail.sort_by_key(|item| std::cmp::Reverse(item.weight));
+                        let mut pool = tail.split_off(guarantee);
+                        pool.extend(longer);
+                        pool.sort_by_key(|item| std::cmp::Reverse(item.weight));
+                        let total_non_exact = non_exact_before.saturating_add(3);
+                        let pool_keep = total_non_exact.saturating_sub(guarantee);
+                        pool.truncate(pool_keep.min(pool.len()));
+                        rows.extend(tail);
+                        rows.extend(pool);
                     } else {
                         rows.extend(longer);
+                        if exact_prefix > 0 {
+                            rows[exact_prefix..].sort_by_key(|item| std::cmp::Reverse(item.weight));
+                        }
                     }
                 }
             }

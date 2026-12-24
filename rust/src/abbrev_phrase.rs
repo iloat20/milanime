@@ -255,12 +255,18 @@ pub(crate) fn build_abbrev_phrases(
                     return Vec::new();
                 }
             }
-        } else if cands.iter().take(48).any(|item| {
+        } else if {
+            // `sh'g'f'l` 这类含双字母声母（zh/ch/sh）的简拼，段边界比分段全单字母更明确：
+            // 只要词库已有整词覆盖全部输入（如「申购费率」），即使词频不高也优先保留词库整词，
+            // 不让「上海国富论」这类多词合成短语覆盖它；纯单字母 4 段仍沿用高权重门槛。
+            let has_multi_letter_initial = segs.iter().any(|seg| seg.len() > 1);
+            let min_override = if has_multi_letter_initial { 1 } else { MIN_FULL_WORD_OVERRIDE_WEIGHT };
+            cands.iter().take(48).any(|item| {
             matches!(item.source, CandidateSource::Database)
                 && !item.sentence_association
                 && !item.fuzzy
                 && item.corrected_from.is_empty()
-                && item.weight >= MIN_FULL_WORD_OVERRIDE_WEIGHT
+                && item.weight >= min_override
                 && ((item.word.chars().count() == segs.len()
                         && canonical_matches_segments(item.canonical_pinyin.as_str(), &segs))
                     // 4 段纯声母末尾是单字母虚词（如 g'l'd'd → 高利贷+的）时，
@@ -268,7 +274,8 @@ pub(crate) fn build_abbrev_phrases(
                     || (segs.len() == 4
                         && item.word.chars().count() == 3
                         && canonical_matches_segments(item.canonical_pinyin.as_str(), &segs[..3])))
-        }) {
+            })
+        } {
             return Vec::new();
         }
     }
