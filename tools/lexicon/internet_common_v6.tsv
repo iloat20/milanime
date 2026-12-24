@@ -1,0 +1,75 @@
+# 米兰键盘 2026 网络流行语 / 网络常用词表 v6（2026-12-24）
+# 列：词 <TAB> 全拼 <TAB> 类别 <TAB> priority（可选）
+# 来源：2026《咬文嚼字》十大流行语、国家语言资源监测与研究中心 2026 十大网络流行语、
+# 《语言文字周报》2026 十大网络流行语，以及 2026 社交/科技高频常用词整理。
+# 仅收纯汉字词条；含拉丁字母的“China+ / China Haul / 中式DNA觉醒”等不直接入库。
+# 类别“网络流行”3 字以上权重保底 18000；2 字词保持基础权重，避免压过高频同音常用词。
+
+# ===== 2026 年度流行语 / 网络流行语 =====
+词元	ci yuan	网络流行
+词元经济	ci yuan jing ji	网络流行
+手搓	shou cuo	网络流行
+夯爆了	hang bao le	网络流行
+烧心	shao xin	网络流行
+不烧心	bu shao xin	网络流行
+中国购物开箱	zhong guo gou wu kai xiang	网络流行
+购物开箱	gou wu kai xiang	网络流行
+大结果	da jie guo	网络流行
+大后果	da hou guo	网络流行
+一人公司	yi ren gong si	网络流行
+爱你老己	ai ni lao ji	网络流行
+幸福者退让	xing fu zhe tui rang	网络流行
+纯过日子	chun guo ri zi	网络流行
+不吃压力	bu chi ya li	网络流行
+奥德赛时期	ao de sai shi qi	网络流行
+严肃品鉴	yan su pin jian	网络流行
+新大众文艺	xin da zhong wen yi	网络流行
+新大众学术	xin da zhong xue shu	网络流行
+新大众教育	xin da zhong jiao yu	网络流行
+就业友好型	jiu ye you hao xing	网络流行
+老年友好型	lao nian you hao xing	网络流行
+儿童友好型	er tong you hao xing	网络流行
+青年友好型	qing nian you hao xing	网络流行
+数字员工	shu zi yuan gong	网络流行
+中国人能飞	zhong guo ren neng fei	网络流行
+短剧	duan ju	网络流行
+微短剧	wei duan ju	网络流行
+漫剧	man ju	网络流行
+中式美学	zhong shi mei xue	网络流行
+中式审美	zhong shi shen mei	网络流行
+血脉觉醒	xue mai jue xing	网络流行
+
+# ===== 2026 科技 / 社交高频常用词 =====
+大模型	da mo xing	网络流行
+生成式人工智能	sheng cheng shi ren gong zhi neng	网络流行
+上下文	shang xia wen	网络流行
+超级个体	chao ji ge ti	网络流行
+情绪价值	qing xu jia zhi	网络流行
+活人感	huo ren gan	网络流行
+松弛感	song chi gan	网络流行
+硬控	ying kong	网络流行
+班味	ban wei	网络流行
+显眼包	xian yan bao	网络流行
+搭子	da zi	网络流行
+电子榨菜	dian zi zha cai	网络流行
+精神状态	jing shen zhuang tai	网络流行
+质价比	zhi jia bi	网络流行
+赛博对账	sai bo dui zhang	网络流行
+邪修	xie xiu	网络流行
+邪修万物	xie xiu wan wu	网络流行
+地偶	di ou	网络流行
+熟人部落	shu ren bu luo	网络流行
+已读乱回	yi du luan hui	网络流行
+霉豆腐	mei dou fu	网络流行
+冲上热搜	chong shang re sou	网络流行
+爆上热搜	bao shang re sou	网络流行
+
+# ===== 2026 经济 / 消费高频常用词 =====
+商业航天	shang ye hang tian	网络流行
+银发经济	yin fa jing ji	网络流行
+谷子经济	gu zi jing ji	网络流行
+首发经济	shou fa jing ji	网络流行
+冰雪经济	bing xue jing ji	网络流行
+情绪消费	qing xu xiao fei	网络流行
+悦己消费	yue ji xiao fei	网络流行
+反向消费	fan xiang xiao fei	网络流行

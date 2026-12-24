@@ -65,6 +65,22 @@ class LexiconCleanTest(unittest.TestCase):
         self.assertEqual(len(modern_v5), 12)
         self.assertEqual(len(hot_company) + len(modern_v5), len(pins))
 
+    def test_network_slang_category_floor_and_short_word_safety(self):
+        mod = load_module()
+        lock = mod.load_source_lock(Path("tools/lexicon/sources.lock.json"))
+        rows = mod.load_tsv_sources(lock)
+        v6 = {r.word: r for r in rows if r.source_id == "internet_v6"}
+        self.assertGreaterEqual(len(v6), 60)
+        for word in ("词元", "手搓", "夯爆了", "不烧心", "数字员工", "中国购物开箱", "邪修", "搭子"):
+            self.assertIn(word, v6)
+        # 3 字以上网络流行语有 18,000 保底，避免被逐字切分或低权同音词压掉。
+        self.assertEqual(mod.project_auto_weight("夯爆了", 0.0, "网络流行"), 18_000)
+        self.assertEqual(mod.project_auto_weight("中国购物开箱", 0.0, "网络流行"), 18_000)
+        # 2 字词不享受高保底，且即使外部词频高也封顶 2,000，避免“搭子”压过更高频的“打字”（当前词典 2,967）。
+        self.assertEqual(mod.project_auto_weight("词元", 5.0, "网络流行"), 2_000)
+        self.assertEqual(mod.project_auto_weight("搭子", 5.0, "网络流行"), 2_000)
+        self.assertLess(mod.project_auto_weight("搭子", 5.0, "网络流行"), 3_000)
+
     def test_source_lock_rejects_bad_sha(self):
         mod = load_module()
         with tempfile.TemporaryDirectory() as td:

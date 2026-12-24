@@ -131,3 +131,17 @@ bash scripts/rebuild-lexicon.sh              # 合并原创词表并重建 full.
 - 重建产物：full.db.gz 408,285 条；`.qj` 18,930,244 B / SHA-256 `f42c65e8c1acb32ed062fc62737c084802e8354125edc3ffb553f04c4153fd8b`；NWX1 43,604 条 / 16,715 前词 / 2,130,881 B / SHA-256 `2934ebd3c5c783ac7ac86a62d7fe73731dd5680dd2208b966390de3144271d05`；壳库不变 2,338,816 B。
 - 评测：产品路径即时 Top1 43/62（69.4%）→ 51/62（82.3%）；空闲句模型重排后 53/62（85.5%）；daily/jianpin/name/polyphone/protect 均 100%，typo 6/7，long 即时 4/8（重排后 6/8）；6 条 mix 为既定关闭英文混输策略的保留样例，1 条 niko 为离谱笔误样例，2 条 long 评测预期与输入拼音不一致（一回儿 vs 一会儿、ren vs geng）。
 
+
+
+## v0.9.181 2026 网络流行语与网络常用词补库（DATA_VERSION 2.4.1）
+
+- 新增 `tools/lexicon/internet_common_v6.tsv`（63 条，已纳入 `sources.lock.json`，类别均为 `网络流行`），来源为 2026 年三大流行语榜单与科技/社交高频词整理：
+  - 《咬文嚼字》2026 年十大流行语：词元、手搓、××友好型、新大众××、夯爆了、不烧心、中国购物开箱、大结果、一人公司、中式DNA觉醒；对应来源：http://www.chinanews.com.cn/cul/2026/12-01/10740583.shtml 、https://view.inews.qq.com/k/20261201A09MGB00?no-redirect=1 。
+  - 国家语言资源监测与研究中心 2026 年度十大网络流行语：××友好型、China+、爱你老己、不烧心、夯爆了、手搓、数字员工、新大众文艺、中国人能飞、短剧；对应来源：https://m.thepaper.cn/newsDetail_forward_34600004 。
+  - 《语言文字周报》2026 年十大网络流行语：夯、烧心/不烧心、老己、幸福者退让、大结果、严肃××、纯过日子、不吃压力、奥德赛时期、手搓；对应来源：http://m.toutiao.com/group/7717880816176562724/ 、http://ocb1-www.plus.jlntv.cn/folder7462/folder7464/folder7482/2026-12-12/hcLx9tOLSJmjyBC4.html 。
+  - 2026 社交/科技高频常用词：邪修、活人感、地偶、熟人部落、已读乱回、霉豆腐、赛博对账、电子榨菜、搭子、班味、显眼包、情绪价值、质价比、超级个体、大模型、生成式人工智能、上下文、AI 漫剧/微短剧、商业航天、银发经济、谷子经济、首发经济、冰雪经济、情绪消费、悦己消费、反向消费等；参考：https://bjqn-app.bjd.com.cn/content/s6a67983be4b03fa51a82219b.html 、https://c.sina.com.cn/article/7017897804/r4idep3g7sx 。
+- 入库口径：仅收纯汉字词条；`China+`、`China Haul`、`中式DNA觉醒` 等含拉丁字母的表述按项目 `HAN_BASIC` 与非混输策略不直接入库；`××友好型`、`严肃××` 等模板词拆为可输入的完整词条（就业/老年/儿童/青年友好型、严肃品鉴）。
+- 权重：`lexicon_clean.py` 新增类别先验 `网络流行 1.6`；3 字及以上 `网络流行` 词 zipf 缺失时保底 `18,000`；2 字词权重封顶 `2,000`，确保 词元/手搓/短剧/班味 等进入首选，同时保留「打字」对「搭子」的首选（`dazi`：打字 2,967 > 搭子 2,000）。
+- 重建产物：full.db.gz 13,276,695 B / 408,334 条（单字 3,726、多字 404,608，较 v0.9.180 净增 49 条）；`.qj` 18,932,856 B / SHA-256 `7e79055c8715b2fa283c53e0e74bd439c7cfef70f140b9e8a6ba5dfde12c10fe`；NWX1 43,626 条 / 16,723 前词 / 2,131,952 B / SHA-256 `1dead73517816ebaa41b21d31ba7fb6868c8124538870d7f7a70548a1a4c9b18`；壳库 2,338,816 B 不变。
+- 探针结果：`ciyuan`→词元、`shoucuo`→手搓、`hangbaole`→夯爆了、`bushaoxin`→不烧心、`zhongguogouwukaixiang`→中国购物开箱、`dajieguo`→大结果、`yirengongsi`→一人公司、`ainilaoji`→爱你老己、`shuziyuangong`→数字员工、`duanju`→短剧、`weiduanju`→微短剧、`manju`→漫剧、`damoxing`→大模型、`qingxujiazhi`→情绪价值、`huorengan`→活人感、`songchigan`→松弛感、`banwei`→班味、`xianyanbao`→显眼包、`xiexiu`→邪修、`saiboduizhang`→赛博对账、`yiduluanhui`→已读乱回、`chongshangresou`→冲上热搜 均居首；`dazi` 仍为 打字 第 1、搭子 第 2。
+- 回归：Rust 新增 `typing_quality_regression::internet_slang_2026_first_choice_and_short_word_safety`（22 个新词首选 + dazi 保护）；Python 新增 `test_network_slang_category_floor_and_short_word_safety`；中文评测 51/62（82.3%）、重排后 53/62（85.5%）与 v0.9.180 持平。
