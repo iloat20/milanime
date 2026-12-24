@@ -57,8 +57,13 @@ class LexiconCleanTest(unittest.TestCase):
         rows = mod.load_tsv_sources(lock)
         self.assertTrue(all(r.category and r.priority in ("", "pin") for r in rows))
         pins = [r for r in rows if r.priority == "pin"]
-        self.assertEqual(len(pins), 14)
-        self.assertTrue(all(r.category == "热门公司" for r in pins))
+        # 14 条热门公司 pin + modern_common_v5.tsv 的 12 条首选正确率校准 pin。
+        self.assertEqual(len(pins), 26)
+        hot_company = [r for r in pins if r.category == "热门公司"]
+        modern_v5 = [r for r in pins if r.source_id == "modern_v5"]
+        self.assertEqual(len(hot_company), 14)
+        self.assertEqual(len(modern_v5), 12)
+        self.assertEqual(len(hot_company) + len(modern_v5), len(pins))
 
     def test_source_lock_rejects_bad_sha(self):
         mod = load_module()

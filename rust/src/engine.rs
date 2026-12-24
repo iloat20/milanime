@@ -29,7 +29,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_3_9";
+pub const DICT_CONTENT_ID: &str = "dict-v2_4_0";
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -1004,6 +1004,22 @@ impl InputShape {
     }
 }
 
+/// 输入是否为“完整音节末尾多打一个相同字母”的笔误（如 zhong'guo'o、shi'jie'e）。
+/// 必须要求最后一段只有单个字母且与前一个字母相同，避免把合法双拼词（如 ha'ha → 哈哈）误判成笔误。
+fn has_doubled_tail_letter(preedit: &str) -> bool {
+    let Some(last_segment) = preedit.rsplit('\'').next() else {
+        return false;
+    };
+    if last_segment.len() != 1 {
+        return false;
+    }
+    let raw: Vec<u8> = preedit
+        .bytes()
+        .filter(|b| b.is_ascii_lowercase())
+        .collect();
+    raw.len() >= 2 && raw[raw.len() - 1] == raw[raw.len() - 2]
+}
+
 /// 读法 `read` 是否等于原串删掉一个“与相邻字母重复”的多打字母（如 zhongguoo → zhongguo）。
 /// 这类候选是多打纠错，只能进纠错桶，不能因为原串恰好还能切成 zhong'guo'o 就伪装成精确/前缀。
 fn is_repeated_extra_letter(raw: &str, read: &str) -> bool {
@@ -1121,17 +1137,14 @@ fn classify_candidate(
         if !item.canonical_pinyin.is_empty() {
             let canon = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase());
             if raw.clone().eq(canon) {
-                // 短生成整句（如 zongguo →「纵谷哦」）不得冒充精确词压住模糊/补全词；
-                // 但重复尾字母笔误的字面句（zhongguoo →「中国哦」）仍保留精确首位，
-                // 长整句（≥4 字）与词库成词照常保持精确来源。
-                let mut last = 0u8;
-                let mut prev = 0u8;
-                for b in preedit.bytes().filter(|b| b.is_ascii_lowercase()) {
-                    prev = last;
-                    last = b;
+                // 短生成整句（如 zongguo →「纵谷哦」）不得冒充精确词压住模糊/补全词。
+                // 重复尾字母笔误（zhong'guo'o →「中国哦」、shi'jie'e →「世界额」）的字面句
+                // 只是把多打的一个零声母音节硬拼成“哦/额”，必须降到动态层，让删去重复字母的
+                // 纠错整词（中国/世界）在纠错桶中居首；长整句（≥4 字）与词库成词仍保持精确来源。
+                if has_doubled_tail_letter(preedit) && source != CandidateSource::Database {
+                    return CAND_SOURCE_DYNAMIC;
                 }
-                let repeated_tail = prev != 0 && prev == last;
-                if repeated_tail || word.chars().count() >= 4 || source == CandidateSource::Database {
+                if word.chars().count() >= 4 || source == CandidateSource::Database {
                     return CAND_SOURCE_EXACT;
                 }
             }
@@ -1867,7 +1880,10 @@ fn snapshot_of_into(engine: &mut Engine) {
         } else if matches!(
             src_code,
             CAND_SOURCE_EXACT | CAND_SOURCE_COMPLETION | CAND_SOURCE_CORRECTION
-        ) {
+        ) && !item.sentence_association
+        {
+            // 只有真实词库词才配把模糊整词后置；Generated 合成整句（如 sen'huo'gu'fen 的
+            // 「森或股份 / 文火股份」）即使权重略高，也不能把高权词库整词「神火股份」压到补全层。
             top_strong_weight = top_strong_weight.max(item.weight);
         }
         let bucket = candidate_layer(src_code) as usize;
@@ -1945,8 +1961,63 @@ fn snapshot_of_into(engine: &mut Engine) {
         }
     }
     enforce_snapshot_layers(out);
+    apply_short_jianpin_typo_alias(out, preedit);
     out.candidates.truncate(MAX_CANDIDATES);
     out.sources.truncate(MAX_CANDIDATES);
+}
+
+/// 极高频双字母简拼的一键容错表：只收“正确缩写与键入缩写仅差一个字母，且正确词频
+/// 远超同缩写全部真实候选”的词（如 wn 与我们的 wm 相差一个 n/m，但 我们 权重 47 万、
+/// 同缩写最高仅 9 千）。命中时把词库真实词提到首位并标记为强首候选，防止同缩写
+/// 低频词（无奈/温暖）长期占据第一选择；不影响该缩写的其余候选与前缀输入。
+const SHORT_JIANPIN_TYPO_ALIASES: &[(&str, &str)] = &[("wn", "我们")];
+
+fn apply_short_jianpin_typo_alias(out: &mut UiSnapshot, preedit: &str) {
+    // 必须是恰好两个字母的纯声母简拼（允许撇号，如 w'n 或 wn）。
+    let mut raw = [0u8; 2];
+    let mut len = 0usize;
+    for b in preedit.bytes() {
+        if b == b'\'' {
+            continue;
+        }
+        if !b.is_ascii_lowercase() || len >= raw.len() {
+            return;
+        }
+        raw[len] = b;
+        len += 1;
+    }
+    if len != 2 {
+        return;
+    }
+    let key = match &raw[..2] {
+        [a, b] => [*a, *b],
+        _ => return,
+    };
+    let Some(&(_, target)) = SHORT_JIANPIN_TYPO_ALIASES
+        .iter()
+        .find(|(alias, _)| alias.as_bytes() == key)
+    else {
+        return;
+    };
+    if let Some(pos) = out.candidates.iter().position(|w| w == target) {
+        if pos == 0 {
+            out.exact_dict_leader = true;
+            return;
+        }
+        out.candidates.remove(pos);
+        if pos < out.sources.len() {
+            out.sources.remove(pos);
+        }
+    } else if out.candidates.len() >= CANDIDATE_POOL_LIMIT {
+        // 候选池已满时挤掉最后一条，确保极高频词进入可见列表。
+        out.candidates.pop();
+        if out.sources.len() > out.candidates.len() {
+            out.sources.pop();
+        }
+    }
+    out.candidates.insert(0, target.to_owned());
+    out.sources.insert(0, CAND_SOURCE_JIANPIN);
+    out.exact_dict_leader = true;
 }
 
 /// v0.9.103：按来源硬分桶稳定重排快照（精确/简拼 → 模糊/补全 → 纠错 → 辅助）。

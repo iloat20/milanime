@@ -1,0 +1,22 @@
+# 米兰键盘现代常用/口语优先级校准表 v5（2026-12-24 首选正确率专项）
+# 列：词 <TAB> 全拼 <TAB> 类别 <TAB> priority（可选，pin 表示项目词自动置顶 400000）
+# 仅包含评测与真实输入中暴露出的低权/缺失高频现代词、常见搭配和技术口语；拼音均逐字校验。
+
+# ===== 高歧义简拼/全拼首选校准 =====
+什么	shen me	日常高频	pin
+星期	xing qi	日常高频	pin
+
+# ===== 现代技术/输入法领域常用词 =====
+输入法	shu ru fa	现代常用	pin
+中文输入法	zhong wen shu ru fa	现代常用	pin
+安卓上	an zhuo shang	现代常用	pin
+
+# ===== 日常口语与长句搭配 =====
+打中文	da zhong wen	日常口语	pin
+更清晰	geng qing xi	日常口语	pin
+地方知识	di fang zhi shi	现代常用	pin
+困难任务	kun nan ren wu	常用短语	pin
+一件困难任务	yi jian kun nan ren wu	常用短语	pin
+
+一会儿	yi hui er	日常口语	pin
+一会儿到	yi hui er dao	日常口语	pin

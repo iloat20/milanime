@@ -205,22 +205,23 @@ fn correction_visibility_and_hard_layers_v0119() {
     let (work, dict) = setup_dict("layers_v0119");
     assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
 
-    // 重复尾字母多打：精确字面句仍在层 0 首位，纠错词只进纠错桶（来源 3），绝不冒充精确/前缀。
+    // 重复尾字母多打：字面句「中国哦」降为动态层，删去重复字母后的纠错整词「中国」居首。
     let snap = push_word("zhongguoo");
-    assert_eq!(snap.candidates.first().map(String::as_str), Some("中国哦"));
-    assert_eq!(snap.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_EXACT));
-    let pos = snap.candidates.iter().position(|w| w == "中国").expect("中国 应出现在候选中");
-    assert_eq!(snap.sources[pos], milanime::engine::CAND_SOURCE_CORRECTION, "中国 应是纠错桶");
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("中国"));
+    assert_eq!(snap.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_CORRECTION));
+    if let Some(pos) = snap.candidates.iter().position(|w| w == "中国哦") {
+        assert_ne!(snap.sources[pos], milanime::engine::CAND_SOURCE_EXACT, "中国哦 不得留在精确桶");
+    }
 
-    // 同样地：世界 / 晚上好 不因字面串恰好能切成 shi'jie'e / wan'shang'hao'o 而被当成前缀落到底层。
+    // 同样地：世界 / 晚上好 首选纠错整词，字面串「世界额 / 晚上好哦」不冒充精确首位。
     let snap = push_word("shijiee");
-    assert_eq!(snap.candidates.first().map(String::as_str), Some("世界额"));
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("世界"));
     let pos = snap.candidates.iter().position(|w| w == "世界").expect("世界 应在纠错候选中");
     assert_eq!(snap.sources[pos], milanime::engine::CAND_SOURCE_CORRECTION);
 
-    // 长句重复尾字母：层 0 最多占 36 席，仍要扫描并保留「晚上好」纠错词。
+    // 长句重复尾字母：首选「晚上好」，字面句「晚上好哦」降级但仍保留在候选池。
     let snap = push_word("wanshanghaoo");
-    assert_eq!(snap.candidates.first().map(String::as_str), Some("晚上好哦"));
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("晚上好"));
     let pos = snap.candidates.iter().position(|w| w == "晚上好").expect("晚上好 应进入 40 候选池");
     assert_eq!(snap.sources[pos], milanime::engine::CAND_SOURCE_CORRECTION);
 
