@@ -20,6 +20,11 @@
       "id": "supplement_v2",
       "path": "tools/lexicon/supplement_common_v2.tsv",
       "license": "project"
+    },
+    {
+      "id": "daily_v3",
+      "path": "tools/lexicon/daily_common_v3.tsv",
+      "license": "project"
     }
   ],
   "wordfreq_lang": "zh"

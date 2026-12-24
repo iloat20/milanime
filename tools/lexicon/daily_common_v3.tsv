@@ -1,0 +1,507 @@
+# 米兰键盘日常常用词补全表 v3（审计自常用口语/生活/出行/办公/数字生活/数量单位等清单）
+# 列：词 <TAB> 全拼(音节空格分隔，无声调，ü 写 v) <TAB> 类别 <TAB> priority（可选）
+# 收录规则：仅收现代汉语规范常用词与日常口语短语；缺失词直接补入，基础库中已有但权重 < 12,000 的高频短语提升到项目词权重；
+# 最终权重由 wordfreq zipf + 类别先验计算，日常口语 4 字以上在词频缺失时有 16,000 保底。
+
+# ===== 日常口语 =====
+你在干嘛	ni zai gan ma	日常口语
+你在干什么	ni zai gan shen me	日常口语
+在干嘛呢	zai gan ma ne	日常口语
+在干什么呢	zai gan shen me ne	日常口语
+你忙吗	ni mang ma	日常口语
+你在忙吗	ni zai mang ma	日常口语
+你在哪里	ni zai na li	日常口语
+你在哪儿	ni zai na er	日常口语
+我在外面	wo zai wai mian	日常口语
+我在公司	wo zai gong si	日常口语
+我在吃饭	wo zai chi fan	日常口语
+我在开会	wo zai kai hui	日常口语
+我在忙	wo zai mang	日常口语
+我马上来	wo ma shang lai	日常口语
+等一会儿	deng yi hui er	日常口语
+等我一会	deng wo yi hui	日常口语
+等我一下	deng wo yi xia	日常口语
+我一会儿到	wo yi hui er dao	日常口语
+我一会儿再说	wo yi hui er zai shuo	日常口语
+我晚点回你	wo wan dian hui ni	日常口语
+晚点回你	wan dian hui ni	日常口语
+回头再说	hui tou zai shuo	日常口语
+到时候再说	dao shi hou zai shuo	日常口语
+先这样	xian zhe yang	日常口语
+先不说了	xian bu shuo le	日常口语
+我先忙了	wo xian mang le	日常口语
+我先走了	wo xian zou le	日常口语
+我先睡了	wo xian shui le	日常口语
+我去忙了	wo qu mang le	日常口语
+我去吃饭了	wo qu chi fan le	日常口语
+我出去一下	wo chu qu yi xia	日常口语
+我出发了	wo chu fa le	日常口语
+我快到了	wo kuai dao le	日常口语
+到了告诉你	dao le gao su ni	日常口语
+到家说一声	dao jia shuo yi sheng	日常口语
+你到家了吗	ni dao jia le ma	日常口语
+你到了吗	ni dao le ma	日常口语
+你吃饭了吗	ni chi fan le ma	日常口语
+你吃了吗	ni chi le ma	日常口语
+吃过了吗	chi guo le ma	日常口语
+你睡了吗	ni shui le ma	日常口语
+你醒了吗	ni xing le ma	日常口语
+在睡觉吗	zai shui jiao ma	日常口语
+还没睡吗	hai mei shui ma	日常口语
+早点睡吧	zao dian shui ba	日常口语
+快去睡吧	kuai qu shui ba	日常口语
+你最近怎么样	ni zui jin zen me yang	日常口语
+你还好吗	ni hai hao ma	日常口语
+最近忙不忙	zui jin mang bu mang	日常口语
+最近在忙什么	zui jin zai mang shen me	日常口语
+好久没聊了	hao jiu mei liao le	日常口语
+最近在干嘛	zui jin zai gan ma	日常口语
+一切都好吗	yi qie dou hao ma	日常口语
+你怎么样	ni zen me yang	日常口语
+我挺好的	wo ting hao de	日常口语
+别客气啦	bie ke qi la	日常口语
+谢谢你啦	xie xie ni la	日常口语
+辛苦你了	xin ku ni le	日常口语
+真不好意思	zhen bu hao yi si	日常口语
+实在抱歉	shi zai bao qian	日常口语
+打扰一下	da rao yi xia	日常口语
+麻烦问一下	ma fan wen yi xia	日常口语
+可以的	ke yi de	日常口语
+没问题啊	mei wen ti a	日常口语
+当然可以	dang ran ke yi	日常口语
+必须可以	bi xu ke yi	日常口语
+真的假的	zhen de jia de	日常口语
+怎么可能	zen me ke neng	日常口语
+怎么回事	zen me hui shi	日常口语
+什么情况	shen me qing kuang	日常口语
+怎么了呢	zen me le ne	日常口语
+有什么事吗	you shen me shi ma	日常口语
+你在说什么	ni zai shuo shen me	日常口语
+什么意思	shen me yi si	日常口语
+行哦	xing o	日常口语
+我也是呢	wo ye shi ne	日常口语
+我也是哦	wo ye shi o	日常口语
+我觉得也是	wo jue de ye shi	日常口语
+我也觉得	wo ye jue de	日常口语
+我也这么想	wo ye zhe me xiang	日常口语
+我帮你看看	wo bang ni kan kan	日常口语
+我帮你看一下	wo bang ni kan yi xia	日常口语
+有什么需要	you shen me xu yao	日常口语
+有需要跟我说	you xu yao gen wo shuo	日常口语
+随时找我	sui shi zhao wo	日常口语
+你也是呀	ni ye shi ya	日常口语
+请多指教	qing duo zhi jiao	日常口语
+多多关照	duo duo guan zhao	日常口语
+欢迎欢迎	huan ying huan ying	日常口语
+欢迎加入	huan ying jia ru	日常口语
+有空一起吃饭	you kong yi qi chi fan	日常口语
+改天一起吃饭	gai tian yi qi chi fan	日常口语
+改天聚聚	gai tian ju ju	日常口语
+下次再聊	xia ci zai liao	日常口语
+晚安啦	wan an la	日常口语
+上午好	shang wu hao	日常口语
+假期快乐	jia qi kuai le	日常口语
+保重身体	bao zhong shen ti	日常口语
+别太辛苦	bie tai xin ku	日常口语
+想吃点什么	xiang chi dian shen me	日常口语
+想喝点什么	xiang he dian shen me	日常口语
+吃饱了吗	chi bao le ma	日常口语
+多喝点水	duo he dian shui	日常口语
+别着急吃	bie zhao ji chi	日常口语
+吃慢点	chi man dian	日常口语
+小心烫	xiao xin tang	日常口语
+趁热吃	chen re chi	日常口语
+味道不错	wei dao bu cuo	日常口语
+挺好吃的	ting hao chi de	日常口语
+太好吃了吧	tai hao chi le ba	日常口语
+天气怎么样	tian qi zen me yang	日常口语
+今天天气怎么样	jin tian tian qi zen me yang	日常口语
+明天天气怎么样	ming tian tian qi zen me yang	日常口语
+会下雨吗	hui xia yu ma	日常口语
+今天会下雨吗	jin tian hui xia yu ma	日常口语
+外面下雨了	wai mian xia yu le	日常口语
+带伞了吗	dai san le ma	日常口语
+别忘了带伞	bie wang le dai san	日常口语
+风好大	feng hao da	日常口语
+降温了	jiang wen le	日常口语
+升温了	sheng wen le	日常口语
+多穿点衣服	duo chuan dian yi fu	日常口语
+穿厚点	chuan hou dian	日常口语
+别感冒了	bie gan mao le	日常口语
+小心着凉	xiao xin zhao liang	日常口语
+你生病了吗	ni sheng bing le ma	日常口语
+好点了吗	hao dian le ma	日常口语
+好多了吗	hao duo le ma	日常口语
+吃药了吗	chi yao le ma	日常口语
+记得吃药	ji de chi yao	日常口语
+多注意休息	duo zhu yi xiu xi	日常口语
+不要太晚	bu yao tai wan	日常口语
+别太晚	bie tai wan	日常口语
+别熬夜了	bie ao ye le	日常口语
+记得早点睡	ji de zao dian shui	日常口语
+注意身体呀	zhu yi shen ti ya	日常口语
+快到家了	kuai dao jia le	日常口语
+到家了吗	dao jia le ma	日常口语
+慢点开	man dian kai	日常口语
+到了发消息	dao le fa xiao xi	日常口语
+到了给我打电话	dao le gei wo da dian hua	日常口语
+回头给你打电话	hui tou gei ni da dian hua	日常口语
+我一会儿给你打电话	wo yi hui er gei ni da dian hua	日常口语
+晚点给你打电话	wan dian gei ni da dian hua	日常口语
+发个消息	fa ge xiao xi	日常口语
+加个微信	jia ge wei xin	日常口语
+扫二维码	sao er wei ma	日常口语
+发我一下	fa wo yi xia	日常口语
+发我看看	fa wo kan kan	日常口语
+发我微信	fa wo wei xin	日常口语
+发我邮箱	fa wo you xiang	日常口语
+转发一下	zhuan fa yi xia	日常口语
+转发给我	zhuan fa gei wo	日常口语
+收到请回复	shou dao qing hui fu	日常口语
+看到请回复	kan dao qing hui fu	日常口语
+让我看看	rang wo kan kan	日常口语
+我看一下	wo kan yi xia	日常口语
+确认一下	que ren yi xia	日常口语
+核实一下	he shi yi xia	日常口语
+等一下我看看	deng yi xia wo kan kan	日常口语
+等一下我查查	deng yi xia wo zha zha	日常口语
+稍等我一下	shao deng wo yi xia	日常口语
+马上给你	ma shang gei ni	日常口语
+稍后发你	shao hou fa ni	日常口语
+稍后回复你	shao hou hui fu ni	日常口语
+# ===== 生活常用 =====
+充电线	chong dian xian	生活常用
+排插	pai cha	生活常用
+蓝牙耳机	lan ya er ji	生活常用
+无线网络	wu xian wang luo	生活常用
+没流量了	mei liu liang le	生活常用
+手机没电	shou ji mei dian	生活常用
+手机没电了	shou ji mei dian le	生活常用
+手机掉了	shou ji diao le	生活常用
+手机丢了	shou ji diu le	生活常用
+手机卡了	shou ji ka le	生活常用
+内存不足	nei cun bu zu	生活常用
+内存不够	nei cun bu gou	生活常用
+存储空间	cun chu kong jian	生活常用
+清理缓存	qing li huan cun	生活常用
+清理内存	qing li nei cun	生活常用
+重启手机	chong qi shou ji	生活常用
+重启一下	chong qi yi xia	生活常用
+信号不好	xin hao bu hao	生活常用
+信号差	xin hao cha	生活常用
+网速太慢	wang su tai man	生活常用
+网络卡了	wang luo ka le	生活常用
+网络卡顿	wang luo ka dun	生活常用
+连不上网	lian bu shang wang	生活常用
+登录不上	deng lu bu shang	生活常用
+登不进去	deng bu jin qu	生活常用
+密码忘了	mi ma wang le	生活常用
+忘记密码	wang ji mi ma	生活常用
+找回密码	zhao hui mi ma	生活常用
+修改密码	xiu gai mi ma	生活常用
+输入密码	shu ru mi ma	生活常用
+验证码是多少	yan zheng ma shi duo shao	生活常用
+收不到验证码	shou bu dao yan zheng ma	生活常用
+付款码	fu kuan ma	生活常用
+收款码	shou kuan ma	生活常用
+扫码支付	sao ma zhi fu	生活常用
+扫码付款	sao ma fu kuan	生活常用
+转账给你	zhuan zhang gei ni	生活常用
+转错账	zhuan cuo zhang	生活常用
+到账了吗	dao zhang le ma	生活常用
+退款到账	tui kuan dao zhang	生活常用
+申请退款	shen qing tui kuan	生活常用
+取消订单	qu xiao ding dan	生活常用
+快递单号	kuai di dan hao	生活常用
+快递到了	kuai di dao le	生活常用
+派送中	pai song zhong	生活常用
+已发货	yi fa huo	生活常用
+已签收	yi qian shou	生活常用
+签收一下	qian shou yi xia	生活常用
+取件码	qu jian ma	生活常用
+取件码是多少	qu jian ma shi duo shao	生活常用
+快递柜	kuai di gui	生活常用
+收货地址	shou huo di zhi	生活常用
+填地址	tian di zhi	生活常用
+地址发我	di zhi fa wo	生活常用
+发定位	fa ding wei	生活常用
+共享位置	gong xiang wei zhi	生活常用
+实时位置	shi shi wei zhi	生活常用
+位置共享	wei zhi gong xiang	生活常用
+开导航	kai dao hang	生活常用
+导航一下	dao hang yi xia	生活常用
+查路线	cha lu xian	生活常用
+多久到	duo jiu dao	生活常用
+还有多久	hai you duo jiu	生活常用
+还有多远	hai you duo yuan	生活常用
+堵车严重	du che yan zhong	生活常用
+路上堵车	lu shang du che	生活常用
+叫个车	jiao ge che	生活常用
+找车位	zhao che wei	生活常用
+机票预订	ji piao yu ding	生活常用
+随身行李	sui shen xing li	生活常用
+出发时间	chu fa shi jian	生活常用
+到达时间	dao da shi jian	生活常用
+预约门票	yu yue men piao	生活常用
+旅游攻略	lv you gong lve	生活常用
+行程安排	xing cheng an pai	生活常用
+会议纪要	hui yi ji yao	生活常用
+写报告	xie bao gao	生活常用
+改方案	gai fang an	生活常用
+项目进度	xiang mu jin du	生活常用
+提需求	ti xu qiu	生活常用
+改需求	gai xu qiu	生活常用
+联系电话	lian xi dian hua	生活常用
+联系方式	lian xi fang shi	生活常用
+劳动合同	lao dong he tong	生活常用
+五险一金	wu xian yi jin	生活常用
+公积金贷款	gong ji jin dai kuan	生活常用
+有点难受	you dian nan shou	生活常用
+预约挂号	yu yue gua hao	生活常用
+做体检	zuo ti jian	生活常用
+检查报告	jian cha bao gao	生活常用
+休息一下	xiu xi yi xia	生活常用
+外卖到了	wai mai dao le	生活常用
+取外卖	qu wai mai	生活常用
+要不要尝尝	yao bu yao chang chang	生活常用
+尝尝看	chang chang kan	生活常用
+推荐一下	tui jian yi xia	生活常用
+一共多少钱	yi gong duo shao qian	生活常用
+总共多少	zong gong duo shao	生活常用
+在哪里买	zai na li mai	生活常用
+有货吗	you huo ma	生活常用
+没货了	mei huo le	生活常用
+下单链接	xia dan lian jie	生活常用
+购买链接	gou mai lian jie	生活常用
+链接发我	lian jie fa wo	生活常用
+打扫卫生	da sao wei sheng	生活常用
+整理房间	zheng li fang jian	生活常用
+收拾东西	shou shi dong xi	生活常用
+# ===== 日常常用 =====
+改作业	gai zuo ye	日常常用
+期末考试	qi mo kao shi	日常常用
+期中考试	qi zhong kao shi	日常常用
+模拟考试	mo ni kao shi	日常常用
+毕业论文	bi ye lun wen	日常常用
+开学典礼	kai xue dian li	日常常用
+毕业典礼	bi ye dian li	日常常用
+入职培训	ru zhi pei xun	日常常用
+学习计划	xue xi ji hua	日常常用
+前段时间	qian duan shi jian	日常常用
+这段时间	zhe duan shi jian	日常常用
+有时候会	you shi hou hui	日常常用
+可能吧	ke neng ba	日常常用
+应该吧	ying gai ba	日常常用
+不用不用	bu yong bu yong	日常常用
+# ===== 现代常用 =====
+开源模型	kai yuan mo xing	现代常用
+推理模型	tui li mo xing	现代常用
+多模态模型	duo mo tai mo xing	现代常用
+生成模型	sheng cheng mo xing	现代常用
+语言模型	yu yan mo xing	现代常用
+神经网络	shen jing wang luo	现代常用
+强化学习	qiang hua xue xi	现代常用
+自然语言	zi ran yu yan	现代常用
+提示词工程	ti shi ci gong cheng	现代常用
+任务分解	ren wu fen jie	现代常用
+上下文窗口	shang xia wen chuang kou	现代常用
+推理速度	tui li su du	现代常用
+模型量化	mo xing liang hua	现代常用
+模型压缩	mo xing ya suo	现代常用
+端侧推理	duan ce tui li	现代常用
+离线模型	li xian mo xing	现代常用
+本地模型	ben di mo xing	现代常用
+个人信息	ge ren xin xi	现代常用
+隐私政策	yin si zheng ce	现代常用
+用户协议	yong hu xie yi	现代常用
+权限管理	quan xian guan li	现代常用
+系统权限	xi tong quan xian	现代常用
+通知权限	tong zhi quan xian	现代常用
+定位权限	ding wei quan xian	现代常用
+查找手机	cha zhao shou ji	现代常用
+屏幕共享	ping mu gong xiang	现代常用
+远程控制	yuan cheng kong zhi	现代常用
+语音输入	yu yin shu ru	现代常用
+语音识别	yu yin shi bie	现代常用
+语音转文字	yu yin zhuai wen zi	现代常用
+实时翻译	shi shi fan yi	现代常用
+同声传译	tong sheng chuan yi	现代常用
+录音转写	lu yin zhuan xie	现代常用
+文字识别	wen zi shi bie	现代常用
+扫码识别	sao ma shi bie	现代常用
+人脸识别	ren lian shi bie	现代常用
+指纹解锁	zhi wen jie suo	现代常用
+面容解锁	mian rong jie suo	现代常用
+密码解锁	mi ma jie suo	现代常用
+支付密码	zhi fu mi ma	现代常用
+自动填充	zi dong tian chong	现代常用
+自动保存	zi dong bao cun	现代常用
+本地存储	ben di cun chu	现代常用
+云端备份	yun duan bei fen	现代常用
+数据备份	shu ju bei fen	现代常用
+导入数据	dao ru shu ju	现代常用
+导出数据	dao chu shu ju	现代常用
+同步数据	tong bu shu ju	现代常用
+版本更新	ban ben geng xin	现代常用
+系统升级	xi tong sheng ji	现代常用
+软件更新	ruan jian geng xin	现代常用
+应用商店	ying yong shang dian	现代常用
+安装应用	an zhuang ying yong	现代常用
+卸载应用	xie zai ying yong	现代常用
+应用权限	ying yong quan xian	现代常用
+后台运行	hou tai yun xing	现代常用
+省电模式	sheng dian mo shi	现代常用
+深色模式	shen se mo shi	现代常用
+浅色模式	qian se mo shi	现代常用
+护眼模式	hu yan mo shi	现代常用
+睡眠模式	shui mian mo shi	现代常用
+勿扰模式	wu rao mo shi	现代常用
+静音模式	jing yin mo shi	现代常用
+响铃模式	xiang ling mo shi	现代常用
+# ===== 数量单位 =====
+万元	wan yuan	数量单位
+亿元	yi yuan	数量单位
+万亿元	wan yi yuan	数量单位
+亿美元	yi mei yuan	数量单位
+万美元	wan mei yuan	数量单位
+千元	qian yuan	数量单位
+百元	bai yuan	数量单位
+十元	shi yuan	数量单位
+一元	yi yuan	数量单位
+三元	san yuan	数量单位
+五元	wu yuan	数量单位
+百万	bai wan	数量单位
+千万	qian wan	数量单位
+亿万	yi wan	数量单位
+一百万	yi bai wan	数量单位
+一千万	yi qian wan	数量单位
+一亿	yi yi	数量单位
+十亿	shi yi	数量单位
+百亿	bai yi	数量单位
+千亿	qian yi	数量单位
+五万	wu wan	数量单位
+十万	shi wan	数量单位
+五十万	wu shi wan	数量单位
+五百万	wu bai wan	数量单位
+二十来个	er shi lai ge	数量单位
+四点十分	si dian shi fen	数量单位
+五点一刻	wu dian yi ke	数量单位
+六点二十	liu dian er shi	数量单位
+今晚八点	jin wan ba dian	数量单位
+明天上午	ming tian shang wu	数量单位
+明天下午	ming tian xia wu	数量单位
+今天下午	jin tian xia wu	数量单位
+今天晚上	jin tian wan shang	数量单位
+明天早上	ming tian zao shang	数量单位
+# ===== 社交娱乐 =====
+刷视频	shua shi pin	社交娱乐
+开直播	kai zhi bo	社交娱乐
+分享给	fen xiang gei	社交娱乐
+发朋友圈	fa peng you quan	社交娱乐
+拉群	la qun	社交娱乐
+踢出群	ti chu qun	社交娱乐
+撤回消息	che hui xiao xi	社交娱乐
+语音消息	yu yin xiao xi	社交娱乐
+未读消息	wei du xiao xi	社交娱乐
+消息免打扰	xiao xi mian da rao	社交娱乐
+置顶聊天	zhi ding liao tian	社交娱乐
+拍张照	pai zhang zhao	社交娱乐
+保存图片	bao cun tu pian	社交娱乐
+解压密码	jie ya mi ma	社交娱乐
+新建文件夹	xin jian wen jian jia	社交娱乐
+复制粘贴	fu zhi zhan tie	社交娱乐
+保存到相册	bao cun dao xiang ce	社交娱乐
+扫描文档	sao miao wen dang	社交娱乐
+拍照打卡	pai zhao da ka	社交娱乐
+排队等位	pai dui deng wei	社交娱乐
+取号	qu hao	社交娱乐
+# ===== 自然天气 =====
+天气预报	tian qi yu bao	自然天气
+空气质量	kong qi zhi liang	自然天气
+大风降温	da feng jiang wen	自然天气
+春暖花开	chun nuan hua kai	自然天气
+阴天转晴	yin tian zhuan qing	自然天气
+体感温度	ti gan wen du	自然天气
+# ===== 出行地点 =====
+高铁站	gao tie zhan	出行地点
+导航到	dao hang dao	出行地点
+定位到	ding wei dao	出行地点
+政务大厅	zheng wu da ting	出行地点
+奶茶店	nai cha dian	出行地点
+一次性筷子	yi ci xing kuai zi	出行地点
+起送价	qi song jia	出行地点
+# ===== 日常常用 =====
+岳父岳母	yue fu yue mu	日常常用
+公公婆婆	gong gong po po	日常常用
+兄弟姐妹	xiong di jie mei	日常常用
+哥哥姐姐	ge ge jie jie	日常常用
+弟弟妹妹	di di mei mei	日常常用
+老公老婆	lao gong lao po	日常常用
+生日蛋糕	sheng ri dan gao	日常常用
+# ===== 医疗健康 =====
+普通号	pu tong hao	医疗健康
+医保报销	yi bao bao xiao	医疗健康
+用法用量	yong fa yong liang	医疗健康
+生产日期	sheng chan ri qi	医疗健康
+测血糖	ce xue tang	医疗健康
+# ===== 日常常用 =====
+内推码	nei tui ma	日常常用
+薪资面议	xin zi mian yi	日常常用
+岗位职责	gang wei zhi ze	日常常用
+入职材料	ru zhi cai liao	日常常用
+打卡记录	da ka ji lu	日常常用
+出差费	chu chai fei	日常常用
+报销流程	bao xiao liu cheng	日常常用
+审批流程	shen pi liu cheng	日常常用
+抢课	qiang ke	日常常用
+错题本	cuo ti ben	日常常用
+# ===== 个人财务 =====
+余额不足	yu e bu zu	个人财务
+余额宝	yu e bao	个人财务
+转账记录	zhuan zhang ji lu	个人财务
+月账单	yue zhang dan	个人财务
+零钱通	ling qian tong	个人财务
+取消订阅	qu xiao ding yue	个人财务
+自动续费	zi dong xu fei	个人财务
+会员到期	hui yuan dao qi	个人财务
+# ===== 现代常用 =====
+智能生成	zhi neng sheng cheng	现代常用
+自动生成	zi dong sheng cheng	现代常用
+文案生成	wen an sheng cheng	现代常用
+图片生成	tu pian sheng cheng	现代常用
+视频生成	shi pin sheng cheng	现代常用
+代码生成	dai ma sheng cheng	现代常用
+翻译软件	fan yi ruan jian	现代常用
+离线词库	li xian ci ku	现代常用
+权限申请	quan xian shen qing	现代常用
+电池电量	dian chi dian liang	现代常用
+后台清理	hou tai qing li	现代常用
+系统更新	xi tong geng xin	现代常用
+恢复出厂设置	hui fu chu chang she zhi	现代常用
+恢复备份	hui fu bei fen	现代常用
+# ===== 日常口语 =====
+希望可以	xi wang ke yi	日常口语
+需不需要	xu bu xu yao	日常口语
+可不可以	ke bu ke yi	日常口语
+过一会儿	guo yi hui er	日常口语
+一个小时	yi ge xiao shi	日常口语
+以后再说	yi hou zai shuo	日常口语
+非常简单	fei chang jian dan	日常口语
+赢利	ying li	日常口语
+与会	yu hui	日常口语
+上年	shang nian	日常口语
+# ===== 数量单位 =====
+万平方米	wan ping fang mi	数量单位
+万公顷	wan gong qing	数量单位
+万立方米	wan li fang mi	数量单位
+亿立方米	yi li fang mi	数量单位
+万美金	wan mei jin	数量单位
+亿美金	yi mei jin	数量单位
+万英镑	wan ying bang	数量单位
+二十万	er shi wan	数量单位
+三万	san wan	数量单位
+四万	si wan	数量单位
+七万	qi wan	数量单位
+两万	liang wan	数量单位
+万亿	wan yi	数量单位
+一万	yi wan	数量单位
