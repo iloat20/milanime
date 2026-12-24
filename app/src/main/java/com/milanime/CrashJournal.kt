@@ -81,6 +81,7 @@ object CrashJournal {
             val sw = StringWriter()
             PrintWriter(sw).use { pw ->
                 pw.println("time=" + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date()))
+                pw.println("version=" + appVersion(app))
                 pw.println("device=" + Build.MANUFACTURER + " " + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT)
                 pw.println(note)
                 error.printStackTrace(pw)
@@ -93,6 +94,11 @@ object CrashJournal {
             } catch (_: Throwable) {}
         } catch (_: Throwable) {}
     }
+
+    private fun appVersion(context: Context): String = runCatching {
+        @Suppress("DEPRECATION")
+        context.applicationContext.packageManager.getPackageInfo(context.applicationContext.packageName, 0).versionName ?: "?"
+    }.getOrDefault("?")
 
     fun summary(context: Context): String {
         val stage = stageSummary(context)
@@ -107,6 +113,6 @@ object CrashJournal {
         } catch (_: Throwable) {
             "启动诊断：暂无异常记录"
         }
-        return stage + "\n" + crash
+        return "当前版本：${appVersion(context)}\n" + stage + "\n" + crash
     }
 }

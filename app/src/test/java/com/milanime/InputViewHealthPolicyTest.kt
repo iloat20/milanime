@@ -19,6 +19,9 @@ class InputViewHealthPolicyTest {
             File("app/src/main/java/com/milanime/ImeService.kt"),
         ).first { it.exists() }.readText()
         assertTrue(src.contains("override fun onEvaluateFullscreenMode(): Boolean = false"))
+        assertTrue(src.contains("override fun onConfigureWindow("))
+        assertTrue(src.contains("enforceBottomWrapWindow("))
+        assertTrue(src.contains("onWindowShown"))
     }
 
     @Test fun zeroSizeOrTooTallFallsBack() {

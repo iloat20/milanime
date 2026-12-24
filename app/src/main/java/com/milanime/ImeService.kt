@@ -793,6 +793,39 @@ class ImeService : InputMethodService() {
      */
     override fun onEvaluateFullscreenMode(): Boolean = false
 
+    /**
+     * 即使框架/OEM 仍按全屏模式回调，也强制输入法窗口保持底部 WRAP_CONTENT。
+     * 部分 ColorOS / 全屏 App 会忽略 onEvaluateFullscreenMode 的返回值，
+     * 把窗口设成 MATCH_PARENT，导致输入视图高度等于整屏并触发安全键盘兜底。
+     */
+    override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
+        super.onConfigureWindow(win, false, isCandidatesOnly)
+        try {
+            win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            win.setGravity(Gravity.BOTTOM)
+        } catch (t: Throwable) {
+            CrashJournal.record(applicationContext, t, "onConfigureWindow.forceWrap")
+        }
+    }
+
+    /** 把输入法窗口从误设的全屏高度纠正回底部 WRAP_CONTENT（仅属性异常时触发）。 */
+    private fun enforceBottomWrapWindow(note: String) {
+        try {
+            val win = window?.window ?: return
+            val lp = win.attributes
+            if (lp.height != WindowManager.LayoutParams.WRAP_CONTENT || isFullscreenMode) {
+                win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+                win.setGravity(Gravity.BOTTOM)
+                CrashJournal.markStage(
+                    applicationContext,
+                    "$note oldH=${lp.height} oldGravity=${lp.gravity} fullscreen=$isFullscreenMode"
+                )
+            }
+        } catch (t: Throwable) {
+            CrashJournal.record(applicationContext, t, "enforceBottomWrapWindow")
+        }
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         if (HidePolicy.shouldSuppressStartView()) {
@@ -979,7 +1012,12 @@ class ImeService : InputMethodService() {
     /** 使尚未触发的首帧健康检查失效（切设置/隐藏窗口/切换视图） */
     private fun cancelHealthCheck() { healthCheckGeneration++ }
 
-    private fun verifyInputViewShown(view: View, attempt: Int = 0, gen: Long = healthCheckGeneration) {
+    private fun verifyInputViewShown(
+        view: View,
+        attempt: Int = 0,
+        gen: Long = healthCheckGeneration,
+        tallHealAttempts: Int = 0,
+    ) {
         view.postDelayed({
             if (destroyed || gen != healthCheckGeneration) return@postDelayed
             val current: View? = inputView
@@ -1000,14 +1038,28 @@ class ImeService : InputMethodService() {
             val screenH = resources.displayMetrics.heightPixels
             val tooTall = InputViewHealthPolicy.isTooTall(h, screenH)
             val shouldFallback = InputViewHealthPolicy.shouldFallback(w, h, view.isShown, screenH, winVisible)
-            CrashJournal.markStage(applicationContext, "inputview.firstFrame ${w}x$h shown=${view.isShown} tooTall=$tooTall fallback=$shouldFallback")
+            CrashJournal.markStage(applicationContext, "inputview.firstFrame ${w}x$h shown=${view.isShown} tooTall=$tooTall fallback=$shouldFallback fullscreen=$isFullscreenMode")
+            // 高度异常先纠正窗口高度（全屏/横屏时系统可能把 IME 窗口设成 MATCH_PARENT），
+            // 等一帧重新测量后再判断，避免直接切到同样会被拉高的安全键盘。
+            if (tooTall && tallHealAttempts < 1 && view !is SafeInputView) {
+                enforceBottomWrapWindow("inputview.firstFrame.tooTall")
+                view.requestLayout()
+                view.postDelayed({
+                    if (destroyed || gen != healthCheckGeneration) return@postDelayed
+                    verifyInputViewShown(view, 0, gen, tallHealAttempts + 1)
+                }, 120L)
+                return@postDelayed
+            }
             if (!shouldFallback) return@postDelayed
             // 记录/切换前再次确认仍处于当前输入态、仍是当前视图、窗口可见
             if (destroyed || gen != healthCheckGeneration || inputView !== view || !view.isShown || view.windowVisibility != View.VISIBLE) return@postDelayed
             if (!InputViewHealthPolicy.canRecordFailure(w, h, view.isShown, winVisible)) return@postDelayed
             CrashJournal.record(
                 applicationContext,
-                IllegalStateException("输入视图尺寸异常 ${w}x$h shown=${view.isShown} tooTall=$tooTall"),
+                IllegalStateException(
+                    "输入视图尺寸异常 ${w}x$h shown=${view.isShown} tooTall=$tooTall " +
+                        "screenH=$screenH fullscreen=$isFullscreenMode winH=${window?.window?.attributes?.height}"
+                ),
                 "inputview.firstFrame"
             )
             if (view is SafeInputView) {
@@ -1255,6 +1307,8 @@ class ImeService : InputMethodService() {
     /** 系统深浅色切换时实时刷新（键盘正在显示也能立即换肤） */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // 旋转/进入全屏时系统可能重新布局 IME 窗口，延迟一帧纠正
+        mainHandler.post { enforceBottomWrapWindow("onConfigurationChanged") }
         val night = systemNightMode(newConfig)
         if (night == darkTheme) return
         setupGlass(night)
@@ -1348,6 +1402,8 @@ class ImeService : InputMethodService() {
 
     override fun onWindowShown() {
         super.onWindowShown()
+        // 兜底纠正：窗口刚显示时再确认一次不是 MATCH_PARENT 全屏高度
+        enforceBottomWrapWindow("onWindowShown")
         // 每次呼出键盘都重读透明度/模糊并刷新面板（跨进程设置改动即时生效，无需重开键盘）
         applyAppearance()
         inputView?.setWindowVisible(true)
