@@ -180,6 +180,7 @@ PROJECT_PIN_WEIGHT = 400_000
 PROJECT_LONG_PHRASE_MIN = 12_000
 PROJECT_LONG_PHRASE_LEN = 4
 PROJECT_LONG_PHRASE_STEP = 2_000
+PROJECT_DAILY_PHRASE_MIN = 16_000
 
 # 类别语义先验：只做粗粒度的领域/用法倾斜，不替代词频。
 # 同一类别内完全由 wordfreq zipf 决定相对顺序；新增词条无需再手写权重档位。
@@ -194,6 +195,15 @@ CATEGORY_PRIOR: dict[str, float] = {
     "金融经济": 1.8,
     "日常高频": 1.0,
     "日常常用": 1.5,
+    "日常口语": 1.6,
+    "生活常用": 1.5,
+    "现代常用": 1.6,
+    "数量单位": 1.5,
+    "社交娱乐": 1.4,
+    "自然天气": 1.2,
+    "出行地点": 1.1,
+    "医疗健康": 1.3,
+    "个人财务": 1.5,
     "日常问候": 0.9,
     "日常地点": 0.8,
     "常用词": 1.4,
@@ -234,6 +244,10 @@ def project_auto_weight(word: str, zipf: float, category: str, priority: str = "
             + max(0, len(word) - PROJECT_LONG_PHRASE_LEN) * PROJECT_LONG_PHRASE_STEP
         )
         weight = max(weight, phrase_floor)
+    # 精选日常口语句：无论 wordfreq 是否收录，4 字以上都保底到 16,000，
+    # 避免「你吃饭了吗 / 天气怎么样」等短句权重只有 10~20 被单字/碎片切分压掉。
+    if category == "日常口语" and len(word) >= PROJECT_LONG_PHRASE_LEN:
+        weight = max(weight, PROJECT_DAILY_PHRASE_MIN)
     return int(round(min(PROJECT_AUTO_MAX, max(PROJECT_AUTO_MIN, weight))))
 
 
