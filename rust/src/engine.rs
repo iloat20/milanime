@@ -29,7 +29,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_3_5";
+pub const DICT_CONTENT_ID: &str = "dict-v2_3_6";
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -1926,6 +1926,18 @@ fn enforce_snapshot_layers(snap: &mut UiSnapshot) {
 
 /// 把重排层的候选池 log Z 精排应用到快照（权重缺失或未启用时原样返回）。
 /// v0.9.96：签名缓存改为哈希签名，命中/未命中都不再 clone preedit/候选 Vec。
+/// 纯声母且不少于 4 个音节（如 h'h'x'x、n'h'b'j）的简拼跳过神经重排。
+fn pure_initial_long_skip_rerank(preedit: &str) -> bool {
+    let mut count = 0usize;
+    for seg in preedit.split('\'').filter(|s| !s.is_empty()) {
+        if seg.len() != 1 || !seg.bytes().all(|b| b.is_ascii_lowercase()) {
+            return false;
+        }
+        count += 1;
+    }
+    count >= 4
+}
+
 fn rerank_snapshot_buf(
     reranker: &mut Option<Reranker>,
     context: &mut String,
@@ -1937,6 +1949,13 @@ fn rerank_snapshot_buf(
     }
     let neural_enabled = NEURAL_ENABLED.with(|c| c.get());
     if !neural_enabled {
+        *last_rerank_key = None;
+        return;
+    }
+    // 纯声母长简拼（4 段及以上，如 h'h'x'x）的候选歧义来自同声母词条竞争，
+    // 字典权重/组合排序才准确；36KB 神经重排对小模型未见过的高歧义缩写会误判，
+    // 曾把高频整词「好好休息」从第 2 位压到第 7 位。此类输入跳过神经重排。
+    if pure_initial_long_skip_rerank(&snap.preedit) {
         *last_rerank_key = None;
         return;
     }
@@ -3420,6 +3439,15 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pure_initial_long_inputs_skip_neural_rerank() {
+        assert!(super::pure_initial_long_skip_rerank("h'h'x'x"));
+        assert!(super::pure_initial_long_skip_rerank("n'h'b'j"));
+        assert!(!super::pure_initial_long_skip_rerank("h'h'x"));
+        assert!(!super::pure_initial_long_skip_rerank("ni'hao"));
+        assert!(!super::pure_initial_long_skip_rerank("ni'h'b'j"));
+        assert!(!super::pure_initial_long_skip_rerank(""));
+    }
     use super::*;
 
     #[test]

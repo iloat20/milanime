@@ -28,7 +28,7 @@ object DictInstaller {
     private const val TAG = "milanime"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.3.5"
+    const val DATA_VERSION = "2.3.6"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
@@ -64,13 +64,13 @@ object DictInstaller {
      */
     internal val RUNTIME_FINGERPRINTS = listOf(
         AssetFingerprint("msime-pinyin.db", 2_338_816L, "23454b234c6691fa8d48148322eadf9e955b8bbbcb4bc8beff6d97c0a12e0dd2"),
-        AssetFingerprint("msime-pinyin.qj", 18_908_032L, "7a44a3dbbaa71287492e71ce2582ead3d7a3f8bc58fd1f5abdec13decfc918a0"),
+        AssetFingerprint("msime-pinyin.qj", 18_910_436L, "ac92850c73daf7b1314855a80fd73936388f00f3066329f6618a852efc5a92c2"),
         AssetFingerprint("msime-english.db", 28_672L, "925037df91ebf9f027ad25f9dd68501eb3135d64b053de27fd931d2e9f4b7e6b"),
         AssetFingerprint("msime-scowl_Copyright.txt", 4_028L, "586063cc4345559d5347c6cdb73fbb4d1261118bb009a03530754df004419193"),
         AssetFingerprint("msime-bigram.bin", 6_000_016L, "66dc9b78392fbc0bc9724ba43424b30d69eea8ec667875adf719d2adddcc9504"),
         AssetFingerprint("msime-trigram.bin", 6_000_016L, "8e5a6df381dd1f33721ff77bd488132b19655c4a91a39d0966241b34803c3511"),
         AssetFingerprint(SENTENCE_MODEL_FILE, SENTENCE_MODEL_BYTES, "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"),
-        AssetFingerprint("msime-nextword.bin", 2_103_303L, "81e1d455dac913ad66ca1eb884cf07ba90d0df445351dab0948980c705eeadfa"),
+        AssetFingerprint("msime-nextword.bin", 2_104_241L, "a353b01fa88a2979728133a7b9bd8921ed36dc72d3f61fcb9e12f76339d8aeba"),
     )
     internal val RERANK_FINGERPRINT = AssetFingerprint(
         RERANK_FILE, RERANK_FILE_BYTES, "4c326243b1c04d37e037199ddbeb5506caba110ed574cb5de93bbb86212e7bee"

@@ -87,3 +87,9 @@ bash scripts/rebuild-lexicon.sh              # 合并原创词表并重建 full.
 - `lexicon_clean.py`：`地名` 1.0→2.0；`公司财报` 2.5→1.4、`股市交易` 2.2→1.5、`交易盘口` 2.0→1.4、`基金理财` 2.4→1.6、`银行宏观` 2.2→1.6。
 - `common_lexicon.tsv`：补入「日期」「星期」「我喜欢你」。
 - 重建后 `.qj` 18,908,032 B（SHA-256 `7a44a3dbbaa71287492e71ce2582ead3d7a3f8bc58fd1f5abdec13decfc918a0`），`msime-nextword.bin` 2,103,303 B（SHA-256 `81e1d455dac913ad66ca1eb884cf07ba90d0df445351dab0948980c705eeadfa`），完整词库 407,858 行。
+
+## v0.9.173 日常口语短语扩充（DATA_VERSION 2.3.6）
+
+- `common_lexicon.tsv`：新增 162 条日常口语/问候/短句（好好休息、好好吃饭、好好睡觉、好好生活、辛苦了、早点休息、注意身体、多喝热水等）。
+- `msime-pinyin.qj`：407,903 条，18,910,436 B，SHA-256 `ac92850c73daf7b1314855a80fd73936388f00f3066329f6618a852efc5a92c2`。
+- `msime-nextword.bin`：43,012 条 / 16,626 前词，2,104,241 B，SHA-256 `a353b01fa88a2979728133a7b9bd8921ed36dc72d3f61fcb9e12f76339d8aeba`。

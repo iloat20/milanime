@@ -55,11 +55,11 @@ class EngineOrderingTest {
         val engine = File("../rust/src/engine.rs").readText()
         val gradle = File("../app/build.gradle.kts").readText()
         val idx = File("src/main/assets/dict/msime-pinyin.qj")
-        assertTrue(installer.contains("DATA_VERSION = \"2.3.5\""))
-        assertTrue(installer.contains("AssetFingerprint(\"msime-pinyin.qj\", 18_908_032L"))
-        assertTrue(engine.contains("DICT_CONTENT_ID: &str = \"dict-v2_3_5\""))
-        assertTrue(gradle.contains("versionCode = 213"))
-        assertTrue(gradle.contains("versionName = \"0.9.172\""))
-        assertTrue("索引实际字节与常量一致", idx.length() == 18_908_032L)
+        assertTrue(installer.contains("DATA_VERSION = \"2.3.6\""))
+        assertTrue(installer.contains("AssetFingerprint(\"msime-pinyin.qj\", 18_910_436L"))
+        assertTrue(engine.contains("DICT_CONTENT_ID: &str = \"dict-v2_3_6\""))
+        assertTrue(gradle.contains("versionCode = 214"))
+        assertTrue(gradle.contains("versionName = \"0.9.173\""))
+        assertTrue("索引实际字节与常量一致", idx.length() == 18_910_436L)
     }
 }
