@@ -345,3 +345,50 @@ fn first_choice_accuracy_for_typo_shorthand_and_modern_phrases() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn internet_slang_2026_first_choice_and_short_word_safety() {
+    let (work, dict) = setup_dict("internet-slang-v181");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // 2026 流行语/网络常用词：整词应直接进入精确首位，不靠临时拼接。
+    for (input, expected) in [
+        ("ciyuan", "词元"),
+        ("shoucuo", "手搓"),
+        ("hangbaole", "夯爆了"),
+        ("bushaoxin", "不烧心"),
+        ("zhongguogouwukaixiang", "中国购物开箱"),
+        ("dajieguo", "大结果"),
+        ("yirengongsi", "一人公司"),
+        ("ainilaoji", "爱你老己"),
+        ("shuziyuangong", "数字员工"),
+        ("duanju", "短剧"),
+        ("weiduanju", "微短剧"),
+        ("manju", "漫剧"),
+        ("damoxing", "大模型"),
+        ("qingxujiazhi", "情绪价值"),
+        ("huorengan", "活人感"),
+        ("songchigan", "松弛感"),
+        ("banwei", "班味"),
+        ("xianyanbao", "显眼包"),
+        ("xiexiu", "邪修"),
+        ("saiboduizhang", "赛博对账"),
+        ("yiduluanhui", "已读乱回"),
+        ("chongshangresou", "冲上热搜"),
+    ] {
+        let snap = type_snapshot(input);
+        assert_top(&snap, expected, input);
+    }
+
+    // 2 字网络词权重封顶：搭子要进前排，但不能抢走更高频的「打字」首选。
+    let dazi = type_snapshot("dazi");
+    assert_top(&dazi, "打字", "dazi");
+    assert!(
+        dazi.candidates.iter().take(5).any(|w| w == "搭子"),
+        "dazi 前排应保留网络词 搭子: {:?}",
+        dazi.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}

@@ -35,6 +35,11 @@
       "id": "modern_v5",
       "path": "tools/lexicon/modern_common_v5.tsv",
       "license": "project"
+    },
+    {
+      "id": "internet_v6",
+      "path": "tools/lexicon/internet_common_v6.tsv",
+      "license": "project"
     }
   ],
   "wordfreq_lang": "zh"
