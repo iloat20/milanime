@@ -26,4 +26,43 @@ class KeyboardGeometryV0993Test {
             assertTrue("按键可点高度不下探", keyH >= 40f * d)
         }
     }
+
+    @Test fun landscapeCapsKeyboardToLessThanScreenHeight() {
+        // OPPO PLJ110 横屏：1256x2760 屏，横屏宽 2620px、高 1256px、density 3.25。
+        // 旧实现只按宽度算键高，4 行键 × 84dp 上限把键盘撑到 1256px，触发 tooTall 误切安全键盘。
+        val d = 3.25f
+        val w = 2620f
+        val screenH = 1256f
+        val uncapped = KeyboardView.keyboardHeightPx(w, d, 1f, 4)
+        assertTrue("旧逻辑会撑到接近整屏", uncapped >= screenH * 0.9f)
+
+        val folded = CandidateSpacing.foldedBarHeightDp() * d
+        val cap = KeyboardView.landscapeKeyboardMaxHeightPx(screenH, d)
+        val capped = KeyboardView.keyboardHeightPx(
+            w, d, 1f, 4,
+            maxHeightPx = cap,
+            topPadDp = KeyboardView.LANDSCAPE_TOP_PAD_DP,
+            bottomPadDp = KeyboardView.LANDSCAPE_BOTTOM_PAD_DP,
+            rowGapDp = KeyboardView.LANDSCAPE_ROW_GAP_DP,
+        )
+        assertTrue("候选栏 + 横屏键盘总高不超过屏幕 58%", capped + folded <= screenH * 0.58f + 0.5f)
+        assertTrue("远低于 75% 高度守门阈值", capped + folded < screenH * 0.75f)
+        assertTrue("横屏触控高度不低于 36dp", capped / 4f >= 36f * d - 0.5f)
+    }
+
+    @Test fun landscapeFiveRowEmojiPageStillAvoidsFallbackThreshold() {
+        val d = 3.25f
+        val screenH = 1256f
+        val folded = CandidateSpacing.foldedBarHeightDp() * d
+        val cap = KeyboardView.landscapeKeyboardMaxHeightPx(screenH, d)
+        val h = KeyboardView.keyboardHeightPx(
+            2620f, d, 1f, 5,
+            maxHeightPx = cap,
+            topPadDp = KeyboardView.LANDSCAPE_TOP_PAD_DP,
+            bottomPadDp = KeyboardView.LANDSCAPE_BOTTOM_PAD_DP,
+            rowGapDp = KeyboardView.LANDSCAPE_ROW_GAP_DP,
+        )
+        assertTrue("5 行表情页也不超过 70% 屏高", h + folded <= screenH * 0.70f)
+    }
+
 }
