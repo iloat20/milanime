@@ -785,6 +785,14 @@ class ImeService : InputMethodService() {
         inputView?.clearInlineSuggestions()
     }
 
+    /**
+     * 禁用系统全屏提取模式（横屏 / 全屏 App 会触发）：
+     * 默认实现在横屏时把输入法切到 extract 全屏布局，输入视图会被拉成接近整屏高，
+     * 触发首帧高度守门并误切到 SafeInputView（用户看到“安全键盘”）。
+     * 米兰键盘自身按屏幕底部高度布局，始终返回 false 以保持正常底部键盘。
+     */
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         if (HidePolicy.shouldSuppressStartView()) {
