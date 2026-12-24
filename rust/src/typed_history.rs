@@ -42,6 +42,20 @@ fn is_pure_ascii(word: &str) -> bool {
         .all(|c| c.is_ascii_alphabetic() || c == '\'' || c == '-')
 }
 
+/// 纯声母简拼（如 `h'h'x'x` / `nh`）：每段恰好一个 ASCII 小写字母且至少两段。
+/// 这类输入歧义极高，历史记忆里缺失于当前静态候选的合成短语不得越级置顶，
+/// 否则一次误选/旧合成结果会永久压住「好好学习」等词库整词。
+fn is_pure_initial_preedit(preedit: &str) -> bool {
+    let mut count = 0usize;
+    for seg in preedit.split('\'').filter(|s| !s.is_empty()) {
+        if seg.len() != 1 || !seg.bytes().all(|b| b.is_ascii_lowercase()) {
+            return false;
+        }
+        count += 1;
+    }
+    count >= 2
+}
+
 /// 对应 Kotlin `TypedHistory.isPromotable`：
 /// 记忆词非空且未隐藏；非纯 ASCII 直接允许；纯 ASCII 必须与去掉撇号的 preedit 忽略大小写一致。
 pub fn is_promotable(preedit: &str, remembered: &str, hidden: &HashSet<String>) -> bool {
@@ -97,6 +111,11 @@ pub fn promote_in_place(
             true
         }
         None => {
+            // 纯声母简拼不做缺失词合成置顶：保留静态/简拼整词排序，
+            // 避免历史误选（例如 h'h'x'x 下曾上屏的合成短语）长期占据首位。
+            if is_pure_initial_preedit(preedit) {
+                return false;
+            }
             words.insert(0, remembered.clone());
             if aligned {
                 sources.insert(0, DYNAMIC);
@@ -112,7 +131,7 @@ pub fn promote_in_place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::candidate_ranker::{CORRECTION, EXACT, PREDICTION};
+    use crate::candidate_ranker::{CORRECTION, EXACT, JIANPIN, PREDICTION};
 
     fn s(items: &[&str]) -> Vec<String> {
         items.iter().map(|x| (*x).to_owned()).collect()
@@ -192,4 +211,17 @@ mod tests {
         let mut synth = Vec::new();
         assert!(!promote_in_place("ce", &mut words, &mut sources, &h, &hidden, &mut synth));
     }
+    #[test]
+    fn pure_initial_does_not_insert_missing_remembered_phrase() {
+        let h = history(&[("h'h'x'x", "和回学校")]);
+        let hidden = HashSet::new();
+        let mut words = s(&["好好学习", "好好休息"]);
+        let mut sources = vec![JIANPIN, JIANPIN];
+        let mut synth = Vec::new();
+        assert!(!promote_in_place("h'h'x'x", &mut words, &mut sources, &h, &hidden, &mut synth));
+        assert_eq!(words, s(&["好好学习", "好好休息"]));
+        assert!(synth.is_empty());
+        // 普通全拼仍保持记忆词置顶能力（由现有用例覆盖）。
+    }
+
 }
