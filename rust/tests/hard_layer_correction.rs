@@ -66,12 +66,14 @@ fn exact_candidates_stay_first_across_clean_and_noisy_inputs() {
         assert_eq!(snap.candidates.first().map(String::as_str), Some(expected), "{input} 精确首选不得被覆盖: {:?}", snap.candidates.first());
         assert_eq!(snap.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_EXACT), "{input} 首选来源应为精确");
     }
-    // 带多余字母的笔误：原始输入可精确读成“中国哦”，纠错/补全“中国”不得压过精确整句。
+    // 带多余尾字母的笔误：多打的尾字母硬拼成的字面句（“中国哦”）降为动态层，
+    // 删去重复字母后的纠错整词「中国」居首，不得被字面句压住。
     let dup = type_snapshot("zhongguoo");
     assert_non_decreasing(&dup, "zhongguoo");
-    assert_eq!(dup.candidates.first().map(String::as_str), Some("中国哦"), "zhongguoo 精确整句必须保持首位: {:?}", dup.candidates);
-    if let Some(pos) = dup.candidates.iter().position(|w| w == "中国") {
-        assert!(layers(&dup)[pos] >= 1, "中国 是补全/纠错读法，不得进入精确桶");
+    assert_eq!(dup.candidates.first().map(String::as_str), Some("中国"), "zhongguoo 首选应为纠错整词 中国: {:?}", dup.candidates);
+    assert_eq!(dup.sources.first().copied(), Some(milanime::engine::CAND_SOURCE_CORRECTION));
+    if let Some(pos) = dup.candidates.iter().position(|w| w == "中国哦") {
+        assert!(layers(&dup)[pos] >= 3, "字面多打句 中国哦 应降为动态层，不得进入精确桶");
     }
     // 模糊音串：模糊整词与精确同层按词频竞争，zongguo 的「中国」应压过低质替补整句。
     let fuzzy = type_snapshot("zongguo");

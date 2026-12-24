@@ -310,3 +310,38 @@ fn dense_exact_keys_and_jianpin_still_surface_lexicon_words() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn first_choice_accuracy_for_typo_shorthand_and_modern_phrases() {
+    let (work, dict) = setup_dict("first-choice-v180");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // 重复尾字母笔误：纠错整词必须压过多打字母硬拼出的字面句。
+    for (input, expected) in [
+        ("zhongguoo", "中国"),
+        ("shijiee", "世界"),
+        ("wanshanghaoo", "晚上好"),
+    ] {
+        let snap = type_snapshot(input);
+        assert_top(&snap, expected, input);
+    }
+
+    // 双字母简拼与常见歧义键：超高频率词/现代常用词应居首。
+    for (input, expected) in [("wn", "我们"), ("sm", "什么"), ("xq", "星期")] {
+        let snap = type_snapshot(input);
+        assert_top(&snap, expected, input);
+    }
+
+    // 现代技术/日常搭配：词库真实整词与常见短语优先于同音碎片拼接。
+    for (input, expected) in [
+        ("woxihuandazhongwen", "我喜欢打中文"),
+        ("bangzhuwanchengyijiankunnanrenwu", "帮助完成一件困难任务"),
+        ("zhongwenshurufadedifangzhishi", "中文输入法的地方知识"),
+    ] {
+        let snap = type_snapshot(input);
+        assert_top(&snap, expected, input);
+    }
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
