@@ -235,14 +235,14 @@ class KeyboardView(context: Context) : View(context) {
     /** 键间距：4dp（参考图 17.5px 四舍五入） */
     private val gapDp = GAP_DP
 
-    /** 行间距：9dp（参考图 34.3px 四舍五入） */
-    private val rowGapDp = ROW_GAP_DP
+    /** 行间距：竖屏 9dp；横屏紧凑 5dp（与 top/bottom 留白一起给横屏键高让出空间） */
+    private var rowGapDp = ROW_GAP_DP
 
-    /** 键盘顶部留白：5dp */
-    private val topPadDp = TOP_PAD_DP
+    /** 键盘顶部留白：竖屏 5dp；横屏紧凑 3dp */
+    private var topPadDp = TOP_PAD_DP
 
-    /** 键盘底部留白：v0.9.93 由 19.6dp 降为 13dp（整体键盘矮 6.6dp，键高/键帽比例不变） */
-    private val bottomPadDp = BOTTOM_PAD_DP
+    /** 键盘底部留白：v0.9.93 由 19.6dp 降为 13dp（整体键盘矮 6.6dp，键高/键帽比例不变）；横屏 5dp */
+    private var bottomPadDp = BOTTOM_PAD_DP
 
     /** 键帽圆角：7.5dp（参考图 22px） */
     private val keyRadiusDp = 7.5f
@@ -752,13 +752,49 @@ class KeyboardView(context: Context) : View(context) {
     // ---------- 测量与布局 ----------
 
     /** 由宽度反推键宽与键高：键高 = 键宽 × 1.4118，与参考图一致 */
-    private fun keyMetrics(w: Float): Pair<Float, Float> = keyMetricsFor(w, density, heightScale)
+    /** 横屏时按屏幕高度约束键盘总面板（含候选栏）占比，避免键高随屏幕宽度拉满整屏。 */
+    private fun syncOrientationMetrics() {
+        val dm = resources.displayMetrics
+        val landscape = dm.widthPixels > dm.heightPixels
+        rowGapDp = if (landscape) LANDSCAPE_ROW_GAP_DP else ROW_GAP_DP
+        topPadDp = if (landscape) LANDSCAPE_TOP_PAD_DP else TOP_PAD_DP
+        bottomPadDp = if (landscape) LANDSCAPE_BOTTOM_PAD_DP else BOTTOM_PAD_DP
+    }
+
+    private fun landscapeKeyboardCapPx(): Float {
+        val dm = resources.displayMetrics
+        if (dm.widthPixels <= dm.heightPixels) return Float.MAX_VALUE
+        return landscapeKeyboardMaxHeightPx(dm.heightPixels.toFloat(), density)
+    }
+
+    private fun currentKeyboardHeightPx(widthPx: Float, rows: Int): Float =
+        keyboardHeightPx(
+            widthPx = widthPx,
+            density = density,
+            heightScale = heightScale,
+            rows = rows,
+            maxHeightPx = landscapeKeyboardCapPx(),
+            topPadDp = topPadDp,
+            bottomPadDp = bottomPadDp,
+            rowGapDp = rowGapDp,
+        )
+
+    private fun keyMetrics(w: Float): Pair<Float, Float> {
+        val n = rows.size.coerceAtLeast(4)
+        val cap = landscapeKeyboardCapPx()
+        val fixed = (topPadDp + bottomPadDp + rowGapDp * (n - 1)) * density
+        val maxKeyH = if (cap == Float.MAX_VALUE) Float.MAX_VALUE else ((cap - fixed) / n).coerceAtLeast(0f)
+        val portrait = keyMetricsFor(w, density, heightScale)
+        if (maxKeyH == Float.MAX_VALUE) return portrait
+        return keyMetricsFor(w, density, heightScale, maxKeyH)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        syncOrientationMetrics()
         val width = MeasureSpec.getSize(widthMeasureSpec)
         // 按当前页实际行数算高（表情页是 4 行表情 + 1 行底部功能行 = 5 行，不能再写死 4 行，否则末行被裁）
         val n = rows.size.coerceAtLeast(4)
-        val desired = keyboardHeightPx(width.toFloat(), density, heightScale, n).toInt()
+        val desired = currentKeyboardHeightPx(width.toFloat(), n).toInt()
         setMeasuredDimension(width, resolveSize(desired, heightMeasureSpec))
     }
 
@@ -771,6 +807,7 @@ class KeyboardView(context: Context) : View(context) {
     /** 按当前宽度重算当前页每个键的矩形：行内按权重铺开，整行居中 */
     private fun layoutKeys(w: Float) {
         if (w <= 0f) return
+        syncOrientationMetrics()
         val (unitW, keyH) = keyMetrics(w)
         val usableW = w - sidePad * 2f * density
         // v0.9.86 数字页：1-9 三列等宽网格；0 与 8 同格（同宽高同 x），删除与 9 同格，
@@ -1722,19 +1759,54 @@ class KeyboardView(context: Context) : View(context) {
         const val BOTTOM_PAD_DP = 13f
         const val KEY_ASPECT = 1.4118f
 
-        /** 键宽/键高计算：键高 = 键宽 × 1.4118 × 高度倍率，保持原有键帽比例与触控矩形。 */
-        fun keyMetricsFor(widthPx: Float, density: Float, heightScale: Float): Pair<Float, Float> {
+        /** 横屏紧凑纵向留白：保证候选栏 + 键盘总高不超过屏幕 58%，同时尽量保住键高。 */
+        const val LANDSCAPE_TOP_PAD_DP = 3f
+        const val LANDSCAPE_BOTTOM_PAD_DP = 5f
+        const val LANDSCAPE_ROW_GAP_DP = 5f
+        const val LANDSCAPE_PANEL_MAX_FRACTION = 0.58f
+        const val LANDSCAPE_MIN_KEY_HEIGHT_DP = 36f
+
+        /** 横屏键盘可用最大高度（px）：屏高 58% - 折叠候选栏高度。 */
+        fun landscapeKeyboardMaxHeightPx(screenHeightPx: Float, density: Float): Float =
+            (screenHeightPx * LANDSCAPE_PANEL_MAX_FRACTION - CandidateSpacing.foldedBarHeightDp() * density)
+                .coerceAtLeast(0f)
+
+        /**
+         * 键宽/键高计算：键高 = 键宽 × 1.4118 × 高度倍率，保持原有键帽比例与触控矩形。
+         * [maxKeyHeightPx] 用于横屏/全屏时按屏幕高度封顶，避免宽屏下键高把键盘撑成整屏。
+         */
+        fun keyMetricsFor(
+            widthPx: Float,
+            density: Float,
+            heightScale: Float,
+            maxKeyHeightPx: Float = Float.MAX_VALUE,
+        ): Pair<Float, Float> {
             val usableW = widthPx - SIDE_PAD_DP * 2f * density
             val unitW = (usableW - GAP_DP * density * 9f) / 10f
-            val keyH = (unitW * KEY_ASPECT * heightScale).coerceIn(40f * density, 84f * density)
+            val baseKeyH = (unitW * KEY_ASPECT * heightScale).coerceIn(40f * density, 84f * density)
+            if (maxKeyHeightPx == Float.MAX_VALUE) return unitW to baseKeyH
+            val floor = LANDSCAPE_MIN_KEY_HEIGHT_DP * density
+            val keyH = baseKeyH.coerceAtMost(maxKeyHeightPx.coerceAtLeast(floor)).coerceAtLeast(floor)
             return unitW to keyH
         }
 
         /** 键盘总高：顶部留白 + rows 行键高 + 行间距 + 底部留白；键位 y 坐标保持从顶部起排，只压缩底部空白。 */
-        fun keyboardHeightPx(widthPx: Float, density: Float, heightScale: Float, rows: Int): Float {
-            val (_, keyH) = keyMetricsFor(widthPx, density, heightScale)
+        fun keyboardHeightPx(
+            widthPx: Float,
+            density: Float,
+            heightScale: Float,
+            rows: Int,
+            maxHeightPx: Float = Float.MAX_VALUE,
+            topPadDp: Float = TOP_PAD_DP,
+            bottomPadDp: Float = BOTTOM_PAD_DP,
+            rowGapDp: Float = ROW_GAP_DP,
+        ): Float {
             val n = rows.coerceAtLeast(1)
-            return TOP_PAD_DP * density + keyH * n + ROW_GAP_DP * density * (n - 1) + BOTTOM_PAD_DP * density
+            val fixed = (topPadDp + bottomPadDp + rowGapDp * (n - 1)) * density
+            val maxKeyH = if (maxHeightPx == Float.MAX_VALUE) Float.MAX_VALUE
+                else ((maxHeightPx - fixed) / n).coerceAtLeast(0f)
+            val (_, keyH) = keyMetricsFor(widthPx, density, heightScale, maxKeyH)
+            return fixed + keyH * n
         }
     }
 }

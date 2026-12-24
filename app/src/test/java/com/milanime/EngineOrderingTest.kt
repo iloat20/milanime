@@ -58,8 +58,8 @@ class EngineOrderingTest {
         assertTrue(installer.contains("DATA_VERSION = \"2.3.6\""))
         assertTrue(installer.contains("AssetFingerprint(\"msime-pinyin.qj\", 18_910_436L"))
         assertTrue(engine.contains("DICT_CONTENT_ID: &str = \"dict-v2_3_6\""))
-        assertTrue(gradle.contains("versionCode = 215"))
-        assertTrue(gradle.contains("versionName = \"0.9.174\""))
+        assertTrue(gradle.contains("versionCode = 216"))
+        assertTrue(gradle.contains("versionName = \"0.9.175\""))
         assertTrue("索引实际字节与常量一致", idx.length() == 18_910_436L)
     }
 }
