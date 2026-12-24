@@ -14,10 +14,23 @@ fn push(preedit: &str) -> milanime::engine::UiSnapshot {
     snap
 }
 
+/// 真机链路：按键快照 → probe_auto_correction（关闭纠错开关时返回空）→ set_correction_words → 刷新快照。
+fn push_with_correction(preedit: &str) -> milanime::engine::UiSnapshot {
+    let mut snap = push(preedit);
+    let corr = milanime::engine::probe_auto_correction("");
+    let words: Vec<String> = corr.into_iter().skip(1).take(4).collect();
+    if !words.is_empty() {
+        milanime::engine::set_correction_words(snap.preedit.clone(), words);
+        snap = milanime::engine::snapshot();
+    }
+    snap
+}
+
 fn layer(src: u8) -> u8 {
     match src {
-        0 | 1 | 8 => 0,
-        2 | 7 => 1,
+        // 精确/简拼/模糊/行内同层竞争；补全在层 1，纠错层 2，后置模糊/辅助在层 3。
+        0 | 1 | 2 | 8 => 0,
+        7 => 1,
         3 => 2,
         _ => 3,
     }
@@ -27,6 +40,8 @@ fn run_child(dict: &str, corr_path: &str, clean_path: &str, mode: &str) {
     if mode == "off" {
         // SAFETY: 单线程子进程，init 前设置；引擎 init 只读一次该诊断开关。
         unsafe { std::env::set_var("MILANIME_NO_AUTOCORRECT", "1"); }
+        // 同步关闭 Rust 纠错探测门控，保证“纠错关”真的不跑 probe/merge。
+        milanime::engine::set_autocorrect_enabled(false);
     }
     assert!(milanime::engine::init(dict), "engine init failed {dict}");
     for probe in ["nihao", "zhongguo", "jintiantianqi"] {
@@ -48,7 +63,7 @@ fn run_child(dict: &str, corr_path: &str, clean_path: &str, mode: &str) {
         let pre = cols[0];
         let exp: Vec<&str> = cols[1].split('|').collect();
         let t0 = Instant::now();
-        let snap = push(pre);
+        let snap = push_with_correction(pre);
         lat.push(t0.elapsed().as_secs_f64() * 1000.0);
         corr_n += 1;
         let mut pos = usize::MAX;
@@ -82,7 +97,7 @@ fn run_child(dict: &str, corr_path: &str, clean_path: &str, mode: &str) {
         if cols.len() < 2 { continue; }
         let pre = cols[0];
         let exp = cols[1];
-        let snap = push(pre);
+        let snap = push_with_correction(pre);
         clean_n += 1;
         let top = snap.candidates.first().map(String::as_str).unwrap_or("");
         if top == exp { clean_hit += 1; }
@@ -165,7 +180,7 @@ fn main() {
     let mut md = String::new();
     md.push_str("# milanime 纠错双评测报告（v0.9.119）\n\n");
     md.push_str("- 口径：`MILANIME_NO_ASYNC_SENTENCE=1`（确定性按键线程路径）；纠错开=`request_autocorrect_mask(true,true)`，关=`MILANIME_NO_AUTOCORRECT=1`。\n");
-    md.push_str("- 硬分层校验：每个输入最终候选来源桶号必须单调不降（精确/简拼→模糊/补全→纠错→辅助）。\n\n");
+    md.push_str("- 硬分层校验：每个输入最终候选来源桶号必须单调不降（精确/简拼/模糊→补全→纠错→后置模糊/辅助）。\n\n");
     md.push_str("## 1. 纠错召回的可见性（纠错开）\n\n");
     for line in outputs["on"].lines() {
         if line.starts_with("SUMMARY\tmode=on") {
