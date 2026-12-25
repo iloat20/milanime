@@ -104,5 +104,35 @@ class BuildNextWordTest(unittest.TestCase):
             self.assertEqual(count, 1)
             self.assertEqual(mod.lookup(out, "会议"), [("要求", "yao'qiu", 16000)])
 
+    def test_context_tables_allow_function_morpheme_starts_and_dedup_strings(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            db = os.path.join(td, "full.db")
+            con = sqlite3.connect(db)
+            con.execute('CREATE TABLE tbl_2 (key TEXT, jp TEXT, value TEXT, weight INTEGER)')
+            con.execute("INSERT INTO tbl_2 VALUES (?,?,?,?)", ("zhong'jian", "zj", "中间", 5000))
+            con.commit(); con.close()
+            ctx = Path(td) / "ctx.tsv"
+            ctx.write_text(
+                "中间\t过渡\tguo du\t654500\t1:0\n"
+                "中间\t阶段\tjie duan\t654500\t1:0\n",
+                encoding="utf-8",
+            )
+            entries = mod.build_entries(db, None, str(ctx))
+            by_prev = {e.prev: {} for e in entries}
+            for e in entries:
+                by_prev.setdefault(e.prev, {})[e.next] = e.score
+            self.assertEqual(by_prev["中间"]["过渡"], 654500)
+            out = os.path.join(td, "n.bin")
+            mod.write_index(entries, out)
+            data = Path(out).read_bytes()
+            # 去重后两个条目共享同一前词偏移
+            e_off = struct.unpack_from("<II", data, 24 + 8 * 3)[0]
+            po1 = struct.unpack_from("<IHIHIH i", data, e_off)[0]
+            po2 = struct.unpack_from("<IHIHIH i", data, e_off + 22)[0]
+            self.assertEqual(po1, po2)
+            self.assertEqual({e[0] for e in mod.lookup(out, "中间")}, {"过渡", "阶段"})
+
+
 if __name__ == "__main__":
     unittest.main()

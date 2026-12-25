@@ -1,10 +1,13 @@
-//! v0.9.192：可插拔、可开关的上下文重排器（Context Reranker）。
+//! v0.9.192–v0.9.194：可插拔、可开关的上下文重排器（Context Reranker）。
 //!
 //! 设计约束：
 //! - 只重排召回后的候选池（前 `MAX_RERANK_CANDIDATES` 个），不新增候选、不改拼音切分；
 //! - 不跨硬分层桶（精确/补全/纠错/后置模糊/辅助），避免弱上下文信号越层；
 //! - 一级证据：NWX1 上下文表（3–4 字短后缀、前一词 bigram、5–8 字长后缀、手写搭配），
 //!   同一后缀按分值降序取首个同层候选提首（强上下文表分值高者自然优先）；
+//!   v0.9.194：若命中项已是当前硬分层桶首，也立即认定一级证据已裁决，
+//!   不再回落二级字符模型把首选改走（修复「需要 + chengshou」被词频改走）；
+//!   NWX1 每前词容量与单次访问上限同步扩大，以纳入高竞争前词的长尾搭配；
 //! - 二级证据：轻量字符 bigram 模型（`.clm`）+ 语料词频先验（WFQ1，权重 `word_alpha`），
 //!   仅在一级证据完全无命中时启用，且相对当前首选必须有足够置信优势（`lm_margin`）才提升；
 //! - 无已上屏上下文时不运行，保证“无上下文首选翻转率”为 0；
@@ -15,12 +18,12 @@ use crate::candidate_ranker::is_pure_han;
 use msime_engine::NextWordIndex;
 
 pub const MAX_RERANK_CANDIDATES: usize = 40;
-/// 二级字符模型默认置信优势阈值（自然对数域，约为 0.5 nats；v0.9.193 叠加词频先验后由 held-out v1/v2 重新扫描校准）。
-pub const DEFAULT_LM_MARGIN: f64 = 0.5;
+/// 二级字符模型默认置信优势阈值（自然对数域；v0.9.194 在 v1/v2 held-out 上重新扫描校准）。
+pub const DEFAULT_LM_MARGIN: f64 = 0.4;
 /// 词频先验默认权重（自然对数域）；用于抑制字符 bigram 对低频同音词的过度提升。
 pub const DEFAULT_WORD_ALPHA: f64 = 2.0;
 const MAX_SUFFIX_HAN: usize = 8;
-const NWX1_VISIT_LIMIT: usize = 24;
+const NWX1_VISIT_LIMIT: usize = 224;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RerankSource {
@@ -135,8 +138,13 @@ fn promote_by_next_word(
         if let Some((pos, _score)) = hit {
             // 命中即视为上下文证据：语料统计的强上下文表与既有手写搭配（如 手机→号码）
             // 都只在当前硬分层桶内把该候选提到桶首；visit 已按分值降序，强证据优先。
+            // 若命中项已是当前桶首（pos 位于桶首），同样视为一级证据已裁决，
+            // 不能再回落到二级字符模型把首选改走。
             if move_to_layer_front(candidates, sources, pos) {
                 return Some((pos, len));
+            }
+            if pos == 0 {
+                return Some((0, len));
             }
         }
     }
