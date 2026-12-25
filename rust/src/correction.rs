@@ -242,6 +242,37 @@ fn repair_invalid_segments(
         if is_valid(seg) {
             continue;
         }
+        if rules & RULE_DELETION != 0 {
+            // 跨片段多打字母：无效片段旁边是合法片段时，尝试删掉相邻片段首/尾字母后重拼，
+            // 修复 nih'kao → nihao 这类错误切分（原逻辑只在片段内部删字，永远找不到跨边界的多余字母）。
+            if idx + 1 < segments.len() && !segments[idx + 1].is_empty() {
+                let next = &segments[idx + 1];
+                let mut cand = String::with_capacity(raw.len());
+                for (j, s) in segments.iter().enumerate() {
+                    if j == idx {
+                        cand.push_str(s);
+                        cand.push_str(&next[1..]);
+                    } else if j != idx + 1 {
+                        cand.push_str(s);
+                    }
+                }
+                offer(ranked, seen, raw, cand, 2);
+            }
+            if idx > 0 && !segments[idx - 1].is_empty() {
+                let prev = &segments[idx - 1];
+                let mut cand = String::with_capacity(raw.len());
+                for (j, s) in segments.iter().enumerate() {
+                    if j == idx - 1 {
+                        let keep = prev.len().saturating_sub(1);
+                        cand.push_str(&prev[..keep]);
+                        cand.push_str(s);
+                    } else if j != idx {
+                        cand.push_str(s);
+                    }
+                }
+                offer(ranked, seen, raw, cand, 2);
+            }
+        }
         if seg.len() == 1 {
             if rules & RULE_NEIGHBOR != 0 {
                 let b = seg.as_bytes()[0];
@@ -441,6 +472,8 @@ mod tests {
     #[test]
     fn generates_expected_one_edit_variants() {
         assert!(generate_variants("nihkao", RULE_ALL).iter().any(|v| v == "nihao"));
+        assert!(generate_variants("nih'kao", RULE_ALL).iter().any(|v| v == "nihao"),
+            "跨片段删字应修复 nih'kao → nihao: {:?}", generate_variants("nih'kao", RULE_ALL));
         assert!(generate_variants("nihoa", RULE_ALL).iter().any(|v| v == "nihao"));
         assert!(generate_variants("xiexe", RULE_ALL).iter().any(|v| v == "xiexie"));
         assert!(generate_variants("zhonggou", RULE_ALL).iter().any(|v| v == "zhongguo"));
