@@ -333,7 +333,7 @@ pub fn session_options(options: &EngineOptions) -> Result<SessionOptions> {
     let korean_layout = crate::KoreanLayout::from_u8(options.korean_layout)
         .ok_or_else(|| EngineError::invalid(diagnostics::UNSUPPORTED_KOREAN_LAYOUT))?;
     // Only the two user switches; the quanpin dictionary widens them with missing and extra letters per request (`request_autocorrect_mask`), as the C++ did (bridge.cpp:376-378).
-    let autocorrect_types = if options.autocorrect_transposition {
+    let mut autocorrect_types = if options.autocorrect_transposition {
         autocorrect_type::TRANSPOSITION
     } else {
         0
@@ -342,6 +342,10 @@ pub fn session_options(options: &EngineOptions) -> Result<SessionOptions> {
     } else {
         0
     };
+    // 旧宿主接口只有两个开关：任一开启时仍保留「附带漏打/多打」的历史口径。
+    if autocorrect_types != 0 {
+        autocorrect_types |= autocorrect_type::MISSING_OR_EXTRA;
+    }
     // 逐字段写出产品取值，不从 `SessionOptions::new` 继承：引擎库的默认值（例如辅助码默认关）与产品不同，以后再改也不会悄悄改到产品。核心层加了字段，这里不写就编译不过。
     Ok(SessionOptions {
         paths: runtime_paths(options),

@@ -892,6 +892,17 @@ pub mod autocorrect_type {
     pub const MISSING_OR_EXTRA: u32 = DELETION | INSERTION;
 }
 
+/// 请求实际使用的纠错规则位：会话已下发精确位时原样使用，否则退回旧的两开关推导。
+pub fn request_autocorrect_mask_for(request: &QueryRequest) -> u32 {
+    match request.quanpin_autocorrect_types {
+        Some(types) => types,
+        None => request_autocorrect_mask(
+            request.enable_quanpin_autocorrect_transposition,
+            request.enable_quanpin_autocorrect_neighbor,
+        ),
+    }
+}
+
 /// The mask the quanpin dictionary runs with for a request: the two user switches, and when either is on, also missing and extra letters.
 pub fn request_autocorrect_mask(transposition: bool, neighbor: bool) -> u32 {
     let legacy = if transposition {
@@ -1053,6 +1064,10 @@ pub struct QueryRequest {
     /// 会话的「拼音纠错」开关。名字带 quanpin 是历史原因：双拼也按它决定是否给纠错整句。
     pub enable_quanpin_autocorrect_transposition: bool,
     pub enable_quanpin_autocorrect_neighbor: bool,
+    /// v0.9.191：会话下发的精确纠错规则位（TRANSPOSITION/NEIGHBOR/DELETION/INSERTION）。
+    /// `None` 时退回旧语义 `request_autocorrect_mask(t, n)`（任一主项开启即附带漏打/多打），
+    /// 供直接构造 QueryRequest 的测试与旧调用方保持兼容。
+    pub quanpin_autocorrect_types: Option<u32>,
     pub fuzzy_pinyin: FuzzyPinyinOptions,
     /// Hand back every whole-sentence reading rather than only the best.
     pub sentence_alternatives: bool,

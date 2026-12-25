@@ -1,0 +1,169 @@
+# rime-qwen-freq v0.4.1 离线校准补充词表 v10（增量扩展，工具生成，勿手改）
+# 来源：https://github.com/mizorewww/rime-qwen-freq （MIT；见 app/src/main/assets/dict/licenses/rime-qwen-freq-MIT.txt）
+# 列：词<TAB>全拼(空格分隔)<TAB>原始校准权重(1-300000)<TAB>标签（qwen-curated / qwen-v10）
+# qwen-curated=cs_ai 资产中已带 Qwen 贝叶斯领域对数几率提权权重的缺失术语；qwen-v10=人工审定的 CS/AI 术语
+节点数	jie dian shu	4214	qwen-curated
+上下文化	shang xia wen hua	4000	qwen-v10
+主动学习	zhu dong xue xi	4000	qwen-v10
+事件抽取	shi jian chou qu	4000	qwen-v10
+事件溯源	shi jian su yuan	4000	qwen-v10
+代数类型	dai shu lei xing	4000	qwen-v10
+伪标签	wei biao qian	4000	qwen-v10
+位置插值	wei zhi cha zhi	4000	qwen-v10
+低秩分解	di zhi fen jie	4000	qwen-v10
+依存句法	yi cun ju fa	4000	qwen-v10
+偏好优化	pian hao you hua	4000	qwen-v10
+元启发式	yuan qi fa shi	4000	qwen-v10
+内核优化	nei he you hua	4000	qwen-v10
+分子图	fen zi tu	4000	qwen-v10
+分片路由	fen pian lu you	4000	qwen-v10
+前缀索引	qian zhui suo yin	4000	qwen-v10
+副本同步	fu ben tong bu	4000	qwen-v10
+参数高效	can shu gao xiao	4000	qwen-v10
+告警规则	gao jing gui ze	4000	qwen-v10
+命令查询	ming ling cha xun	4000	qwen-v10
+命名实体	ming ming shi ti	4000	qwen-v10
+哈希索引	ha xi suo yin	4000	qwen-v10
+回滚策略	hui gun ce lve	4000	qwen-v10
+因果掩码	yin guo yan ma	4000	qwen-v10
+堆叠集成	dui die ji cheng	4000	qwen-v10
+填充掩码	tian chong yan ma	4000	qwen-v10
+子词	zi ci	4000	qwen-v10
+实体链接	shi ti lian jie	4000	qwen-v10
+实例分割	shi li fen ge	4000	qwen-v10
+容器编排	rong qi bian pai	4000	qwen-v10
+容错机制	rong cuo ji zhi	4000	qwen-v10
+对比损失	dui bi sun shi	4000	qwen-v10
+对齐训练	dui qi xun lian	4000	qwen-v10
+嵌入层	qian ru ceng	4000	qwen-v10
+序列长度	xu lie chang du	4000	qwen-v10
+弱监督	ruo jian du	4000	qwen-v10
+强一致	qiang yi zhi	4000	qwen-v10
+归一化层	gui yi hua ceng	4000	qwen-v10
+影子流量	ying zi liu liang	4000	qwen-v10
+微调数据	wei diao shu ju	4000	qwen-v10
+性能剖析	xing neng pou xi	4000	qwen-v10
+悬空指针	xuan kong zhi zhen	4000	qwen-v10
+批大小	pi da xiao	4000	qwen-v10
+批次大小	pi ci da xiao	4000	qwen-v10
+投票集成	tou piao ji cheng	4000	qwen-v10
+指标监控	zhi biao jian kong	4000	qwen-v10
+指针算术	zhi zhen suan shu	4000	qwen-v10
+排序损失	pai xu sun shi	4000	qwen-v10
+接口描述	jie kou miao shu	4000	qwen-v10
+推理延迟	tui li yan chi	4000	qwen-v10
+推理引擎	tui li yin qing	4000	qwen-v10
+推理服务	tui li fu wu	4000	qwen-v10
+推理机	tui li ji	4000	qwen-v10
+推理框架	tui li kuang jia	4000	qwen-v10
+掩码语言	yan ma yu yan	4000	qwen-v10
+支持向量	zhi chi xiang liang	4000	qwen-v10
+数据标注	shu ju biao zhu	4000	qwen-v10
+文本匹配	wen ben pi pei	4000	qwen-v10
+文本摘要	wen ben zhai yao	4000	qwen-v10
+断点续训	duan dian xu xun	4000	qwen-v10
+日志聚合	ri zhi ju he	4000	qwen-v10
+早停	zao ting	4000	qwen-v10
+显存优化	xian cun you hua	4000	qwen-v10
+最终一致	zui zhong yi zhi	4000	qwen-v10
+服务契约	fu wu qi yue	4000	qwen-v10
+服务网格	fu wu wang ge	4000	qwen-v10
+极端梯度	ji duan ti du	4000	qwen-v10
+标注工具	biao zhu gong ju	4000	qwen-v10
+标签平滑	biao qian ping hua	4000	qwen-v10
+核方法	he fang fa	4000	qwen-v10
+梯度同步	ti du tong bu	4000	qwen-v10
+梯度提升	ti du ti sheng	4000	qwen-v10
+检索增强	jian suo zeng qiang	4000	qwen-v10
+模型并行	mo xing bing xing	4000	qwen-v10
+模型服务	mo xing fu wu	4000	qwen-v10
+模型蒸馏	mo xing zheng liu	4000	qwen-v10
+模型集成	mo xing ji cheng	4000	qwen-v10
+正排索引	zheng pai suo yin	4000	qwen-v10
+残差块	can cha kuai	4000	qwen-v10
+池化窗口	chi hua chuang kou	4000	qwen-v10
+注册中心	zhu ce zhong xin	4000	qwen-v10
+注意力头	zhu yi li tou	4000	qwen-v10
+流模型	liu mo xing	4000	qwen-v10
+流水并行	liu shui bing xing	4000	qwen-v10
+流量治理	liu liang zhi li	4000	qwen-v10
+激活层	ji huo ceng	4000	qwen-v10
+火焰图	huo yan tu	4000	qwen-v10
+灰度流量	hui du liu liang	4000	qwen-v10
+焦点损失	jiao dian sun shi	4000	qwen-v10
+特征缩放	te zheng suo fang	4000	qwen-v10
+生成对抗	sheng cheng dui kang	4000	qwen-v10
+目标代码	mu biao dai ma	4000	qwen-v10
+直接偏好	zhi jie pian hao	4000	qwen-v10
+空洞卷积	kong dong juan ji	4000	qwen-v10
+缓存击穿	huan cun ji chuan	4000	qwen-v10
+缓存复用	huan cun fu yong	4000	qwen-v10
+缓存穿透	huan cun chuan tou	4000	qwen-v10
+缓存雪崩	huan cun xue beng	4000	qwen-v10
+缓存预热	huan cun yu re	4000	qwen-v10
+网关路由	wang guan lu you	4000	qwen-v10
+自监督	zi jian du	4000	qwen-v10
+自训练	zi xun lian	4000	qwen-v10
+蒸馏损失	zheng liu sun shi	4000	qwen-v10
+蓝绿部署	lan lv bu shu	4000	qwen-v10
+词嵌入	ci qian ru	4000	qwen-v10
+词表裁剪	ci biao cai jian	4000	qwen-v10
+语义分割	yu yi fen ge	4000	qwen-v10
+语义解析	yu yi jie xi	4000	qwen-v10
+读写模型	du xie mo xing	4000	qwen-v10
+超参搜索	chao can sou suo	4000	qwen-v10
+转置卷积	zhuan zhi juan ji	4000	qwen-v10
+输出层	shu chu ceng	4000	qwen-v10
+边界损失	bian jie sun shi	4000	qwen-v10
+边车代理	bian che dai li	4000	qwen-v10
+远程过程	yuan cheng guo cheng	4000	qwen-v10
+通信开销	tong xin kai xiao	4000	qwen-v10
+配置中心	pei zhi zhong xin	4000	qwen-v10
+重试策略	zhong shi ce lve	4000	qwen-v10
+量化感知	liang hua gan zhi	4000	qwen-v10
+链接器	lian jie qi	4000	qwen-v10
+链路追踪	lian lu zhui zong	4000	qwen-v10
+键值压缩	jian zhi ya suo	4000	qwen-v10
+面向切面	mian xiang qie mian	4000	qwen-v10
+领域驱动	ling yu qu dong	4000	qwen-v10
+栈帧	zhan zhen	1250	qwen-curated
+设计协议	she ji xie yi	999	qwen-curated
+用户流失	yong hu liu shi	844	qwen-curated
+删除列	shan chu lie	774	qwen-curated
+初始化表	chu shi hua biao	767	qwen-curated
+节点号	jie dian hao	760	qwen-curated
+访问表	fang wen biao	614	qwen-curated
+数据转储	shu ju zhuan chu	611	qwen-curated
+核心库	he xin ku	544	qwen-curated
+动量法	dong liang fa	525	qwen-curated
+流匹配	liu pi pei	511	qwen-curated
+交叉熵	jiao cha shang	500	qwen-curated
+异步消息	yi bu xiao xi	431	qwen-curated
+特征分	te zheng fen	412	qwen-curated
+异步执行	yi bu zhi xing	296	qwen-curated
+分代回收	fen dai hui shou	290	qwen-curated
+向量检索	xiang liang jian suo	279	qwen-curated
+算子融合	suan zi rong he	278	qwen-curated
+权重衰减	quan zhong shuai jian	275	qwen-curated
+显存占用	xian cun zhan yong	270	qwen-curated
+酉矩阵	you ju zhen	262	qwen-curated
+显存池	xian cun chi	246	qwen-curated
+网格搜索	wang ge sou suo	230	qwen-curated
+张量并行	zhang liang bing xing	210	qwen-curated
+漏桶算法	lou tong suan fa	190	qwen-curated
+梯度裁剪	ti du cai jian	179	qwen-curated
+幅移键控	fu yi jian kong	142	qwen-curated
+层归一化	ceng gui yi hua	141	qwen-curated
+可分张量	ke fen zhang liang	137	qwen-curated
+帧封装	zhen feng zhuang	124	qwen-curated
+余弦退火	yu xian tui huo	121	qwen-curated
+幂律	mi lv	121	qwen-curated
+前缀缓存	qian zhui huan cun	120	qwen-curated
+批归一化	pi gui yi hua	120	qwen-curated
+熔断降级	rong duan jiang ji	120	qwen-curated
+环形通信	huan xing tong xin	120	qwen-curated
+键值缓存	jian zhi huan cun	120	qwen-curated
+限流算法	xian liu suan fa	120	qwen-curated
+首字延迟	shou zi yan chi	120	qwen-curated
+余切向量	yu qie xiang liang	73	qwen-curated
+脉码调制	mai ma tiao zhi	69	qwen-curated

@@ -47,7 +47,9 @@ class LexiconCleanTest(unittest.TestCase):
         lock = mod.load_source_lock(Path("tools/lexicon/sources.lock.json"))
         rows = mod.load_tsv_sources(lock)
         words = {r.word for r in rows}
-        self.assertTrue({"会议", "股票", "ETF", "其它"} <= words)
+        self.assertTrue({"会议", "股票", "其它"} <= words)
+        # 运行时只收纯汉字词条；含拉丁字母/数字的死条目已从 active TSV 清掉。
+        self.assertFalse(any(w in words for w in ("ETF", "A股", "72法则", "WiFi")))
         pinyin_by_word = {r.word: r.pinyin for r in rows}
         self.assertEqual(pinyin_by_word["会议"], "hui'yi")
         # 多音字短语审定：voice 转文字 = zhuan，不是 zhuai。

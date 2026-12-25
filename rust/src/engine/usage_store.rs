@@ -480,8 +480,8 @@ pub fn learned_usage_count(context: &str, word: &str) -> u32 {
     })
 }
 
-/// v0.9.101 累计频率排序：在原有静态/神经/句模型重排完成后，按「选择次数降序」稳定排序；
-/// 次数相同保持原有相对顺序；最后仍只保留前 MAX_CANDIDATES(40) 个。
+/// 累计频率排序：系统静态分 = ln(1+词频)，用户选择次数只提供有上限的对数增益，
+/// 同一个硬分桶内仅把「增益后确实超过前序词」的学习候选稳定上浮；不重排未使用候选。
 pub(super) fn apply_usage_order(engine: &mut Engine) {
     if !engine.usage_any_learned {
         return;
@@ -503,15 +503,18 @@ pub(super) fn apply_usage_order(engine: &mut Engine) {
     }
     let mut order = [0usize; MAX_CANDIDATES];
     let mut usage_counts = [0u32; MAX_CANDIDATES];
+    let mut static_scores = [0.0f64; MAX_CANDIDATES];
+    let mut user_scores = [0.0f64; MAX_CANDIDATES];
     let mut any_used = false;
     for i in 0..n {
         order[i] = i;
-        // v0.9.103：每键先查一次表，避免比较器内反复字符串哈希查找。
-        let c = counts
-            .get(engine.snapshot_buf.candidates[i].as_str())
-            .copied()
-            .unwrap_or(0);
+        let word = engine.snapshot_buf.candidates[i].as_str();
+        let c = counts.get(word).copied().unwrap_or(0);
         usage_counts[i] = c;
+        let weight = lookup_snapshot_weight(&engine.snapshot_weights, word);
+        let base = crate::candidate_ranker::static_log_score(weight);
+        static_scores[i] = base;
+        user_scores[i] = base + crate::candidate_ranker::user_boost(c);
         if c > 0 {
             any_used = true;
         }
@@ -520,14 +523,29 @@ pub(super) fn apply_usage_order(engine: &mut Engine) {
         return;
     }
     let sources = &engine.snapshot_buf.sources;
-    order[..n].sort_by(|&a, &b| {
-        // 累计频率只允许在同一硬分桶内提前，绝不能把纠错/模糊候选推到精确候选之前。
-        let la = candidate_layer(sources.get(a).copied().unwrap_or(CAND_SOURCE_EXACT));
-        let lb = candidate_layer(sources.get(b).copied().unwrap_or(CAND_SOURCE_EXACT));
-        la.cmp(&lb)
-            .then_with(|| usage_counts[b].cmp(&usage_counts[a]))
-            .then_with(|| a.cmp(&b))
-    });
+    // 冒泡上浮：只移动使用过的候选，且仅当同层内其融合分严格高于前序候选。
+    for i in 1..n {
+        let mut j = i;
+        while j > 0 {
+            let left = order[j - 1];
+            let right = order[j];
+            if usage_counts[right] == 0 {
+                break;
+            }
+            if candidate_layer(sources.get(left).copied().unwrap_or(CAND_SOURCE_EXACT))
+                != candidate_layer(sources.get(right).copied().unwrap_or(CAND_SOURCE_EXACT))
+            {
+                break;
+            }
+            let left_score = if usage_counts[left] > 0 { user_scores[left] } else { static_scores[left] };
+            if user_scores[right] > left_score + 1e-9 {
+                order.swap(j - 1, j);
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+    }
     let mut dest = [0usize; MAX_CANDIDATES];
     for (new_pos, &old_idx) in order[..n].iter().enumerate() {
         dest[old_idx] = new_pos;

@@ -298,6 +298,12 @@ impl TypoSentence {
     }
 }
 
+/// 多字词长奖励的门控下/上界：权重低于下界拿不到词长奖励，高于上界拿满额。
+/// rime-frost 基础库中存在权重仅几十的罕见双字词（如「八座」34、「田楷」74），若与常用词
+/// 同样享受 20/音节的固定奖励，会在束搜索早期压过「把+昨天」「昨天+开会」等常用切分。
+const PHRASE_BONUS_GATE_MIN: f64 = 30.0;
+const PHRASE_BONUS_GATE_MAX: f64 = 1000.0;
+
 /// 单字权重按语料计数归一；多字词按音节奖励，并为每次插入扣一份奖励，避免拆成更多词组额外赚取正的词频分。
 pub fn edge_log_prob(weight: i64, syllables: usize, options: &LatticeOptions<'_>) -> f64 {
     let weight = if weight > 0 { weight as f64 } else { 1.0 };
@@ -309,7 +315,14 @@ pub fn edge_log_prob(weight: i64, syllables: usize, options: &LatticeOptions<'_>
     if syllables <= 1 {
         weight.ln() - z.ln()
     } else {
-        weight.ln() + options.phrase_length_bonus * (syllables - 1) as f64
+        // 词长奖励按词频门控：极低频多字词不能凭固定 20/音节奖励在束搜索中压过常用单字虚词
+        // （「八座」盖过「把」+「昨天」、「田楷」盖过「昨天+开会」），只在权重够高时给满额。
+        // 30~1000 来自真实长句集 v1 的 A/B：Top5 61→68 / Top8 61→69（Top1 52→53）；
+        // 更激进的门控（100~3000、300~5000）没有进一步收益且会伤及「聚一聚」等口语低权词。
+        let gate = ((weight.ln() - PHRASE_BONUS_GATE_MIN.ln())
+            / (PHRASE_BONUS_GATE_MAX.ln() - PHRASE_BONUS_GATE_MIN.ln()))
+        .clamp(0.0, 1.0);
+        weight.ln() + options.phrase_length_bonus * (syllables - 1) as f64 * gate
     }
 }
 
@@ -385,6 +398,22 @@ pub(super) struct Edge {
 /// Edges by start column.
 pub(super) type Graph = Vec<Vec<Edge>>;
 
+/// 低权高组合性的「词」不进整句词格：它们仍是词典里的独立候选，但不该被当成实词参与拼句。
+/// 典型是「他最」这类代词+副词碎片，以及「负责的」「尽在」这类低权功能词拼接；
+/// 它们进入词格会凭空省掉单字权重惩罚，把「他最近在」拼成「他最仅在」。
+fn is_lattice_fragment(word: &str, weight: i64) -> bool {
+    if weight >= 10_000 {
+        return false;
+    }
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else { return false; };
+    let Some(second) = chars.next() else { return false; };
+    let two_chars = chars.next().is_none();
+    two_chars
+        && "他她它我你您咱".contains(first)
+        && "最很更都也就还又才只太真不没".contains(second)
+}
+
 /// WL:110-148.
 pub(super) fn build_graph(
     syllables: &[String],
@@ -433,7 +462,10 @@ pub(super) fn build_graph(
                     // 含粗俗词的词不成边（`lattice::offensive`）。过滤在 `take` 之前，但产品路径的词库查询（`query_lattice_span`）已经在 SQL 里按 `span_limit` 限了行数，拦下一个词只是让这一段少一行，没有后面的行补上来。
                     for row in rows
                         .into_iter()
-                        .filter(|row| offensive::admits_edge(&row.value, start, end, n))
+                        .filter(|row| {
+                            !is_lattice_fragment(&row.value, row.weight)
+                                && offensive::admits_edge(&row.value, start, end, n)
+                        })
                         .take(options.span_limit)
                     {
                         if row.value.is_empty() {
@@ -513,7 +545,10 @@ pub(super) fn build_graph_borrowed<'rows>(
                     let mut span_key = None;
                     for row in rows
                         .iter()
-                        .filter(|row| offensive::admits_edge(&row.value, start, end, n))
+                        .filter(|row| {
+                            !is_lattice_fragment(&row.value, row.weight)
+                                && offensive::admits_edge(&row.value, start, end, n)
+                        })
                         .take(options.span_limit)
                     {
                         if row.value.is_empty() {
@@ -1279,6 +1314,18 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn low_weight_pronoun_adverb_fragments_are_not_lattice_edges() {
+        // v0.9.188：低权「他最/她最」等跨词碎片不应进入整句词格；
+        // 达到常用词门槛后仍保留，避免误伤真实词条。
+        assert!(is_lattice_fragment("他最", 561));
+        assert!(is_lattice_fragment("她最", 175));
+        assert!(is_lattice_fragment("我都", 10));
+        assert!(!is_lattice_fragment("他最", 10_000));
+        assert!(!is_lattice_fragment("最近", 100));
+        assert!(!is_lattice_fragment("在场", 100));
+    }
+
+    #[test]
     fn edge_log_prob_projects_unigrams_and_rewards_phrases() {
         let options = LatticeOptions::default();
         assert!((edge_log_prob(1_000_000, 1, &options) - 0.0).abs() < 1e-12);
@@ -1287,7 +1334,12 @@ pub(super) mod tests {
             edge_log_prob(-5, 1, &options),
             edge_log_prob(1, 1, &options)
         );
-        assert!((edge_log_prob(100, 2, &options) - (100f64.ln() + 20.0)).abs() < 1e-12);
+        // 词长奖励按词频门控：权重 >=1000 拿满 20/音节；<=30 不奖励；中间线性过渡，
+        // 避免「八座」(34)、「田楷」(74) 这类极低频双字词把「把+昨天」等常用切分挤出束搜索。
+        assert!((edge_log_prob(1000, 2, &options) - (1000f64.ln() + 20.0)).abs() < 1e-12);
+        assert!((edge_log_prob(30, 2, &options) - 30f64.ln()).abs() < 1e-12);
+        let rare = edge_log_prob(74, 2, &options);
+        assert!(rare > 74f64.ln() && rare < 74f64.ln() + 20.0);
         let odd = LatticeOptions {
             unigram_z: 0.5,
             ..LatticeOptions::default()

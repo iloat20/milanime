@@ -12,7 +12,7 @@ use crate::lattice::decode::PinnedSpan;
 use crate::paths::RuntimePaths;
 use crate::pinyin::active_helpcode::{detect_active_helpcode_length, strip_active_helpcodes};
 use crate::pinyin::segment::{cut_pinyin_by_mode, join_segments, split_segments, CutMode};
-use crate::types::{request_autocorrect_mask, CandidateSource, QueryRequest, SchemeType, WordItem};
+use crate::types::{CandidateSource, QueryRequest, SchemeType, WordItem};
 
 use super::QuanpinDictionary;
 
@@ -47,10 +47,7 @@ impl QuanpinEngine {
         self.dictionary
             .set_rescoring_context(&request.rescoring_context);
 
-        let types = request_autocorrect_mask(
-            request.enable_quanpin_autocorrect_transposition,
-            request.enable_quanpin_autocorrect_neighbor,
-        );
+        let types = crate::types::request_autocorrect_mask_for(request);
         let helpcode_length = if request.enable_quanpin_helpcode {
             detect_active_helpcode_length(&request.raw_input, &request.raw_input_with_cases)
         } else {
@@ -107,10 +104,7 @@ impl QuanpinEngine {
         self.dictionary
             .set_rescoring_context(&request.rescoring_context);
 
-        let types = request_autocorrect_mask(
-            request.enable_quanpin_autocorrect_transposition,
-            request.enable_quanpin_autocorrect_neighbor,
-        );
+        let types = crate::types::request_autocorrect_mask_for(request);
         let helpcode_length = if request.enable_quanpin_helpcode {
             detect_active_helpcode_length(&request.raw_input, &request.raw_input_with_cases)
         } else {
@@ -178,10 +172,7 @@ impl QuanpinEngine {
             Some(first) if first.len() == 1 => self.dictionary.expand_initial_candidates_limited(
                 &request.raw_input,
                 &request.segmentation,
-                request_autocorrect_mask(
-                    request.enable_quanpin_autocorrect_transposition,
-                    request.enable_quanpin_autocorrect_neighbor,
-                ),
+                crate::types::request_autocorrect_mask_for(request),
                 first,
                 candidates,
                 row_limit,
@@ -200,10 +191,7 @@ impl QuanpinEngine {
         self.dictionary.insert_online_words(
             &request.raw_input,
             &request.segmentation,
-            request_autocorrect_mask(
-                request.enable_quanpin_autocorrect_transposition,
-                request.enable_quanpin_autocorrect_neighbor,
-            ),
+            crate::types::request_autocorrect_mask_for(request),
             words,
             source,
         )

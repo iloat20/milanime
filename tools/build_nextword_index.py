@@ -93,7 +93,7 @@ def _normalize_pinyin(raw: str) -> str:
     return "'".join(part for part in raw.replace("'", " ").split() if part)
 
 
-def build_entries(db_path: str, collocations_path: str | None) -> list[Entry]:
+def build_entries(db_path: str, collocations_path: str | None, contexts_path: str | list[str] | None = None) -> list[Entry]:
     rows = _load_rows(db_path)
     row_weights: dict[str, int] = {}
     for _, value, weight in rows:
@@ -158,6 +158,39 @@ def build_entries(db_path: str, collocations_path: str | None) -> list[Entry]:
                 manual[pair] = Entry(prev, nxt, pinyin, score)
         # 手写搭配覆盖词典自动切出的同一搭配；普通项按右词权重定分，pin 仅用于少量置顶。
         best.update(manual)
+
+    # v0.9.191：语料统计的上下文同音词表（前文后缀 -> 同音候选词），与手写搭配同样并入 NWX1；
+    # 运行时只用于在已有候选池内重排，不新增候选。分值由离线构建器计算（高置信上下文优先）。
+    context_paths: list[str] = []
+    if isinstance(contexts_path, str):
+        context_paths = [contexts_path]
+    elif contexts_path:
+        context_paths = list(contexts_path)
+    for ctx_path in context_paths:
+        context_added = 0
+        with open(ctx_path, encoding="utf-8") as fh:
+            for lineno, line in enumerate(fh, 1):
+                line = line.rstrip("\n")
+                if not line or line.startswith("#"):
+                    continue
+                cols = line.split("\t")
+                if len(cols) < 4:
+                    raise ValueError(f"上下文表列数不足（{ctx_path}:{lineno}）: {line!r}")
+                prev = cols[0].strip()
+                nxt = cols[1].strip()
+                pinyin = _normalize_pinyin(cols[2].strip())
+                try:
+                    score = int(cols[3])
+                except ValueError as exc:
+                    raise ValueError(f"上下文表分值非法（{ctx_path}:{lineno}）: {line!r}") from exc
+                if not pinyin or not _pairs_ok(prev, nxt):
+                    continue
+                pair = (prev, nxt)
+                old = best.get(pair)
+                if old is None or score > old.score:
+                    best[pair] = Entry(prev, nxt, pinyin, score)
+                    context_added += 1
+        print(f"contexts merged from {ctx_path}: {context_added}")
 
     grouped: dict[str, list[Entry]] = collections.defaultdict(list)
     for entry in best.values():
@@ -300,8 +333,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("db")
     ap.add_argument("out")
     ap.add_argument("--collocations", default=None)
+    ap.add_argument("--contexts", action="append", default=[])
     args = ap.parse_args(argv)
-    entries = build_entries(args.db, args.collocations)
+    entries = build_entries(args.db, args.collocations, args.contexts)
     write_index(entries, args.out)
     prev_count = len({e.prev for e in entries})
     print(f"NWX1 entries={len(entries)} prev={prev_count} bytes={Path(args.out).stat().st_size}")

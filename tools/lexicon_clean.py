@@ -23,7 +23,13 @@ except Exception:  # pragma: no cover
 Row = collections.namedtuple("Row", "key jp value weight")
 SourceRow = collections.namedtuple("SourceRow", "word pinyin category priority source_id")
 TsvSource = collections.namedtuple("TsvSource", "id path license")
-SourceLock = collections.namedtuple("SourceLock", "base_db tsv_sources wordfreq_lang")
+CalibratedSource = collections.namedtuple("CalibratedSource", "id path license")
+CalibratedRow = collections.namedtuple("CalibratedRow", "word pinyin weight source_id")
+WeightOverrideSource = collections.namedtuple("WeightOverrideSource", "id path license")
+WeightOverrideRow = collections.namedtuple("WeightOverrideRow", "word pinyin weight source_id")
+SourceLock = collections.namedtuple(
+    "SourceLock", "base_db tsv_sources wordfreq_lang calibrated_sources override_sources", defaults=((), ())
+)
 
 HAN_BASIC = re.compile(r"^[\u4e00-\u9fff]+$")
 _cc = None
@@ -61,7 +67,71 @@ def load_source_lock(path: Path) -> SourceLock:
         if not sp.exists():
             raise ValueError(f"TSV 词源不存在：{sp}")
         sources.append(TsvSource(item["id"], sp, item.get("license", "")))
-    return SourceLock(base_path, tuple(sources), data.get("wordfreq_lang", "zh"))
+    calibrated = []
+    for item in data.get("calibrated_sources", []):
+        cp = _resolve(root, item["path"])
+        if not cp.exists():
+            raise ValueError(f"校准词源不存在：{cp}")
+        calibrated.append(CalibratedSource(item["id"], cp, item.get("license", "")))
+    overrides = []
+    for item in data.get("weight_overrides", []):
+        op = _resolve(root, item["path"])
+        if not op.exists():
+            raise ValueError(f"权重校准源不存在：{op}")
+        overrides.append(WeightOverrideSource(item["id"], op, item.get("license", "")))
+    return SourceLock(
+        base_path, tuple(sources), data.get("wordfreq_lang", "zh"), tuple(calibrated), tuple(overrides)
+    )
+
+
+def load_calibrated_sources(lock: SourceLock) -> list[CalibratedRow]:
+    """读取已对齐权重的补充词表：词<TAB>全拼(空格/撇号)<TAB>权重<TAB>来源标签。"""
+    rows: list[CalibratedRow] = []
+    for src in getattr(lock, "calibrated_sources", ()):
+        with open(src.path, encoding="utf-8") as fh:
+            for lineno, line in enumerate(fh, 1):
+                line = line.rstrip("\n")
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 4:
+                    raise ValueError(f"校准词表列数不足（{src.path}:{lineno}）: {line!r}")
+                word = parts[0].strip()
+                pinyin = _split_pinyin(parts[1])
+                try:
+                    weight = int(parts[2].strip())
+                except ValueError as exc:
+                    raise ValueError(f"校准词表权重非法（{src.path}:{lineno}）: {line!r}") from exc
+                tag = parts[3].strip()
+                if not word or not pinyin or weight <= 0 or not tag:
+                    raise ValueError(f"校准词表字段非法（{src.path}:{lineno}）: {line!r}")
+                rows.append(CalibratedRow(word, pinyin, weight, f"{src.id}:{tag}"))
+    return rows
+
+
+def load_weight_overrides(lock: SourceLock) -> list[WeightOverrideRow]:
+    """读取同音桶/词频校准表（只做权重下限）：词<TAB>全拼<TAB>权重<TAB>原因。"""
+    rows: list[WeightOverrideRow] = []
+    for src in getattr(lock, "override_sources", ()):
+        with open(src.path, encoding="utf-8") as fh:
+            for lineno, line in enumerate(fh, 1):
+                line = line.rstrip("\n")
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 4:
+                    raise ValueError(f"权重校准表列数不足（{src.path}:{lineno}）: {line!r}")
+                word = parts[0].strip()
+                pinyin = _split_pinyin(parts[1])
+                try:
+                    weight = int(parts[2].strip())
+                except ValueError as exc:
+                    raise ValueError(f"权重校准表权重非法（{src.path}:{lineno}）: {line!r}") from exc
+                reason = parts[3].strip()
+                if not word or not pinyin or weight <= 0 or not reason:
+                    raise ValueError(f"权重校准表字段非法（{src.path}:{lineno}）: {line!r}")
+                rows.append(WeightOverrideRow(word, pinyin, weight, f"{src.id}:{reason}"))
+    return rows
 
 
 def load_level1(path: Path) -> dict[str, tuple[str, ...]]:
