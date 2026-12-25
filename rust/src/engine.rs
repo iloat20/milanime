@@ -29,7 +29,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_4_2";
+pub const DICT_CONTENT_ID: &str = "dict-v2_4_3";
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -1406,22 +1406,38 @@ fn write_string_at(out: &mut Vec<String>, idx: usize, value: &str) {
 
 
 /// 完整匹配输入拼音的词库整词（非整句合成/纠错/模糊）：四字成语等词典条目应优先于逐词拼出的同音句。
-fn is_full_dictionary_hit(preedit: &str, item: &msime_engine::WordItem) -> bool {
+/// 输入完整命中词库同词同音（不考虑权重阈值）；用于保护低权但真实的词库整词首选
+/// 不被异步句模型替换（如「年年有余」权重仅 13，但确为词库四字词）。
+fn is_exact_dictionary_entry(preedit: &str, item: &msime_engine::WordItem) -> bool {
     if item.sentence_association
         || item.fuzzy
         || !item.corrected_from.is_empty()
         || item.word.chars().count() < 2
-        || item.weight < MIN_FULL_DICTIONARY_HIT_WEIGHT
     {
         return false;
     }
     let raw = preedit.bytes().filter(|b| b.is_ascii_lowercase());
     let canon = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase());
-    if raw.clone().eq(canon.clone()) && raw.clone().next().is_some() {
+    raw.clone().eq(canon.clone()) && raw.clone().next().is_some()
+}
+
+fn is_full_dictionary_hit(preedit: &str, item: &msime_engine::WordItem) -> bool {
+    if item.weight < MIN_FULL_DICTIONARY_HIT_WEIGHT {
+        return false;
+    }
+    if is_exact_dictionary_entry(preedit, item) {
         return true;
+    }
+    if item.sentence_association
+        || item.fuzzy
+        || !item.corrected_from.is_empty()
+        || item.word.chars().count() < 2
+    {
+        return false;
     }
     // 简拼整词（如 g'l'd'q -> 格力电器、sgf 经 s→sh 模糊展开 -> 神火股份）：
     // 候选读音与输入逐段缩写，或键入缩写可经模糊声母展开对齐规范全拼首字母串。
+    let raw = preedit.bytes().filter(|b| b.is_ascii_lowercase());
     let typed_py = item.pinyin.bytes().filter(|b| b.is_ascii_lowercase());
     raw.eq(typed_py)
         && (is_segment_abbreviation(&item.pinyin, &item.canonical_pinyin)
@@ -1429,7 +1445,11 @@ fn is_full_dictionary_hit(preedit: &str, item: &msime_engine::WordItem) -> bool 
 }
 
 /// 把完整词库命中稳定前置到同层候选前，保持其余候选相对顺序不变。
-fn promote_full_dictionary_hits(snap: &mut UiSnapshot, flags: &[bool; CANDIDATE_POOL_LIMIT]) -> bool {
+fn promote_full_dictionary_hits(
+    snap: &mut UiSnapshot,
+    flags: &[bool; CANDIDATE_POOL_LIMIT],
+    exact_flags: &mut [bool; CANDIDATE_POOL_LIMIT],
+) -> bool {
     let n = snap.candidates.len().min(CANDIDATE_POOL_LIMIT);
     let hits = flags[..n].iter().filter(|&&f| f).count();
     if hits == 0 {
@@ -1453,6 +1473,7 @@ fn promote_full_dictionary_hits(snap: &mut UiSnapshot, flags: &[bool; CANDIDATE_
         }
         apply_permutation(&mut snap.candidates[..n], &dest[..n]);
         apply_permutation(&mut snap.sources[..n], &dest[..n]);
+        apply_permutation(&mut exact_flags[..n], &dest[..n]);
     }
     true
 }
@@ -1535,6 +1556,7 @@ fn prefer_dictionary_rows_in_correction_bucket(
     snap: &mut UiSnapshot,
     dict_rows: &[bool],
     dict_hits: &mut [bool],
+    exact_hits: &mut [bool],
 ) {
     let n = snap.candidates.len().min(snap.sources.len()).min(dict_rows.len()).min(CANDIDATE_POOL_LIMIT);
     let mut order = [0usize; CANDIDATE_POOL_LIMIT];
@@ -1566,6 +1588,7 @@ fn prefer_dictionary_rows_in_correction_bucket(
     apply_permutation(&mut snap.sources[..n], &dest[..n]);
     if dict_hits.len() >= n {
         apply_permutation(&mut dict_hits[..n], &dest[..n]);
+        apply_permutation(&mut exact_hits[..n], &dest[..n]);
     }
 }
 
@@ -1575,6 +1598,7 @@ fn prefer_dictionary_rows_in_jianpin_bucket(
     snap: &mut UiSnapshot,
     dict_rows: &[bool],
     dict_hits: &mut [bool],
+    exact_hits: &mut [bool],
 ) {
     let n = snap.candidates.len().min(snap.sources.len()).min(dict_rows.len()).min(CANDIDATE_POOL_LIMIT);
     let mut positions = [0usize; CANDIDATE_POOL_LIMIT];
@@ -1606,6 +1630,7 @@ fn prefer_dictionary_rows_in_jianpin_bucket(
     apply_permutation(&mut snap.sources[..n], &dest[..n]);
     if dict_hits.len() >= n {
         apply_permutation(&mut dict_hits[..n], &dest[..n]);
+        apply_permutation(&mut exact_hits[..n], &dest[..n]);
     }
 }
 
@@ -1781,6 +1806,7 @@ fn snapshot_of_into(engine: &mut Engine) {
         });
     let mut dict_hit_flags = [false; CANDIDATE_POOL_LIMIT];
     let mut dict_row_flags = [false; CANDIDATE_POOL_LIMIT];
+    let mut exact_dict_flags = [false; CANDIDATE_POOL_LIMIT];
     let mut synth_front: Vec<String> = Vec::new();
     // 每个分桶最多保留一条短整句（避免纠错整句先出现而把精确整句过滤掉）。
     let mut kept_sentence = [false; 5];
@@ -1903,6 +1929,9 @@ fn snapshot_of_into(engine: &mut Engine) {
         }
         if matches!(src, CandidateSource::Database) {
             dict_row_flags[out_count] = true;
+            if bucket == 0 && is_exact_dictionary_entry(preedit, item) {
+                exact_dict_flags[out_count] = true;
+            }
         }
         seen_buckets.occupy(slot, out_count);
         out_count += 1;
@@ -1916,13 +1945,15 @@ fn snapshot_of_into(engine: &mut Engine) {
         out,
         &dict_row_flags[..out_count],
         &mut dict_hit_flags[..out_count],
+        &mut exact_dict_flags[..out_count],
     );
     prefer_dictionary_rows_in_jianpin_bucket(
         out,
         &dict_row_flags[..out_count],
         &mut dict_hit_flags[..out_count],
+        &mut exact_dict_flags[..out_count],
     );
-    let dict_leader = promote_full_dictionary_hits(out, &dict_hit_flags);
+    let dict_leader = promote_full_dictionary_hits(out, &dict_hit_flags, &mut exact_dict_flags);
     let mut synth_added = false;
     // 已有完整匹配输入的词库简拼整词（如 w's'm -> 为什么）时不再合成“我是吗”；仅在没有全输入整词时补全。
     if !dict_leader {
@@ -1947,7 +1978,8 @@ fn snapshot_of_into(engine: &mut Engine) {
         out.candidates.truncate(CANDIDATE_POOL_LIMIT);
         out.sources.truncate(CANDIDATE_POOL_LIMIT);
     }
-    out.exact_dict_leader = dict_leader || synth_added;
+    // 低权但真实的词库整词首选同样视为精确词库首候选：不得被异步句模型改成同音句。
+    out.exact_dict_leader = dict_leader || synth_added || exact_dict_flags[0];
     // 权重感知的模糊后置：强候选（精确/补全/纠错）实际权重高于模糊候选时才后置，
     // 既让 pengyo→朋友 这类高权补全胜过低权模糊串，也保留 zongguo→中国 这类高权模糊整词。
     let defer_fuzzy_weighted = top_fuzzy_weight != i64::MIN
@@ -2898,7 +2930,9 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
             .find(|c| is_han_word(&c.word))
             .map(|c| c.word.chars().count())
             .unwrap_or(orig_segments);
-        let expected_len = if invalid_input {
+        // 非法输入的原候选若已是多字词（如 xie'x'e 的「谢谢」/「写的」），以候选实际词长为目标长度；
+        // 只有原候选退化成单字残片（如「中」）或无候选时，才退回原分段数，避免拿单字超高频权重压掉多字纠错词。
+        let expected_len = if invalid_input && first_han_len <= 1 {
             first_han_len.max(orig_segments)
         } else {
             first_han_len

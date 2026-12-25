@@ -155,3 +155,14 @@ bash scripts/rebuild-lexicon.sh              # 合并原创词表并重建 full.
 - 拼音审定：`daily_common_v3.tsv` 的「语音转文字」`yu yin zhuai wen zi` 修正为 `yu yin zhuan wen zi`；项目 TSV 纯汉字条目逐字读音校验 0 失败，12 条非默认多音读音逐条确认有效。
 - 已知遗留：项目 TSV 中 79 条含拉丁字母/中英混输条目（`AI*`、`ETF`、`CPI` 等）因 `HAN_BASIC` 过滤不参与运行时，属待清理死数据；基础库单字最高权 15,378,475 与多字最高权 662,839 量纲不同，为维持既有单字排序未改动。
 - 重建与验证：408,336 条；`.qj` 18,932,880 B / SHA-256 `789fb2018471c76637d27648b73a3ffb35904ecfa14fee028b0bfe4ba8030259`；NWX1 2,131,952 B / SHA-256 `e6b48ef8c7381b72609231d2bc66d77065f817d7f1439d2478d019e456b71bf0`；壳库 2,338,816 B 不变；词库质量 1000 题 Top1 95.4%、Top5/Top8 100%、noise@8 0%；Python 32 项、Rust `--lib` 58 项、回归 9+1 项、Android 293 项全部通过。
+
+
+## v0.9.183 拼音纠错/重排回归与地名权重治理（DATA_VERSION 2.4.3）
+
+- 纠错目标长度：`engine.rs` 对非法拼音输入，若原首选已是多字词，则以该词长度为纠错目标长度（`xie'x'e` 不再把「谢谢」改成「写的」）。
+- 跨片段删字：`correction.rs` 的 `repair_invalid_segments` 增加删除相邻片段首/尾字母并重拼（cost=2），修复 `nih'kao` 无法生成 `nihao` 的问题。
+- 低权精确词库词保护：新增 `is_exact_dictionary_entry` 与快照 `exact_dict_flags`，整词首选即使权重低于 1000（如「年年有余」权重 13）也不再被异步句模型重排覆盖。
+- 权重算法：`公路大桥` 类别由 `地名` 改为 `常用短语`（通用短语，非具体地名）；`地名` 类别先验由 2.0 降为 1.0，避免「黄河」(27,761) 压过常用词「还会」(31,746)（`h'h` 首选恢复为「还会」）。词库质量评测 Top1 95.4%、Top5/Top8 100%、noise@8 0% 保持不变。
+- 测试同步：`qj_dictionary_lookup` 的词典计数更新为 341,475 keys / 408,336 slots；`sentence_alternatives_regression` 保留「帮助完成一件困难任务」pin 首选断言，并另用 `bangzhuwanchengyijianhaoshi` 验证长句多读法仍输出「帮助完成一件好事 / 帮主完成一件好事」。
+- 重建产物：full.db.gz 13,276,257 B / 408,336 条；`.qj` 18,932,880 B / SHA-256 `090646fbb013fb14cdcb911a39d3c2e743d9f169e4286d3a341dd5a7f7f18575`；NWX1 2,131,952 B / SHA-256 `13c175e28a0894d304b60eb03e6684ce8fc2d5b7fff36b33af4d12f0ff84161c`；壳库 2,338,816 B 不变。
+- 构建验证：Rust 全量集成测试、`--lib` 58 项、Python 32 项、Android 单测、词典清单 9 项、隐私体检 9 项、APK v2/v3 签名全部通过；`libmilanime.so` 8,033,152 B / SHA-256 `8598cc9f0e6f04c0ed622c1e7224c4432a229f8db9528f3932b05277c04b2b47`；Release APK 27,132,901 B / SHA-256 `4b14631de1c54c0b052b248130f5142a2939c790f6d758d12ec18778bc9be5a5`。
