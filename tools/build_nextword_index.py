@@ -29,10 +29,13 @@ VERSION = 1
 HEADER_SIZE = 64
 ENTRY_SIZE = 22
 PREV_ENTRY_SIZE = 10
-TOP_PER_PREV = 16
+TOP_PER_PREV = 192
 # rime-frost 的长词词频量级低于旧 msime 基线（4~8 字词常见 10~500），
 # 门槛从 500 调整为 50，既保留足够搭配覆盖，又由 TOP_PER_PREV 限制每前词候选数。
 MIN_SCORE = 50
+# v0.9.194：合并上下文表时，保留既有词库搭配与手写搭配的排序优先级（加分高于上下文表上限 1,000,000），
+# 避免低阈值语料表（如 count=1 的 654,500 分）把「会议→纪要/记录」等既有联想挤出旧 16 条窗口。
+BASE_PRIORITY_BOOST = 2_000_000
 # 手写搭配表只用 pin 表示少量明确置顶；普通搭配分由右词在完整词库中的权重自动给出。
 PINNED_SCORE = 400_000
 # 「补充搭配」用于已有联想的前词：以最低有效分追加，保持原有搭配顺序不被打乱。
@@ -159,6 +162,9 @@ def build_entries(db_path: str, collocations_path: str | None, contexts_path: st
         # 手写搭配覆盖词典自动切出的同一搭配；普通项按右词权重定分，pin 仅用于少量置顶。
         best.update(manual)
 
+    # 先固化「无上下文表」的既有搭配集：合并上下文表后仍保持这些条目的相对顺序与优先权。
+    base_entries = dict(best)
+
     # v0.9.191：语料统计的上下文同音词表（前文后缀 -> 同音候选词），与手写搭配同样并入 NWX1；
     # 运行时只用于在已有候选池内重排，不新增候选。分值由离线构建器计算（高置信上下文优先）。
     context_paths: list[str] = []
@@ -183,7 +189,9 @@ def build_entries(db_path: str, collocations_path: str | None, contexts_path: st
                     score = int(cols[3])
                 except ValueError as exc:
                     raise ValueError(f"上下文表分值非法（{ctx_path}:{lineno}）: {line!r}") from exc
-                if not pinyin or not _pairs_ok(prev, nxt):
+                # 上下文表条目来自语料统计，目标词可能是「过渡/地域/之后」等以虚词素开头的合法词；
+                # 只在合并上下文表时放宽首尾字过滤，仍限制纯汉字与 2–4 词长。
+                if not pinyin or not _is_han(prev) or len(prev) < 2 or not _is_han(nxt) or not (RIGHT_MIN_LEN <= len(nxt) <= RIGHT_MAX_LEN):
                     continue
                 pair = (prev, nxt)
                 old = best.get(pair)
@@ -191,6 +199,11 @@ def build_entries(db_path: str, collocations_path: str | None, contexts_path: st
                     best[pair] = Entry(prev, nxt, pinyin, score)
                     context_added += 1
         print(f"contexts merged from {ctx_path}: {context_added}")
+
+    # 既有词库/手写搭配保持最高优先级；上下文表只在原有排序之后补充长尾证据。
+    if context_paths:
+        for pair, e in base_entries.items():
+            best[pair] = Entry(e.prev, e.next, e.pinyin, e.score + BASE_PRIORITY_BOOST)
 
     grouped: dict[str, list[Entry]] = collections.defaultdict(list)
     for entry in best.values():
@@ -211,11 +224,19 @@ def write_index(entries: list[Entry], out_path: str) -> None:
     prev_blob = bytearray()
     next_blob = bytearray()
     pinyin_blob = bytearray()
+    pools: dict[int, dict[str, tuple[int, int]]] = {
+        id(prev_blob): {}, id(next_blob): {}, id(pinyin_blob): {},
+    }
 
     def put(blob: bytearray, text: str) -> tuple[int, int]:
+        pool = pools[id(blob)]
+        hit = pool.get(text)
+        if hit is not None:
+            return hit
         off = len(blob)
         data = text.encode("utf-8")
         blob.extend(data)
+        pool[text] = (off, len(data))
         return off, len(data)
 
     entry_records = bytearray()
