@@ -50,6 +50,8 @@ class LexiconCleanTest(unittest.TestCase):
         self.assertTrue({"会议", "股票", "ETF", "其它"} <= words)
         pinyin_by_word = {r.word: r.pinyin for r in rows}
         self.assertEqual(pinyin_by_word["会议"], "hui'yi")
+        # 多音字短语审定：voice 转文字 = zhuan，不是 zhuai。
+        self.assertEqual(pinyin_by_word["语音转文字"], "yu'yin'zhuan'wen'zi")
 
     def test_project_tsv_uses_category_schema_and_limited_pins(self):
         mod = load_module()

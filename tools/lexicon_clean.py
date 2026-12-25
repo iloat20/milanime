@@ -253,7 +253,7 @@ def project_auto_weight(word: str, zipf: float, category: str, priority: str = "
         weight = max(weight, PROJECT_DAILY_PHRASE_MIN)
     # 年度网络流行语在 wordfreq 中常无统计（zipf=0），3 字以上给 18,000 保底，
     # 让“夯爆了 / 数字员工 / 中国购物开箱”等整词优先于逐字切分；
-    # 2 字词保持基础权重，避免“搭子”压过更高频的“打字”。
+    # 2 字词歧义大（如“搭子/打字”），即使外部词频高也封顶 2,000。
     if category == "网络流行":
         if len(word) >= 3:
             weight = max(weight, PROJECT_NETWORK_SLANG_MIN)

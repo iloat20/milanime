@@ -145,3 +145,13 @@ bash scripts/rebuild-lexicon.sh              # 合并原创词表并重建 full.
 - 重建产物：full.db.gz 13,276,695 B / 408,334 条（单字 3,726、多字 404,608，较 v0.9.180 净增 49 条）；`.qj` 18,932,856 B / SHA-256 `7e79055c8715b2fa283c53e0e74bd439c7cfef70f140b9e8a6ba5dfde12c10fe`；NWX1 43,626 条 / 16,723 前词 / 2,131,952 B / SHA-256 `1dead73517816ebaa41b21d31ba7fb6868c8124538870d7f7a70548a1a4c9b18`；壳库 2,338,816 B 不变。
 - 探针结果：`ciyuan`→词元、`shoucuo`→手搓、`hangbaole`→夯爆了、`bushaoxin`→不烧心、`zhongguogouwukaixiang`→中国购物开箱、`dajieguo`→大结果、`yirengongsi`→一人公司、`ainilaoji`→爱你老己、`shuziyuangong`→数字员工、`duanju`→短剧、`weiduanju`→微短剧、`manju`→漫剧、`damoxing`→大模型、`qingxujiazhi`→情绪价值、`huorengan`→活人感、`songchigan`→松弛感、`banwei`→班味、`xianyanbao`→显眼包、`xiexiu`→邪修、`saiboduizhang`→赛博对账、`yiduluanhui`→已读乱回、`chongshangresou`→冲上热搜 均居首；`dazi` 仍为 打字 第 1、搭子 第 2。
 - 回归：Rust 新增 `typing_quality_regression::internet_slang_2026_first_choice_and_short_word_safety`（22 个新词首选 + dazi 保护）；Python 新增 `test_network_slang_category_floor_and_short_word_safety`；中文评测 51/62（82.3%）、重排后 53/62（85.5%）与 v0.9.180 持平。
+
+
+## v0.9.182 权重算法与拼音词库审查修复（DATA_VERSION 2.4.2）
+
+- 同词重复：`build_clean_lexicon.py` 由「源文件顺序先到先得」改为按 `(pin 优先, project_auto_weight 更高者)` 合并；修复 15 个词丢失领域先验：13 家热门公司（百度/网易/京东/特斯拉/美团/快手/拼多多/比亚迪/宁德时代/台积电/蔚来/五粮液/英伟达）恢复 `热门公司 3.0`，贷款/存款恢复 `银行宏观 1.6`。
+- 多音字保护：项目词只接管同读音键；基础库不同读音按「首音节相同≥1000 / 首音节不同≥2000」保留（新增 `回调 hui'diao`、`美的 mei'de`），低权错误读音（调仓 `tiao'cang` 378、重仓 `zhong'cang` 1382、血脉觉醒 `xie` 10、语音 `zhuai` 95）不保留；项目拼音非法时基础库词条不再被连带删除；项目词只继承同读音基础权重。
+- pin 语义：`calibrate_weight(..., pinned=True)` 允许 400,000 的项目 pin 压过基础库同词高权（如「就是」662,839），并在单元测试中锁定。
+- 拼音审定：`daily_common_v3.tsv` 的「语音转文字」`yu yin zhuai wen zi` 修正为 `yu yin zhuan wen zi`；项目 TSV 纯汉字条目逐字读音校验 0 失败，12 条非默认多音读音逐条确认有效。
+- 已知遗留：项目 TSV 中 79 条含拉丁字母/中英混输条目（`AI*`、`ETF`、`CPI` 等）因 `HAN_BASIC` 过滤不参与运行时，属待清理死数据；基础库单字最高权 15,378,475 与多字最高权 662,839 量纲不同，为维持既有单字排序未改动。
+- 重建与验证：408,336 条；`.qj` 18,932,880 B / SHA-256 `789fb2018471c76637d27648b73a3ffb35904ecfa14fee028b0bfe4ba8030259`；NWX1 2,131,952 B / SHA-256 `e6b48ef8c7381b72609231d2bc66d77065f817d7f1439d2478d019e456b71bf0`；壳库 2,338,816 B 不变；词库质量 1000 题 Top1 95.4%、Top5/Top8 100%、noise@8 0%；Python 32 项、Rust `--lib` 58 项、回归 9+1 项、Android 293 项全部通过。

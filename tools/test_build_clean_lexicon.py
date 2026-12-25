@@ -257,6 +257,86 @@ class BuildCleanLexiconTest(unittest.TestCase):
             self.assertEqual(stats["project_duplicates_collapsed"], 1)
             self.assertEqual(stats["project_rows_kept"], 1)
 
+    def test_project_duplicate_prefers_higher_prior_and_alternate_reading(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td, {
+                "tbl_2_m": [("mei'de", "md", "美的", 6596), ("mei'di", "md", "美的", 6596)],
+                "tbl_2_d": [("tiao'cang", "tc", "调仓", 378), ("diao'cang", "tc", "调仓", 378)],
+                "tbl_2_h": [("hui'diao", "hd", "回调", 1812)],
+                "tbl_2_z": [("zhong'cang", "zc", "重仓", 1382)],
+            })
+            tsv = Path(td) / "common.tsv"
+            tsv.write_text(
+                "美的\tmei di\t品牌\n"
+                "百度\tbai du\t品牌\n"
+                "百度\tbai du\t热门公司\n"
+                "调仓\tdiao cang\t股市交易\n"
+                "回调\thui tiao\t金融经济\n"
+                "重仓\tchong cang\t股市交易\n",
+                encoding="utf-8",
+            )
+            lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text(
+                "1\t美\tmei\n2\t的\tde、di\n3\t百\tbai\n4\t度\tdu\n"
+                "5\t调\tdiao、tiao\n6\t仓\tcang\n"
+                "7\t回\thui\n8\t重\tchong、zhong\n",
+                encoding="utf-8",
+            )
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "overrides.tsv",
+                zipf_fn=lambda w: 4.0,
+            )
+            got = {(r.value, r.key): r.weight for r in rows}
+            # 美的品牌读音取项目权重；基础库高权常用读音 mei'de（6596）不能因同词被覆盖而丢失。
+            self.assertEqual(got[("美的", "mei'de")], 6596)
+            self.assertEqual(got[("美的", "mei'di")], 43_200)
+            # 低权错误/歧义读音 tiao'cang（378 < 1000）随项目词覆盖被剔除。
+            self.assertNotIn(("调仓", "tiao'cang"), got)
+            self.assertEqual(got[("调仓", "diao'cang")], 36_000)
+            # 首音节相同的合法多音字读音 1,812 保留；首音节不同的低权误读 1,382 剔除。
+            self.assertEqual(got[("回调", "hui'diao")], 1_812)
+            self.assertEqual(got[("回调", "hui'tiao")], 43_200)
+            self.assertNotIn(("重仓", "zhong'cang"), got)
+            self.assertEqual(got[("重仓", "chong'cang")], 36_000)
+            # 同词重复不再由文件顺序决定：后出现的「热门公司」先验应胜出。
+            self.assertEqual(got[("百度", "bai'du")], 72_000)
+
+    def test_invalid_project_pinyin_keeps_base_and_pin_beats_high_base(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td, {
+                "tbl_2_j": [("jiu'shi", "js", "就是", 662839)],
+                "tbl_4_j": [("jing'yi'qiu'jing", "jyqj", "精益求精", 5000)],
+            })
+            tsv = Path(td) / "common.tsv"
+            tsv.write_text(
+                "就是\tjiu shi\t常用词\tpin\n"
+                "精益求精\tjing yi qiu you\t成语\n",
+                encoding="utf-8",
+            )
+            lock = mod.SourceLock(base, (mod.TsvSource("common", tsv, "project"),), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text(
+                "1\t就\tjiu\n2\t是\tshi\n3\t精\tjing\n4\t益\tyi\n5\t求\tqiu\n",
+                encoding="utf-8",
+            )
+            stats = {}
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "overrides.tsv",
+                zipf_fn=lambda w: 4.0, stats=stats,
+            )
+            got = {r.value: r.weight for r in rows}
+            # pin 必须真正压过基础库 662839 的高权同词条目。
+            self.assertEqual(got["就是"], 662_840)
+            # 项目拼音写错被拒绝时，基础库原正确读音不能连带消失。
+            self.assertEqual(got["精益求精"], 5_000)
+            self.assertEqual(stats["project_rejected_pinyin"], 1)
+            self.assertEqual(stats["project_rows_kept"], 1)
+
     def test_refuses_base_equals_out(self):
         mod = load_module()
         with tempfile.TemporaryDirectory() as td:
