@@ -36,8 +36,15 @@ SINGLE_BASE = 500_000
 MAX_WEIGHT = 9_000_000
 PROJECT_WEIGHT_CAP = 400_000
 
+# 项目词与基础库同词但读音不同（多音字）时，仅保留基础库中达到最低有效权重的
+# 另一个读音，避免像「美的 mei'de」这样的常用读音被品牌词条覆盖；低权噪声读音
+# （如错误变体）则随项目词覆盖一起剔除。
+SECONDARY_READING_MIN_BASE = 1_000
+SECONDARY_READING_DIFF_INITIAL_MIN = 2_000
 
-def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, base_weight: int = 0) -> int:
+
+def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, base_weight: int = 0,
+                     pinned: bool = False) -> int:
     if length > 8 and project_weight <= 0:
         return 0
     if length == 1:
@@ -48,6 +55,10 @@ def calibrate_weight(word: str, zipf: float, project_weight: int, length: int, b
         # 低先验补充词（人名/联想短语）也不会被抬到核心层压过常用词。
         eff = min(max(project_weight, 1_000), PROJECT_WEIGHT_CAP)
         if base_weight > 0:
+            # pin 必须真正压过基础库中同词的高权条目（如「就是」662839），
+            # 否则项目置顶会被 max(base_weight, eff) 静默吞掉。
+            if pinned:
+                return min(MAX_WEIGHT, max(eff, base_weight + 1))
             return min(MAX_WEIGHT, max(base_weight, eff))
         return min(MAX_WEIGHT, eff)
     if base_weight > 0:
@@ -187,6 +198,16 @@ def build_clean_rows(
     project_rows = load_tsv_sources(lock)
     project_by_word: dict[str, SourceRow] = {}
     project_han_rows = 0
+    zipf_cache: dict[str, float] = {}
+
+    def _project_rank(word: str, row: SourceRow) -> tuple[bool, int]:
+        if word not in zipf_cache:
+            zipf_cache[word] = float(zipf_fn(word))
+        return (
+            row.priority == "pin",
+            project_auto_weight(word, zipf_cache[word], row.category, row.priority),
+        )
+
     for pr in project_rows:
         if any(not _is_han_char(ch) for ch in pr.word):
             bump("project_non_han_skipped")
@@ -197,12 +218,20 @@ def build_clean_rows(
             continue
         project_han_rows += 1
         old = project_by_word.get(norm)
-        # 同词重复时 pin 优先；同级保持源清单顺序，避免再依赖手工数值权重。
-        if old is None or (pr.priority == "pin" and old.priority != "pin"):
+        # 同词重复时按「pin 优先 + 实际自动权重更高者优先」合并，不再依赖源文件顺序；
+        # 否则 common 的「品牌 / 日常高频」会先到先得，吞掉 finance 的「热门公司 / 银行宏观」先验。
+        if old is None or _project_rank(norm, pr) > _project_rank(norm, old):
             project_by_word[norm] = pr
     bump("project_rows_input", len(project_rows))
     bump("project_rows_unique", len(project_by_word))
     bump("project_duplicates_collapsed", project_han_rows - len(project_by_word))
+
+    # 仅当项目词拼音本身合法时才屏蔽基础库同名同键条目；若项目拼音写错，基础库词条必须保底留下。
+    project_key_by_word: dict[str, str] = {}
+    for word, pr in project_by_word.items():
+        key = pinyin_key_for(word, None, pr.pinyin, overrides, syllables)
+        if key and _project_pinyin_matches(word, key):
+            project_key_by_word[word] = key
 
     result: dict[tuple[str, str], int] = {}
 
@@ -235,19 +264,32 @@ def build_clean_rows(
         base_by_word[norm].append(br)
 
     for word, prs in list(base_by_word.items()):
-        if word in project_by_word:
-            continue
         if is_stopped(word, stop_rules):
             continue
         if len(word) > 8:
             continue
         z = max(0.0, float(zipf_fn(word)))
+        project_key = project_key_by_word.get(word)
         weighted_by_key: dict[str, int] = {}
         for br in prs:
             key = pinyin_key_for(word, br.key, None, overrides, syllables)
             if key:
-                # rime-frost 中 weight=0 表示有词条但无统计排序，按最低有效权重 1 保留，
-                # 不能走「缺失基础词」分支被 wordfreq 抬到核心层。
+                # 项目词同键条目由项目权重接管；不同键的多音字读音则只在基础权重足够时保留，
+                # 避免低权错误变体回灌，同时保留「美的 mei'de」这类常用读音。
+                if project_key is not None:
+                    if key == project_key:
+                        continue
+                    # 首音节不同往往是另一个词/错误读音（如「重仓 zhong'cang」），
+                    # 需要更高基础权重才保留；首音节相同的多音字（美的/回调）放宽到 1000。
+                    min_base = (
+                        SECONDARY_READING_MIN_BASE
+                        if key.split("'", 1)[0] == project_key.split("'", 1)[0]
+                        else SECONDARY_READING_DIFF_INITIAL_MIN
+                    )
+                    if max(1, br.weight) < min_base:
+                        continue
+                # rime-frost 中 weight=0 表示有词条但无统计排序，按最低有效权重 1 标记，
+                # 不能走「缺失基础词」分支被 wordfreq 抬到核心层；后续校准会丢弃该低权条目。
                 weighted_by_key[key] = max(weighted_by_key.get(key, 0), max(1, br.weight))
         for key, base_w in weighted_by_key.items():
             w = calibrate_weight(word, z, 0, len(word), base_weight=base_w)
@@ -267,10 +309,15 @@ def build_clean_rows(
             bump("project_rejected_pinyin")
             continue
         z = max(0.0, float(zipf_fn(word)))
-        base_best = max((r.weight for r in base_by_word.get(word, [])), default=0)
+        # 只继承同一读音的基础权重，避免多音词把另一读音的高权错误地算到当前词条上。
+        base_best = 0
+        for br in base_by_word.get(word, []):
+            if pinyin_key_for(word, br.key, None, overrides, syllables) == key:
+                base_best = max(base_best, br.weight)
         auto_weight = project_auto_weight(word, z, pr.category, pr.priority)
         w = calibrate_weight(
-            word, z, auto_weight, len(word), base_weight=base_best
+            word, z, auto_weight, len(word), base_weight=base_best,
+            pinned=(pr.priority == "pin"),
         )
         if w == 0:
             continue

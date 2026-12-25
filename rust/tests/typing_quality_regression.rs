@@ -392,3 +392,28 @@ fn internet_slang_2026_first_choice_and_short_word_safety() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn corrected_pinyin_and_weight_merges_keep_first_choice() {
+    let (work, dict) = setup_dict("polyphone-weight-v182");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // v0.9.182 权重/拼音审查修复：同词重复取高先验、pin 压过高基础权重、
+    // 多音词保留合法基础读音（美的/回调），并修正「语音转文字」的 zhuan 读音。
+    for (input, expected) in [
+        ("meidi", "美的"),
+        ("yuyinzhuanwenzi", "语音转文字"),
+        ("chongcang", "重仓"),
+        ("baidu", "百度"),
+        ("daikuan", "贷款"),
+        ("cunkuan", "存款"),
+        ("tesila", "特斯拉"),
+        ("wangyi", "网易"),
+    ] {
+        let snap = type_snapshot(input);
+        assert_top(&snap, expected, input);
+    }
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
