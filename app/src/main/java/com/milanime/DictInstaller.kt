@@ -28,7 +28,7 @@ object DictInstaller {
     private const val TAG = "milanime"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.4.3"
+    const val DATA_VERSION = "2.4.13"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
@@ -45,7 +45,7 @@ object DictInstaller {
     private const val MARKER_NAME = ".ready"
 
     /**
-     * 拼音词典（msime-pinyin.qj）的格式与体积指纹：青简 `.qj` Dictionary v1（18,932,880 B，零拷贝 mmap）。
+     * 拼音词典（msime-pinyin.qj）的格式与体积指纹：青简 `.qj` Dictionary v1（19,112,044 B，零拷贝 mmap）。
      * isInstalled 会核对精确长度、魔数与 SHA-256，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
      * 旧代次索引副本或实验格式索引）时跳过重装——旧 Rust 读端与新索引不匹配会导致单键候选为空。
      * 换索引资产时必须同步更新 [DATA_VERSION] 与本常量。
@@ -63,14 +63,19 @@ object DictInstaller {
      * 清单同时是大小与 SHA-256 的唯一可信来源。
      */
     internal val RUNTIME_FINGERPRINTS = listOf(
-        AssetFingerprint("msime-pinyin.db", 2_338_816L, "23454b234c6691fa8d48148322eadf9e955b8bbbcb4bc8beff6d97c0a12e0dd2"),
-        AssetFingerprint("msime-pinyin.qj", 18_932_880L, "090646fbb013fb14cdcb911a39d3c2e743d9f169e4286d3a341dd5a7f7f18575"),
+        AssetFingerprint("msime-pinyin.db", 2_338_816L, "5f917f1b06c84bb865c89d80ce39b1cd0b0f7beaa266492c763a7cc678271595"),
+        AssetFingerprint("msime-pinyin.qj", 19_112_044L, "fc260000eaa0db696e2e0a0a384295b6602548d2e51a7eb52ad5c03128abc25d"),
         AssetFingerprint("msime-english.db", 28_672L, "925037df91ebf9f027ad25f9dd68501eb3135d64b053de27fd931d2e9f4b7e6b"),
         AssetFingerprint("msime-scowl_Copyright.txt", 4_028L, "586063cc4345559d5347c6cdb73fbb4d1261118bb009a03530754df004419193"),
         AssetFingerprint("msime-bigram.bin", 6_000_016L, "66dc9b78392fbc0bc9724ba43424b30d69eea8ec667875adf719d2adddcc9504"),
         AssetFingerprint("msime-trigram.bin", 6_000_016L, "8e5a6df381dd1f33721ff77bd488132b19655c4a91a39d0966241b34803c3511"),
         AssetFingerprint(SENTENCE_MODEL_FILE, SENTENCE_MODEL_BYTES, "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"),
-        AssetFingerprint("msime-nextword.bin", 2_131_952L, "13c175e28a0894d304b60eb03e6684ce8fc2d5b7fff36b33af4d12f0ff84161c"),
+        // v0.9.192：NWX1 合并 v11 短上下文 + v12 词级 bigram/5–8 字长后缀（98,672 条 / 55,859 前词）
+        AssetFingerprint("msime-nextword.bin", 5_775_476L, "05efde87b9756b71335257a56a032c417ded6e8403c1507b2e80731541c3fb1a"),
+        // v0.9.193：CLM1+WFQ1 轻量字符 bigram + 词库候选词频先验（离线训练，仅作上下文重排二级回退，损坏自动禁用）
+        AssetFingerprint("msime-contextlm.bin", 2_069_664L, "85990a1732acc1e7db1f3c2a41a08e6ba3cea7caf5ab6031e158a7e9dd0fcf84"),
+        // v0.9.186：rime-qwen-freq 蒸馏的 Rime octagram 语法模型（MIT；Darts 只读 mmap，11.4 MiB），参与整句词格搭配打分
+        AssetFingerprint("qwen14b-zh-hans.gram", 11_935_788L, "386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d"),
     )
     internal val RERANK_FINGERPRINT = AssetFingerprint(
         RERANK_FILE, RERANK_FILE_BYTES, "4c326243b1c04d37e037199ddbeb5506caba110ed574cb5de93bbb86212e7bee"

@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import collections
 import gzip
+import math
 import os
 import sqlite3
 import sys
@@ -19,15 +20,17 @@ from wordfreq import zipf_frequency
 
 try:
     from lexicon_clean import (
-        Row, SourceRow, SourceLock, TsvSource,
-        load_base_rows, load_level1, load_source_lock, load_stoplist, load_syllables,
-        load_tsv_sources, normalize_word, is_stopped, strip_tone, project_auto_weight,
+        Row, SourceRow, SourceLock, TsvSource, CalibratedSource, CalibratedRow,
+        WeightOverrideSource, WeightOverrideRow,
+        load_base_rows, load_calibrated_sources, load_level1, load_source_lock, load_stoplist, load_syllables,
+        load_tsv_sources, load_weight_overrides, normalize_word, is_stopped, strip_tone, project_auto_weight,
     )
 except ImportError:  # package-style import from repo root
     from tools.lexicon_clean import (
-        Row, SourceRow, SourceLock, TsvSource,
-        load_base_rows, load_level1, load_source_lock, load_stoplist, load_syllables,
-        load_tsv_sources, normalize_word, is_stopped, strip_tone, project_auto_weight,
+        Row, SourceRow, SourceLock, TsvSource, CalibratedSource, CalibratedRow,
+        WeightOverrideSource, WeightOverrideRow,
+        load_base_rows, load_calibrated_sources, load_level1, load_source_lock, load_stoplist, load_syllables,
+        load_tsv_sources, load_weight_overrides, normalize_word, is_stopped, strip_tone, project_auto_weight,
     )
 
 CORE_MIN = 100_000
@@ -324,6 +327,90 @@ def build_clean_rows(
         bump("project_rows_kept")
         result[(key, word)] = max(result.get((key, word), 0), w)
 
+    # 校准补充词表：只填补当前词库完全缺失的词，绝不覆盖既有词条与权重。
+    # 外部权重先按公开词库同现样本拟合的 log-log 曲线映射回本地尺度，再用 wordfreq zipf
+    # 封顶；非人工白名单的通用补充词若同键已有词，则权重压到同键首词的 80%，只做召回候选，
+    # 绝不让专名/低频词凭外部尺度抢走既有常用词首选（如 原宿 不压过 元素）。
+    # qwen-curated 是人工审定术语（验证集/知识图谱），允许正常竞争；qwen-bulk 是流行语与
+    # 百科共现词，按召回补充处理，同键已有首词时同样压到 80%。
+    existing_words = {word for (_key, word) in result}
+    key_top_weight: dict[str, int] = {}
+    key_min_weight: dict[str, int] = {}
+    for (key, _word), weight in result.items():
+        key_top_weight[key] = max(key_top_weight.get(key, 0), weight)
+        prev_min = key_min_weight.get(key)
+        key_min_weight[key] = weight if prev_min is None else min(prev_min, weight)
+    for cr in load_calibrated_sources(lock):
+        bump("calibrated_rows_input")
+        # 校准词表本身已人工复核，跳过基础库通用的重复字/碎片停用规则（保留 哈哈哈 等常用口语）。
+        norm = normalize_word(cr.word)
+        if not norm:
+            bump("calibrated_invalid_skipped")
+            continue
+        if norm in existing_words:
+            bump("calibrated_existing_skipped")
+            continue
+        if not (2 <= len(norm) <= 4):
+            bump("calibrated_length_skipped")
+            continue
+        # wanxiang 里 1000–3000 权重段混入大量地名/专名/碎片（安溪、打匀等），与本地尺度
+        # 对齐后只有 1000 左右，补进来只会污染低权尾部；通用补充只收原始权重 >=5000 的高置信词，
+        # 人工/模型精选的 qwen 与白名单词不受此阈值限制。
+        if cr.source_id.endswith("wanxiang-jichu") and cr.weight < 5000:
+            bump("calibrated_low_confidence_skipped")
+            continue
+        key = pinyin_key_for(norm, None, cr.pinyin, overrides, syllables)
+        if not key or not _project_pinyin_matches(norm, key):
+            bump("calibrated_rejected_pinyin")
+            continue
+        raw = float(max(1, cr.weight))
+        mapped = math.exp((math.log(raw) - 2.043864) / 0.825259)
+        z = max(0.0, float(zipf_fn(norm)))
+        zipf_cap = project_auto_weight(norm, z, "常用词", "") * 2
+        w = int(round(min(mapped, float(zipf_cap), float(PROJECT_WEIGHT_CAP))))
+        # 不做 1000 保底：低 zipf 的百科/标题词（手机少年 388→约 115）应自然落在既有
+        # 常用整词（手机号码 726）之后，不能凭保底把既有候选挤出 40 槽。
+        w = max(1, min(MAX_WEIGHT, w))
+        # 同类补充词（wanxiang 基础包 / qwen-bulk）在同拼音键已有词时压到该键首词 80%，
+        # 只作低权召回；不再保留 1000 的下限，否则同键既有低频常用词（如 词频 279）会被
+        # 新增百科词（词品 1000）反超，长句「词频校准流程」会退化成「词品校准」。
+        if (cr.source_id.endswith("wanxiang-jichu") or cr.source_id.endswith("qwen-bulk")) and key_top_weight.get(key, 0) > 0:
+            w = min(w, max(1, key_top_weight[key] * 4 // 5))
+        # v10 的 Qwen 校准补充词是定向领域扩展，不是替代既有常用词：同拼音键已有词时封顶到
+        # 既有首词的 90%，只参与召回补位，绝不把「分布式/数据流」等既有候选挤出首选。
+        if (cr.source_id.startswith("calibrated-v10:") or cr.source_id.startswith("calibrated-v11:")) and key_top_weight.get(key, 0) > 0:
+            w = min(w, max(1, key_top_weight[key] * 9 // 10))
+        result[(key, norm)] = w
+        existing_words.add(norm)
+        key_top_weight[key] = max(key_top_weight.get(key, 0), w)
+        bump("calibrated_rows_kept")
+
+    # 同音桶/词频校准（floor）：在项目词与补充词之后应用，只抬低权重不超过目标值的条目，
+    # 不降低既有高权重，也不覆盖同键首词保护；每条理由记录在 TSV 第 4 列，便于审计与回滚。
+    for wr in load_weight_overrides(lock):
+        bump("weight_override_rows_input")
+        norm = normalize_word(wr.word)
+        if not norm:
+            bump("weight_override_invalid_skipped")
+            continue
+        key = pinyin_key_for(norm, None, wr.pinyin, overrides, syllables)
+        if not key or not _project_pinyin_matches(norm, key):
+            bump("weight_override_rejected_pinyin")
+            continue
+        target = max(1, min(MAX_WEIGHT, int(wr.weight)))
+        old = result.get((key, norm), 0)
+        # 搜狗扩展词只用于缺失词发现：高置信词（wordfreq 映射 >=2000，如 中和/后年/内人）按词频
+        # 正常参与竞争；低置信新增词（如 大故 708）按低权召回处理，同拼音键已有词时不超过该键
+        # 最低权词的 80%，只排在既有候选之后，不挤占同音/前缀补全配额。
+        if wr.source_id.startswith("sogou-expansion") and old == 0 and target < 2_000 and key_min_weight.get(key, 0) > 0:
+            target = min(target, max(1, key_min_weight[key] * 4 // 5))
+        if target <= old:
+            bump("weight_override_noop")
+            continue
+        result[(key, norm)] = target
+        key_top_weight[key] = max(key_top_weight.get(key, 0), target)
+        bump("weight_override_raised")
+
     rows = [Row(key, _jp_of(key), word, weight) for (key, word), weight in result.items()]
     rows.sort(key=lambda r: (r.value, r.key))
     return rows
@@ -455,6 +542,15 @@ def main() -> int:
         f"non_han_skipped={stats.get('project_non_han_skipped', 0)} "
         f"invalid_skipped={stats.get('project_invalid_skipped', 0)} "
         f"short_skipped={stats.get('project_short_skipped', 0)}"
+    )
+    print(
+        "calibrated lexicon: "
+        f"input={stats.get('calibrated_rows_input', 0)} "
+        f"kept={stats.get('calibrated_rows_kept', 0)} "
+        f"existing_skipped={stats.get('calibrated_existing_skipped', 0)} "
+        f"invalid_skipped={stats.get('calibrated_invalid_skipped', 0)} "
+        f"length_skipped={stats.get('calibrated_length_skipped', 0)} "
+        f"pinyin_rejected={stats.get('calibrated_rejected_pinyin', 0)}"
     )
     return 0
 

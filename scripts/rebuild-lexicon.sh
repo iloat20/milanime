@@ -4,7 +4,8 @@
 #     → tools/lexicon/msime-pinyin.full.db.gz（完整 SQLite 源）
 #     → app/src/main/assets/dict/msime-pinyin.qj（青简 .qj Dictionary v1 只读 mmap 词典）
 #     → app/src/main/assets/dict/msime-pinyin.db（最小 schema 壳）
-#     → app/src/main/assets/dict/msime-nextword.bin（NWX1 下一词索引）
+#     → app/src/main/assets/dict/msime-nextword.bin（NWX1 下一词索引，含 v11 短上下文 + v12 词级 bigram/长后缀）
+#     → app/src/main/assets/dict/msime-contextlm.bin（CLM1+WFQ1 字符 bigram + 词频先验，仅当 CONTEXT_CHARLM_CORPUS=文章级 train_articles.jsonl 时重建）
 # msime-english.db 保持不变（含拉丁字母/数字展示词）。
 # 用法：bash scripts/rebuild-lexicon.sh
 set -euo pipefail
@@ -26,11 +27,20 @@ python3 tools/build_clean_lexicon.py \
   --syllables tools/lexicon/syllables_413.txt \
   --overrides tools/lexicon/polyphone_overrides.tsv \
   --out-db "$FULL" \
-  --revision 2.2.0
+  --revision 2.4.13
 gzip -9 -n -c "$FULL" > "$SRC_GZ.tmp"
 mv "$SRC_GZ.tmp" "$SRC_GZ"
 python3 tools/build_pinyin_index.py "$FULL" "$TMP/msime-pinyin.idx" --verify-sample 2000
 python3 tools/build_qj_index.py "$TMP/msime-pinyin.idx" "$QJ"
 python3 tools/build_runtime_shell_db.py "$FULL" "$SHELL_DB"
-python3 tools/build_nextword_index.py "$FULL" "$NEXT_WORD" --collocations tools/lexicon/nextword_collocations.tsv
+python3 tools/build_nextword_index.py "$FULL" "$NEXT_WORD" --collocations tools/lexicon/nextword_collocations.tsv \
+  --contexts tools/lexicon/context_homophones_v11.tsv \
+  --contexts tools/lexicon/context_homophones_long_v12.tsv \
+  --contexts tools/lexicon/context_bigram_v12.tsv
+if [ -n "${CONTEXT_CHARLM_CORPUS:-}" ]; then
+  python3 tools/lexicon/build_context_charlm.py --corpus-jsonl "$CONTEXT_CHARLM_CORPUS" \
+    --lexicon-db "$FULL" \
+    --out app/src/main/assets/dict/msime-contextlm.bin \
+    --audit tools/lexicon/CONTEXT_CHARLM_V13.md
+fi
 echo "词典重建完成；如 .qj 体积变化，请同步 DictInstaller.PINYIN_INDEX_BYTES、DATA_VERSION 与 Rust DICT_CONTENT_ID。"

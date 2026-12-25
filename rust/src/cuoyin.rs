@@ -282,6 +282,26 @@ pub fn hint_for(preedit: &str, word: &str) -> &'static str {
         .unwrap_or("")
 }
 
+/// 错音提示置顶的权重门槛：
+/// - 当前编码已有常见词库整词（强候选权重 > 300）时，只有目标词本身也是足够常见的候选
+///   （权重不低于首位强候选的 15%）才允许顶到首位，避免低频生僻错音词（道行 275 / 浚县）
+///   盖过高频同音词（导航 25901 / 均线 42605）；
+/// - 编码本身没有常见词（强候选权重 <= 300）时，仍允许错音目标词召回并置顶
+///   （如 dongyangdao → 东庠岛、puguang → 曝光）。
+const CUOYIN_LEADER_CLEAR_WEIGHT: i64 = 300;
+const CUOYIN_TARGET_MIN_LEADER_PERCENT: i64 = 15;
+
+/// 根据当前强候选最高权重与错音目标词权重判断是否应把目标词置顶。
+pub fn should_promote(leader_weight: i64, target_weight: i64) -> bool {
+    if leader_weight <= CUOYIN_LEADER_CLEAR_WEIGHT {
+        return true;
+    }
+    if target_weight <= 0 {
+        return false;
+    }
+    (target_weight as i128) * 100 >= (leader_weight as i128) * (CUOYIN_TARGET_MIN_LEADER_PERCENT as i128)
+}
+
 /// 把命中的错音目标词移到候选首位；不在原候选表里的目标词直接插到首位（来源记为精确桶 0）。
 /// 返回是否改动了候选列表。仅在组字态快照收尾阶段调用，后续不再走排序/分层。
 pub fn promote_candidates(preedit: &str, candidates: &mut Vec<String>, sources: &mut Vec<u8>) -> bool {
@@ -312,6 +332,31 @@ pub fn promote_candidates(preedit: &str, candidates: &mut Vec<String>, sources: 
     changed
 }
 
+/// 权重门控未通过时仍保证错音目标词可被召回：不抢首位，只把缺失的目标词补到
+/// 首位之后（第 2 位）；已经在候选池里的目标词保持原位置不动。
+/// 这样「道行/浚县/秘鲁」等低频或生僻词不会盖过常用词，但用户仍能在候选中找到并选它。
+pub fn offer_behind_leader(preedit: &str, candidates: &mut Vec<String>, sources: &mut Vec<u8>) -> bool {
+    let matches = lookup_entries(preedit);
+    if matches.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for entry in matches.iter().rev() {
+        if candidates.iter().any(|w| w == entry.word) {
+            continue;
+        }
+        let pos = 1.min(candidates.len());
+        candidates.insert(pos, entry.word.to_string());
+        if pos <= sources.len() {
+            sources.insert(pos, 0);
+        } else {
+            sources.push(0);
+        }
+        changed = true;
+    }
+    changed
+}
+
 /// 预编辑码是否命中了某条错音目标词（选择上屏时用于识别合成候选）。
 pub fn is_target_word(preedit: &str, word: &str) -> bool {
     !hint_for(preedit, word).is_empty()
@@ -328,6 +373,33 @@ mod tests {
         assert_eq!(hint_for("moban", "模板"), "mú bǎn");
         assert_eq!(hint_for("dong'yang'dao", "东庠岛"), "东庠(xiáng)岛");
         assert_eq!(hint_for("muban", "模板"), "");
+    }
+
+    #[test]
+    fn weight_gate_blocks_rare_targets_over_common_homophones() {
+        // 导航 25901 vs 道行 275：低频错音词不得顶掉常用词。
+        assert!(!should_promote(25901, 275));
+        // 均线 42605 vs 浚县（不在词库/权重 0）：不得凭空置顶。
+        assert!(!should_promote(42605, 0));
+        // 卡口 1175 vs 卡扣 301（约 25.6%）：允许保留错音提示置顶。
+        assert!(should_promote(1175, 301));
+        // 没有常见强词的错码仍允许召回：dongyangdao 等。
+        assert!(should_promote(269, 0));
+        assert!(should_promote(0, 0));
+    }
+
+    #[test]
+    fn gated_target_stays_reachable_behind_leader() {
+        let mut c = vec!["鲜美".to_string(), "纤美".to_string()];
+        let mut s = vec![0u8, 0];
+        assert!(offer_behind_leader("xian'mei", &mut c, &mut s));
+        assert_eq!(c[0], "鲜美");
+        assert_eq!(c[1], "谄媚");
+        // 已在候选表中时保持原位，不重复插入。
+        let mut c2 = vec!["导航".to_string(), "道行".to_string()];
+        let mut s2 = vec![0u8, 0];
+        assert!(!offer_behind_leader("dao'hang", &mut c2, &mut s2));
+        assert_eq!(c2, vec!["导航", "道行"]);
     }
 
     #[test]

@@ -91,12 +91,13 @@ pub use pinyin::segment::is_complete_pinyin_input;
 pub use punctuation::{BracketMarks, PunctuationMarks, QuoteMarks};
 pub use session::{Clock, Session, SessionOptions, SessionSnapshot};
 pub use types::{
-    autocorrect_type, fuzzy_rule, request_autocorrect_mask, CandidateEdge, CandidateSource,
+    autocorrect_type, fuzzy_rule, request_autocorrect_mask, request_autocorrect_mask_for,
+    CandidateEdge, CandidateSource,
     Command, CommandTableEntry, CommandTranslationQuery, EnglishInputOptions, FirstPageRows,
     FrequencyAdjustmentMode, FrequencyAdjustmentOptions, FuzzyPinyinOptions, KeyResult,
     LocalInputMode, LocalModeOptions, MentionEntry, MixedExpressiveOptions, NineKeyShuangpinKind,
     NineKeyShuangpinTable, OnlineInputMode, OnlineQuery, PersonalDictionaryEntry,
-    PersonalDictionaryKind, PluginCommand, PluginCommandQuery, QuickPhraseEntry, SchemeSet,
+    PersonalDictionaryKind, PluginCommand, PluginCommandQuery, QueryRequest, QuickPhraseEntry, SchemeSet,
     SchemeType, SentenceAssociationOptions, ShuangpinCustomTable, ShuangpinHelpcodeModes,
     ShuangpinProfileKind, SyllableHelpcode, WordItem, WubiInputOptions, WubiProfileKind,
     DEFAULT_FIRST_PAGE_ROWS,

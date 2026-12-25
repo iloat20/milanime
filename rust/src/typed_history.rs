@@ -69,12 +69,15 @@ pub fn is_promotable(preedit: &str, remembered: &str, hidden: &HashSet<String>) 
     remembered.eq_ignore_ascii_case(&raw)
 }
 
-/// 把上次上屏词提到最前；新合成词登记到 `synth_phrases` 供显示下标按词面解析。
-/// 返回是否发生改动。
-pub fn promote_in_place(
+/// 把上次上屏词按「静态对数词频 + 有界一次选择增益」参与竞争：
+/// - 已在候选池且不高于首位：仅当融合分不弱于当前首位时上移，避免低频词因偶然选过一次压过常用词；
+/// - 不在候选池：同分不越级，最多补到首位之后（当前首位足够强时排第 2，保持可召回）。
+/// 新合成词登记到 `synth_phrases` 供显示下标按词面解析。返回是否发生改动。
+pub fn promote_in_place_with_weights(
     preedit: &str,
     words: &mut Vec<String>,
     sources: &mut Vec<u8>,
+    weights: &mut Vec<i64>,
     history: &HashMap<String, String>,
     hidden: &HashSet<String>,
     synth_phrases: &mut Vec<String>,
@@ -90,7 +93,13 @@ pub fn promote_in_place(
     }
     let n = words.len();
     let aligned = sources.len() == n;
+    let weights_aligned = weights.len() == n;
     let pos = words.iter().position(|w| w == remembered);
+    let leader_score = weights
+        .first()
+        .copied()
+        .map(crate::candidate_ranker::static_log_score)
+        .unwrap_or(0.0);
     match pos {
         Some(0) => false,
         Some(idx) => {
@@ -102,11 +111,19 @@ pub fn promote_in_place(
                     return false;
                 }
             }
+            let w = weights.get(idx).copied().unwrap_or(0);
+            if crate::candidate_ranker::blended_log_score(w, 1) + 1e-9 < leader_score {
+                return false;
+            }
             let word = words.remove(idx);
             words.insert(0, word);
             if aligned {
                 let src = sources.remove(idx);
                 sources.insert(0, src);
+            }
+            if weights_aligned {
+                let weight = weights.remove(idx);
+                weights.insert(0, weight);
             }
             true
         }
@@ -116,9 +133,18 @@ pub fn promote_in_place(
             if is_pure_initial_preedit(preedit) {
                 return false;
             }
-            words.insert(0, remembered.clone());
+            let remembered_score = crate::candidate_ranker::blended_log_score(0, 1);
+            let insert_at = if remembered_score + 1e-9 >= leader_score {
+                0
+            } else {
+                1.min(words.len())
+            };
+            words.insert(insert_at, remembered.clone());
             if aligned {
-                sources.insert(0, DYNAMIC);
+                sources.insert(insert_at, DYNAMIC);
+            }
+            if weights_aligned {
+                weights.insert(insert_at, 0);
             }
             if !synth_phrases.iter().any(|s| s == remembered) {
                 synth_phrases.push(remembered.clone());
@@ -128,10 +154,23 @@ pub fn promote_in_place(
     }
 }
 
+/// 兼容旧调用方：无可用静态词频时按 0 权重处理（等价于无强首位时保持原有置顶行为）。
+pub fn promote_in_place(
+    preedit: &str,
+    words: &mut Vec<String>,
+    sources: &mut Vec<u8>,
+    history: &HashMap<String, String>,
+    hidden: &HashSet<String>,
+    synth_phrases: &mut Vec<String>,
+) -> bool {
+    let mut weights = vec![0i64; words.len()];
+    promote_in_place_with_weights(preedit, words, sources, &mut weights, history, hidden, synth_phrases)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::candidate_ranker::{CORRECTION, EXACT, JIANPIN, PREDICTION};
+    use crate::candidate_ranker::{CORRECTION, EXACT, JIANPIN};
 
     fn s(items: &[&str]) -> Vec<String> {
         items.iter().map(|x| (*x).to_owned()).collect()

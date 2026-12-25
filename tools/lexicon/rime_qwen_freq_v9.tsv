@@ -1,0 +1,762 @@
+# rime-qwen-freq v0.4.1 蒸馏补充词表 v9（增量扩展，工具生成，勿手改）
+# 来源：https://github.com/mizorewww/rime-qwen-freq （MIT；见 app/src/main/assets/dict/licenses/rime-qwen-freq-MIT.txt）
+# 列：词<TAB>全拼(空格分隔)<TAB>原始校准权重(1-300000)<TAB>标签（qwen-curated / qwen-bulk）
+# qwen-curated=人工审定 CS/AI 术语扩展集；qwen-bulk=三百科两源共现(>=300) + 中性网络流行语
+图数据	tu shu ju	5805	qwen-curated
+数据计算	shu ju ji suan	5475	qwen-curated
+计算设备	ji suan she bei	4901	qwen-curated
+先进计算	xian jin ji suan	4879	qwen-curated
+理论计算	li lun ji suan	3028	qwen-curated
+控制流程	kong zhi liu cheng	2655	qwen-curated
+数据池	shu ju chi	2431	qwen-curated
+任务流	ren wu liu	2253	qwen-curated
+任务模型	ren wu mo xing	2043	qwen-curated
+功能图	gong neng tu	2013	qwen-curated
+链接库	lian jie ku	1616	qwen-curated
+图分析	tu fen xi	1473	qwen-curated
+节点连接	jie dian lian jie	1445	qwen-curated
+数据列	shu ju lie	1421	qwen-curated
+计算分析	ji suan fen xi	1409	qwen-curated
+查询任务	cha xun ren wu	1346	qwen-curated
+用户流量	yong hu liu liang	1256	qwen-curated
+源节点	yuan jie dian	1204	qwen-curated
+性能特征	xing neng te zheng	1200	qwen-curated
+查询码	cha xun ma	1177	qwen-curated
+形式模型	xing shi mo xing	1172	qwen-curated
+显示内存	xian shi nei cun	1170	qwen-curated
+主进程	zhu jin cheng	1167	qwen-curated
+性能表	xing neng biao	1142	qwen-curated
+选择算法	xuan ze suan fa	1127	qwen-curated
+搜索图	sou suo tu	1065	qwen-curated
+列表法	lie biao fa	1062	qwen-curated
+流分析	liu fen xi	1062	qwen-curated
+服务模型	fu wu mo xing	1060	qwen-curated
+排序树	pai xu shu	1014	qwen-curated
+协议层	xie yi ceng	1007	qwen-curated
+舆地图	yu di tu	999	qwen-bulk
+当字	dang zi	997	qwen-bulk
+文化学习	wen hua xue xi	995	qwen-bulk
+官学生	guan xue sheng	991	qwen-bulk
+计算密集	ji suan mi ji	991	qwen-curated
+火箭少女	huo jian shao nv	988	qwen-bulk
+人面疮	ren mian chuang	976	qwen-bulk
+异常中断	yi chang zhong duan	973	qwen-curated
+元计算	yuan ji suan	971	qwen-curated
+转品	zhuan pin	965	qwen-bulk
+例外处理	li wai chu li	962	qwen-bulk
+宽城区	kuan cheng qu	962	qwen-bulk
+惠民县	hui min xian	961	qwen-bulk
+周期图	zhou qi tu	957	qwen-curated
+工业化学	gong ye hua xue	946	qwen-bulk
+意符	yi fu	944	qwen-bulk
+学习算法	xue xi suan fa	943	qwen-curated
+乐正龙牙	le zheng long ya	942	qwen-bulk
+商周十供	shang zhou shi gong	924	qwen-bulk
+流动空间	liu dong kong jian	923	qwen-bulk
+服务中断	fu wu zhong duan	922	qwen-curated
+车万	che wan	916	qwen-bulk
+条件指令	tiao jian zhi ling	914	qwen-curated
+共同保险	gong tong bao xian	911	qwen-bulk
+生产手段	sheng chan shou duan	909	qwen-bulk
+韩国银行	han guo yin hang	899	qwen-bulk
+天南星科	tian nan xing ke	897	qwen-bulk
+终止节点	zhong zhi jie dian	895	qwen-curated
+表日本	biao ri ben	894	qwen-bulk
+源计算机	yuan ji suan ji	882	qwen-curated
+婴宁	ying ning	881	qwen-bulk
+维基数据	wei ji shu ju	880	qwen-bulk
+烧蓝	shao lan	876	qwen-bulk
+只是朋友	zhi shi peng you	874	qwen-bulk
+直言命题	zhi yan ming ti	872	qwen-bulk
+形态变化	xing tai bian hua	870	qwen-bulk
+都事	dou shi	868	qwen-bulk
+重计算	chong ji suan	866	qwen-curated
+格差社会	ge cha she hui	847	qwen-bulk
+微文	wei wen	845	qwen-bulk
+巴西柔术	ba xi rou shu	838	qwen-bulk
+夜更	ye geng	830	qwen-bulk
+智慧计算	zhi hui ji suan	827	qwen-curated
+先进算法	xian jin suan fa	817	qwen-curated
+雷电影	lei dian ying	816	qwen-bulk
+开发库	kai fa ku	815	qwen-curated
+物空间	wu kong jian	815	qwen-bulk
+源城区	yuan cheng qu	813	qwen-bulk
+取消派	qu xiao pai	811	qwen-bulk
+农业污染	nong ye wu ran	809	qwen-bulk
+始节点	shi jie dian	809	qwen-curated
+睡眠学习	shui mian xue xi	798	qwen-bulk
+平结	ping jie	795	qwen-bulk
+火炬木	huo ju mu	794	qwen-bulk
+计算平台	ji suan ping tai	785	qwen-curated
+岁阳	sui yang	778	qwen-bulk
+密印	mi yin	771	qwen-bulk
+开阳县	kai yang xian	770	qwen-bulk
+福特制	fu te zhi	767	qwen-bulk
+年分	nian fen	761	qwen-bulk
+农业化学	nong ye hua xue	759	qwen-bulk
+生活素质	sheng huo su zhi	759	qwen-bulk
+和上	he shang	758	qwen-bulk
+查询点	cha xun dian	758	qwen-curated
+域特征	yu te zheng	752	qwen-curated
+宣教师	xuan jiao shi	750	qwen-bulk
+流传输	liu chuan shu	749	qwen-curated
+新城县	xin cheng xian	747	qwen-bulk
+口胡	kou hu	743	qwen-bulk
+含山县	han shan xian	742	qwen-bulk
+假太阳	jia tai yang	737	qwen-bulk
+面积图	mian ji tu	737	qwen-curated
+居场所	ju chang suo	735	qwen-bulk
+社交工程	she jiao gong cheng	732	qwen-bulk
+特征组合	te zheng zu he	723	qwen-curated
+智能模型	zhi neng mo xing	722	qwen-curated
+欧泊	ou po	717	qwen-bulk
+计算对象	ji suan dui xiang	716	qwen-curated
+字素	zi su	714	qwen-bulk
+罗素悖论	luo su bei lun	714	qwen-bulk
+别世界	bie shi jie	712	qwen-bulk
+会宁县	hui ning xian	710	qwen-bulk
+储备池	chu bei chi	710	qwen-curated
+恩尼格玛	en ni ge ma	709	qwen-bulk
+平顶山市	ping ding shan shi	706	qwen-bulk
+来安县	lai an xian	706	qwen-bulk
+竞速游戏	jing su you xi	704	qwen-bulk
+社会方言	she hui fang yan	703	qwen-bulk
+黑魔导士	hei mo dao shi	703	qwen-bulk
+具体名词	ju ti ming ci	701	qwen-bulk
+略字	lve zi	700	qwen-bulk
+主理人	zhu li ren	692	qwen-bulk
+中江县	zhong jiang xian	691	qwen-bulk
+闪燃	shan ran	688	qwen-bulk
+关键组件	guan jian zu jian	686	qwen-curated
+水平触发	shui ping chu fa	686	qwen-curated
+记忆空间	ji yi kong jian	677	qwen-bulk
+电子计算	dian zi ji suan	674	qwen-curated
+死亡细胞	si wang xi bao	669	qwen-bulk
+朋友游戏	peng you you xi	667	qwen-bulk
+种小名	zhong xiao ming	661	qwen-bulk
+概率图	gai lv tu	659	qwen-curated
+共同战线	gong tong zhan xian	657	qwen-bulk
+堆分配	dui fen pei	654	qwen-curated
+鲸目	jing mu	654	qwen-bulk
+开罗游戏	kai luo you xi	653	qwen-bulk
+挖掘机械	wa jue ji xie	651	qwen-bulk
+合作市	he zuo shi	649	qwen-bulk
+特征量	te zheng liang	648	qwen-curated
+主内存	zhu nei cun	645	qwen-curated
+计算装置	ji suan zhuang zhi	644	qwen-curated
+爱上火车	ai shang huo che	642	qwen-bulk
+持国天	chi guo tian	640	qwen-bulk
+有限表示	you xian biao shi	640	qwen-curated
+原阳县	yuan yang xian	639	qwen-bulk
+优化流程	you hua liu cheng	638	qwen-curated
+协作图	xie zuo tu	634	qwen-curated
+转移表	zhuan yi biao	631	qwen-curated
+准国家	zhun guo jia	627	qwen-bulk
+束搜索	shu sou suo	622	qwen-curated
+山城区	shan cheng qu	620	qwen-bulk
+隔行扫描	ge hang sao miao	619	qwen-bulk
+杨超越	yang chao yue	618	qwen-bulk
+张起灵	zhang qi ling	617	qwen-bulk
+土方工程	tu fang gong cheng	610	qwen-bulk
+新干县	xin gan xian	608	qwen-bulk
+电子轨道	dian zi gui dao	607	qwen-bulk
+先生娘	xian sheng niang	604	qwen-bulk
+干和	gan he	603	qwen-bulk
+伙伴算法	huo ban suan fa	599	qwen-curated
+块规	kuai gui	597	qwen-bulk
+温和主义	wen he zhu yi	596	qwen-bulk
+获取锁	huo qu suo	596	qwen-curated
+预测表	yu ce biao	595	qwen-curated
+互动小说	hu dong xiao shuo	594	qwen-bulk
+生物兵器	sheng wu bing qi	594	qwen-bulk
+营山县	ying shan xian	594	qwen-bulk
+钟山县	zhong shan xian	593	qwen-bulk
+异常概率	yi chang gai lv	592	qwen-curated
+固定模型	gu ding mo xing	591	qwen-curated
+零点定理	ling dian ding li	590	qwen-bulk
+规则表	gui ze biao	588	qwen-curated
+瓦尔哈拉	wa er ha la	585	qwen-bulk
+核心架构	he xin jia gou	584	qwen-curated
+月湖区	yue hu qu	582	qwen-bulk
+共同诉讼	gong tong su song	578	qwen-bulk
+车挡	che dang	578	qwen-bulk
+游戏障碍	you xi zhang ai	577	qwen-bulk
+电脑语言	dian nao yu yan	577	qwen-bulk
+人方	ren fang	576	qwen-bulk
+终止进程	zhong zhi jin cheng	575	qwen-curated
+快表	kuai biao	573	qwen-curated
+对象图	dui xiang tu	571	qwen-curated
+正变	zheng bian	571	qwen-bulk
+山寨文化	shan zhai wen hua	567	qwen-bulk
+爱罗斯	ai luo si	567	qwen-bulk
+角都	jiao dou	567	qwen-bulk
+主动态	zhu dong tai	565	qwen-bulk
+无声铃鹿	wu sheng ling lu	565	qwen-bulk
+比重量	bi zhong liang	563	qwen-bulk
+绿园区	lv yuan qu	563	qwen-bulk
+关于希望	guan yu xi wang	562	qwen-bulk
+火焰人	huo yan ren	562	qwen-bulk
+水块	shui kuai	557	qwen-bulk
+受生	shou sheng	555	qwen-bulk
+和敬清寂	he jing qing ji	555	qwen-bulk
+共识节点	gong shi jie dian	554	qwen-curated
+死语	si yu	551	qwen-bulk
+恋爱小说	lian ai xiao shuo	549	qwen-bulk
+智能查询	zhi neng cha xun	548	qwen-curated
+长爪沙鼠	zhang zhao sha shu	548	qwen-bulk
+年功序列	nian gong xu lie	544	qwen-bulk
+定向图	ding xiang tu	541	qwen-curated
+机械翻译	ji xie fan yi	541	qwen-bulk
+丁度	ding du	539	qwen-bulk
+时光穿梭	shi guang chuan suo	538	qwen-bulk
+钱币学	qian bi xue	538	qwen-bulk
+接入节点	jie ru jie dian	532	qwen-curated
+作意	zuo yi	531	qwen-bulk
+受事	shou shi	531	qwen-bulk
+名山县	ming shan xian	531	qwen-bulk
+防城区	fang cheng qu	531	qwen-bulk
+读指令	du zhi ling	529	qwen-curated
+性指向	xing zhi xiang	528	qwen-bulk
+清城区	qing cheng qu	525	qwen-bulk
+安陆市	an lu shi	524	qwen-bulk
+秘密任务	mi mi ren wu	523	qwen-bulk
+立食	li shi	521	qwen-bulk
+台角	tai jiao	520	qwen-bulk
+传教师	chuan jiao shi	519	qwen-bulk
+正阳县	zheng yang xian	519	qwen-bulk
+共格	gong ge	517	qwen-bulk
+列王纪上	lie wang ji shang	516	qwen-bulk
+协议套	xie yi tao	516	qwen-curated
+进程退出	jin cheng tui chu	515	qwen-curated
+智能图像	zhi neng tu xiang	514	qwen-curated
+春秋三传	chun qiu san chuan	512	qwen-bulk
+堆文件	dui wen jian	511	qwen-curated
+还音	hai yin	511	qwen-bulk
+台与	tai yu	510	qwen-bulk
+德城区	de cheng qu	510	qwen-bulk
+欺诈游戏	qi zha you xi	510	qwen-bulk
+四个一样	si ge yi yang	508	qwen-bulk
+资本储备	zi ben chu bei	508	qwen-bulk
+自然林	zi ran lin	507	qwen-bulk
+伏日	fu ri	506	qwen-bulk
+构建树	gou jian shu	504	qwen-curated
+连结主义	lian jie zhu yi	504	qwen-bulk
+令牌环网	ling pai huan wang	502	qwen-bulk
+世界村	shi jie cun	500	qwen-bulk
+计算存储	ji suan cun chu	498	qwen-curated
+代码签名	dai ma qian ming	497	qwen-curated
+原鸽	yuan ge	496	qwen-bulk
+电话男	dian hua nan	494	qwen-bulk
+移动代码	yi dong dai ma	492	qwen-curated
+膜法师	mo fa shi	491	qwen-bulk
+定点计算	ding dian ji suan	490	qwen-curated
+影宅	ying zhai	490	qwen-bulk
+控辩交易	kong bian jiao yi	489	qwen-bulk
+单形	dan xing	488	qwen-bulk
+是仪	shi yi	487	qwen-bulk
+国民所得	guo min suo de	486	qwen-bulk
+学衡派	xue heng pai	486	qwen-bulk
+细胞记忆	xi bao ji yi	486	qwen-bulk
+边缘触发	bian yuan chu fa	486	qwen-curated
+感伤主义	gan shang zhu yi	485	qwen-bulk
+取消主义	qu xiao zhu yi	484	qwen-bulk
+和韵	he yun	484	qwen-bulk
+万全县	wan quan xian	483	qwen-bulk
+人口调查	ren kou diao cha	479	qwen-bulk
+平机会	ping ji hui	477	qwen-bulk
+收益图	shou yi tu	476	qwen-curated
+安全围栏	an quan wei lan	473	qwen-bulk
+特征集	te zheng ji	473	qwen-curated
+建设省	jian she sheng	472	qwen-bulk
+空指令	kong zhi ling	469	qwen-curated
+连续计算	lian xu ji suan	469	qwen-curated
+吉伊卡哇	ji yi ka wa	468	qwen-bulk
+赛博空间	sai bo kong jian	466	qwen-bulk
+努比亚人	nu bi ya ren	463	qwen-bulk
+张家港市	zhang jia gang shi	463	qwen-bulk
+羡余	xian yu	463	qwen-bulk
+计算层	ji suan ceng	462	qwen-curated
+北上市	bei shang shi	460	qwen-bulk
+差传	cha chuan	460	qwen-bulk
+有根图	you gen tu	460	qwen-curated
+基本列	ji ben lie	459	qwen-bulk
+车钟	che zhong	459	qwen-bulk
+居摄	ju she	458	qwen-bulk
+波兰球	bo lan qiu	457	qwen-bulk
+六四事件	liu si shi jian	456	qwen-bulk
+浦岛太郎	pu dao tai lang	456	qwen-bulk
+自然论	zi ran lun	456	qwen-bulk
+前发	qian fa	454	qwen-bulk
+恋爱循环	lian ai xun huan	454	qwen-bulk
+约制	yue zhi	454	qwen-bulk
+搜索票	sou suo piao	453	qwen-bulk
+策略模型	ce lve mo xing	453	qwen-curated
+阿提密斯	a ti mi si	452	qwen-bulk
+计算负荷	ji suan fu he	451	qwen-curated
+块金	kuai jin	449	qwen-bulk
+江城区	jiang cheng qu	449	qwen-bulk
+代码重用	dai ma zhong yong	446	qwen-curated
+知识计算	zhi shi ji suan	446	qwen-curated
+开江县	kai jiang xian	445	qwen-bulk
+强化监督	qiang hua jian du	445	qwen-curated
+资源县	zi yuan xian	445	qwen-bulk
+会东县	hui dong xian	444	qwen-bulk
+济阳县	ji yang xian	444	qwen-bulk
+分宜县	fen yi xian	439	qwen-bulk
+软件皮肤	ruan jian pi fu	439	qwen-bulk
+标准重力	biao zhun zhong li	436	qwen-bulk
+传输媒体	chuan shu mei ti	435	qwen-bulk
+中宁县	zhong ning xian	433	qwen-bulk
+个人情报	ge ren qing bao	432	qwen-bulk
+特征库	te zheng ku	432	qwen-curated
+生机论	sheng ji lun	431	qwen-bulk
+词位	ci wei	431	qwen-bulk
+略阳县	lve yang xian	430	qwen-bulk
+超级少女	chao ji shao nv	429	qwen-bulk
+响应延迟	xiang ying yan chi	428	qwen-curated
+函数序列	han shu xu lie	427	qwen-curated
+故障模型	gu zhang mo xing	427	qwen-curated
+望江县	wang jiang xian	427	qwen-bulk
+中国芒	zhong guo mang	426	qwen-bulk
+堆优化	dui you hua	426	qwen-curated
+西部非洲	xi bu fei zhou	426	qwen-bulk
+代码包	dai ma bao	425	qwen-curated
+信赖区间	xin lai qu jian	425	qwen-bulk
+政治学者	zheng zhi xue zhe	424	qwen-bulk
+复古未来	fu gu wei lai	421	qwen-bulk
+天体观测	tian ti guan ce	421	qwen-bulk
+安息香科	an xi xiang ke	420	qwen-bulk
+真子图	zhen zi tu	420	qwen-curated
+注子	zhu zi	419	qwen-bulk
+北京方言	bei jing fang yan	418	qwen-bulk
+集体模型	ji ti mo xing	417	qwen-curated
+会泽县	hui ze xian	416	qwen-bulk
+光州市	guang zhou shi	415	qwen-bulk
+语根	yu gen	413	qwen-bulk
+新城病	xin cheng bing	412	qwen-bulk
+禅那	chan na	412	qwen-bulk
+结社自由	jie she zi you	412	qwen-bulk
+台江区	tai jiang qu	411	qwen-bulk
+自动梯	zi dong ti	405	qwen-bulk
+方山县	fang shan xian	404	qwen-bulk
+书格	shu ge	403	qwen-bulk
+新美南吉	xin mei nan ji	403	qwen-bulk
+三面红旗	san mian hong qi	402	qwen-bulk
+恶月	e yue	402	qwen-bulk
+删除片段	shan chu pian duan	401	qwen-bulk
+南学会	nan xue hui	401	qwen-bulk
+土地测量	tu di ce liang	401	qwen-bulk
+安息香属	an xi xiang shu	401	qwen-bulk
+顺序图	shun xu tu	400	qwen-curated
+胶州市	jiao zhou shi	398	qwen-bulk
+台前县	tai qian xian	397	qwen-bulk
+和林格尔	he lin ge er	397	qwen-bulk
+微流星	wei liu xing	397	qwen-bulk
+地上波	di shang bo	396	qwen-bulk
+本场所	ben chang suo	395	qwen-bulk
+王政复古	wang zheng fu gu	395	qwen-bulk
+细马	xi ma	395	qwen-bulk
+连山区	lian shan qu	395	qwen-bulk
+领格	ling ge	394	qwen-bulk
+凝聚层	ning ju ceng	393	qwen-bulk
+大城乡	da cheng xiang	392	qwen-bulk
+跨进程	kua jin cheng	392	qwen-curated
+网络日记	wang luo ri ji	391	qwen-bulk
+位序列	wei xu lie	390	qwen-curated
+双解码	shuang jie ma	389	qwen-curated
+大和族	da he zu	389	qwen-bulk
+手机少年	shou ji shao nian	388	qwen-bulk
+给食	gei shi	388	qwen-bulk
+建图	jian tu	386	qwen-curated
+空中摄影	kong zhong she ying	386	qwen-bulk
+克什克腾	ke shen ke teng	385	qwen-bulk
+公共库	gong gong ku	382	qwen-curated
+实体论	shi ti lun	380	qwen-bulk
+票房炸弹	piao fang zha dan	380	qwen-bulk
+章表	zhang biao	380	qwen-bulk
+初始模型	chu shi mo xing	379	qwen-curated
+词品	ci pin	379	qwen-bulk
+心行	xin xing	378	qwen-bulk
+激活扩散	ji huo kuo san	378	qwen-curated
+东方计划	dong fang ji hua	377	qwen-bulk
+应收帐款	ying shou zhang kuan	377	qwen-bulk
+问题表征	wen ti biao zheng	377	qwen-curated
+宾阳县	bin yang xian	376	qwen-bulk
+形天	xing tian	376	qwen-bulk
+白色闪电	bai se shan dian	376	qwen-bulk
+队商	dui shang	376	qwen-bulk
+适体	shi ti	375	qwen-bulk
+发禁	fa jin	374	qwen-bulk
+随机存取	sui ji cun qu	374	qwen-bulk
+半总统制	ban zong tong zhi	373	qwen-bulk
+股管	gu guan	372	qwen-bulk
+辩正	bian zheng	372	qwen-bulk
+主题世界	zhu ti shi jie	371	qwen-bulk
+整定时间	zheng ding shi jian	371	qwen-bulk
+未来日记	wei lai ri ji	371	qwen-bulk
+福山区	fu shan qu	371	qwen-bulk
+澳新军团	ao xin jun tuan	370	qwen-bulk
+训练图像	xun lian tu xiang	369	qwen-curated
+连城县	lian cheng xian	369	qwen-bulk
+环江县	huan jiang xian	368	qwen-bulk
+众神黄昏	zhong shen huang hun	367	qwen-bulk
+希望语	xi wang yu	367	qwen-bulk
+治多县	zhi duo xian	367	qwen-bulk
+肌少症	ji shao zheng	367	qwen-bulk
+国家球	guo jia qiu	366	qwen-bulk
+数据带宽	shu ju dai kuan	366	qwen-curated
+景宁县	jing ning xian	366	qwen-bulk
+梁园区	liang yuan qu	366	qwen-bulk
+正向代理	zheng xiang dai li	366	qwen-curated
+白学家	bai xue jia	366	qwen-bulk
+电脑壁纸	dian nao bi zhi	363	qwen-bulk
+相山区	xiang shan qu	363	qwen-bulk
+都安县	dou an xian	363	qwen-bulk
+中元普渡	zhong yuan pu du	362	qwen-bulk
+自由中国	zi you zhong guo	362	qwen-bulk
+兴山区	xing shan qu	361	qwen-bulk
+农家品种	nong jia pin zhong	359	qwen-bulk
+置换表示	zhi huan biao shi	359	qwen-curated
+通山县	tong shan xian	359	qwen-bulk
+四不相	si bu xiang	358	qwen-bulk
+智慧设计	zhi hui she ji	358	qwen-bulk
+巴林左旗	ba lin zuo qi	357	qwen-bulk
+斑文鸟	ban wen niao	357	qwen-bulk
+次中音号	ci zhong yin hao	357	qwen-bulk
+形素	xing su	356	qwen-bulk
+无人车站	wu ren che zhan	356	qwen-bulk
+右江区	you jiang qu	355	qwen-bulk
+形式婚姻	xing shi hun yin	355	qwen-bulk
+根本烦恼	gen ben fan nao	355	qwen-bulk
+神秘花园	shen mi hua yuan	355	qwen-bulk
+公力	gong li	353	qwen-bulk
+点主	dian zhu	353	qwen-bulk
+顺城区	shun cheng qu	353	qwen-bulk
+群件	qun jian	351	qwen-bulk
+负荷分布	fu he fen bu	351	qwen-curated
+阳萎	yang wei	350	qwen-bulk
+生物分析	sheng wu fen xi	349	qwen-bulk
+和制英语	he zhi ying yu	348	qwen-bulk
+激活器	ji huo qi	348	qwen-curated
+红山区	hong shan qu	348	qwen-bulk
+钟山区	zhong shan qu	348	qwen-bulk
+兴安县	xing an xian	347	qwen-bulk
+单孔类	dan kong lei	347	qwen-bulk
+小春六花	xiao chun liu hua	347	qwen-bulk
+关境	guan jing	346	qwen-bulk
+超级士兵	chao ji shi bing	346	qwen-bulk
+合并计算	he bing ji suan	345	qwen-curated
+语码转换	yu ma zhuan huan	345	qwen-bulk
+寸口	cun kou	344	qwen-bulk
+车城乡	che cheng xiang	343	qwen-bulk
+小孤独	xiao gu du	342	qwen-bulk
+机器鸡	ji qi ji	342	qwen-bulk
+疯狂游戏	feng kuang you xi	342	qwen-bulk
+延迟参数	yan chi can shu	341	qwen-curated
+神秘小镇	shen mi xiao zhen	341	qwen-bulk
+网络偶像	wang luo ou xiang	341	qwen-bulk
+象山区	xiang shan qu	341	qwen-bulk
+台江县	tai jiang xian	340	qwen-bulk
+张湾区	zhang wan qu	340	qwen-bulk
+语句表	yu ju biao	340	qwen-curated
+算法库	suan fa ku	339	qwen-curated
+运算数	yun suan shu	339	qwen-curated
+六神合体	liu shen he ti	338	qwen-bulk
+密率	mi lv	338	qwen-bulk
+真除	zhen chu	338	qwen-bulk
+读屏障	du ping zhang	338	qwen-curated
+都市主义	du shi zhu yi	338	qwen-bulk
+固定编码	gu ding bian ma	337	qwen-curated
+烟台地区	yan tai di qu	337	qwen-bulk
+可表达性	ke biao da xing	336	qwen-curated
+路桥区	lu qiao qu	336	qwen-bulk
+手扣	shou kou	335	qwen-bulk
+既约分数	ji yue fen shu	335	qwen-bulk
+马拉巴栗	ma la ba li	335	qwen-bulk
+断块	duan kuai	334	qwen-bulk
+反查表	fan cha biao	332	qwen-curated
+权矩阵	quan ju zhen	332	qwen-curated
+诱导表示	you dao biao shi	332	qwen-curated
+兴山县	xing shan xian	331	qwen-bulk
+辰月	chen yue	331	qwen-bulk
+雷山县	lei shan xian	331	qwen-bulk
+高阳县	gao yang xian	331	qwen-bulk
+谱表示	pu biao shi	330	qwen-curated
+共识层	gong shi ceng	329	qwen-curated
+内容农场	nei rong nong chang	329	qwen-bulk
+八议	ba yi	328	qwen-bulk
+定比定律	ding bi ding lv	327	qwen-bulk
+全境封锁	quan jing feng suo	326	qwen-bulk
+攀枝花市	pan zhi hua shi	326	qwen-bulk
+电子机器	dian zi ji qi	325	qwen-bulk
+进程通讯	jin cheng tong xun	325	qwen-curated
+宁城县	ning cheng xian	324	qwen-bulk
+未来明	wei lai ming	324	qwen-bulk
+结束乐队	jie shu yue dui	324	qwen-bulk
+温带气旋	wen dai qi xuan	323	qwen-bulk
+动作库	dong zuo ku	322	qwen-curated
+复合指令	fu he zhi ling	322	qwen-curated
+机械力学	ji xie li xue	322	qwen-bulk
+终止序列	zhong zhi xu lie	322	qwen-curated
+运算结果	yun suan jie guo	321	qwen-curated
+链游	lian you	321	qwen-bulk
+一笑江湖	yi xiao jiang hu	320	qwen-bulk
+填星	tian xing	320	qwen-bulk
+音乐工厂	yin yue gong chang	320	qwen-bulk
+檀健次	tan jian ci	319	qwen-bulk
+算木	suan mu	319	qwen-bulk
+通用图	tong yong tu	319	qwen-curated
+雷米尔	lei mi er	318	qwen-bulk
+仿真计算	fang zhen ji suan	317	qwen-curated
+北美红雀	bei mei hong que	317	qwen-bulk
+旗亭	qi ting	317	qwen-bulk
+房屋税	fang wu shui	316	qwen-bulk
+日本武尊	ri ben wu zun	316	qwen-bulk
+相当温度	xiang dang wen du	316	qwen-bulk
+美国手语	mei guo shou yu	316	qwen-bulk
+安息香树	an xi xiang shu	315	qwen-bulk
+平和县	ping he xian	315	qwen-bulk
+类火车	lei huo che	315	qwen-bulk
+转移图	zhuan yi tu	315	qwen-curated
+包被	bao bei	314	qwen-bulk
+线西乡	xian xi xiang	314	qwen-bulk
+分布器	fen bu qi	313	qwen-curated
+文书处理	wen shu chu li	313	qwen-bulk
+王晓燕	wang xiao yan	313	qwen-bulk
+资料传输	zi liao chuan shu	313	qwen-bulk
+配流	pei liu	313	qwen-bulk
+环保剑	huan bao jian	312	qwen-bulk
+常项	chang xiang	311	qwen-bulk
+恋爱哲学	lian ai zhe xue	311	qwen-bulk
+阿姆利则	a mu li ze	311	qwen-bulk
+从格	cong ge	310	qwen-bulk
+凡学	fan xue	310	qwen-bulk
+正书法	zheng shu fa	310	qwen-bulk
+阿卡林	a ka lin	310	qwen-bulk
+赛牡丹	sai mu dan	308	qwen-bulk
+乡学	xiang xue	307	qwen-bulk
+指定端口	zhi ding duan kou	307	qwen-curated
+旺卡	wang ka	307	qwen-bulk
+私钱	si qian	307	qwen-bulk
+等角线	deng jiao xian	307	qwen-bulk
+花山区	hua shan qu	307	qwen-bulk
+嘉兴地区	jia xing di qu	306	qwen-bulk
+票拟	piao ni	306	qwen-bulk
+锻烧	duan shao	306	qwen-bulk
+霸国	ba guo	306	qwen-bulk
+桥本环奈	qiao ben huan nai	305	qwen-bulk
+和政县	he zheng xian	304	qwen-bulk
+大渡口区	da du kou qu	304	qwen-bulk
+户关	hu guan	304	qwen-bulk
+控制序列	kong zhi xu lie	304	qwen-curated
+边缘运算	bian yuan yun suan	304	qwen-curated
+逻辑炸弹	luo ji zha dan	303	qwen-bulk
+压力模型	ya li mo xing	302	qwen-curated
+性定向	xing ding xiang	302	qwen-bulk
+激活量化	ji huo liang hua	302	qwen-curated
+超分辨	chao fen bian	302	qwen-curated
+云城区	yun cheng qu	301	qwen-bulk
+北陆地方	bei lu di fang	301	qwen-bulk
+汉数字	han shu zi	301	qwen-bulk
+瞻对	zhan dui	301	qwen-bulk
+重午	zhong wu	301	qwen-bulk
+会昌县	hui chang xian	300	qwen-bulk
+可达图	ke da tu	300	qwen-curated
+认识不能	ren shi bu neng	300	qwen-bulk
+可缓存	ke huan cun	299	qwen-curated
+包协议	bao xie yi	296	qwen-curated
+超分	chao fen	296	qwen-curated
+故障特征	gu zhang te zheng	295	qwen-curated
+偏回归	pian hui gui	294	qwen-curated
+接口库	jie kou ku	290	qwen-curated
+边界像素	bian jie xiang su	290	qwen-curated
+交互计算	jiao hu ji suan	289	qwen-curated
+非代理	fei dai li	287	qwen-curated
+函数表示	han shu biao shi	284	qwen-curated
+流量清洗	liu liang qing xi	280	qwen-curated
+混合分布	hun he fen bu	279	qwen-curated
+运算力	yun suan li	276	qwen-curated
+雾计算	wu ji suan	275	qwen-curated
+指令流	zhi ling liu	272	qwen-curated
+用图表示	yong tu biao shi	272	qwen-curated
+绝对编码	jue dui bian ma	270	qwen-curated
+提前编译	ti qian bian yi	269	qwen-curated
+条纹码	tiao wen ma	269	qwen-curated
+比特深度	bi te shen du	268	qwen-curated
+序列识别	xu lie shi bie	267	qwen-curated
+模型改进	mo xing gai jin	267	qwen-curated
+积分图	ji fen tu	267	qwen-curated
+冲突表	chong tu biao	266	qwen-curated
+块内存	kuai nei cun	266	qwen-curated
+分桶	fen tong	265	qwen-curated
+复合运算	fu he yun suan	264	qwen-curated
+分布负载	fen bu fu zai	263	qwen-curated
+图像变换	tu xiang bian huan	262	qwen-curated
+留出集	liu chu ji	262	qwen-curated
+主文件表	zhu wen jian biao	261	qwen-curated
+参照图	can zhao tu	261	qwen-curated
+模型幻觉	mo xing huan jue	261	qwen-curated
+文件指针	wen jian zhi zhen	260	qwen-curated
+预缓存	yu huan cun	256	qwen-curated
+伪共享	wei gong xiang	254	qwen-curated
+屏蔽码	ping bi ma	253	qwen-curated
+编译类型	bian yi lei xing	253	qwen-curated
+音形码	yin xing ma	253	qwen-curated
+饱和模型	bao he mo xing	251	qwen-curated
+算法化	suan fa hua	250	qwen-curated
+算法实验	suan fa shi yan	248	qwen-curated
+边界模型	bian jie mo xing	248	qwen-curated
+可表示性	ke biao shi xing	247	qwen-curated
+运算对象	yun suan dui xiang	247	qwen-curated
+带宽限制	dai kuan xian zhi	244	qwen-curated
+条带图	tiao dai tu	244	qwen-curated
+保留内存	bao liu nei cun	243	qwen-curated
+迷宫算法	mi gong suan fa	243	qwen-curated
+红外图像	hong wai tu xiang	242	qwen-curated
+诱导特征	you dao te zheng	242	qwen-curated
+原子公式	yuan zi gong shi	240	qwen-curated
+离线算法	li xian suan fa	240	qwen-curated
+辛算法	xin suan fa	239	qwen-curated
+序列估计	xu lie gu ji	238	qwen-curated
+检验图	jian yan tu	238	qwen-curated
+状态图表	zhuang tai tu biao	238	qwen-curated
+信号流图	xin hao liu tu	236	qwen-curated
+副本数	fu ben shu	235	qwen-curated
+激活中心	ji huo zhong xin	235	qwen-curated
+解码率	jie ma lv	235	qwen-curated
+变换编码	bian huan bian ma	234	qwen-curated
+覆盖索引	fu gai suo yin	234	qwen-curated
+双缓冲	shuang huan chong	231	qwen-curated
+实闭包	shi bi bao	229	qwen-curated
+词法范围	ci fa fan wei	229	qwen-curated
+剩余内存	sheng yu nei cun	227	qwen-curated
+解密算法	jie mi suan fa	226	qwen-curated
+温度系数	wen du xi shu	225	qwen-curated
+命名表	ming ming biao	224	qwen-curated
+弹性模型	tan xing mo xing	223	qwen-curated
+源编码	yuan bian ma	222	qwen-curated
+容量分布	rong liang fen bu	221	qwen-curated
+数据集名	shu ju ji ming	220	qwen-curated
+失效节点	shi xiao jie dian	217	qwen-curated
+均衡树	jun heng shu	214	qwen-curated
+转义序列	zhuan yi xu lie	214	qwen-curated
+零缓存	ling huan cun	214	qwen-curated
+算法论	suan fa lun	213	qwen-curated
+进程链	jin cheng lian	213	qwen-curated
+无缓存	wu huan cun	212	qwen-curated
+初始分布	chu shi fen bu	211	qwen-curated
+运输算法	yun shu suan fa	209	qwen-curated
+存储图	cun chu tu	208	qwen-curated
+早停法	zao ting fa	208	qwen-curated
+频率图	pin lv tu	208	qwen-curated
+存储栈	cun chu zhan	207	qwen-curated
+近似表示	jin si biao shi	207	qwen-curated
+机内码	ji nei ma	205	qwen-curated
+模糊图	mo hu tu	205	qwen-curated
+双重图像	shuang chong tu xiang	204	qwen-curated
+开源库	kai yuan ku	203	qwen-curated
+运算元素	yun suan yuan su	203	qwen-curated
+编译码	bian yi ma	202	qwen-curated
+对偶表示	dui ou biao shi	200	qwen-curated
+响应表	xiang ying biao	199	qwen-curated
+心跳检测	xin tiao jian ce	199	qwen-curated
+福特算法	fu te suan fa	198	qwen-curated
+无中断	wu zhong duan	197	qwen-curated
+词元化	ci yuan hua	197	qwen-curated
+提取编码	ti qu bian ma	196	qwen-curated
+区分图	qu fen tu	195	qwen-curated
+编译指示	bian yi zhi shi	195	qwen-curated
+推理图	tui li tu	193	qwen-curated
+代数规划	dai shu gui hua	192	qwen-curated
+编译期	bian yi qi	192	qwen-curated
+算法式	suan fa shi	190	qwen-curated
+重组协议	chong zu xie yi	189	qwen-curated
+命令库	ming ling ku	187	qwen-curated
+带宽需求	dai kuan xu qiu	187	qwen-curated
+序列并行	xu lie bing xing	187	qwen-curated
+延迟转移	yan chi zhuan yi	187	qwen-curated
+算法实体	suan fa shi ti	187	qwen-curated
+图像标记	tu xiang biao ji	185	qwen-curated
+指向指针	zhi xiang zhi zhen	185	qwen-curated
+标记清除	biao ji qing chu	184	qwen-curated
+算法层	suan fa ceng	184	qwen-curated
+带宽要求	dai kuan yao qiu	182	qwen-curated
+按键中断	an jian zhong duan	182	qwen-curated
+存储桶	cun chu tong	180	qwen-curated
+尾延迟	wei yan chi	180	qwen-curated
+标号图	biao hao tu	180	qwen-curated
+运算特征	yun suan te zheng	180	qwen-curated
+外推能力	wai tui neng li	178	qwen-curated
+出口带宽	chu kou dai kuan	176	qwen-curated
+容器实例	rong qi shi li	176	qwen-curated
+有色树	you se shu	176	qwen-curated
+交错树	jiao cuo shu	175	qwen-curated
+轨迹图	gui ji tu	175	qwen-curated
+延迟修复	yan chi xiu fu	174	qwen-curated
+原子变量	yuan zi bian liang	173	qwen-curated
+函数代数	han shu dai shu	170	qwen-curated
+关联表	guan lian biao	168	qwen-curated
+标记图	biao ji tu	166	qwen-curated
+导入证书	dao ru zheng shu	165	qwen-curated
+爆内存	bao nei cun	162	qwen-curated
+嵌入代码	qian ru dai ma	160	qwen-curated
+父容器	fu rong qi	158	qwen-curated
+拉影	la ying	157	qwen-bulk
+编码提示	bian ma ti shi	154	qwen-curated
+零延迟	ling yan chi	154	qwen-curated
+接续图	jie xu tu	153	qwen-curated
+图形性能	tu xing xing neng	150	qwen-curated
+内存序	nei cun xu	145	qwen-curated
+带宽控制	dai kuan kong zhi	145	qwen-curated
+运算元	yun suan yuan	144	qwen-curated
+密钥流	mi yao liu	143	qwen-curated
+最小割	zui xiao ge	142	qwen-curated
+量化间隔	liang hua jian ge	141	qwen-curated
+延迟率	yan chi lv	140	qwen-curated
+侦测码	zhen ce ma	139	qwen-curated
+特征点法	te zheng dian fa	138	qwen-curated
+概率误差	gai lv wu cha	133	qwen-curated
+双内核	shuang nei he	132	qwen-curated
+分组协议	fen zu xie yi	130	qwen-curated
+概率化	gai lv hua	129	qwen-curated
+命题代数	ming ti dai shu	128	qwen-curated
+容许分布	rong xu fen bu	128	qwen-curated
+术语库	shu yu ku	128	qwen-curated
+代数化	dai shu hua	126	qwen-curated
+工作窃取	gong zuo qie qu	126	qwen-curated
+专家路由	zhuan jia lu you	125	qwen-curated
+复合代数	fu he dai shu	125	qwen-curated
+源端口	yuan duan kou	125	qwen-curated
+精确中断	jing que zhong duan	125	qwen-curated
+重复惩罚	chong fu cheng fa	125	qwen-curated
+张量核心	zhang liang he xin	124	qwen-curated
+矩阵变量	ju zhen bian liang	124	qwen-curated
+锁步	suo bu	124	qwen-curated
+推测解码	tui ce jie ma	122	qwen-curated
+步序列	bu xu lie	121	qwen-curated
+专家并行	zhuan jia bing xing	120	qwen-curated
+借用检查	jie yong jian cha	120	qwen-curated
+写屏障	xie ping zhang	120	qwen-curated
+原子组件	yuan zi zu jian	120	qwen-curated
+图像翻转	tu xiang fan zhuan	120	qwen-curated
+懒标记	lan biao ji	120	qwen-curated
+混合检索	hun he jian suo	120	qwen-curated
+通信掩盖	tong xin yan gai	120	qwen-curated
+集合通信	ji he tong xin	120	qwen-curated
+制表键	zhi biao jian	119	qwen-curated
+制表位	zhi biao wei	116	qwen-curated
+纹理梯度	wen li ti du	116	qwen-curated
+近似积分	jin si ji fen	116	qwen-curated
+四老外	si lao wai	113	qwen-bulk
+彩虹图	cai hong tu	111	qwen-curated
+单点分布	dan dian fen bu	109	qwen-curated
+可约表示	ke yue biao shi	108	qwen-curated
+云算力	yun suan li	107	qwen-curated
+太空易	tai kong yi	105	qwen-bulk
+立方图	li fang tu	104	qwen-curated
+东北币	dong bei bi	103	qwen-bulk
+考瑞亚	kao rui ya	101	qwen-bulk
+暗池	an chi	97	qwen-curated
+原子锁	yuan zi suo	96	qwen-curated
+凸规划	tu gui hua	79	qwen-curated
+凸组合	tu zu he	69	qwen-curated

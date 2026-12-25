@@ -11,9 +11,6 @@
 期权	qi quan	股市交易
 港股	gang gu	股市交易
 美股	mei gu	股市交易
-A股	a gu	股市交易
-B股	b gu	股市交易
-H股	h gu	股市交易
 科创板	ke chuang ban	股市交易
 创业板	chuang ye ban	股市交易
 北交所	bei jiao suo	股市交易
@@ -25,7 +22,6 @@ H股	h gu	股市交易
 注册制	zhu ce zhi	股市交易
 退市	tui shi	股市交易
 上市	shang shi	股市交易
-IPO	ipo	股市交易
 打新	da xin	股市交易
 新股	xin gu	股市交易
 次新股	ci xin gu	股市交易
@@ -140,7 +136,6 @@ IPO	ipo	股市交易
 长线	chang xian	股市交易
 低吸	di xi	股市交易
 高抛	gao pao	股市交易
-做T	zuo t	股市交易
 日内交易	ri nei jiao yi	股市交易
 网格交易	wang ge jiao yi	股市交易
 量化交易	liang hua jiao yi	股市交易
@@ -181,7 +176,6 @@ IPO	ipo	股市交易
 中盘股	zhong pan gu	股市交易
 大盘股	da pan gu	股市交易
 壳资源	ke zi yuan	股市交易
-ST股	st gu	股市交易
 摘帽	zhai mao	股市交易
 戴帽	dai mao	股市交易
 恢复上市	hui fu shang shi	股市交易
@@ -283,23 +277,14 @@ ST股	st gu	股市交易
 场外配资	chang wai pei zi	交易盘口
 场内交易	chang nei jiao yi	交易盘口
 场外交易	chang wai jiao yi	交易盘口
-北证50	bei zheng wu shi	交易盘口
-沪深300	hu shen san bai	交易盘口
-中证500	zhong zheng wu bai	交易盘口
-中证1000	zhong zheng yi qian	交易盘口
-上证50	shang zheng wu shi	交易盘口
 上证指数	shang zheng zhi shu	交易盘口
 深证成指	shen zheng cheng zhi	交易盘口
 创业板指	chuang ye ban zhi	交易盘口
-科创50	ke chuang wu shi	交易盘口
 恒生指数	heng sheng zhi shu	交易盘口
 恒生科技	heng sheng ke ji	交易盘口
 纳斯达克	na si da ke	交易盘口
 道琼斯	dao qiong si	交易盘口
-标普500	biao pu wu bai	交易盘口
-日经225	ri jing er bai er shi wu	交易盘口
 富时罗素	fu shi luo su	交易盘口
-MSCI	msci	交易盘口
 
 # ===== 公司财报 =====
 财报	cai bao	公司财报
@@ -337,19 +322,12 @@ MSCI	msci	交易盘口
 所得税费用	suo de shui fei yong	公司财报
 少数股东损益	shao shu gu dong sun yi	公司财报
 息税前利润	xi shui qian li run	公司财报
-EBITDA	ebitda	公司财报
-EBIT	ebit	公司财报
 每股收益	mei gu shou yi	公司财报
-EPS	eps	公司财报
 每股净资产	mei gu jing zi chan	公司财报
-BPS	bps	公司财报
 每股经营现金流	mei gu jing ying xian jin liu	公司财报
 净资产收益率	jing zi chan shou yi lv	公司财报
-ROE	roe	公司财报
 总资产收益率	zong zi chan shou yi lv	公司财报
-ROA	roa	公司财报
 投入资本回报率	tou ru zi ben hui bao lv	公司财报
-ROIC	roic	公司财报
 资本回报率	zi ben hui bao lv	公司财报
 资产负债率	zi chan fu zhai lv	公司财报
 流动比率	liu dong bi lv	公司财报
@@ -637,12 +615,6 @@ ROIC	roic	公司财报
 理财子公司	li cai zi gong si	基金理财
 刚性兑付	gang xing dui fu	基金理财
 打破刚兑	da po gang dui	基金理财
-ETF	etf	基金理财
-LOF	lof	基金理财
-QDII	qdii	基金理财
-FOF	fof	基金理财
-REITs	reits	基金理财
-养老FOF	yang lao fof	基金理财
 目标日期基金	mu biao ri qi ji jin	基金理财
 目标风险基金	mu biao feng xian ji jin	基金理财
 指数增强	zhi shu zeng qiang	基金理财
@@ -660,7 +632,6 @@ REITs	reits	基金理财
 终值	zhong zhi	基金理财
 复利	fu li	基金理财
 单利	dan li	基金理财
-72法则	qi shi er fa ze	基金理财
 
 # ===== 银行宏观 =====
 央行	yang hang	银行宏观
@@ -703,17 +674,7 @@ REITs	reits	基金理财
 信贷投放	xin dai tou fang	银行宏观
 企业中长期贷款	qi ye zhong chang qi dai kuan	银行宏观
 居民中长期贷款	ju min zhong chang qi dai kuan	银行宏观
-M0	m ling	银行宏观
-M1	m yi	银行宏观
-M2	m er	银行宏观
 货币供应量	huo bi gong ying liang	银行宏观
-GDP	gdp	银行宏观
-CPI	cpi	银行宏观
-PPI	ppi	银行宏观
-PMI	pmi	银行宏观
-LPR	lpr	银行宏观
-MLF	mlf	银行宏观
-SLF	slf	银行宏观
 逆回购	ni hui gou	银行宏观
 正回购	zheng hui gou	银行宏观
 公开市场操作	gong kai shi chang cao zuo	银行宏观
@@ -825,10 +786,6 @@ SLF	slf	银行宏观
 隐含波动率	yin han bo dong lv	商品衍生品
 波动率指数	bo dong lv zhi shu	商品衍生品
 希腊字母	xi la zi mu	商品衍生品
-Delta	delta	商品衍生品
-Gamma	gamma	商品衍生品
-Theta	theta	商品衍生品
-Vega	vega	商品衍生品
 保证金比例	bao zheng jin bi li	商品衍生品
 杠杆倍数	gang gan bei shu	商品衍生品
 风险准备金	feng xian zhun bei jin	商品衍生品

@@ -39,6 +39,32 @@ pub fn is_pure_han(text: &str) -> bool {
     text.chars().all(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
 }
 
+/// 累计/记忆学习采用对数权重融合：系统静态分 = ln(1 + weight)，用户次数只提供
+/// 有上限的加性增益（同量纲、不会把低几个数量级的生僻词抬到常用词前）。
+/// count=1 约相当于 1.74× 词频，最多约 6× 词频（USER_BOOST_MAX）。
+pub const USER_BOOST_PER_LN: f64 = 0.8;
+pub const USER_BOOST_MAX: f64 = 1.8;
+
+#[inline]
+pub fn static_log_score(weight: i64) -> f64 {
+    ((1 + weight.max(0)) as f64).ln()
+}
+
+#[inline]
+pub fn user_boost(count: u32) -> f64 {
+    if count == 0 {
+        0.0
+    } else {
+        (USER_BOOST_PER_LN * (1.0 + count as f64).ln()).min(USER_BOOST_MAX)
+    }
+}
+
+/// 静态词频 + 有界用户增益（最终分始终不低于静态分）。
+#[inline]
+pub fn blended_log_score(weight: i64, count: u32) -> f64 {
+    static_log_score(weight) + user_boost(count)
+}
+
 pub fn layer_of(source: u8) -> u8 {
     match source {
         EXACT | JIANPIN | FUZZY | INLINE => 0,
@@ -88,6 +114,55 @@ pub fn segment_count(s: &str) -> i32 {
         }
     }
     if dp[n] >= inf { -1 } else { dp[n] }
+}
+
+/// 返回 (最少音节数, 所有可完整切分音节数的位掩码)。
+/// 例如 raw="shujuanquan" 既有 3 音节切分 shu'juan'quan，也有 4 音节切分 shu'ju'an'quan；
+/// 位掩码第 k 位为 1 表示存在 k 音节的完整切分。用于长度治理时放行合法的零声母重切词。
+fn segment_length_mask(s: &str) -> (i32, u64) {
+    let bytes = s.as_bytes();
+    let n = bytes.len();
+    if n == 0 {
+        return (0, 1);
+    }
+    let mut masks = [0u64; 129];
+    let mut heap: Vec<u64> = Vec::new();
+    let dp: &mut [u64] = if n < 128 {
+        &mut masks[..=n]
+    } else {
+        heap.resize(n + 1, 0);
+        &mut heap
+    };
+    dp[0] = 1; // 第 0 位表示 0 个音节
+    for j in 0..n {
+        if dp[j] == 0 {
+            continue;
+        }
+        let limit = (j + 6).min(n);
+        for k in (j + 1)..=limit {
+            if !bytes[j..k].iter().all(|b| b.is_ascii_lowercase()) {
+                break;
+            }
+            if let Ok(seg) = std::str::from_utf8(&bytes[j..k]) {
+                if crate::engine::is_complete_pinyin_syllable(seg) {
+                    let shifted = dp[j] << 1;
+                    if shifted != 0 {
+                        dp[k] |= shifted;
+                    }
+                }
+            }
+        }
+    }
+    let mask = dp[n];
+    if mask == 0 {
+        (-1, 0)
+    } else {
+        (mask.trailing_zeros() as i32, mask)
+    }
+}
+
+fn length_in_mask(mask: u64, len: usize) -> bool {
+    len > 0 && len < 64 && ((mask >> len) & 1) != 0
 }
 
 fn letter_count(s: &str) -> usize {
@@ -178,10 +253,20 @@ fn is_interjection_spam(w: &str) -> bool {
     if c != c2 || w.chars().count() < 3 || !is_pure_han(w) {
         return false;
     }
+    // 「哈哈哈 / 呵呵呵 / 嘿嘿嘿 / 呜呜呜」是真实高频输入，不是叠字噪声；
+    // 仅过滤「啊啊啊 / 哦哦哦 / 嗯嗯嗯」这类无词价值的重复语气词。
+    if matches!(c, '哈' | '呵' | '嘿' | '呜') {
+        return false;
+    }
     INTERJECTION_CHARS.contains(c)
 }
 
-fn needs_quality_pass(words: &[String], exact_len: i32, sources: Option<&[u8]>) -> bool {
+fn needs_quality_pass(
+    words: &[String],
+    exact_len: i32,
+    sources: Option<&[u8]>,
+    allowed_mask: u64,
+) -> bool {
     if exact_len <= 0 {
         return false;
     }
@@ -215,8 +300,16 @@ fn needs_quality_pass(words: &[String], exact_len: i32, sources: Option<&[u8]>) 
         if is_interjection_spam(w) {
             return true;
         }
-        if is_pure_han(w) && w.chars().count() != exact_len as usize {
-            return true;
+        if is_pure_han(w) {
+            let len = w.chars().count();
+            let allowed = if allowed_mask != 0 {
+                length_in_mask(allowed_mask, len)
+            } else {
+                len == exact_len as usize
+            };
+            if !allowed {
+                return true;
+            }
         }
     }
     false
@@ -396,7 +489,19 @@ pub fn rerank_in_place(
     } else {
         0
     };
-    let raw_syllables = if !raw.is_empty() { segment_count(raw) } else { 0 };
+    let (raw_syllables, raw_length_mask) = if !raw.is_empty() {
+        segment_length_mask(raw)
+    } else {
+        (0, 0)
+    };
+    // 多音节输入里放行合法重切长度（如 shu'ju'an'quan 的 4 字词），单音节仍单独治理。
+    let allowed_mask = if raw_syllables >= 2 && raw_length_mask != 0 {
+        raw_length_mask
+    } else if raw_syllables >= 1 {
+        1u64 << (raw_syllables as u32).min(62)
+    } else {
+        0
+    };
     let has_double_tail = plan.double_tail && total_for_typo > 1 && raw_syllables > 0;
     // 只有折叠后音节数不增加时才视为重复字母笔误：避免 nian'nian'you'yu 这类
     // 相邻音节边界重复字母（nian+nian 的 nn）被误判为多打一字母，从而抢走四字词首选。
@@ -442,7 +547,7 @@ pub fn rerank_in_place(
                     }
                 }
             }
-            if !dup && !needs_quality_pass(words, target_syllables, src_opt) {
+            if !dup && !needs_quality_pass(words, target_syllables, src_opt, allowed_mask) {
                 if valid_src {
                     return enforce_quota(words, sources);
                 }
@@ -578,8 +683,9 @@ pub fn rerank_in_place(
                 continue;
             }
             let w = &words[i];
+            let len = w.chars().count();
             if is_pure_han(w)
-                && w.chars().count() == exact_len as usize
+                && (len == exact_len as usize || length_in_mask(allowed_mask, len))
                 && !is_interjection_spam(w)
             {
                 exact_count += 1;
@@ -592,7 +698,11 @@ pub fn rerank_in_place(
                     continue;
                 }
                 let w = &words[i];
-                if !is_pure_han(w) || w.chars().count() <= exact_len as usize {
+                let w_len = w.chars().count();
+                if !is_pure_han(w)
+                    || w_len <= exact_len as usize
+                    || length_in_mask(allowed_mask, w_len)
+                {
                     continue;
                 }
                 let w_chars: Vec<char> = w.chars().collect();
@@ -643,8 +753,9 @@ pub fn rerank_in_place(
                     continue;
                 }
                 let w = &words[i];
+                let w_len = w.chars().count();
                 let exact = is_pure_han(w)
-                    && w.chars().count() == exact_len as usize
+                    && (w_len == exact_len as usize || length_in_mask(allowed_mask, w_len))
                     && !is_interjection_spam(w);
                 if (pass == 0) == exact {
                     out.add(i);
@@ -721,10 +832,43 @@ mod tests {
     }
 
     #[test]
+    fn rerank_keeps_zero_initial_alternative_segmentation_word() {
+        // shu'juan'quan 最少 3 音节，但 shu'ju'an'quan 是合法 4 音节重切，数据安全不得被长度治理删掉。
+        let (w, _) = run(
+            "shu'juan'quan",
+            &["数据安全", "书卷全", "书卷", "数据"],
+            &[0, 0, 0, 0],
+            &[],
+        );
+        assert_eq!(w[0], "数据安全");
+        assert!(w.iter().any(|x| x == "书卷全"));
+    }
+
+    #[test]
+    fn rerank_keeps_zero_initial_four_syllable_word_yue() {
+        let (w, _) = run(
+            "yue'zhi'fu",
+            &["余额支付", "月支付", "月之父"],
+            &[0, 0, 0],
+            &[],
+        );
+        assert_eq!(w[0], "余额支付");
+    }
+
+    #[test]
     fn rerank_corrects_repeated_letter_typo() {
         let (w, s) = run("zhong'guoo", &["中规局", "中国"], &[0, 1], &[]);
         assert_eq!(w, vec!["中国", "中规局"]);
         assert_eq!(s, vec![1, 0]);
+    }
+
+    #[test]
+    fn keeps_common_reduplicated_interjections_and_filters_pure_filler() {
+        let (w, s) = run("ha'ha'ha", &["哈哈哈", "啊啊啊", "哦哦哦"], &[0, 0, 0], &[]);
+        assert_eq!(w[0], "哈哈哈");
+        assert_eq!(s[0], 0);
+        assert!(!w.iter().any(|x| x == "啊啊啊"));
+        assert!(!w.iter().any(|x| x == "哦哦哦"));
     }
 
     #[test]
@@ -748,15 +892,17 @@ mod tests {
 
     #[test]
     fn adjacent_boundary_repeat_letters_do_not_hijack_exact_dictionary_word() {
+        // niannianyouyu 合法切分有 4/5/6 音节；超过合法音节数的 7 字噪声必须被删掉，
+        // 不能因为 nn 边界重复把更长句抬到「年年有余」前面。
         let (w, s) = run(
             "niannianyouyu",
-            &["念你按由于", "年年有余", "念念有词"],
+            &["念你按由于的吧", "年年有余", "念念有词"],
             &[0, 0, 0],
             &[],
         );
-        // 两个 exact 来源稳定保持原顺序或精确长度优先，但不得因为 nn 边界重复把 5 字句提到首位。
         assert_eq!(w[0], "年年有余");
         assert_eq!(s[0], 0);
+        assert!(!w.iter().any(|x| x == "念你按由于的吧"));
     }
 
     #[test]

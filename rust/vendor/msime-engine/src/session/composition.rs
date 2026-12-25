@@ -19,7 +19,7 @@ use crate::shuangpin::query::{
 use crate::shuangpin::ShuangpinProfile;
 use crate::text::count_han_chars;
 use crate::types::{
-    request_autocorrect_mask, CandidateSource, LocalInputMode, QueryRequest, SchemeKey, SchemeType,
+    CandidateSource, LocalInputMode, QueryRequest, SchemeKey, SchemeType,
     WordItem,
 };
 use crate::wubi::scheme::PINYIN_LOOKUP_PREFIX;
@@ -239,10 +239,7 @@ pub(super) fn build_quanpin_autocorrect_display<'a>(request: &'a QueryRequest) -
     if request.raw_input.is_empty() || cased.is_empty() {
         return Cow::Borrowed(base);
     }
-    let types = request_autocorrect_mask(
-        request.enable_quanpin_autocorrect_transposition,
-        request.enable_quanpin_autocorrect_neighbor,
-    );
+    let types = crate::types::request_autocorrect_mask_for(request);
     let letters_rewritten = !folded_letters_equal(base, cased);
     // 完整拼音保留已有切分，尾部隔音符不参与完整性判定，避免被纠错重新切开。
     if !letters_rewritten

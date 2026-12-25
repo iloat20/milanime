@@ -1172,6 +1172,8 @@ impl ImeSession {
             self.autocorrect_types & autocorrect_type::TRANSPOSITION != 0;
         request.enable_quanpin_autocorrect_neighbor =
             self.autocorrect_types & autocorrect_type::NEIGHBOR != 0;
+        // v0.9.191：把四类规则位原样下发，漏打/多打可由宿主单独关闭诊断。
+        request.quanpin_autocorrect_types = Some(self.autocorrect_types);
         request.fuzzy_pinyin = self.fuzzy;
         request.sentence_association = self.sentence_association.clone();
         request.first_page_rows = self.first_page_rows;
@@ -1205,6 +1207,7 @@ impl ImeSession {
         }
         request.enable_quanpin_autocorrect_transposition = false;
         request.enable_quanpin_autocorrect_neighbor = false;
+        request.quanpin_autocorrect_types = Some(0);
         QuanpinScheme::apply_literal_segmentation(request);
     }
 

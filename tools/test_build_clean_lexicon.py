@@ -126,7 +126,78 @@ class BuildCleanLexiconTest(unittest.TestCase):
                 bad.append((r.word, r.pinyin, r.category))
         self.assertEqual(bad, [])
 
+    def test_calibrated_sources_fill_missing_only_and_validate_pinyin(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td, rows_by_table={
+                "tbl_2_s": [("shi'de", "shd", "似的", 9412)],
+                "tbl_2_y": [("yuan'su", "ys", "元素", 27381)],
+            })
+            tsv = Path(td) / "common.tsv"
+            tsv.write_text("是的\tshi de\t常用\n", encoding="utf-8")
+            cal = Path(td) / "calibrated.tsv"
+            cal.write_text(
+                "# vetted\n"
+                "是的\tshi de\t82727\twanxiang\n"   # 已存在/项目词，不覆盖
+                "甚么\tshen me\t269737\twanxiang\n"  # 缺失，按校准权重补入
+                "错音\tcou yin\t99999\tbad\n"       # 汉字读音校验失败
+                "补充太长短语\twu zi bu chong\t5000\tbad\n"  # 长度超过 4 跳过
+                "原宿\tyuan su\t81677\twanxiang-jichu\n"  # 通用补充：同键已有首词时压到其 80%
+                "安溪\tan xi\t1168\twanxiang-jichu\n",    # 通用补充低置信尾部（<5000）跳过
+                encoding="utf-8",
+            )
+            lock = mod.SourceLock(
+                base,
+                (mod.TsvSource("common", tsv, "project"),),
+                "zh",
+                (mod.CalibratedSource("cal", cal, "vetted"),),
+            )
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text(
+                "1\t是\tshi\n2\t的\tde\n3\t似\tsi\n4\t甚\tshen\n5\t么\tme\n6\t错\tcuo\n7\t音\tyin\n"
+                "8\t元\tyuan\n9\t素\tsu\n10\t原\tyuan\n11\t宿\tsu\n12\t安\tan\n13\t溪\txi\n",
+                encoding="utf-8",
+            )
+            stats = {}
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "overrides.tsv",
+                zipf_fn=lambda w: 4.0, stats=stats,
+            )
+            by_word = {r.value: r for r in rows}
+            # 外部权重 log-log 映射后再用 zipf 封顶：269737 → 约 24.7 万，zipf=4 封顶 24000*1.4*2=67200。
+            self.assertEqual(by_word["甚么"].weight, 67200)
+            self.assertEqual(by_word["甚么"].key, "shen'me")
+            self.assertEqual(by_word["是的"].key, "shi'de")
+            self.assertNotIn("错音", by_word)
+            # 通用 wanxiang 补充：原宿不得压过同键 元素 首选，但保留为第 2 候选；低置信 安溪 不入库。
+            self.assertEqual(by_word["原宿"].weight, 27381 * 4 // 5)
+            self.assertNotIn("安溪", by_word)
+            self.assertEqual(stats["calibrated_rows_kept"], 2)
+            self.assertEqual(stats["calibrated_rejected_pinyin"], 1)
+            self.assertEqual(stats["calibrated_length_skipped"], 1)
+            self.assertEqual(stats["calibrated_low_confidence_skipped"], 1)
+
+    def test_real_calibrated_supplement_is_clean_and_vetted(self):
+        mod = load_module()
+        lock = mod.load_source_lock(Path("tools/lexicon/sources.lock.json"))
+        rows = mod.load_calibrated_sources(lock)
+        self.assertGreaterEqual(len(rows), 800)
+        seen = set()
+        for r in rows:
+            self.assertNotIn(r.word, seen, f"校准词表重复: {r.word}")
+            seen.add(r.word)
+            self.assertTrue(2 <= len(r.word) <= 6, r.word)
+            self.assertTrue(all("\u4e00" <= ch <= "\u9fff" for ch in r.word), r.word)
+            self.assertLessEqual(r.weight, 300_000)
+            key = mod._normalize_key(r.pinyin)
+            self.assertTrue(mod._project_pinyin_matches(r.word, key), (r.word, r.pinyin))
+        self.assertTrue(any(r.word == "验证集" and r.source_id.endswith("qwen-curated") for r in rows))
+        self.assertTrue(any(r.word == "知识图谱" and r.source_id.endswith("qwen-curated") for r in rows))
+        self.assertFalse(any(r.word == "是模型" for r in rows), "qwen cs_ai 的句子碎片不得进入校准词表")
+
     def test_build_drops_trad_extension_and_keeps_project_words(self):
+
         mod = load_module()
         with tempfile.TemporaryDirectory() as td:
             base = make_base(td, {

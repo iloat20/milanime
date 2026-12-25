@@ -1,0 +1,36 @@
+# 搜狗词库扩展 v1：仅用于“发现”当前库缺失词，不导入搜狗权重，也不整包导入。
+# 来源：搜狗标准词库 11640（仅候选发现）+ wordfreq 中文 zipf + jieba 词表复核；
+# 仅收通用词、常见异形词/术语与少量专名；词频下限按 wordfreq zipf 映射（10^(zipf-1)），量纲与现有词库 1-300000 对齐。
+# 列：词<TAB>全拼<TAB>权重下限<TAB>原因
+报导	bao'dao	4073	搜狗标准词库发现；wordfreq zipf=4.61，jieba 词表复核，非商业词库权重
+身分	shen'fen	2691	搜狗标准词库发现；wordfreq zipf=4.43，jieba 词表复核，非商业词库权重
+惟一	wei'yi	478	搜狗标准词库发现；wordfreq zipf=3.68，jieba 词表复核，非商业词库权重
+综合症	zong'he'zheng	426	搜狗标准词库发现；wordfreq zipf=3.63，jieba 词表复核，非商业词库权重
+日圆	ri'yuan	407	搜狗标准词库发现；wordfreq zipf=3.61，jieba 词表复核，非商业词库权重
+万万	wan'wan	389	搜狗标准词库发现；wordfreq zipf=3.59，jieba 词表复核，非商业词库权重
+图说	tu'shuo	316	搜狗标准词库发现；wordfreq zipf=3.50，jieba 词表复核，非商业词库权重
+席次	xi'ci	300	搜狗标准词库发现；wordfreq zipf=3.41，jieba 词表复核，非商业词库权重
+磨练	mo'lian	300	搜狗标准词库发现；wordfreq zipf=3.41，jieba 词表复核，非商业词库权重
+致词	zhi'ci	300	搜狗标准词库发现；wordfreq zipf=3.33，jieba 词表复核，非商业词库权重
+筹组	chou'zu	300	搜狗标准词库发现；wordfreq zipf=3.32，jieba 词表复核，非商业词库权重
+闭会	bi'hui	300	搜狗标准词库发现；wordfreq zipf=3.31，jieba 词表复核，非商业词库权重
+豪雨	hao'yu	300	搜狗标准词库发现；wordfreq zipf=3.31，jieba 词表复核，非商业词库权重
+撤消	che'xiao	300	搜狗标准词库发现；wordfreq zipf=3.29，jieba 词表复核，非商业词库权重
+政改	zheng'gai	300	搜狗标准词库发现；wordfreq zipf=3.28，jieba 词表复核，非商业词库权重
+记录片	ji'lu'pian	300	搜狗标准词库发现；wordfreq zipf=3.27，jieba 词表复核，非商业词库权重
+惟有	wei'you	300	搜狗标准词库发现；wordfreq zipf=3.27，jieba 词表复核，非商业词库权重
+言词	yan'ci	300	搜狗标准词库发现；wordfreq zipf=3.25，jieba 词表复核，非商业词库权重
+煞车	sha'che	300	搜狗标准词库发现；wordfreq zipf=3.19，jieba 词表复核，非商业词库权重
+声纳	sheng'na	300	搜狗标准词库发现；wordfreq zipf=3.19，jieba 词表复核，非商业词库权重
+千千万万	qian'qian'wan'wan	300	搜狗标准词库发现；wordfreq zipf=3.17，jieba 词表复核，非商业词库权重
+千百万	qian'bai'wan	300	搜狗标准词库发现；wordfreq zipf=3.11，jieba 词表复核，非商业词库权重
+专电	zhuan'dian	300	搜狗标准词库发现；wordfreq zipf=3.10，jieba 词表复核，非商业词库权重
+促请	cu'qing	300	搜狗标准词库发现；wordfreq zipf=3.08，jieba 词表复核，非商业词库权重
+佣工	yong'gong	300	搜狗标准词库发现；wordfreq zipf=3.07，jieba 词表复核，非商业词库权重
+党风	dang'feng	300	搜狗标准词库发现；wordfreq zipf=3.06，jieba 词表复核，非商业词库权重
+臀鳍	tun'qi	300	搜狗标准词库发现；wordfreq zipf=3.05，jieba 词表复核，非商业词库权重
+意旨	yi'zhi	300	搜狗标准词库发现；wordfreq zipf=3.04，jieba 词表复核，非商业词库权重
+逸事	yi'shi	300	搜狗标准词库发现；wordfreq zipf=3.02，jieba 词表复核，非商业词库权重
+彩券	cai'quan	300	搜狗标准词库发现；wordfreq zipf=3.02，jieba 词表复核，非商业词库权重
+审计长	shen'ji'zhang	300	搜狗标准词库发现；wordfreq zipf=3.01，jieba 词表复核，非商业词库权重
+广播网	guang'bo'wang	300	搜狗标准词库发现；wordfreq zipf=3.00，jieba 词表复核，非商业词库权重

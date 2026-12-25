@@ -1945,6 +1945,11 @@ impl QuanpinDictionary {
         segments: &[String],
         include_typos: bool,
     ) {
+        // v0.9.188：自动切分在等音节数时偏向短首音节（fan'gan），会把更高频的边界读法
+        // （fang'an＝方案、dang'an＝档案）挡在整句词格外。整句解码前按相邻两音节的
+        // 词库最高词频做一次局部边界校正，只改整句读法，不改普通候选的分组与排序。
+        let refined = refine_sentence_segments(&self.database, segments);
+        let segments = &refined;
         let association = self.sentence_association.clone();
         let has_collocation =
             self.collocation_db.is_some() && association.collocation_weight != 0.0;
@@ -2902,6 +2907,53 @@ fn resolution_cache_key_matches(key: &str, types: u32, raw: &str, segmentation: 
         && parts.next() == Some(raw)
         && parts.next() == Some(segmentation)
         && parts.next().is_none()
+}
+
+/// 整句词格的局部切分校正：自动切分只按“最少音节、同数短首音节”决定边界，
+/// 于是 fangan 会稳定切成 fan'gan，长句里“方案”永远进不了词格。对相邻两个音节，
+/// 枚举所有等长的合法两音节切法，用词库完整两音节词的最高权重比较；只有备选读法
+/// 明显更常见（至少 3 倍且权重达到常用词门槛）才替换，避免低频噪声改变读法。
+fn refine_sentence_segments(database: &PinyinDatabase, segments: &[String]) -> Vec<String> {
+    if segments.len() < 2 {
+        return segments.to_vec();
+    }
+    let mut out = segments.to_vec();
+    let mut index = 0;
+    while index + 1 < out.len() {
+        let letters = format!("{}{}", out[index], out[index + 1]);
+        let graph = build_syllable_graph(&letters);
+        let paths = enumerate_complete_segmentations(&graph, 8);
+        if paths.len() > 1 {
+            let top_weight = |path: &[String]| -> i64 {
+                database
+                    .query_lattice_span(path, 1)
+                    .first()
+                    .map_or(0, |row| row.weight)
+            };
+            let current = vec![out[index].clone(), out[index + 1].clone()];
+            let current_weight = top_weight(&current);
+            let mut best_weight = current_weight;
+            let mut best: Option<Vec<String>> = None;
+            for path in paths {
+                if path.len() != 2 || path == current {
+                    continue;
+                }
+                let weight = top_weight(&path);
+                if weight > best_weight {
+                    best_weight = weight;
+                    best = Some(path);
+                }
+            }
+            if let Some(path) = best {
+                if best_weight >= current_weight.saturating_mul(3) && best_weight >= 2_000 {
+                    out[index] = path[0].clone();
+                    out[index + 1] = path[1].clone();
+                }
+            }
+        }
+        index += 1;
+    }
+    out
 }
 
 /// The readings that compete with the primary one (QD:394-443): with a mask, the same-cost corrections and then every correction-mode cut; for a short all-complete input, every complete segmentation of the letters. Deduplicated against the primary and the costlier cuts, at most 32.

@@ -20,6 +20,7 @@ use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::rerank::Reranker;
+use crate::context_charlm::CharLm as ContextCharLm;
 use msime_engine::{
     CandidateSource, Command, DictionaryAccess, FrequencyAdjustmentMode, NgramTable,
     FrequencyAdjustmentOptions, FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session,
@@ -29,7 +30,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_4_3";
+pub const DICT_CONTENT_ID: &str = "dict-v2_4_13";
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -362,6 +363,20 @@ struct Engine {
     bigram_table: Option<Arc<NgramTable>>,
     /// v0.9.156 前词语境调频：NWX1 下一词只读索引（mmap；缺失时为 None 自动跳过）。
     next_word_index: Option<msime_engine::NextWordIndex>,
+    /// v0.9.192 上下文重排器二级特征：轻量字符 bigram 模型（缺失时只保留 NWX1 表重排）。
+    context_charlm: Option<ContextCharLm>,
+    /// 上下文重排器开关（环境变量/宿主回归可关闭，不影响确定性召回）。
+    context_rerank_enabled: bool,
+    /// 字符模型相对首选的最小置信优势（自然对数域）。
+    context_lm_margin: f64,
+    /// v0.9.193：二级字符模型的语料词频先验权重（0 表示关闭词频项）。
+    context_word_alpha: f64,
+    /// 当前快照中最强精确/补全/纠错词库候选的权重（无则为 0），供错音提示判断是否允许置顶。
+    snapshot_leader_weight: i64,
+    /// 当前快照命中错音目标词时，目标词词库权重最大值（目标不在候选池则为 0）。
+    snapshot_cuoyin_target_weight: i64,
+    /// 当前快照候选词的静态词频表（词哈希 -> 最高权重）；按词面查表，不随重排/插入错位。
+    snapshot_weights: Vec<(u64, i64)>,
     /// v0.9.96 热路径复用：当前输出快照（候选 Vec/sources/preedit 容量跨键保留），JNI/基准直接借用填充。
     snapshot_buf: UiSnapshot,
     /// v0.9.96 热路径复用：快照词面去重哈希桶（hash -> 候选下标列表，精确比较词面避免哈希碰撞误删），
@@ -414,6 +429,8 @@ thread_local! {
     static HOT_CHAR_US: Cell<u64> = const { Cell::new(0) };
     static HOT_SNAP_US: Cell<u64> = const { Cell::new(0) };
     static HOT_RERANK_US: Cell<u64> = const { Cell::new(0) };
+    /// v0.9.192：上下文重排器单次耗时（微秒），用于 1ms 预算门禁观测。
+    static HOT_CONTEXT_RERANK_US: Cell<u64> = const { Cell::new(0) };
     /// 最近一次 init 是否真的加载了 sentence-model.safetensors（host 基准/测试可观测）。
     static SENTENCE_MODEL_LOADED: Cell<bool> = const { Cell::new(false) };
     /// 最近一次实际 SentenceModel::load 耗时（微秒，缓存命中时不更新）。
@@ -614,6 +631,11 @@ pub fn hot_metrics() -> (u64, u64, u64) {
     )
 }
 
+/// v0.9.192：最近一次上下文重排器耗时（微秒）；仅统计 `context_reranker::rerank` 本身。
+pub fn context_rerank_last_us() -> u64 {
+    HOT_CONTEXT_RERANK_US.with(|c| c.get())
+}
+
 /// 读取 vendor 引擎内部各阶段累计耗时（微秒）：
 /// [SESSION_CHAR, REFRESH, DICT, FUZZY, DECODE, SQL, SCHEME, MIXED, QUICK, ENGLISH, PERSONAL]，
 /// 定义见 `msime_engine::hot`。
@@ -759,6 +781,26 @@ pub fn init(dict_dir: &str) -> bool {
     // 模型缺失/损坏时 None 自动降级，不影响字面候选。MILANIME_NO_NEURAL_KEYBOARD=1 仅供 A/B。
     let neural_keyboard = !diag("MILANIME_NO_NEURAL_KEYBOARD");
     options.sentence_association.neural_keyboard = false;
+    // v0.9.186：接入 rime-qwen-freq 蒸馏的 Rime octagram 语法模型（qwen14b-zh-hans.gram）。
+    // 引擎侧 `octagram::GramDb` 已是只读 mmap 静态查表，不引入运行时大模型；模型缺失时自动回退原链路。
+    // 离线评测（eval_engine，rerank on）：zh_eval Top1 50/62→51/62，holdout 22/40→23/40；
+    // v0.9.188 起默认权重 1.6（长句集 Top1 68→69、Top8 82→83，且修正「确认」压过「缺人」）；
+    // 权重 2.0 仍会纠正「辉/会」「笨/版」，但会在「体重/题中」「确认/缺人」上过度干预。
+    // MILANIME_NO_GRAM=1 可整层关闭；MILANIME_GRAM_PATH / MILANIME_GRAM_WEIGHT 供离线 A/B。
+    // v0.9.190：`.gram` 不参与句尾单字候选重排（只做整句/多音节搭配打分），已用真实资产
+    // 回归 he/zai/ye/ni 前文上屏后首选仍为 和/在/也/你，详见 tests/gram_tail_hijack_regression.rs。
+    let gram_path = std::env::var("MILANIME_GRAM_PATH")
+        .ok()
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| paths.resource("qwen14b-zh-hans.gram"));
+    if !diag("MILANIME_NO_GRAM") && gram_path.is_file() {
+        options.sentence_association.collocation_model = gram_path;
+        options.sentence_association.collocation_weight = std::env::var("MILANIME_GRAM_WEIGHT")
+            .ok()
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(1.6);
+    }
     let model_path = paths.resource("sentence-model.safetensors");
     if neural_keyboard {
         let _ = msime_engine::preload_sentence_model(&model_path);
@@ -817,6 +859,24 @@ pub fn init(dict_dir: &str) -> bool {
         let bigram_table = NgramTable::shared(&paths.dictionary("msime-bigram.bin"));
         let next_word_index = msime_engine::NextWordIndex::load(&paths.dictionary("msime-nextword.bin"))
             .or_else(|| msime_engine::NextWordIndex::load(&resources.join("msime-nextword.bin")));
+        let context_rerank_enabled = !diag("MILANIME_NO_CONTEXT_RERANK");
+        let context_charlm = if context_rerank_enabled && !diag("MILANIME_NO_CONTEXT_LM") {
+            let p = paths.dictionary("msime-contextlm.bin");
+            let p = if p.is_file() { p } else { resources.join("msime-contextlm.bin") };
+            ContextCharLm::load(&p)
+        } else {
+            None
+        };
+        let context_lm_margin = std::env::var("MILANIME_CONTEXT_LM_MARGIN")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| *v > 0.0)
+            .unwrap_or(crate::context_reranker::DEFAULT_LM_MARGIN);
+        let context_word_alpha = std::env::var("MILANIME_CONTEXT_WORD_ALPHA")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(crate::context_reranker::DEFAULT_WORD_ALPHA);
         *cell.borrow_mut() = Some(Engine {
             dict_dir: dict_dir.to_owned(),
             paths,
@@ -836,6 +896,13 @@ pub fn init(dict_dir: &str) -> bool {
             synth_phrases: Vec::new(),
             bigram_table,
             next_word_index,
+            context_charlm,
+            context_rerank_enabled,
+            context_lm_margin,
+            context_word_alpha,
+            snapshot_leader_weight: 0,
+            snapshot_cuoyin_target_weight: 0,
+            snapshot_weights: Vec::with_capacity(MAX_CANDIDATES),
             snapshot_buf: UiSnapshot::default(),
             seen_buckets: CandidateDedup::new(),
             usage_db_path: user_db_path,
@@ -1393,6 +1460,26 @@ fn fuzzy_initialism_matches(pinyin: &str, canonical: &str) -> bool {
     reachable[initials_len]
 }
 
+#[inline]
+fn word_hash_u64(word: &str) -> u64 {
+    let (ah, bh) = hash_bytes_pair(word.as_bytes(), 0xcbf29ce484222325, 0x243f6a8885a308d3);
+    ah ^ bh.rotate_left(29) ^ (word.len() as u64).wrapping_mul(0x9e3779b97f4a7c15)
+}
+
+/// 按词面哈希从当前快照词频表取静态词频；合成/未知候选返回 0。
+#[inline]
+fn lookup_snapshot_weight(table: &[(u64, i64)], word: &str) -> i64 {
+    if table.is_empty() {
+        return 0;
+    }
+    let h = word_hash_u64(word);
+    table
+        .iter()
+        .find(|(hash, _)| *hash == h)
+        .map(|(_, weight)| *weight)
+        .unwrap_or(0)
+}
+
 /// v0.9.99：复用已有 String 的堆缓冲写入候选词，避免每键为 40 个候选重新分配。
 #[inline]
 fn write_string_at(out: &mut Vec<String>, idx: usize, value: &str) {
@@ -1696,7 +1783,15 @@ fn augment_abbrev_phrase_candidates(engine: &mut Engine) {
 }
 
 fn snapshot_of_into(engine: &mut Engine) {
-    let Engine { session, snapshot_buf: out, seen_buckets, .. } = engine;
+    let Engine {
+        session,
+        snapshot_buf: out,
+        seen_buckets,
+        snapshot_leader_weight: out_leader_weight,
+        snapshot_cuoyin_target_weight: out_cuoyin_target_weight,
+        snapshot_weights: out_weights,
+        ..
+    } = engine;
     let Some((prediction, cands)) = session.display_candidates_borrowed() else {
         // 九键网格等非 26 键路径：保留原有 display_snapshot 语义（宿主主路径不会走到）。
         let snap = session.display_snapshot();
@@ -1711,6 +1806,7 @@ fn snapshot_of_into(engine: &mut Engine) {
             out.preedit.push_str(preedit);
         }
         out.sources.clear();
+        out_weights.clear();
         seen_buckets.clear();
         // 每个分桶最多保留一条短整句（避免纠错整句先出现而把精确整句过滤掉）。
         let mut kept_sentence = [false; 5];
@@ -1756,6 +1852,7 @@ fn snapshot_of_into(engine: &mut Engine) {
             }
             write_string_at(&mut out.candidates, out_count, word);
             out.sources.push(src_code);
+            out_weights.push((h, item.weight));
             seen_buckets.occupy(slot, out_count);
             out_count += 1;
             if bucket == 0 {
@@ -1767,6 +1864,29 @@ fn snapshot_of_into(engine: &mut Engine) {
         enforce_snapshot_layers(out);
         out.candidates.truncate(MAX_CANDIDATES);
         out.sources.truncate(MAX_CANDIDATES);
+        // 九键等非主路径：同样记录强候选/错音目标权重，避免错音与主路径口径不一致。
+        let cuoyin_targets: Vec<&str> = crate::cuoyin::entries_for(preedit).map(|e| e.word).collect();
+        let shape = InputShape::from_preedit(preedit);
+        let mut leader = 0i64;
+        let mut target = 0i64;
+        for (idx, item) in snap.candidates.iter().enumerate() {
+            if item.word.is_empty() || item.sentence_association {
+                continue;
+            }
+            let src = snap.candidate_sources.get(idx).copied().unwrap_or(item.source);
+            let src_code = classify_candidate(preedit, &shape, item, src, snap.prediction);
+            if src_code == CAND_SOURCE_EXACT {
+                leader = leader.max(item.weight);
+            }
+            if !cuoyin_targets.is_empty() && cuoyin_targets.iter().any(|w| *w == item.word.as_str()) {
+                target = target.max(item.weight);
+            }
+            if idx + 1 >= MAX_CANDIDATES {
+                break;
+            }
+        }
+        *out_leader_weight = leader.max(0);
+        *out_cuoyin_target_weight = target.max(0);
         return;
     };
     let preedit_cow = session.display_preedit_borrowed();
@@ -1780,6 +1900,7 @@ fn snapshot_of_into(engine: &mut Engine) {
         out.preedit.push_str(preedit);
     }
     out.sources.clear();
+    out_weights.clear();
     seen_buckets.clear();
     let shape = InputShape::from_preedit(preedit);
     // 简拼（每段单字母，如 mtyqq）即使出现相邻相同字母也不是笔误，仍需保留多条整句供排序。
@@ -1814,6 +1935,9 @@ fn snapshot_of_into(engine: &mut Engine) {
     let mut layer0_count = 0usize;
     let mut top_fuzzy_weight = i64::MIN;
     let mut top_strong_weight = i64::MIN;
+    // 错音门控只比较“同码精确词库词”的最高权重；补全/纠错候选（如 liuan 的六安市、
+    // nuoda 的挪到）不参与，避免补全词权重虚高压住本来要召回的错音目标。
+    let mut top_exact_weight = i64::MIN;
     // 纠错只能“加”不能“盖”：非法/重复尾字母等疑似错拼输入时，精确桶最多占 36 席，
     // 余下至少 4 席留给模糊/纠错桶；层 0 满额后继续扫描低层候选（不能直接 break，
     // 否则供应商候选表前面 40 条整句同音垃圾会把后面真正想纠的「晚上好」永久挡在池外）。
@@ -1912,6 +2036,9 @@ fn snapshot_of_into(engine: &mut Engine) {
             // 「森或股份 / 文火股份」）即使权重略高，也不能把高权词库整词「神火股份」压到补全层。
             top_strong_weight = top_strong_weight.max(item.weight);
         }
+        if src_code == CAND_SOURCE_EXACT && !item.sentence_association {
+            top_exact_weight = top_exact_weight.max(item.weight);
+        }
         let bucket = candidate_layer(src_code) as usize;
         if bucket == 0 && layer0_count >= layer0_limit {
             continue;
@@ -1924,6 +2051,7 @@ fn snapshot_of_into(engine: &mut Engine) {
         }
         write_string_at(&mut out.candidates, out_count, word);
         out.sources.push(src_code);
+        out_weights.push((h, item.weight));
         if bucket == 0 && is_full_dictionary_hit(preedit, item) {
             dict_hit_flags[out_count] = true;
         }
@@ -1996,6 +2124,18 @@ fn snapshot_of_into(engine: &mut Engine) {
     apply_short_jianpin_typo_alias(out, preedit);
     out.candidates.truncate(MAX_CANDIDATES);
     out.sources.truncate(MAX_CANDIDATES);
+    // 记录本快照的强候选/错音目标词权重，供收尾阶段做“错音不压常用词”判定。
+    let cuoyin_targets: Vec<&str> = crate::cuoyin::entries_for(preedit).map(|e| e.word).collect();
+    let mut target_weight = 0i64;
+    if !cuoyin_targets.is_empty() {
+        for item in cands.iter() {
+            if cuoyin_targets.iter().any(|w| *w == item.word.as_str()) {
+                target_weight = target_weight.max(item.weight);
+            }
+        }
+    }
+    *out_leader_weight = if top_exact_weight == i64::MIN { 0 } else { top_exact_weight.max(0) };
+    *out_cuoyin_target_weight = target_weight.max(0);
 }
 
 /// 极高频双字母简拼的一键容错表：只收“正确缩写与键入缩写仅差一个字母，且正确词频
@@ -2419,7 +2559,21 @@ pub fn poll_rescoring() -> i32 {
 /// v0.9.148：Rust 引擎侧候选卫生过滤（原 Kotlin CandidateFilter 迁入）。
 /// 在静态/神经/句模型重排与累计词频排序之后执行，保持其余候选相对顺序不变。
 fn finalize_snapshot_buf(engine: &mut Engine) {
-    let Engine { snapshot_buf: snap, synth_phrases, context, recent_commits, next_word_index, .. } = engine;
+    let Engine {
+        snapshot_buf: snap,
+        synth_phrases,
+        context,
+        recent_commits,
+        next_word_index,
+        context_charlm,
+        context_rerank_enabled,
+        context_lm_margin,
+        context_word_alpha,
+        snapshot_leader_weight,
+        snapshot_cuoyin_target_weight,
+        snapshot_weights,
+        ..
+    } = engine;
     HIDDEN_WORDS.with(|hidden| {
         let hidden = hidden.borrow();
         crate::candidate_policy::filter_in_place(
@@ -2467,12 +2621,18 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
             TYPED_HISTORY.with(|history| {
                 let history = history.borrow();
                 if !history.is_empty() {
+                    let mut aligned_weights: Vec<i64> = snap
+                        .candidates
+                        .iter()
+                        .map(|w| lookup_snapshot_weight(snapshot_weights, w))
+                        .collect();
                     HIDDEN_WORDS.with(|hidden| {
                         let hidden = hidden.borrow();
-                        crate::typed_history::promote_in_place(
+                        crate::typed_history::promote_in_place_with_weights(
                             preedit.as_str(),
                             &mut snap.candidates,
                             &mut snap.sources,
+                            &mut aligned_weights,
                             &history,
                             &hidden,
                             synth_phrases,
@@ -2489,14 +2649,21 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                 &mut snap.candidates,
                 &mut snap.sources,
             );
-            // v0.9.156：前词语境调频——按已上屏前词查 NWX1 下一词表，提升搭配候选。
-            if let Some(index) = next_word_index.as_ref() {
-                let _ = crate::context_rules::promote_context_next_word(
-                    index,
+            // v0.9.192：可插拔上下文重排器——NWX1 短/词级/长后缀表一级证据，
+            // 无命中时才用轻量字符 bigram 模型做二级置信重排；只重排当前池、不跨硬分层。
+            if *context_rerank_enabled && !context.is_empty() && snap.candidates.len() >= 2 {
+                let t_ctx = std::time::Instant::now();
+                let _ = crate::context_reranker::rerank(
                     context.as_str(),
                     &mut snap.candidates,
                     &mut snap.sources,
+                    next_word_index.as_ref(),
+                    context_charlm.as_ref(),
+                    *context_lm_margin,
+                    *context_word_alpha,
+                    crate::context_reranker::MAX_RERANK_CANDIDATES,
                 );
+                HOT_CONTEXT_RERANK_US.with(|c| c.set(t_ctx.elapsed().as_micros() as u64));
             }
             // v0.9.155：回头码掉头——上屏后整段退格删光，重打同一编码时把上次所选词降到第二位。
             let deleted_previous = recent_commits.back().and_then(|last| {
@@ -2513,7 +2680,15 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                 &mut snap.sources,
             );
             // v0.9.154：万象式错音/错字提示——命中错误码时把目标词提到首位，并在收尾后不再重排。
-            if crate::cuoyin::promote_candidates(snap.preedit.as_str(), &mut snap.candidates, &mut snap.sources) {
+            // v0.9.184：权重门控，生僻目标词不得压过高频同音常用词（导航/道行、均线/浚县）；
+            // 未通过门控的目标词仍补到第 2 位保持可召回（秘鲁/浚县/谄媚不会彻底消失）。
+            let cuoyin_changed =
+                if crate::cuoyin::should_promote(*snapshot_leader_weight, *snapshot_cuoyin_target_weight) {
+                    crate::cuoyin::promote_candidates(snap.preedit.as_str(), &mut snap.candidates, &mut snap.sources)
+                } else {
+                    crate::cuoyin::offer_behind_leader(snap.preedit.as_str(), &mut snap.candidates, &mut snap.sources)
+                };
+            if cuoyin_changed {
                 let limit = MAX_CANDIDATES.min(snap.sources.len());
                 snap.candidates.truncate(limit);
                 snap.sources.truncate(limit);
@@ -2889,10 +3064,37 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
     probe_corrections_impl(variants, false, "")
 }
 
+/// 诊断用：宿主纠错变体生成器当前启用的规则位（默认全开，与生产一致）。
+/// 环境变量只用于 A/B 归因，不影响正常排序或学习。
+fn host_correction_rules() -> u32 {
+    if !AUTOCORRECT_ENABLED.with(|c| c.get()) {
+        return 0;
+    }
+    let diag = |name: &str| std::env::var(name).map(|v| v == "1").unwrap_or(false);
+    if diag("MILANIME_NO_AUTOCORRECT") {
+        return 0;
+    }
+    let mut rules = crate::correction::RULE_ALL;
+    if diag("MILANIME_NO_TRANSPOSE") {
+        rules &= !crate::correction::RULE_TRANSPOSITION;
+    }
+    if diag("MILANIME_NO_NEIGHBOR") {
+        rules &= !crate::correction::RULE_NEIGHBOR;
+    }
+    if diag("MILANIME_NO_DELETION") {
+        rules &= !crate::correction::RULE_DELETION;
+    }
+    if diag("MILANIME_NO_INSERTION") {
+        rules &= !crate::correction::RULE_INSERTION;
+    }
+    rules
+}
+
 /// 纠错变体生成 + 代价排序 + 探测的一体化入口（v0.9.151 起运行时不再依赖 Kotlin PinyinCorrection）：
 /// Rust 根据当前预编辑串生成一处编辑变体，合并离线 Seq2Seq 模型给出的 `model_hint` 后统一试算。
 pub fn probe_auto_correction(model_hint: &str) -> Vec<String> {
-    if !AUTOCORRECT_ENABLED.with(|c| c.get()) {
+    let rules = host_correction_rules();
+    if rules == 0 {
         return Vec::new();
     }
     probe_corrections_impl("", true, model_hint)
@@ -2974,7 +3176,11 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 }
                 if merged.len() >= 8 { break; }
             }
-            for v in crate::correction::generate_variants(&preedit, crate::correction::RULE_ALL) {
+            let active_rules = host_correction_rules();
+            if active_rules == 0 {
+                return Vec::new();
+            }
+            for v in crate::correction::generate_variants(&preedit, active_rules) {
                 if !merged.iter().any(|x| *x == v) {
                     merged.push(v);
                 }

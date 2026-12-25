@@ -1,0 +1,18 @@
+# category	preedit	expected
+# 16 条真实长句评测集 v2：CS/AI 领域 9 条 + 工作 2 条 + 日常 4 条 + 学习 1 条；拼音由 pypinyin 生成，重点覆盖 v0.9.190 新增/提权词
+tech	zhe'ge'fu'wu'tong'guo'qian'zhui'huan'cun'he'pi'gui'yi'hua'ba'tui'li'yan'chi'jiang'le'xia'lai	这个服务通过前缀缓存和批归一化把推理延迟降了下来
+tech	wo'men'zai'xun'lian'shi'qi'yong'le'ti'du'cai'jian'he'quan'zhong'shuai'jian	我们在训练时启用了梯度裁剪和权重衰减
+tech	xiang'liang'jian'suo'he'jian'suo'zeng'qiang'ke'yi'ti'sheng'zhi'shi'ku'de'hui'da'zhi'liang	向量检索和检索增强可以提升知识库的回答质量
+tech	zhe'ge'xi'tong'yong'xian'liu'suan'fa'he'fu'wu'wang'ge'lai'bao'zheng'wen'ding'xing	这个系统用限流算法和服务网格来保证稳定性
+tech	mo'xing'zheng'liu'neng'ba'da'mo'xing'de'neng'li'qian'yi'dao'xiao'mo'xing'shang	模型蒸馏能把大模型的能力迁移到小模型上
+tech	xian'cun'you'hua'he'suan'zi'rong'he'shi'tui'li'yin'qing'de'chang'jian'shou'duan	显存优化和算子融合是推理引擎的常见手段
+tech	huan'cun'chuan'tou'he'huan'cun'xue'beng'dou'xu'yao'zai'wang'guan'ceng'chu'li	缓存穿透和缓存雪崩都需要在网关层处理
+work	lan'lv'bu'shu'he'hui'du'liu'liang'ke'yi'jiang'di'shang'xian'feng'xian	蓝绿部署和灰度流量可以降低上线风险
+study	jiao'cha'shang'he'jiao'dian'sun'shi'chang'yong'yu'fen'lei'ren'wu	交叉熵和焦点损失常用于分类任务
+study	wei'zhi'cha'zhi'he'yan'ma'yu'yan'jian'mo'dou'shi'chang'yong'ji'shu	位置插值和掩码语言建模都是常用技术
+daily	zhou'mo'wo'men'yi'qi'qu'gong'yuan'san'bu'shun'bian'mai'dian'niu'nai'he'xiang'jiao	周末我们一起去公园散步顺便买点牛奶和香蕉
+daily	wai'mai'dao'le'ji'de'ba'bing'xiang'li'de'shu'cai'fang'jin'bao'xian'he	外卖到了记得把冰箱里的蔬菜放进保鲜盒
+daily	jin'tian'huo'che'zhan'ren'hen'duo'wo'men'zui'hao'ti'qian'chu'fa	今天火车站人很多我们最好提前出发
+daily	kai'fa'qu'xin'kai'le'yi'jia'wen'quan'jiu'dian'huan'jing'bu'cuo	开发区新开了一家温泉酒店环境不错
+work	zhe'ge'fang'fa'tong'guo'pei'zhi'zhong'xin'he'rong'duan'jiang'ji'jian'shao'le'gu'zhang'ying'xiang	这个方法通过配置中心和熔断降级减少了故障影响
+tech	diao'yong'lian'zhui'zong'he'ri'zhi'ju'he'neng'bang'zhu'wo'men'pai'cha'xing'neng'wen'ti	调用链追踪和日志聚合能帮助我们排查性能问题

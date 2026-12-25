@@ -1,0 +1,34 @@
+rime-qwen-freq (https://github.com/mizorewww/rime-qwen-freq), release v0.4.1
+
+Copyright (c) 2026 mizorewww
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Used by milanime:
+- A manually vetted subset of words and calibrated frequency weights from the
+  release assets (zhwiki / zhwiktionary / moegirl / web_slang):
+  tools/lexicon/calibrated_supplement_v7.tsv and tools/lexicon/rime_qwen_freq_v8.tsv.
+  Weights are remapped to the local lexicon scale during build; the full
+  upstream word lists are not redistributed.
+- qwen14b-zh-hans.gram (11,935,788 B, SHA-256
+  386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d), the standalone
+  Rime octagram model from release v0.4.1, redistributed unmodified under MIT.
+  See tools/lexicon/SOURCES.md for integration and evaluation details.

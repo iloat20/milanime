@@ -175,9 +175,18 @@ pub fn apply_corrections(
     let has_sources = sources.len() == words.len();
     let strong_exact = has_sources
         && sources.iter().any(|&s| matches!(s, EXACT | JIANPIN | INLINE));
-    // 只允许在不存在强精确候选时把纠错前置；否则保持「精确 → 纠错」的硬分层（纠错词仍进层 2 靠前位置）。
-    let allow_promote = !strong_exact;
-    let _ = preedit;
+    // v0.9.191：原始串不是合法完整拼音时，单字残片（如 womeb 的「我」、ksyi 的「可」）
+    // 不能当作强精确候选压住纠错整词；只有存在多字强精确候选时才保持精确优先。
+    let invalid_raw = normalized_raw(preedit)
+        .is_some_and(|raw| !is_valid_pinyin(&raw));
+    let strong_exact_multi = has_sources
+        && words
+            .iter()
+            .zip(sources.iter())
+            .any(|(w, &s)| matches!(s, EXACT | JIANPIN | INLINE) && w.chars().count() >= 2);
+    // 已有两字及以上强精确候选时仍保持「精确 → 纠错」硬分层；只有非法原始串且
+    // 强精确候选仅为单字残片时才允许纠错整词前置。
+    let allow_promote = !strong_exact || (invalid_raw && !strong_exact_multi);
     let (front, tail) = correction_order(preedit, corrections, words, allow_promote);
     if front.is_empty() && tail.is_empty() {
         return false;

@@ -1,0 +1,4 @@
+# Qwen v11 既有词权重校准表（weight_overrides，只抬权；工具生成，勿手改）
+# 列：词<TAB>全拼(空格分隔)<TAB>目标权重<TAB>原因（lowfreq=多源共识低置信校准 / domain-lift=cs_ai 贝叶斯领域对数几率）
+量化	liang hua	56508	qwen-v11-domain-lift(old=10786)
+重楼	chong lou	1606	qwen-v11-lowfreq(old=270)

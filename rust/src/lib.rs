@@ -15,6 +15,8 @@ pub mod candidate_ranker;
 pub mod correction;
 pub mod cuoyin;
 pub mod context_rules;
+pub mod context_charlm;
+pub mod context_reranker;
 pub mod correction_merge;
 pub mod engine;
 pub(crate) mod engine_policy;

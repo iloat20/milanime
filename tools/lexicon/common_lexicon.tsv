@@ -52,25 +52,6 @@
 供应链	gong ying lian	科技流行
 
 # ===== AI 中英混输短语（展示词含拉丁字母，走 english 表；拼音连写为 word） =====
-AI写作	ai xie zuo	中英混输
-AI绘画	ai hui hua	中英混输
-AI编程	ai bian cheng	中英混输
-AI办公	ai ban gong	中英混输
-AI搜索	ai sou suo	中英混输
-AI助手	ai zhu shou	中英混输
-AI手机	ai shou ji	中英混输
-AI眼镜	ai yan jing	中英混输
-AI医疗	ai yi liao	中英混输
-AI教育	ai jiao yu	中英混输
-AI会议纪要	ai hui yi ji yao	中英混输
-AI修图	ai xiu tu	中英混输
-AI翻译	ai fan yi	中英混输
-AI字幕	ai zi mu	中英混输
-AI视频	ai shi pin	中英混输
-AI客服	ai ke fu	中英混输
-AI机器人	ai ji qi ren	中英混输
-AI大模型	ai da mo xing	中英混输
-AI金龙	ai jin long	中英混输
 
 # ===== 日常高频 =====
 起床	qi chuang	日常高频
@@ -1000,23 +981,6 @@ AI金龙	ai jin long	中英混输
 旺旺	wang wang	品牌
 
 # ===== 英文/缩写展示词（含拉丁字母，进入 english_words；word=小写全拼连写） =====
-ETF	etf	英文缩写
-CPI	cpi	英文缩写
-PE	pe	英文缩写
-PB	pb	英文缩写
-ROE	roe	英文缩写
-A股	agu	英文缩写
-K线	kxian	英文缩写
-KDJ	kdj	英文缩写
-MACD	macd	英文缩写
-RSI	rsi	英文缩写
-B站	bzhan	英文缩写
-IPO	ipo	英文缩写
-GDP	gdp	英文缩写
-AI	ai	英文缩写
-AIGC	aigc	英文缩写
-ChatGPT	chatgpt	英文缩写
-WiFi	wifi	英文缩写
 
 # ===== 常用短语补充（自然短语搭配，支持全拼/简拼/混合简拼） =====
 不丰富	bu feng fu	常用短语

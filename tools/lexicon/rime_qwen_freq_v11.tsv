@@ -1,0 +1,767 @@
+# rime-qwen-freq v0.4.1 离线校准补充词表 v11（增量扩展，工具生成，勿手改）
+# 来源：https://github.com/mizorewww/rime-qwen-freq （MIT；见 app/src/main/assets/dict/licenses/rime-qwen-freq-MIT.txt）
+# 列：词<TAB>全拼(空格分隔)<TAB>原始校准权重(1-300000)<TAB>标签（qwen-v11-curated / qwen-v11）
+# qwen-v11-curated=cs_ai 资产中语义完整的术语并沿用 Delta_CS 权重；qwen-v11=人工审定的现代 CS/AI/系统术语
+完整列表	wan zheng lie biao	9215	qwen-v11-curated
+业务中台	ye wu zhong tai	4000	qwen-v11
+事件总线	shi jian zong xian	4000	qwen-v11
+云边协同	yun bian xie tong	4000	qwen-v11
+人工评估	ren gong ping gu	4000	qwen-v11
+人类反馈	ren lei fan kui	4000	qwen-v11
+代码克隆	dai ma ke long	4000	qwen-v11
+代码异味	dai ma yi wei	4000	qwen-v11
+代码搜索	dai ma sou suo	4000	qwen-v11
+代码摘要	dai ma zhai yao	4000	qwen-v11
+代码理解	dai ma li jie	4000	qwen-v11
+任务向量	ren wu xiang liang	4000	qwen-v11
+众包标注	zhong bao biao zhu	4000	qwen-v11
+优雅停机	you ya ting ji	4000	qwen-v11
+优雅退出	you ya tui chu	4000	qwen-v11
+会话保持	hui hua bao chi	4000	qwen-v11
+会话推荐	hui hua tui jian	4000	qwen-v11
+传输加密	chuan shu jia mi	4000	qwen-v11
+位置嵌入	wei zhi qian ru	4000	qwen-v11
+低秩适配	di zhi shi pei	4000	qwen-v11
+依赖倒置	yi lai dao zhi	4000	qwen-v11
+倒数排名	dao shu pai ming	4000	qwen-v11
+偏差方差	pian cha fang cha	4000	qwen-v11
+光学字符	guang xue zi fu	4000	qwen-v11
+全相联	quan xiang lian	4000	qwen-v11
+全量同步	quan liang tong bu	4000	qwen-v11
+全量备份	quan liang bei fen	4000	qwen-v11
+全链路	quan lian lu	4000	qwen-v11
+冗余存储	rong yu cun chu	4000	qwen-v11
+写回策略	xie hui ce lve	4000	qwen-v11
+写时分配	xie shi fen pei	4000	qwen-v11
+冬季用电	dong ji yong dian	4000	qwen-v11
+函数计算	han shu ji suan	4000	qwen-v11
+分区容错	fen qu rong cuo	4000	qwen-v11
+分块策略	fen kuai ce lve	4000	qwen-v11
+分层架构	fen ceng jia gou	4000	qwen-v11
+分支策略	fen zhi ce lve	4000	qwen-v11
+分段策略	fen duan ce lve	4000	qwen-v11
+分流策略	fen liu ce lve	4000	qwen-v11
+分片键	fen pian jian	4000	qwen-v11
+分词算法	fen ci suan fa	4000	qwen-v11
+制品库	zhi pin ku	4000	qwen-v11
+刷新令牌	shua xin ling pai	4000	qwen-v11
+前缀微调	qian zhui wei diao	4000	qwen-v11
+前缀编码	qian zhui bian ma	4000	qwen-v11
+办理值机	ban li zhi ji	4000	qwen-v11
+动态检测	dong tai jian ce	4000	qwen-v11
+半监督	ban jian du	4000	qwen-v11
+协议握手	xie yi wo shou	4000	qwen-v11
+压测工具	ya ce gong ju	4000	qwen-v11
+压测流量	ya ce liu liang	4000	qwen-v11
+参数编辑	can shu bian ji	4000	qwen-v11
+反事实	fan shi shi	4000	qwen-v11
+反思机制	fan si ji zhi	4000	qwen-v11
+反馈闭环	fan kui bi huan	4000	qwen-v11
+发布审批	fa bu shen pi	4000	qwen-v11
+发布流程	fa bu liu cheng	4000	qwen-v11
+变异测试	bian yi ce shi	4000	qwen-v11
+变更数据	bian geng shu ju	4000	qwen-v11
+变更管理	bian geng guan li	4000	qwen-v11
+句子嵌入	ju zi qian ru	4000	qwen-v11
+召回排序	zhao hui pai xu	4000	qwen-v11
+召回策略	zhao hui ce lve	4000	qwen-v11
+可信执行	ke xin zhi xing	4000	qwen-v11
+可复现性	ke fu xian xing	4000	qwen-v11
+可解释性	ke jie shi xing	4000	qwen-v11
+合并冲突	he bing chong tu	4000	qwen-v11
+合成数据	he cheng shu ju	4000	qwen-v11
+同城双活	tong cheng shuang huo	4000	qwen-v11
+同态加密	tong tai jia mi	4000	qwen-v11
+同步调用	tong bu diao yong	4000	qwen-v11
+启动探针	qi dong tan zhen	4000	qwen-v11
+告警聚合	gao jing ju he	4000	qwen-v11
+告警降噪	gao jing jiang zao	4000	qwen-v11
+哈夫曼	ha fu man	4000	qwen-v11
+哈希环	ha xi huan	4000	qwen-v11
+回滚机制	hui gun ji zhi	4000	qwen-v11
+回滚预案	hui gun yu an	4000	qwen-v11
+回译增强	hui yi zeng qiang	4000	qwen-v11
+因果图	yin guo tu	4000	qwen-v11
+因果推断	yin guo tui duan	4000	qwen-v11
+因果语言	yin guo yu yan	4000	qwen-v11
+在线实验	zai xian shi yan	4000	qwen-v11
+在线评测	zai xian ping ce	4000	qwen-v11
+块存储	kuai cun chu	4000	qwen-v11
+垂直扩展	chui zhi kuo zhan	4000	qwen-v11
+域适应	yu shi ying	4000	qwen-v11
+增量同步	zeng liang tong bu	4000	qwen-v11
+增量学习	zeng liang xue xi	4000	qwen-v11
+多层感知	duo ceng gan zhi	4000	qwen-v11
+契约测试	qi yue ce shi	4000	qwen-v11
+姿态估计	zi tai gu ji	4000	qwen-v11
+威胁建模	wei xie jian mo	4000	qwen-v11
+字符设备	zi fu she bei	4000	qwen-v11
+存储层次	cun chu ceng ci	4000	qwen-v11
+存活探针	cun huo tan zhen	4000	qwen-v11
+安全多方	an quan duo fang	4000	qwen-v11
+安全对齐	an quan dui qi	4000	qwen-v11
+定理证明	ding li zheng ming	4000	qwen-v11
+实体识别	shi ti shi bie	4000	qwen-v11
+实时特征	shi shi te zheng	4000	qwen-v11
+实时通信	shi shi tong xin	4000	qwen-v11
+实验平台	shi yan ping tai	4000	qwen-v11
+实验管理	shi yan guan li	4000	qwen-v11
+容器镜像	rong qi jing xiang	4000	qwen-v11
+容量规划	rong liang gui hua	4000	qwen-v11
+容量评估	rong liang ping gu	4000	qwen-v11
+容量预测	rong liang yu ce	4000	qwen-v11
+宽表	kuan biao	4000	qwen-v11
+密态计算	mi tai ji suan	4000	qwen-v11
+密钥轮换	mi yao lun huan	4000	qwen-v11
+对抗增强	dui kang zeng qiang	4000	qwen-v11
+对抗攻击	dui kang gong ji	4000	qwen-v11
+对抗样本	dui kang yang ben	4000	qwen-v11
+对抗训练	dui kang xun lian	4000	qwen-v11
+对比语言	dui bi yu yan	4000	qwen-v11
+少样本	shao yang ben	4000	qwen-v11
+就地升级	jiu di sheng ji	4000	qwen-v11
+就绪探针	jiu xu tan zhen	4000	qwen-v11
+屏障指令	ping zhang zhi ling	4000	qwen-v11
+嵌入模型	qian ru mo xing	4000	qwen-v11
+差分隐私	cha fen yin si	4000	qwen-v11
+布隆过滤	bu long guo lv	4000	qwen-v11
+带件外套	dai jian wai tao	4000	qwen-v11
+带宽估计	dai kuan gu ji	4000	qwen-v11
+序列推荐	xu lie tui jian	4000	qwen-v11
+延迟反馈	yan chi fan kui	4000	qwen-v11
+延迟测量	yan chi ce liang	4000	qwen-v11
+张量分解	zhang liang fen jie	4000	qwen-v11
+弹性权重	tan xing quan zhong	4000	qwen-v11
+形式验证	xing shi yan zheng	4000	qwen-v11
+影子库	ying zi ku	4000	qwen-v11
+心跳保活	xin tiao bao huo	4000	qwen-v11
+快速重传	kuai su zhong chuan	4000	qwen-v11
+意图识别	yi tu shi bie	4000	qwen-v11
+慢请求	man qing qiu	4000	qwen-v11
+成员推断	cheng yuan tui duan	4000	qwen-v11
+成本优化	cheng ben you hua	4000	qwen-v11
+批流一体	pi liu yi ti	4000	qwen-v11
+技术中台	ji shu zhong tai	4000	qwen-v11
+投机解码	tou ji jie ma	4000	qwen-v11
+抽象语法	chou xiang yu fa	4000	qwen-v11
+拥塞窗口	yong se chuang kou	4000	qwen-v11
+持久内存	chi jiu nei cun	4000	qwen-v11
+指令对齐	zhi ling dui qi	4000	qwen-v11
+指令数据	zhi ling shu ju	4000	qwen-v11
+指标口径	zhi biao kou jing	4000	qwen-v11
+指标异常	zhi biao yi chang	4000	qwen-v11
+排队理论	pai dui li lun	4000	qwen-v11
+探索利用	tan suo li yong	4000	qwen-v11
+探索策略	tan suo ce lve	4000	qwen-v11
+接口鉴权	jie kou jian quan	4000	qwen-v11
+推理加速	tui li jia su	4000	qwen-v11
+提交记录	ti jiao ji lu	4000	qwen-v11
+提示工程	ti shi gong cheng	4000	qwen-v11
+提示微调	ti shi wei diao	4000	qwen-v11
+提示注入	ti shi zhu ru	4000	qwen-v11
+改走	gai zou	4000	qwen-v11
+故障复盘	gu zhang fu pan	4000	qwen-v11
+故障定位	gu zhang ding wei	4000	qwen-v11
+故障演练	gu zhang yan lian	4000	qwen-v11
+故障自愈	gu zhang zi yu	4000	qwen-v11
+数据一致	shu ju yi zhi	4000	qwen-v11
+数据中台	shu ju zhong tai	4000	qwen-v11
+数据去重	shu ju qu zhong	4000	qwen-v11
+数据回流	shu ju hui liu	4000	qwen-v11
+数据治理	shu ju zhi li	4000	qwen-v11
+数据混合	shu ju hun he	4000	qwen-v11
+数据湖	shu ju hu	4000	qwen-v11
+数据生成	shu ju sheng cheng	4000	qwen-v11
+数据看板	shu ju kan ban	4000	qwen-v11
+数据确权	shu ju que quan	4000	qwen-v11
+数据筛选	shu ju shai xuan	4000	qwen-v11
+数据脱敏	shu ju tuo min	4000	qwen-v11
+数据蒸馏	shu ju zheng liu	4000	qwen-v11
+数据血缘	shu ju xue yuan	4000	qwen-v11
+数据要素	shu ju yao su	4000	qwen-v11
+数据课程	shu ju ke cheng	4000	qwen-v11
+数据配比	shu ju pei bi	4000	qwen-v11
+整数溢出	zheng shu yi chu	4000	qwen-v11
+旋转位置	xuan zhuan wei zhi	4000	qwen-v11
+日志结构	ri zhi jie gou	4000	qwen-v11
+早停策略	zao ting ce lve	4000	qwen-v11
+显存溢出	xian cun yi chu	4000	qwen-v11
+显存管理	xian cun guan li	4000	qwen-v11
+显著性图	xian zhu xing tu	4000	qwen-v11
+曝光去重	bao guang qu zhong	4000	qwen-v11
+最小权限	zui xiao quan xian	4000	qwen-v11
+最小镜像	zui xiao jing xiang	4000	qwen-v11
+最近最少	zui jin zui shao	4000	qwen-v11
+服务账户	fu wu zhang hu	4000	qwen-v11
+机密计算	ji mi ji suan	4000	qwen-v11
+权重平均	quan zhong ping jun	4000	qwen-v11
+栅栏指令	zha lan zhi ling	4000	qwen-v11
+标注规范	biao zhu gui fan	4000	qwen-v11
+标签偏移	biao qian pian yi	4000	qwen-v11
+标签生成	biao qian sheng cheng	4000	qwen-v11
+校准数据	jiao zhun shu ju	4000	qwen-v11
+校准集	jiao zhun ji	4000	qwen-v11
+样本拼接	yang ben pin jie	4000	qwen-v11
+根因分析	gen yin fen xi	4000	qwen-v11
+根因定位	gen yin ding wei	4000	qwen-v11
+桩函数	zhuang han shu	4000	qwen-v11
+梯度攻击	ti du gong ji	4000	qwen-v11
+模型剪枝	mo xing jian zhi	4000	qwen-v11
+模型加速	mo xing jia su	4000	qwen-v11
+模型发布	mo xing fa bu	4000	qwen-v11
+模型合并	mo xing he bing	4000	qwen-v11
+模型安全	mo xing an quan	4000	qwen-v11
+模型推理	mo xing tui li	4000	qwen-v11
+模型更新	mo xing geng xin	4000	qwen-v11
+模型检测	mo xing jian ce	4000	qwen-v11
+模型窃取	mo xing qie qu	4000	qwen-v11
+模型编辑	mo xing bian ji	4000	qwen-v11
+模型融合	mo xing rong he	4000	qwen-v11
+模态对齐	mo tai dui qi	4000	qwen-v11
+模拟对象	mo ni dui xiang	4000	qwen-v11
+模糊测试	mo hu ce shi	4000	qwen-v11
+欠采样	qian cai yang	4000	qwen-v11
+段页式	duan ye shi	4000	qwen-v11
+每秒查询	mei miao cha xun	4000	qwen-v11
+水平扩展	shui ping kuo zhan	4000	qwen-v11
+污点分析	wu dian fen xi	4000	qwen-v11
+流批一体	liu pi yi ti	4000	qwen-v11
+流控制	liu kong zhi	4000	qwen-v11
+流量分配	liu liang fen pei	4000	qwen-v11
+流量镜像	liu liang jing xiang	4000	qwen-v11
+测试生成	ce shi sheng cheng	4000	qwen-v11
+混合并行	hun he bing xing	4000	qwen-v11
+温度参数	wen du can shu	4000	qwen-v11
+湖仓一体	hu cang yi ti	4000	qwen-v11
+滚动升级	gun dong sheng ji	4000	qwen-v11
+滚动发布	gun dong fa bu	4000	qwen-v11
+滚动更新	gun dong geng xin	4000	qwen-v11
+漏桶	lou tong	4000	qwen-v11
+漏洞扫描	lou dong sao miao	4000	qwen-v11
+潜在语义	qian zai yu yi	4000	qwen-v11
+灰度放量	hui du fang liang	4000	qwen-v11
+灰度验证	hui du yan zheng	4000	qwen-v11
+灾备切换	zai bei qie huan	4000	qwen-v11
+灾难遗忘	zai nan yi wang	4000	qwen-v11
+热点数据	re dian shu ju	4000	qwen-v11
+热点缓存	re dian huan cun	4000	qwen-v11
+熔断策略	rong duan ce lve	4000	qwen-v11
+版权风险	ban quan feng xian	4000	qwen-v11
+物品画像	wu pin hua xiang	4000	qwen-v11
+特征交叉	te zheng jiao cha	4000	qwen-v11
+特征哈希	te zheng ha xi	4000	qwen-v11
+特征对齐	te zheng dui qi	4000	qwen-v11
+特征平台	te zheng ping tai	4000	qwen-v11
+特征归因	te zheng gui yin	4000	qwen-v11
+特征扰动	te zheng rao dong	4000	qwen-v11
+特征融合	te zheng rong he	4000	qwen-v11
+生成质量	sheng cheng zhi liang	4000	qwen-v11
+直接内存	zhi jie nei cun	4000	qwen-v11
+知识检索	zhi shi jian suo	4000	qwen-v11
+知识编辑	zhi shi bian ji	4000	qwen-v11
+离线特征	li xian te zheng	4000	qwen-v11
+离线计算	li xian ji suan	4000	qwen-v11
+离线评测	li xian ping ce	4000	qwen-v11
+竞态条件	jing tai tiao jian	4000	qwen-v11
+端边云	duan bian yun	4000	qwen-v11
+符号执行	fu hao zhi xing	4000	qwen-v11
+算力网络	suan li wang luo	4000	qwen-v11
+算力调度	suan li diao du	4000	qwen-v11
+算术编码	suan shu bian ma	4000	qwen-v11
+粗排精排	cu pai jing pai	4000	qwen-v11
+索引更新	suo yin geng xin	4000	qwen-v11
+索引构建	suo yin gou jian	4000	qwen-v11
+红队测试	hong dui ce shi	4000	qwen-v11
+组相联	zu xiang lian	4000	qwen-v11
+经验回放	jing yan hui fang	4000	qwen-v11
+结构方程	jie gou fang cheng	4000	qwen-v11
+结果聚合	jie guo ju he	4000	qwen-v11
+缓存更新	huan cun geng xin	4000	qwen-v11
+编排引擎	bian pai yin qing	4000	qwen-v11
+编排文件	bian pai wen jian	4000	qwen-v11
+网络策略	wang luo ce lve	4000	qwen-v11
+背压机制	bei ya ji zhi	4000	qwen-v11
+自动伸缩	zi dong shen suo	4000	qwen-v11
+自动回滚	zi dong hui gun	4000	qwen-v11
+自动标注	zi dong biao zhu	4000	qwen-v11
+自动评估	zi dong ping gu	4000	qwen-v11
+舱壁模式	cang bi mo shi	4000	qwen-v11
+蒸馏数据	zheng liu shu ju	4000	qwen-v11
+补偿事务	bu chang shi wu	4000	qwen-v11
+规划器	gui hua qi	4000	qwen-v11
+视频理解	shi pin li jie	4000	qwen-v11
+角色权限	jue se quan xian	4000	qwen-v11
+解码策略	jie ma ce lve	4000	qwen-v11
+训练框架	xun lian kuang jia	4000	qwen-v11
+记忆模块	ji yi mo kuai	4000	qwen-v11
+访问令牌	fang wen ling pai	4000	qwen-v11
+证书管理	zheng shu guan li	4000	qwen-v11
+证书链	zheng shu lian	4000	qwen-v11
+评估指标	ping gu zhi biao	4000	qwen-v11
+评测基准	ping ce ji zhun	4000	qwen-v11
+语义检索	yu yi jian suo	4000	qwen-v11
+语义角色	yu yi jue se	4000	qwen-v11
+语言建模	yu yan jian mo	4000	qwen-v11
+误差分析	wu cha fen xi	4000	qwen-v11
+请求合并	qing qiu he bing	4000	qwen-v11
+请求限制	qing qiu xian zhi	4000	qwen-v11
+课程学习	ke cheng xue xi	4000	qwen-v11
+负载保护	fu zai bao hu	4000	qwen-v11
+质量评估	zhi liang ping gu	4000	qwen-v11
+资源配额	zi yuan pei e	4000	qwen-v11
+资源隔离	zi yuan ge li	4000	qwen-v11
+超时策略	chao shi ce lve	4000	qwen-v11
+超时重传	chao shi zhong chuan	4000	qwen-v11
+越狱提示	yue yu ti shi	4000	qwen-v11
+越界访问	yue jie fang wen	4000	qwen-v11
+跨站脚本	kua zhan jiao ben	4000	qwen-v11
+跨站请求	kua zhan qing qiu	4000	qwen-v11
+输入层	shu ru ceng	4000	qwen-v11
+过采样	guo cai yang	4000	qwen-v11
+进程隔离	jin cheng ge li	4000	qwen-v11
+远程监督	yuan cheng jian du	4000	qwen-v11
+连接复用	lian jie fu yong	4000	qwen-v11
+退避算法	tui bi suan fa	4000	qwen-v11
+选举算法	xuan ju suan fa	4000	qwen-v11
+通信优化	tong xin you hua	4000	qwen-v11
+部署清单	bu shu qing dan	4000	qwen-v11
+采样策略	cai yang ce lve	4000	qwen-v11
+重叠窗口	chong die chuang kou	4000	qwen-v11
+重排模型	zhong pai mo xing	4000	qwen-v11
+重排策略	zhong pai ce lve	4000	qwen-v11
+重试机制	zhong shi ji zhi	4000	qwen-v11
+重试预算	zhong shi yu suan	4000	qwen-v11
+量化训练	liang hua xun lian	4000	qwen-v11
+链路分析	lian lu fen xi	4000	qwen-v11
+错误预算	cuo wu yu suan	4000	qwen-v11
+镜像仓库	jing xiang cang ku	4000	qwen-v11
+镜像构建	jing xiang gou jian	4000	qwen-v11
+长度惩罚	chang du cheng fa	4000	qwen-v11
+阻塞调用	zu se diao yong	4000	qwen-v11
+降级策略	jiang ji ce lve	4000	qwen-v11
+限流器	xian liu qi	4000	qwen-v11
+限流熔断	xian liu rong duan	4000	qwen-v11
+限流策略	xian liu ce lve	4000	qwen-v11
+限流降级	xian liu jiang ji	4000	qwen-v11
+随机种子	sui ji zhong zi	4000	qwen-v11
+隐私计算	yin si ji suan	4000	qwen-v11
+隔离策略	ge li ce lve	4000	qwen-v11
+集成环境	ji cheng huan jing	4000	qwen-v11
+零信任	ling xin ren	4000	qwen-v11
+静态检测	jing tai jian ce	4000	qwen-v11
+静态类型	jing tai lei xing	4000	qwen-v11
+非易失	fei yi shi	4000	qwen-v11
+页缓存	ye huan cun	4000	qwen-v11
+页面置换	ye mian zhi huan	4000	qwen-v11
+顺序一致	shun xu yi zhi	4000	qwen-v11
+预取	yu qu	4000	qwen-v11
+预热策略	yu re ce lve	4000	qwen-v11
+领域事件	ling yu shi jian	4000	qwen-v11
+领域泛化	ling yu fan hua	4000	qwen-v11
+领域语言	ling yu yu yan	4000	qwen-v11
+首屏时间	shou ping shi jian	4000	qwen-v11
+鲁棒训练	lu bang xun lian	4000	qwen-v11
+关键术语	guan jian shu yu	3507	qwen-v11-curated
+指导监督	zhi dao jian du	1895	qwen-v11-curated
+监督分类	jian du fen lei	1509	qwen-v11-curated
+这段代码	zhe duan dai ma	1507	qwen-v11-curated
+连接节点	lian jie jie dian	1384	qwen-v11-curated
+以下代码	yi xia dai ma	1360	qwen-v11-curated
+问题表示	wen ti biao shi	1351	qwen-v11-curated
+损失表	sun shi biao	1334	qwen-v11-curated
+分析计算	fen xi ji suan	1173	qwen-v11-curated
+输入表	shu ru biao	1018	qwen-v11-curated
+标量化	biao liang hua	1016	qwen-v11-curated
+分布中心	fen bu zhong xin	1015	qwen-v11-curated
+表示函数	biao shi han shu	1015	qwen-v11-curated
+节点数目	jie dian shu mu	992	qwen-v11-curated
+条件图	tiao jian tu	915	qwen-v11-curated
+开发协议	kai fa xie yi	903	qwen-v11-curated
+无代理	wu dai li	892	qwen-v11-curated
+堆数据	dui shu ju	824	qwen-v11-curated
+贡献列表	gong xian lie biao	746	qwen-v11-curated
+节点域	jie dian yu	743	qwen-v11-curated
+设计列表	she ji lie biao	742	qwen-v11-curated
+应用库	ying yong ku	714	qwen-v11-curated
+数据中断	shu ju zhong duan	704	qwen-v11-curated
+查询中断	cha xun zhong duan	664	qwen-v11-curated
+双注入	shuang zhu ru	656	qwen-v11-curated
+可代理	ke dai li	644	qwen-v11-curated
+应用图	ying yong tu	622	qwen-v11-curated
+代理集	dai li ji	609	qwen-v11-curated
+差异表	cha yi biao	572	qwen-v11-curated
+查询密码	cha xun mi ma	553	qwen-v11-curated
+结果列表	jie guo lie biao	553	qwen-v11-curated
+分布解	fen bu jie	548	qwen-v11-curated
+分配图	fen pei tu	537	qwen-v11-curated
+修改表	xiu gai biao	528	qwen-v11-curated
+算子函数	suan zi han shu	501	qwen-v11-curated
+指定代理	zhi ding dai li	498	qwen-v11-curated
+终止代码	zhong zhi dai ma	498	qwen-v11-curated
+无锁定	wu suo ding	494	qwen-v11-curated
+转置核	zhuan zhi he	481	qwen-v11-curated
+流程计算	liu cheng ji suan	469	qwen-v11-curated
+值表达式	zhi biao da shi	468	qwen-v11-curated
+代码简洁	dai ma jian jie	459	qwen-v11-curated
+计算实例	ji suan shi li	443	qwen-v11-curated
+解密数据	jie mi shu ju	436	qwen-v11-curated
+代码猴子	dai ma hou zi	428	qwen-v11-curated
+效验码	xiao yan ma	428	qwen-v11-curated
+消息流	xiao xi liu	421	qwen-v11-curated
+求梯度	qiu ti du	397	qwen-v11-curated
+修复漏洞	xiu fu lou dong	383	qwen-v11-curated
+异步输入	yi bu shu ru	365	qwen-v11-curated
+分号键	fen hao jian	359	qwen-v11-curated
+置换码	zhi huan ma	358	qwen-v11-curated
+反应模型	fan ying mo xing	354	qwen-v11-curated
+异步方式	yi bu fang shi	345	qwen-v11-curated
+模型连接	mo xing lian jie	340	qwen-v11-curated
+示意模型	shi yi mo xing	339	qwen-v11-curated
+简洁代码	jian jie dai ma	338	qwen-v11-curated
+对数概率	dui shu gai lv	336	qwen-v11-curated
+逐位运算	zhu wei yun suan	335	qwen-v11-curated
+实际指令	shi ji zhi ling	333	qwen-v11-curated
+门控网络	men kong wang luo	331	qwen-v11-curated
+书面指令	shu mian zhi ling	330	qwen-v11-curated
+异步传输	yi bu chuan shu	314	qwen-v11-curated
+栈分配	zhan fen pei	314	qwen-v11-curated
+扩充列表	kuo chong lie biao	313	qwen-v11-curated
+实现多态	shi xian duo tai	312	qwen-v11-curated
+跳跃列表	tiao yue lie biao	309	qwen-v11-curated
+分类映射	fen lei ying she	301	qwen-v11-curated
+纹理分析	wen li fen xi	295	qwen-v11-curated
+对偶图	dui ou tu	294	qwen-v11-curated
+流式输出	liu shi shu chu	294	qwen-v11-curated
+点互信息	dian hu xin xi	293	qwen-v11-curated
+解压码	jie ya ma	291	qwen-v11-curated
+激活量	ji huo liang	290	qwen-v11-curated
+长尾分布	zhang wei fen bu	290	qwen-v11-curated
+全正矩阵	quan zheng ju zhen	289	qwen-v11-curated
+纠删码	jiu shan ma	288	qwen-v11-curated
+边子图	bian zi tu	287	qwen-v11-curated
+分块码	fen kuai ma	284	qwen-v11-curated
+多级页表	duo ji ye biao	284	qwen-v11-curated
+子表达式	zi biao da shi	284	qwen-v11-curated
+稀疏编码	xi shu bian ma	284	qwen-v11-curated
+变长编码	bian chang bian ma	283	qwen-v11-curated
+权重量化	quan zhong liang hua	283	qwen-v11-curated
+本机代码	ben ji dai ma	281	qwen-v11-curated
+表达式树	biao da shi shu	275	qwen-v11-curated
+边缘网关	bian yuan wang guan	274	qwen-v11-curated
+异步并行	yi bu bing xing	272	qwen-v11-curated
+对齐税	dui qi shui	271	qwen-v11-curated
+浮点表示	fu dian biao shi	271	qwen-v11-curated
+表视图	biao shi tu	268	qwen-v11-curated
+异或运算	yi huo yun suan	267	qwen-v11-curated
+非负矩阵	fei fu ju zhen	266	qwen-v11-curated
+双线程	shuang xian cheng	264	qwen-v11-curated
+漏洞复现	lou dong fu xian	260	qwen-v11-curated
+依存语法	yi cun yu fa	259	qwen-v11-curated
+稀疏激活	xi shu ji huo	259	qwen-v11-curated
+异步获取	yi bu huo qu	258	qwen-v11-curated
+峰值带宽	feng zhi dai kuan	256	qwen-v11-curated
+搜索剪枝	sou suo jian zhi	256	qwen-v11-curated
+死信队列	si xin dui lie	256	qwen-v11-curated
+开放寻址	kai fang xun zhi	255	qwen-v11-curated
+代码走查	dai ma zou cha	254	qwen-v11-curated
+融合算子	rong he suan zi	252	qwen-v11-curated
+串行运行	chuan xing yun xing	250	qwen-v11-curated
+监控表	jian kong biao	247	qwen-v11-curated
+监督微调	jian du wei diao	247	qwen-v11-curated
+超采样	chao cai yang	247	qwen-v11-curated
+长度外推	chang du wai tui	246	qwen-v11-curated
+异步工作	yi bu gong zuo	245	qwen-v11-curated
+异步运行	yi bu yun xing	245	qwen-v11-curated
+补码表示	bu ma biao shi	244	qwen-v11-curated
+删除主键	shan chu zhu jian	243	qwen-v11-curated
+算术强度	suan shu qiang du	240	qwen-v11-curated
+解题流程	jie ti liu cheng	240	qwen-v11-curated
+操作数栈	cao zuo shu zhan	239	qwen-v11-curated
+投影算子	tou ying suan zi	238	qwen-v11-curated
+推流端	tui liu duan	237	qwen-v11-curated
+键值编码	jian zhi bian ma	236	qwen-v11-curated
+对偶理论	dui ou li lun	235	qwen-v11-curated
+可分核	ke fen he	233	qwen-v11-curated
+幻读	huan du	233	qwen-v11-curated
+线程通信	xian cheng tong xin	233	qwen-v11-curated
+爆显存	bao xian cun	231	qwen-v11-curated
+对偶模型	dui ou mo xing	229	qwen-v11-curated
+可疑进程	ke yi jin cheng	228	qwen-v11-curated
+堆栈跟踪	dui zhan gen zong	228	qwen-v11-curated
+可变数组	ke bian shu zu	226	qwen-v11-curated
+网络栈	wang luo zhan	226	qwen-v11-curated
+查询视图	cha xun shi tu	225	qwen-v11-curated
+反向图	fan xiang tu	224	qwen-v11-curated
+链表反转	lian biao fan zhuan	223	qwen-v11-curated
+数据锁存	shu ju suo cun	220	qwen-v11-curated
+边界列表	bian jie lie biao	220	qwen-v11-curated
+基座模型	ji zuo mo xing	219	qwen-v11-curated
+优先级表	you xian ji biao	217	qwen-v11-curated
+决策向量	jue ce xiang liang	217	qwen-v11-curated
+可视化库	ke shi hua ku	216	qwen-v11-curated
+分布偏移	fen bu pian yi	215	qwen-v11-curated
+带状矩阵	dai zhuang ju zhen	215	qwen-v11-curated
+术前模型	shu qian mo xing	215	qwen-v11-curated
+梯度化	ti du hua	215	qwen-v11-curated
+重尾分布	zhong wei fen bu	215	qwen-v11-curated
+函式库	han shi ku	214	qwen-v11-curated
+对数核	dui shu he	214	qwen-v11-curated
+键值存储	jian zhi cun chu	214	qwen-v11-curated
+低秩近似	di zhi jin si	212	qwen-v11-curated
+并行解码	bing xing jie ma	212	qwen-v11-curated
+齐夫定律	qi fu ding lv	211	qwen-v11-curated
+异步复制	yi bu fu zhi	210	qwen-v11-curated
+赋值指令	fu zhi zhi ling	210	qwen-v11-curated
+误差方差	wu cha fang cha	209	qwen-v11-curated
+全表扫描	quan biao sao miao	207	qwen-v11-curated
+冗余代码	rong yu dai ma	207	qwen-v11-curated
+映射方法	ying she fang fa	207	qwen-v11-curated
+可调度性	ke diao du xing	206	qwen-v11-curated
+海森矩阵	hai sen ju zhen	205	qwen-v11-curated
+背板带宽	bei ban dai kuan	204	qwen-v11-curated
+差分数组	cha fen shu zu	203	qwen-v11-curated
+逻辑视图	luo ji shi tu	203	qwen-v11-curated
+未登录词	wei deng lu ci	202	qwen-v11-curated
+采样分布	cai yang fen bu	201	qwen-v11-curated
+超低延迟	chao di yan chi	198	qwen-v11-curated
+比特翻转	bi te fan zhuan	197	qwen-v11-curated
+指称语义	zhi cheng yu yi	195	qwen-v11-curated
+数列排序	shu lie pai xu	194	qwen-v11-curated
+强联通图	qiang lian tong tu	193	qwen-v11-curated
+诱导子图	you dao zi tu	191	qwen-v11-curated
+包络图	bao luo tu	190	qwen-v11-curated
+对偶变量	dui ou bian liang	190	qwen-v11-curated
+迭代序列	die dai xu lie	190	qwen-v11-curated
+分派表	fen pai biao	189	qwen-v11-curated
+字符向量	zi fu xiang liang	189	qwen-v11-curated
+误比特率	wu bi te lv	189	qwen-v11-curated
+浮点值	fu dian zhi	188	qwen-v11-curated
+异步上传	yi bu shang chuan	186	qwen-v11-curated
+半正定	ban zheng ding	185	qwen-v11-curated
+异方差性	yi fang cha xing	185	qwen-v11-curated
+异构算力	yi gou suan li	185	qwen-v11-curated
+采样密度	cai yang mi du	185	qwen-v11-curated
+冗余码	rong yu ma	184	qwen-v11-curated
+稠密矩阵	chou mi ju zhen	183	qwen-v11-curated
+键值反转	jian zhi fan zhuan	182	qwen-v11-curated
+异步通讯	yi bu tong xun	181	qwen-v11-curated
+超分算法	chao fen suan fa	181	qwen-v11-curated
+枚举变量	mei ju bian liang	180	qwen-v11-curated
+张量格式	zhang liang ge shi	179	qwen-v11-curated
+计算载荷	ji suan zai he	179	qwen-v11-curated
+零元运算	ling yuan yun suan	179	qwen-v11-curated
+齐次模型	qi ci mo xing	179	qwen-v11-curated
+创建视图	chuang jian shi tu	178	qwen-v11-curated
+摇树优化	yao shu you hua	177	qwen-v11-curated
+维恩图	wei en tu	177	qwen-v11-curated
+单调算子	dan diao suan zi	175	qwen-v11-curated
+草稿模型	cao gao mo xing	175	qwen-v11-curated
+词典列表	ci dian lie biao	175	qwen-v11-curated
+令牌表	ling pai biao	174	qwen-v11-curated
+消息映射	xiao xi ying she	174	qwen-v11-curated
+离散模型	li san mo xing	174	qwen-v11-curated
+栈存储器	zhan cun chu qi	173	qwen-v11-curated
+谱聚类	pu ju lei	173	qwen-v11-curated
+语义等价	yu yi deng jia	172	qwen-v11-curated
+平衡超图	ping heng chao tu	171	qwen-v11-curated
+密码原语	mi ma yuan yu	170	qwen-v11-curated
+迷向向量	mi xiang xiang liang	170	qwen-v11-curated
+链级码	lian ji ma	170	qwen-v11-curated
+方法多态	fang fa duo tai	169	qwen-v11-curated
+显存碎片	xian cun sui pian	169	qwen-v11-curated
+梯度搜索	ti du sou suo	169	qwen-v11-curated
+页级锁	ye ji suo	169	qwen-v11-curated
+字节编址	zi jie bian zhi	168	qwen-v11-curated
+消融实验	xiao rong shi yan	168	qwen-v11-curated
+线程中断	xian cheng zhong duan	167	qwen-v11-curated
+交织图	jiao zhi tu	166	qwen-v11-curated
+单通道图	dan tong dao tu	165	qwen-v11-curated
+子词切分	zi ci qie fen	165	qwen-v11-curated
+双缓冲区	shuang huan chong qu	163	qwen-v11-curated
+固件列表	gu jian lie biao	163	qwen-v11-curated
+域套接字	yu tao jie zi	163	qwen-v11-curated
+嵌套中断	qian tao zhong duan	163	qwen-v11-curated
+虚拟机栈	xu ni ji zhan	163	qwen-v11-curated
+递归序列	di gui xu lie	163	qwen-v11-curated
+写缓冲器	xie huan chong qi	162	qwen-v11-curated
+平均算子	ping jun suan zi	162	qwen-v11-curated
+僵死进程	jiang si jin cheng	161	qwen-v11-curated
+键值观察	jian zhi guan cha	161	qwen-v11-curated
+影像算法	ying xiang suan fa	160	qwen-v11-curated
+置信界限	zhi xin jie xian	160	qwen-v11-curated
+访存密集	fang cun mi ji	160	qwen-v11-curated
+串行操作	chuan xing cao zuo	159	qwen-v11-curated
+堆栈算法	dui zhan suan fa	158	qwen-v11-curated
+异步线程	yi bu xian cheng	158	qwen-v11-curated
+在线蒸馏	zai xian zheng liu	154	qwen-v11-curated
+子程序库	zi cheng xu ku	154	qwen-v11-curated
+对数似然	dui shu shi ran	154	qwen-v11-curated
+开源权重	kai yuan quan zhong	153	qwen-v11-curated
+悬垂指针	xuan chui zhi zhen	153	qwen-v11-curated
+栈指针	zhan zhi zhen	153	qwen-v11-curated
+线程编程	xian cheng bian cheng	153	qwen-v11-curated
+云端运算	yun duan yun suan	152	qwen-v11-curated
+内联展开	nei lian zhan kai	151	qwen-v11-curated
+异步回发	yi bu hui fa	151	qwen-v11-curated
+可微算子	ke wei suan zi	150	qwen-v11-curated
+对偶约束	dui ou yue shu	150	qwen-v11-curated
+异构多核	yi gou duo he	150	qwen-v11-curated
+置换算子	zhi huan suan zi	150	qwen-v11-curated
+费用向量	fei yong xiang liang	150	qwen-v11-curated
+流水线化	liu shui xian hua	149	qwen-v11-curated
+相位编码	xiang wei bian ma	149	qwen-v11-curated
+预写日志	yu xie ri zhi	149	qwen-v11-curated
+流式视图	liu shi shi tu	147	qwen-v11-curated
+索引下推	suo yin xia tui	147	qwen-v11-curated
+逃逸分析	tao yi fen xi	146	qwen-v11-curated
+封锁粒度	feng suo li du	145	qwen-v11-curated
+预测号码	yu ce hao ma	143	qwen-v11-curated
+分析视图	fen xi shi tu	142	qwen-v11-curated
+戈莱码	ge lai ma	141	qwen-v11-curated
+约当代数	yue dang dai shu	141	qwen-v11-curated
+顶点缓冲	ding dian huan chong	141	qwen-v11-curated
+占用带宽	zhan yong dai kuan	140	qwen-v11-curated
+合并访存	he bing fang cun	139	qwen-v11-curated
+页寄存器	ye ji cun qi	139	qwen-v11-curated
+原子过程	yuan zi guo cheng	138	qwen-v11-curated
+坐标映射	zuo biao ying she	138	qwen-v11-curated
+置信推理	zhi xin tui li	136	qwen-v11-curated
+三色标记	san se biao ji	135	qwen-v11-curated
+子带编码	zi dai bian ma	135	qwen-v11-curated
+凸分解	tu fen jie	134	qwen-v11-curated
+恒等图	heng deng tu	134	qwen-v11-curated
+线程变量	xian cheng bian liang	134	qwen-v11-curated
+栈元素	zhan yuan su	133	qwen-v11-curated
+偏协方差	pian xie fang cha	131	qwen-v11-curated
+杨氏图	yang shi tu	131	qwen-v11-curated
+链映射	lian ying she	131	qwen-v11-curated
+集总模型	ji zong mo xing	130	qwen-v11-curated
+可分闭包	ke fen bi bao	129	qwen-v11-curated
+段寄存器	duan ji cun qi	129	qwen-v11-curated
+缓存池	huan cun chi	129	qwen-v11-curated
+代码视图	dai ma shi tu	128	qwen-v11-curated
+字符指针	zi fu zhi zhen	128	qwen-v11-curated
+公理语义	gong li yu yi	127	qwen-v11-curated
+词法扫描	ci fa sao miao	127	qwen-v11-curated
+枚举型	mei ju xing	126	qwen-v11-curated
+酉算子	you suan zi	126	qwen-v11-curated
+余子矩阵	yu zi ju zhen	125	qwen-v11-curated
+剪枝优化	jian zhi you hua	125	qwen-v11-curated
+异步启动	yi bu qi dong	125	qwen-v11-curated
+嵌套表	qian tao biao	124	qwen-v11-curated
+恒等表示	heng deng biao shi	124	qwen-v11-curated
+图像剪裁	tu xiang jian cai	123	qwen-v11-curated
+对偶解	dui ou jie	123	qwen-v11-curated
+自动转储	zi dong zhuan chu	123	qwen-v11-curated
+增量转储	zeng liang zhuan chu	122	qwen-v11-curated
+画布视图	hua bu shi tu	122	qwen-v11-curated
+渲染视图	xuan ran shi tu	121	qwen-v11-curated
+剩余方差	sheng yu fang cha	120	qwen-v11-curated
+四次挥手	si ci hui shou	120	qwen-v11-curated
+大页内存	da ye nei cun	120	qwen-v11-curated
+带宽瓶颈	dai kuan ping jing	120	qwen-v11-curated
+常量折叠	chang liang zhe die	120	qwen-v11-curated
+无栈协程	wu zhan xie cheng	120	qwen-v11-curated
+无锁队列	wu suo dui lie	120	qwen-v11-curated
+有栈协程	you zhan xie cheng	120	qwen-v11-curated
+杨氏矩阵	yang shi ju zhen	120	qwen-v11-curated
+树状思维	shu zhuang si wei	120	qwen-v11-curated
+核采样	he cai yang	120	qwen-v11-curated
+离线蒸馏	li xian zheng liu	120	qwen-v11-curated
+缩放点积	suo fang dian ji	120	qwen-v11-curated
+贪心解码	tan xin jie ma	120	qwen-v11-curated
+通用视图	tong yong shi tu	120	qwen-v11-curated
+重试风暴	zhong shi feng bao	120	qwen-v11-curated
+队头阻塞	dui tou zu se	120	qwen-v11-curated
+整数指针	zheng shu zhi zhen	119	qwen-v11-curated
+起始页码	qi shi ye ma	118	qwen-v11-curated
+极小向量	ji xiao xiang liang	116	qwen-v11-curated
+赫布模型	he bu mo xing	116	qwen-v11-curated
+可逆算子	ke ni suan zi	115	qwen-v11-curated
+异步传送	yi bu chuan song	115	qwen-v11-curated
+门限译码	men xian yi ma	115	qwen-v11-curated
+位移算子	wei yi suan zi	114	qwen-v11-curated
+凸子集	tu zi ji	114	qwen-v11-curated
+箭头图	jian tou tu	114	qwen-v11-curated
+列表译码	lie biao yi ma	113	qwen-v11-curated
+卡片视图	ka pian shi tu	113	qwen-v11-curated
+本机端口	ben ji duan kou	113	qwen-v11-curated
+单位函子	dan wei han zi	112	qwen-v11-curated
+反传算法	fan chuan suan fa	112	qwen-v11-curated
+无重码	wu zhong ma	111	qwen-v11-curated
+单值运算	dan zhi yun suan	110	qwen-v11-curated
+语义相容	yu yi xiang rong	109	qwen-v11-curated
+透明视图	tou ming shi tu	108	qwen-v11-curated
+降阶模型	jiang jie mo xing	108	qwen-v11-curated
+斜导算子	xie dao suan zi	107	qwen-v11-curated
+卷积算子	juan ji suan zi	106	qwen-v11-curated
+黎曼矩阵	li man ju zhen	106	qwen-v11-curated
+分组译码	fen zu yi ma	105	qwen-v11-curated
+双链表	shuang lian biao	104	qwen-v11-curated
+虚指针	xu zhi zhen	104	qwen-v11-curated
+倒置矩阵	dao zhi ju zhen	103	qwen-v11-curated
+非均匀堆	fei jun yun dui	103	qwen-v11-curated
+双位编码	shuang wei bian ma	102	qwen-v11-curated
+代理传值	dai li chuan zhi	101	qwen-v11-curated
+凸泛函	tu fan han	101	qwen-v11-curated
+拉回映射	la hui ying she	101	qwen-v11-curated
+边缘映射	bian yuan ying she	100	qwen-v11-curated
+广义梯度	guang yi ti du	99	qwen-v11-curated
+乘法算子	cheng fa suan zi	98	qwen-v11-curated
+真假值表	zhen jia zhi biao	98	qwen-v11-curated
+算子插值	suan zi cha zhi	98	qwen-v11-curated
+双机容错	shuang ji rong cuo	97	qwen-v11-curated
+邻域运算	lin yu yun suan	97	qwen-v11-curated
+分层视图	fen ceng shi tu	96	qwen-v11-curated
+无标号图	wu biao hao tu	96	qwen-v11-curated
+特征乘数	te zheng cheng shu	96	qwen-v11-curated
+均衡带宽	jun heng dai kuan	95	qwen-v11-curated
+双插槽	shuang cha cao	93	qwen-v11-curated
+异步总线	yi bu zong xian	93	qwen-v11-curated
+反馈译码	fan kui yi ma	92	qwen-v11-curated
+带调词库	dai diao ci ku	91	qwen-v11-curated
+恒等排列	heng deng pai lie	90	qwen-v11-curated
+张量扰动	zhang liang rao dong	89	qwen-v11-curated
+紧开拓扑	jin kai tuo pu	89	qwen-v11-curated
+记存模型	ji cun mo xing	87	qwen-v11-curated
+控制台树	kong zhi tai shu	86	qwen-v11-curated
+激活原语	ji huo yuan yu	86	qwen-v11-curated
+输入辅码	shu ru fu ma	86	qwen-v11-curated
+独享带宽	du xiang dai kuan	84	qwen-v11-curated
+线程阻塞	xian cheng zu se	83	qwen-v11-curated
+先验界限	xian yan jie xian	82	qwen-v11-curated
+共变向量	gong bian xiang liang	81	qwen-v11-curated
+热中子堆	re zhong zi dui	81	qwen-v11-curated
+转置映射	zhuan zhi ying she	81	qwen-v11-curated
+功耗表现	gong hao biao xian	80	qwen-v11-curated
+重心映射	zhong xin ying she	80	qwen-v11-curated
+算子扰动	suan zi rao dong	79	qwen-v11-curated
+聚结模型	ju jie mo xing	78	qwen-v11-curated
+阶偏导数	jie pian dao shu	77	qwen-v11-curated
+纤维映射	xian wei ying she	76	qwen-v11-curated
+凝聚映射	ning ju ying she	75	qwen-v11-curated
+嵌入算子	qian ru suan zi	75	qwen-v11-curated
+梯度映射	ti du ying she	72	qwen-v11-curated
+代数译码	dai shu yi ma	71	qwen-v11-curated
+模态视图	mo tai shi tu	71	qwen-v11-curated
+伪逆算子	wei ni suan zi	68	qwen-v11-curated
+逆变张量	ni bian zhang liang	68	qwen-v11-curated
+绕过缓存	rao guo huan cun	67	qwen-v11-curated
+复原解码	fu yuan jie ma	66	qwen-v11-curated
+逐键提醒	zhu jian ti xing	64	qwen-v11-curated
+齐次算子	qi ci suan zi	63	qwen-v11-curated
+双曲流形	shuang qu liu xing	62	qwen-v11-curated
+簇集	cu ji	62	qwen-v11-curated
+线临界图	xian lin jie tu	62	qwen-v11-curated
+混输词库	hun shu ci ku	61	qwen-v11-curated
+耗散算子	hao san suan zi	59	qwen-v11-curated
+音形辅码	yin xing fu ma	58	qwen-v11-curated
+预调微调	yu tiao wei tiao	56	qwen-v11-curated
+奇偶剪枝	ji ou jian zhi	55	qwen-v11-curated
+逆变矢量	ni bian shi liang	55	qwen-v11-curated
+伊藤积分	yi teng ji fen	54	qwen-v11-curated
+容许映射	rong xu ying she	53	qwen-v11-curated
+库仑计数	ku lun ji shu	51	qwen-v11-curated
+粘合映射	nian he ying she	51	qwen-v11-curated
+冰桶算法	bing tong suan fa	50	qwen-v11-curated
+字节串行	zi jie chuan xing	49	qwen-v11-curated

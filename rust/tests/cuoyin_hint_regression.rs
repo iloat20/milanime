@@ -46,6 +46,51 @@ fn wrong_code_promotes_target_word_and_returns_pronunciation_hint() {
 }
 
 #[test]
+fn rare_cuoyin_target_does_not_override_common_homophones() {
+    let (work, dict) = setup_dict("weightgate");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    // 道行 275 vs 导航 25901：常见词仍是首选，错音提示仍可对目标词本身生效。
+    let snap = type_snapshot("daohang");
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("导航"), "daohang 首位应为导航: {:?}", snap.candidates.iter().take(6).collect::<Vec<_>>());
+    assert_eq!(milanime::cuoyin::hint_for("dao'hang", "道行"), "dào héng");
+    // 浚县/蔚县/谄媚等生僻错音目标不得压过均线/危险/鲜美。
+    for (input, expected) in [("junxian", "均线"), ("weixian", "危险"), ("xianmei", "鲜美")] {
+        let snap = type_snapshot(input);
+        assert_eq!(snap.candidates.first().map(String::as_str), Some(expected), "{input} 首位应为{expected}: {:?}", snap.candidates.iter().take(6).collect::<Vec<_>>());
+    }
+    // 无常见整词的错码仍能召回目标词：dongyangdao → 东庠岛。
+    let snap2 = type_snapshot("dongyangdao");
+    assert!(snap2.candidates.iter().take(8).any(|w| w == "东庠岛"), "dongyangdao 应召回东庠岛: {:?}", snap2.candidates.iter().take(8).collect::<Vec<_>>());
+    // 被门控的错音目标仍补到第 2 位，且可直接选中上屏（xianmei → 鲜美 / 谄媚）。
+    let snap3 = type_snapshot("xianmei");
+    assert_eq!(snap3.candidates.first().map(String::as_str), Some("鲜美"));
+    assert_eq!(snap3.candidates.get(1).map(String::as_str), Some("谄媚"), "xianmei 第 2 位应为谄媚: {:?}", snap3.candidates.iter().take(5).collect::<Vec<_>>());
+    let (text, _) = milanime::engine::select_snapshot(1);
+    assert_eq!(text, "谄媚");
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
+
+#[test]
+fn zero_initial_resegmentation_words_reach_top() {
+    let (work, dict) = setup_dict("zeroinitial");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    for (input, expected) in [
+        ("shujuanquan", "数据安全"),
+        ("yuezhifu", "余额支付"),
+        ("yuebuzu", "余额不足"),
+        ("rongziyue", "融资余额"),
+        ("lianrenminbi", "离岸人民币"),
+        ("juanqimei", "举案齐眉"),
+    ] {
+        let snap = type_snapshot(input);
+        assert_eq!(snap.candidates.first().map(String::as_str), Some(expected), "{input} 首位应为{expected}: {:?}", snap.candidates.iter().take(8).collect::<Vec<_>>());
+    }
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
+
+#[test]
 fn selecting_promoted_cuoyin_word_commits_and_clears_preedit() {
     let (work, dict) = setup_dict("select");
     assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");

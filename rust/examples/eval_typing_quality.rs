@@ -40,6 +40,16 @@ fn main() {
         if snap.preedit.is_empty() && snap.candidates.is_empty() {
             snap = milanime::engine::snapshot();
         }
+        // 与 Android 产品路径对齐：非法拼音/笔误输入在后台异步探测纠错词，再按当前 preedit
+        // 同步给 Rust 并刷新快照；此前评测只按未合并纠错态统计，会低估 category=correction。
+        if !snap.preedit.is_empty() {
+            let arr = milanime::engine::probe_auto_correction("");
+            if arr.len() > 1 {
+                let preedit = snap.preedit.clone();
+                milanime::engine::set_correction_words(preedit, arr[1..].to_vec());
+                snap = milanime::engine::snapshot();
+            }
+        }
         let sources: String = (0..snap.candidates.len())
             .map(|i| char::from(b'0' + snap.sources.get(i).copied().unwrap_or(0).min(9)))
             .collect();
