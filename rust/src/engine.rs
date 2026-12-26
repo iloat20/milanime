@@ -1739,6 +1739,7 @@ fn augment_abbrev_phrase_candidates(engine: &mut Engine) {
         &mut engine.session,
         &preedit,
         engine.bigram_table.as_deref(),
+        engine.context_charlm.as_ref(),
     );
     if phrases.is_empty() {
         return;
