@@ -686,7 +686,7 @@ impl QuanpinDictionary {
                     && row.value.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
                     && !rows.iter().any(|(_, w, _)| w == &row.value)
                 {
-                    rows.push((row.key, row.value, (row.weight.max(1) as f64).ln()));
+                    rows.push((row.key, row.value, crate::weight_codec::log_score(row.weight)));
                 }
             }
             span_rows.insert(code.to_owned(), rows.clone());
@@ -2945,7 +2945,10 @@ fn refine_sentence_segments(database: &PinyinDatabase, segments: &[String]) -> V
                 }
             }
             if let Some(path) = best {
-                if best_weight >= current_weight.saturating_mul(3) && best_weight >= 2_000 {
+                // 定点对数域：原 3 倍词频 ≈ 对数差 ln(3)*1000；原 2,000 门槛 ≈ 7601。
+                const RATIO_3_LOG_Q: i64 = 1099;
+                const REFINE_MIN_Q: i64 = 7601;
+                if best_weight - current_weight >= RATIO_3_LOG_Q && best_weight >= REFINE_MIN_Q {
                     out[index] = path[0].clone();
                     out[index + 1] = path[1].clone();
                 }

@@ -207,6 +207,11 @@ impl QjIndex {
         if version != FORMAT_VERSION || kind != KIND_DICTIONARY {
             return None;
         }
+        // v0.9.207：只接受 `log1p_milli_v1` 编码的 `.qj`，防止旧 raw frequency 被误读为
+        // 固定对数概率；同一标志由 tools/build_qj_index.py 写入 META，阈值随版本一起升级。
+        if map[16] & crate::weight_codec::QJ_FLAG_LOG_WEIGHT == 0 {
+            return None;
+        }
         let section_count = u32::from_le_bytes(map[12..16].try_into().ok()?) as usize;
         let table_end = section_count
             .checked_mul(SECTION_ENTRY_SIZE)?

@@ -325,28 +325,31 @@ impl TypoSentence {
 /// 多字词长奖励的门控下/上界：权重低于下界拿不到词长奖励，高于上界拿满额。
 /// rime-frost 基础库中存在权重仅几十的罕见双字词（如「八座」34、「田楷」74），若与常用词
 /// 同样享受 20/音节的固定奖励，会在束搜索早期压过「把+昨天」「昨天+开会」等常用切分。
-const PHRASE_BONUS_GATE_MIN: f64 = 30.0;
-const PHRASE_BONUS_GATE_MAX: f64 = 1000.0;
+/// 原始词频 30~1000 的门控阈值映射到定点对数概率域，和 `STATIC_WEIGHT_ENCODING_VERSION` 一起版本化。
+const PHRASE_BONUS_GATE_MIN_Q: f64 = 3434.0; // round(1000 * ln(31))
+const PHRASE_BONUS_GATE_MAX_Q: f64 = 6909.0; // round(1000 * ln(1001))
 
-/// 单字权重按语料计数归一；多字词按音节奖励，并为每次插入扣一份奖励，避免拆成更多词组额外赚取正的词频分。
+/// 单字权重按定点对数概率归一；多字词按音节奖励，并为每次插入扣一份奖励，避免拆成更多词组额外赚取正的词频分。
+/// v0.9.207：`weight` 已是 `log1p_milli_v1` 定点对数概率，直接除以 1000，不再 `ln`。
 pub fn edge_log_prob(weight: i64, syllables: usize, options: &LatticeOptions<'_>) -> f64 {
-    let weight = if weight > 0 { weight as f64 } else { 1.0 };
+    let q = weight.max(0) as f64;
+    let log_weight = q / crate::weight_codec::LOG_WEIGHT_SCALE_F64;
     let z = if options.unigram_z > 1.0 {
         options.unigram_z
     } else {
         1e6
     };
     if syllables <= 1 {
-        weight.ln() - z.ln()
+        log_weight - z.ln()
     } else {
         // 词长奖励按词频门控：极低频多字词不能凭固定 20/音节奖励在束搜索中压过常用单字虚词
         // （「八座」盖过「把」+「昨天」、「田楷」盖过「昨天+开会」），只在权重够高时给满额。
         // 30~1000 来自真实长句集 v1 的 A/B：Top5 61→68 / Top8 61→69（Top1 52→53）；
         // 更激进的门控（100~3000、300~5000）没有进一步收益且会伤及「聚一聚」等口语低权词。
-        let gate = ((weight.ln() - PHRASE_BONUS_GATE_MIN.ln())
-            / (PHRASE_BONUS_GATE_MAX.ln() - PHRASE_BONUS_GATE_MIN.ln()))
+        let gate = ((q - PHRASE_BONUS_GATE_MIN_Q)
+            / (PHRASE_BONUS_GATE_MAX_Q - PHRASE_BONUS_GATE_MIN_Q))
         .clamp(0.0, 1.0);
-        weight.ln() + options.phrase_length_bonus * (syllables - 1) as f64 * gate
+        log_weight + options.phrase_length_bonus * (syllables - 1) as f64 * gate
     }
 }
 
@@ -426,7 +429,9 @@ pub(super) type Graph = Vec<Vec<Edge>>;
 /// 典型是「他最」这类代词+副词碎片，以及「负责的」「尽在」这类低权功能词拼接；
 /// 它们进入词格会凭空省掉单字权重惩罚，把「他最近在」拼成「他最仅在」。
 fn is_lattice_fragment(word: &str, weight: i64) -> bool {
-    if weight >= 10_000 {
+    // 原始词频 10,000 → 定点对数阈值 9210（log1p_milli_v1）。
+    const LATTICE_FRAGMENT_MIN_Q: i64 = 9210;
+    if weight >= LATTICE_FRAGMENT_MIN_Q {
         return false;
     }
     let mut chars = word.chars();

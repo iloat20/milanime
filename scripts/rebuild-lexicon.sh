@@ -27,11 +27,11 @@ python3 tools/build_clean_lexicon.py \
   --syllables tools/lexicon/syllables_413.txt \
   --overrides tools/lexicon/polyphone_overrides.tsv \
   --out-db "$FULL" \
-  --revision 2.4.21
+  --revision 2.4.22
 gzip -9 -n -c "$FULL" > "$SRC_GZ.tmp"
 mv "$SRC_GZ.tmp" "$SRC_GZ"
 python3 tools/build_pinyin_index.py "$FULL" "$TMP/msime-pinyin.idx" --verify-sample 2000
-python3 tools/build_qj_index.py "$TMP/msime-pinyin.idx" "$QJ"
+python3 tools/build_qj_index.py "$TMP/msime-pinyin.idx" "$QJ" --version 2.4.22
 python3 tools/build_runtime_shell_db.py "$FULL" "$SHELL_DB"
 python3 tools/build_nextword_index.py "$FULL" "$NEXT_WORD" --collocations tools/lexicon/nextword_collocations.tsv \
   --contexts tools/lexicon/context_homophones_v11.tsv \

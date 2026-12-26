@@ -12,6 +12,7 @@
 #![cfg_attr(not(test), deny(clippy::print_stderr))]
 
 pub mod access;
+pub mod weight_codec;
 pub mod assets;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
