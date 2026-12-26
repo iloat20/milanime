@@ -30,7 +30,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_4_19";
+pub const DICT_CONTENT_ID: &str = "dict-v2_4_20";
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -41,8 +41,8 @@ use crate::engine_policy::*;
 use crate::learning_store::prune_learning_db;
 mod usage_store;
 use self::usage_store::{
-    apply_permutation, apply_usage_order, apply_usage_order_to, learn_selected_candidate,
-    load_usage_cache, normalize_usage_context,
+    apply_permutation, apply_usage_order, apply_usage_order_to, effective_usage_count_now,
+    learn_selected_candidate, load_usage_cache, normalize_usage_context, UsageEntry,
 };
 pub use self::usage_store::{learned_usage_count, note_backspace};
 pub use crate::engine_policy::{RESCORE_DEBOUNCE_MS, RESCORE_MAX_WAIT_MS, RESCORE_POLL_INTERVAL_MS};
@@ -386,7 +386,7 @@ struct Engine {
     usage_db_path: PathBuf,
     /// v0.9.101 累计频率学习：初始化时一次性载入的 (编码/上下文 -> 候选词 -> 选择次数) 内存缓存；
     /// 选择/排序热路径只读写内存，不访问 SQLite，避免与后台写线程争锁或触碰文件系统。
-    usage_cache: HashMap<String, HashMap<String, u32>>,
+    usage_cache: HashMap<String, HashMap<String, UsageEntry>>,
     /// usage_cache 的总词条数（用于 O(1) 判断是否需要淘汰冷门条目）。
     usage_cache_entries: usize,
     /// 当前库里是否已存在任何累计次数行；false 时热路径直接跳过排序/上下文归一化零分配。
@@ -2659,10 +2659,32 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
             // 无命中时才用轻量字符 bigram 模型做二级置信重排；只重排当前池、不跨硬分层。
             if *context_rerank_enabled && !context.is_empty() && snap.candidates.len() >= 2 {
                 let t_ctx = std::time::Instant::now();
-                let _ = crate::context_reranker::rerank(
+                let aligned_weights: Vec<i64> = snap
+                    .candidates
+                    .iter()
+                    .map(|w| lookup_snapshot_weight(snapshot_weights, w))
+                    .collect();
+                let context_key = normalize_usage_context(snap.preedit.as_str());
+                let user_eff: Vec<f64> = usage_cache
+                    .get(context_key.as_ref())
+                    .map(|counts| {
+                        snap.candidates
+                            .iter()
+                            .map(|w| {
+                                counts
+                                    .get(w)
+                                    .map(effective_usage_count_now)
+                                    .unwrap_or(0.0)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let _ = crate::context_reranker::rerank_weighted(
                     context.as_str(),
                     &mut snap.candidates,
                     &mut snap.sources,
+                    Some(&aligned_weights),
+                    if user_eff.is_empty() { None } else { Some(&user_eff) },
                     next_word_index.as_ref(),
                     context_charlm.as_ref(),
                     *context_lm_margin,

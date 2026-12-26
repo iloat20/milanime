@@ -28,6 +28,42 @@ pub(super) struct RecentCommit {
     pub(super) remaining_chars: usize,
 }
 
+/// 用户学习缓存条目：累计次数 + 最近一次选择时间（Unix 秒）。
+/// 排序时按半衰期计算有效次数，原始计数仍用于展示/持久化。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct UsageEntry {
+    pub(super) count: u32,
+    pub(super) updated_at: i64,
+}
+
+/// 用户偏好半衰期：30 天未再选择的词，有效次数减半；用于防止一次偶发选择长期固化。
+pub(super) const USAGE_HALF_LIFE_SECS: f64 = 30.0 * 86_400.0;
+
+/// 计算截至 `now_secs` 的有效选择次数。兼容旧库 `updated_at=0`：视为刚更新，不做衰减。
+pub(super) fn effective_usage_count(entry: &UsageEntry, now_secs: i64) -> f64 {
+    if entry.count == 0 {
+        return 0.0;
+    }
+    if entry.updated_at <= 0 || now_secs <= entry.updated_at {
+        return entry.count as f64;
+    }
+    let age = (now_secs - entry.updated_at) as f64;
+    (entry.count as f64) * 0.5f64.powf(age / USAGE_HALF_LIFE_SECS)
+}
+
+#[inline]
+fn unix_now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// 供上下文重排器读取当前时刻的用户有效次数。
+pub(super) fn effective_usage_count_now(entry: &UsageEntry) -> f64 {
+    effective_usage_count(entry, unix_now_secs())
+}
+
 /// v0.9.101 累计频率学习：把预编辑串规范化为“编码/上下文”键。
 /// `ni'hao` 与 `nihao` 归一到同一上下文；空串（联想态/非拼音态）返回空，不参与累计排序。
 /// 常见纯小写编码零分配借用；仅含大写/撇号等才分配归一化串。
@@ -248,7 +284,7 @@ fn ensure_usage_table(conn: &Connection) -> bool {
 
 /// 初始化时一次性把累计次数表载入内存（仅此刻开 SQLite；之后按键/选词/排序均零 SQLite 访问）。
 /// 表不存在（新库/重置后）返回空缓存；载入的 map 同时作为 `usage_any_learned` 判定。
-pub(super) fn load_usage_cache(path: &Path) -> (HashMap<String, HashMap<String, u32>>, bool) {
+pub(super) fn load_usage_cache(path: &Path) -> (HashMap<String, HashMap<String, UsageEntry>>, bool) {
     load_usage_cache_limited(path, USAGE_CACHE_MAX_ENTRIES, USAGE_CACHE_MAX_CONTEXTS)
 }
 
@@ -256,15 +292,15 @@ fn load_usage_cache_limited(
     path: &Path,
     max_entries: usize,
     max_contexts: usize,
-) -> (HashMap<String, HashMap<String, u32>>, bool) {
-    let mut cache: HashMap<String, HashMap<String, u32>> = HashMap::new();
+) -> (HashMap<String, HashMap<String, UsageEntry>>, bool) {
+    let mut cache: HashMap<String, HashMap<String, UsageEntry>> = HashMap::new();
     let Ok(conn) = Connection::open(path) else {
         return (cache, false);
     };
     let _ = conn.busy_timeout(Duration::from_millis(300));
     // 按次数从高到低载入，内存只保留高频子集；表本身不需要为了启动常驻全量。
     let Ok(mut stmt) = conn.prepare(
-        "SELECT context, word, use_count FROM candidate_usage_counts \
+        "SELECT context, word, use_count, updated_at FROM candidate_usage_counts \
          WHERE use_count > 0 ORDER BY use_count DESC, updated_at DESC LIMIT ?1",
     ) else {
         return (cache, false);
@@ -277,6 +313,7 @@ fn load_usage_cache_limited(
         let context: String = row.get(0).unwrap_or_default();
         let word: String = row.get(1).unwrap_or_default();
         let count: i64 = row.get(2).unwrap_or(0);
+        let updated_at: i64 = row.get(3).unwrap_or(0);
         if context.is_empty() || word.is_empty() || count <= 0 {
             continue;
         }
@@ -288,7 +325,13 @@ fn load_usage_cache_limited(
         if map.contains_key(&word) {
             continue;
         }
-        map.insert(word, count.min(u32::MAX as i64) as u32);
+        map.insert(
+            word,
+            UsageEntry {
+                count: count.min(u32::MAX as i64) as u32,
+                updated_at,
+            },
+        );
         entries += 1;
         if entries >= max_entries {
             break;
@@ -303,10 +346,7 @@ fn persist_usage_count(engine: &mut Engine, context: &str, word: &str, count: u3
     if engine.usage_writer.is_none() {
         engine.usage_writer = UsageWriter::spawn(engine.usage_db_path.clone());
     }
-    let updated_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let updated_at = unix_now_secs();
     if let Some(writer) = engine.usage_writer.as_ref() {
         writer.send(UsageWrite::Upsert {
             context: context.to_owned(),
@@ -320,14 +360,19 @@ fn persist_usage_count(engine: &mut Engine, context: &str, word: &str, count: u3
 /// 超过硬上限时淘汰冷门条目：先收敛上下文数量，再按次数升序淘汰约 10% 词条。
 /// 返回淘汰后的总词条数；只在超过上限的罕见时刻调用，不在按键热路径做 O(n) 扫描。
 pub(super) fn trim_usage_cache(
-    cache: &mut HashMap<String, HashMap<String, u32>>,
+    cache: &mut HashMap<String, HashMap<String, UsageEntry>>,
     max_entries: usize,
     max_contexts: usize,
 ) -> usize {
     if cache.len() > max_contexts {
         let mut context_totals: Vec<(u64, String)> = cache
             .iter()
-            .map(|(ctx, words)| (words.values().map(|&c| c as u64).sum(), ctx.clone()))
+            .map(|(ctx, words)| {
+                (
+                    words.values().map(|e| e.count as u64).sum(),
+                    ctx.clone(),
+                )
+            })
             .collect();
         context_totals.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         let mut target_contexts = (max_contexts * 9 / 10).max(1);
@@ -346,8 +391,8 @@ pub(super) fn trim_usage_cache(
     let target = (max_entries * 9 / 10).max(1);
     let mut all: Vec<(u32, String, String)> = Vec::with_capacity(total);
     for (ctx, words) in cache.iter() {
-        for (word, &count) in words.iter() {
-            all.push((count, ctx.clone(), word.clone()));
+        for (word, entry) in words.iter() {
+            all.push((entry.count, ctx.clone(), word.clone()));
         }
     }
     all.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
@@ -372,12 +417,13 @@ fn record_candidate_usage(engine: &mut Engine, context: &str, word: &str) {
     }
     let known_context = engine.usage_cache.contains_key(context);
     let map = engine.usage_cache.entry(context.to_owned()).or_default();
-    let entry = map.entry(word.to_owned()).or_insert(0);
-    if *entry == 0 {
+    let entry = map.entry(word.to_owned()).or_insert_with(UsageEntry::default);
+    if entry.count == 0 {
         engine.usage_cache_entries += 1;
     }
-    *entry = entry.saturating_add(1);
-    let count = *entry;
+    entry.count = entry.count.saturating_add(1);
+    entry.updated_at = unix_now_secs();
+    let count = entry.count;
     engine.usage_any_learned = true;
     if engine.usage_cache_entries > USAGE_CACHE_MAX_ENTRIES
         || (!known_context && engine.usage_cache.len() > USAGE_CACHE_MAX_CONTEXTS)
@@ -397,10 +443,10 @@ fn undo_candidate_usage(engine: &mut Engine, context: &str, word: &str) -> bool 
         let Some(map) = engine.usage_cache.get_mut(context) else {
             return false;
         };
-        let Some(count) = map.get_mut(word) else {
+        let Some(entry) = map.get_mut(word) else {
             return false;
         };
-        let previous = *count;
+        let previous = entry.count;
         if previous <= 1 {
             map.remove(word);
             engine.usage_cache_entries = engine.usage_cache_entries.saturating_sub(1);
@@ -409,8 +455,9 @@ fn undo_candidate_usage(engine: &mut Engine, context: &str, word: &str) -> bool 
             }
             0
         } else {
-            *count = previous - 1;
-            *count
+            entry.count = previous - 1;
+            entry.updated_at = unix_now_secs();
+            entry.count
         }
     };
     persist_usage_count(engine, context, word, new_count);
@@ -475,14 +522,14 @@ pub fn learned_usage_count(context: &str, word: &str) -> u32 {
         cell.borrow()
             .as_ref()
             .and_then(|engine| engine.usage_cache.get(normalized.as_ref()))
-            .and_then(|map| map.get(word).copied())
+            .and_then(|map| map.get(word).map(|e| e.count))
             .unwrap_or(0)
     })
 }
 
-/// 累计频率排序：系统静态分 = ln(1+词频)，用户选择次数提供个人偏好增益。
-/// v0.9.198：同一编码/上下文累计选满 2 次后进入用户优先档（次数越多越前，优先于任意静态词频），
-/// 只选 1 次仍走有界对数增益；只在相同硬分层内上浮，不跨精确/补全/纠错层。
+/// 累计频率排序：静态对数先验 `ln(1+weight)` + 贝叶斯用户证据。
+/// 有效次数按 30 天半衰期衰减；用户证据只影响同硬分层内的相对顺序，
+/// 不跨精确/补全/纠错层。
 pub(super) fn apply_usage_order(engine: &mut Engine) {
     let Engine {
         snapshot_buf,
@@ -504,7 +551,7 @@ pub(super) fn apply_usage_order(engine: &mut Engine) {
 pub(super) fn apply_usage_order_to(
     snap: &mut UiSnapshot,
     usage_any_learned: bool,
-    usage_cache: &HashMap<String, HashMap<String, u32>>,
+    usage_cache: &HashMap<String, HashMap<String, UsageEntry>>,
     snapshot_weights: &[(u64, i64)],
 ) {
     if !usage_any_learned {
@@ -529,25 +576,40 @@ pub(super) fn apply_usage_order_to(
         return;
     }
     let mut order = [0usize; USAGE_ORDER_BUF];
-    let mut usage_counts = [0u32; USAGE_ORDER_BUF];
+    let mut used = [false; USAGE_ORDER_BUF];
+    let mut weights = [0i64; USAGE_ORDER_BUF];
     let mut static_scores = [0.0f64; USAGE_ORDER_BUF];
     let mut user_scores = [0.0f64; USAGE_ORDER_BUF];
+    let mut total_prior = 0.0f64;
     let mut any_used = false;
+    let now = unix_now_secs();
     for i in 0..n {
         order[i] = i;
         let word = snap.candidates[i].as_str();
-        let c = counts.get(word).copied().unwrap_or(0);
-        usage_counts[i] = c;
         let weight = lookup_snapshot_weight(snapshot_weights, word);
-        let base = crate::candidate_ranker::static_log_score(weight);
-        static_scores[i] = base;
-        user_scores[i] = crate::candidate_ranker::usage_rank_score(weight, c);
-        if c > 0 {
-            any_used = true;
+        weights[i] = weight;
+        total_prior += (1 + weight.max(0)) as f64;
+        if let Some(entry) = counts.get(word) {
+            let eff = effective_usage_count(entry, now);
+            if eff > 0.0 {
+                used[i] = true;
+                any_used = true;
+            }
+            static_scores[i] = crate::candidate_ranker::static_log_score(weight);
+            // 先记下有效次数，待总先验质量算完后再归一化并计算贝叶斯证据增益。
+            user_scores[i] = eff;
+        } else {
+            static_scores[i] = crate::candidate_ranker::static_log_score(weight);
+            user_scores[i] = 0.0;
         }
     }
-    if !any_used {
+    if !any_used || total_prior <= 0.0 {
         return;
+    }
+    for i in 0..n {
+        let prior = ((1 + weights[i].max(0)) as f64 / total_prior).clamp(1e-12, 1.0 - 1e-12);
+        let eff = user_scores[i];
+        user_scores[i] = crate::candidate_ranker::usage_rank_score(weights[i], prior, eff);
     }
     let sources = &snap.sources;
     // 冒泡上浮：只移动使用过的候选，且仅当同层内其融合分严格高于前序候选。
@@ -556,7 +618,7 @@ pub(super) fn apply_usage_order_to(
         while j > 0 {
             let left = order[j - 1];
             let right = order[j];
-            if usage_counts[right] == 0 {
+            if !used[right] {
                 break;
             }
             if candidate_layer(sources.get(left).copied().unwrap_or(CAND_SOURCE_EXACT))
@@ -564,7 +626,7 @@ pub(super) fn apply_usage_order_to(
             {
                 break;
             }
-            let left_score = if usage_counts[left] > 0 { user_scores[left] } else { static_scores[left] };
+            let left_score = if used[left] { user_scores[left] } else { static_scores[left] };
             if user_scores[right] > left_score + 1e-9 {
                 order.swap(j - 1, j);
                 j -= 1;
@@ -654,11 +716,17 @@ mod tests {
 
     #[test]
     fn usage_cache_trim_keeps_highest_counts_and_bounds_entries_contexts() {
-        let mut cache: HashMap<String, HashMap<String, u32>> = HashMap::new();
+        let mut cache: HashMap<String, HashMap<String, UsageEntry>> = HashMap::new();
         for c in 0..10 {
             let mut words = HashMap::new();
             for w in 0..5 {
-                words.insert(format!("w{c}-{w}"), (c * 5 + w + 1) as u32);
+                words.insert(
+                    format!("w{c}-{w}"),
+                    UsageEntry {
+                        count: (c * 5 + w + 1) as u32,
+                        updated_at: 1,
+                    },
+                );
             }
             cache.insert(format!("ctx{c}"), words);
         }
@@ -693,9 +761,23 @@ mod tests {
         assert!(total <= 6, "loaded entries bounded: {total}");
         assert!(cache.len() <= 2, "loaded contexts bounded: {}", cache.len());
         assert!(cache.contains_key("ctx3"), "highest-count context retained");
-        assert!(cache["ctx3"].values().all(|&c| c >= 16));
+        assert!(cache["ctx3"].values().all(|e| e.count >= 16));
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.to_string_lossy(), suffix));
         }
+    }
+
+    #[test]
+    fn effective_usage_count_halves_every_thirty_days_and_keeps_legacy_rows() {
+        let base = 1_000_000i64;
+        let entry = UsageEntry { count: 4, updated_at: base };
+        assert!((effective_usage_count(&entry, base) - 4.0).abs() < 1e-9);
+        assert!((effective_usage_count(&entry, base + 30 * 86_400) - 2.0).abs() < 1e-9);
+        assert!((effective_usage_count(&entry, base + 60 * 86_400) - 1.0).abs() < 1e-9);
+        // 旧版本没有写入 updated_at 时按刚更新处理，避免升级后历史学习瞬间失效。
+        let legacy = UsageEntry { count: 3, updated_at: 0 };
+        assert!((effective_usage_count(&legacy, base + 365 * 86_400) - 3.0).abs() < 1e-9);
+        // 时钟回拨不得放大有效次数。
+        assert!((effective_usage_count(&entry, base - 100) - 4.0).abs() < 1e-9);
     }
 }

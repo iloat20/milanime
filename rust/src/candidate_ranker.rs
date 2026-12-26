@@ -39,15 +39,19 @@ pub fn is_pure_han(text: &str) -> bool {
     text.chars().all(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
 }
 
-/// 累计/记忆学习采用对数权重融合：系统静态分 = ln(1 + weight)。
-/// 选过 1 次只给有上限的对数增益（约 1.74×，避免误触一次就压过常用词）；
-/// v0.9.198：同一编码/上下文累计选满 USER_PRIORITY_MIN_COUNT 次后，用户偏好优先于系统词频，
-/// 次数越多越靠前（同硬分层内），让「经常打的字/词」稳定排到前面。
+/// v0.9.205：用户学习采用「Dirichlet–多项后验 + 贝叶斯证据」融合。
+///
+/// 系统分仍是 Laplace 平滑后的对数词频 `ln(1+weight)`；用户只选 1 次时对数似然比
+/// 为 0，只保留有界对数增益（约 1.4×，防止误触一次就压过常用词）；随着累计/衰减后
+/// 的有效次数增长，按 Dirichlet 先验（Jeffreys α=0.5）对系统先验的边际似然比
+/// （Bayes factor）连续增加证据项，稀有词重复选择获得的证据大于本来已高频的词。
+/// 次数越高证据越强，但对数证据封顶，且由调用方按时间衰减有效次数。
 pub const USER_BOOST_PER_LN: f64 = 0.8;
 pub const USER_BOOST_MAX: f64 = 1.8;
-pub const USER_PRIORITY_MIN_COUNT: u32 = 2;
-const USER_PRIORITY_BASE: f64 = 1_000.0;
-const USER_PRIORITY_COUNT_STEP: f64 = 100.0;
+/// Jeffreys 先验：Dirichlet 集中度 α=1/2。
+pub const USER_DIRICHLET_ALPHA: f64 = 0.5;
+/// 用户累计证据最多贡献的自然对数增益，避免单个词永久压过强上下文。
+pub const USER_EVIDENCE_MAX: f64 = 8.0;
 
 #[inline]
 pub fn static_log_score(weight: i64) -> f64 {
@@ -63,22 +67,69 @@ pub fn user_boost(count: u32) -> f64 {
     }
 }
 
-/// 静态词频 + 有界用户增益（最终分始终不低于静态分）。
+/// ln Γ(x) 的 Lanczos 近似（g=7, n=9），用于 Dirichlet–多项边际似然。
+/// 参数在 (0, +∞)，这里先做递推把 x 抬到 1 以上以保证小 α 下稳定。
+fn ln_gamma(x: f64) -> f64 {
+    const G: f64 = 7.0;
+    const COEFFS: [f64; 9] = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    let mut z = x.max(1e-12);
+    let mut shift = 1.0;
+    while z < 1.0 {
+        shift *= z;
+        z += 1.0;
+    }
+    let z_minus_1 = z - 1.0;
+    let mut series = COEFFS[0];
+    for (i, &c) in COEFFS.iter().enumerate().skip(1) {
+        series += c / (z_minus_1 + i as f64);
+    }
+    let t = z_minus_1 + G + 0.5;
+    0.5 * (2.0 * std::f64::consts::PI).ln() + (z_minus_1 + 0.5) * t.ln() - t + series.ln() - shift.ln()
+}
+
+/// 用户证据增益（自然对数域）。
+///
+/// `prior_prob` 是系统先验在当前候选池中的归一化概率；`effective_count` 是经
+/// 时间半衰期衰减后的有效选择次数。无用户证据时返回 0；只选一次似然比为 0、
+/// 只给有界增益；n>1 时连续加入 Dirichlet–多项边际似然比（截断到非负且封顶），
+/// 避免把“2 次”做成受秒级衰减影响的硬阈值。
+#[inline]
+pub fn user_evidence_bonus(prior_prob: f64, effective_count: f64) -> f64 {
+    if !effective_count.is_finite() || effective_count <= 0.0 {
+        return 0.0;
+    }
+    let n = effective_count;
+    let p = prior_prob.clamp(1e-12, 1.0 - 1e-12);
+    let base = (USER_BOOST_PER_LN * (1.0 + n).ln()).min(USER_BOOST_MAX);
+    let alpha = USER_DIRICHLET_ALPHA;
+    // 仅有该词被观察 n 次，其余候选观察 0 次：
+    // BF = Γ(α)/Γ(α+n) * Γ(α p+n)/Γ(α p) / p^n
+    let log_bf = ln_gamma(alpha) - ln_gamma(alpha + n) + ln_gamma(alpha * p + n)
+        - ln_gamma(alpha * p)
+        - n * p.ln();
+    base + log_bf.clamp(0.0, USER_EVIDENCE_MAX)
+}
+
+/// 静态词频 + 有界一次选择增益（用于最近上屏记忆等单次证据）。
 #[inline]
 pub fn blended_log_score(weight: i64, count: u32) -> f64 {
     static_log_score(weight) + user_boost(count)
 }
 
-/// 累计频率排序分：一次选择走有界对数增益；同一上下文累计 ≥2 次后进入用户优先档，
-/// 分数按次数严格递增并高于任意静态词频，使高频个人用词在相同硬分层内排到最前。
+/// 累计频率排序分：静态对数先验 + 贝叶斯用户证据，始终不低于静态分。
 #[inline]
-pub fn usage_rank_score(weight: i64, count: u32) -> f64 {
-    let base = static_log_score(weight);
-    if count >= USER_PRIORITY_MIN_COUNT {
-        USER_PRIORITY_BASE + count as f64 * USER_PRIORITY_COUNT_STEP + base
-    } else {
-        base + user_boost(count)
-    }
+pub fn usage_rank_score(weight: i64, prior_prob: f64, effective_count: f64) -> f64 {
+    static_log_score(weight) + user_evidence_bonus(prior_prob, effective_count)
 }
 
 pub fn layer_of(source: u8) -> u8 {
@@ -938,5 +989,29 @@ mod tests {
         assert_eq!(src[10], 4);
         assert_eq!(src.iter().filter(|&&x| x == 3).count(), 5);
         assert_eq!(src.iter().filter(|&&x| x == 4).count(), 5);
+    }
+
+    #[test]
+    fn ln_gamma_matches_known_values_and_user_evidence_is_monotone() {
+        assert!((super::ln_gamma(0.5) - 0.572_364_942_924_700_1).abs() < 1e-9);
+        assert!(super::ln_gamma(1.0).abs() < 1e-9);
+        assert!(super::ln_gamma(2.0).abs() < 1e-9);
+        assert!((super::ln_gamma(5.0) - 24f64.ln()).abs() < 1e-9);
+
+        assert_eq!(super::user_evidence_bonus(0.1, 0.0), 0.0);
+        let one_click = super::user_evidence_bonus(0.1, 1.0);
+        assert!((one_click - super::user_boost(1)).abs() < 1e-12);
+        let rare_two = super::user_evidence_bonus(0.001, 2.0);
+        let common_two = super::user_evidence_bonus(0.4, 2.0);
+        assert!(rare_two > common_two, "稀有词重复选择的证据应强于本来高频词: {rare_two} vs {common_two}");
+        assert!(super::user_evidence_bonus(0.001, 3.0) > rare_two);
+        let capped = super::user_evidence_bonus(1e-12, 50.0);
+        assert!(capped <= super::USER_BOOST_MAX + super::USER_EVIDENCE_MAX + 1e-9);
+        // 衰减略低于 2.0 时证据必须连续（不能因 1e-9 的衰减丢掉贝叶斯项）；
+        // 恰好 1 次时似然比为 0，与有界增益一致。
+        let decayed_two = super::user_evidence_bonus(0.001, 1.999);
+        assert!((decayed_two - rare_two).abs() < 0.02, "2 次附近应连续: {decayed_two} vs {rare_two}");
+        assert!(decayed_two > common_two);
+        assert!((super::user_evidence_bonus(0.4, 1.0) - super::user_boost(1)).abs() < 1e-12);
     }
 }
