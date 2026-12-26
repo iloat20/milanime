@@ -27,7 +27,7 @@ python3 tools/build_clean_lexicon.py \
   --syllables tools/lexicon/syllables_413.txt \
   --overrides tools/lexicon/polyphone_overrides.tsv \
   --out-db "$FULL" \
-  --revision 2.4.14
+  --revision 2.4.15
 gzip -9 -n -c "$FULL" > "$SRC_GZ.tmp"
 mv "$SRC_GZ.tmp" "$SRC_GZ"
 python3 tools/build_pinyin_index.py "$FULL" "$TMP/msime-pinyin.idx" --verify-sample 2000
@@ -37,7 +37,8 @@ python3 tools/build_nextword_index.py "$FULL" "$NEXT_WORD" --collocations tools/
   --contexts tools/lexicon/context_homophones_v11.tsv \
   --contexts tools/lexicon/context_homophones_long_v12.tsv \
   --contexts tools/lexicon/context_bigram_v12.tsv \
-  --contexts tools/lexicon/context_bigram_v13.tsv
+  --contexts tools/lexicon/context_bigram_v13.tsv \
+  --contexts tools/lexicon/context_bigram_v14.tsv
 if [ -n "${CONTEXT_CHARLM_CORPUS:-}" ]; then
   python3 tools/lexicon/build_context_charlm.py --corpus-jsonl "$CONTEXT_CHARLM_CORPUS" \
     --lexicon-db "$FULL" \

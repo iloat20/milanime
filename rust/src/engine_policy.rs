@@ -64,7 +64,7 @@ pub(crate) const FUZZY_RULES: u32 = PRODUCTION_POLICY.fuzzy_rules;
 /// 空闲整句重排调度参数（Kotlin 侧只轮询，不再保留多组定时任务）
 pub const RESCORE_DEBOUNCE_MS: u64 = 80;
 pub const RESCORE_POLL_INTERVAL_MS: u64 = 20;
-pub const RESCORE_MAX_WAIT_MS: u64 = 2_000;
+pub const RESCORE_MAX_WAIT_MS: u64 = 6_000;
 
 #[cfg(test)]
 mod tests {
@@ -83,5 +83,7 @@ mod tests {
         assert!(RESCORE_DEBOUNCE_MS > 0);
         assert!(RESCORE_POLL_INTERVAL_MS < RESCORE_DEBOUNCE_MS);
         assert!(RESCORE_MAX_WAIT_MS > RESCORE_DEBOUNCE_MS);
+        // 慢速 CI/低端设备上句模型单次推理可能超过 2s；超时窗口过短会被误判为未完成而丢失重排。
+        assert!(RESCORE_MAX_WAIT_MS >= 5_000, "空闲重排等待窗口需覆盖慢速设备推理");
     }
 }

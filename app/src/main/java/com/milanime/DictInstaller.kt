@@ -28,7 +28,7 @@ object DictInstaller {
     private const val TAG = "milanime"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.4.14"
+    const val DATA_VERSION = "2.4.15"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
@@ -70,8 +70,8 @@ object DictInstaller {
         AssetFingerprint("msime-bigram.bin", 6_000_016L, "66dc9b78392fbc0bc9724ba43424b30d69eea8ec667875adf719d2adddcc9504"),
         AssetFingerprint("msime-trigram.bin", 6_000_016L, "8e5a6df381dd1f33721ff77bd488132b19655c4a91a39d0966241b34803c3511"),
         AssetFingerprint(SENTENCE_MODEL_FILE, SENTENCE_MODEL_BYTES, "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"),
-        // v0.9.194：NWX1 合并 v11/v12/v13 上下文；既有搭配优先、字符串池去重后 373,277 条 / 91,225 前词
-        AssetFingerprint("msime-nextword.bin", 10_665_778L, "2a40749718e42422522908244f72e40f9844554e57ee294fc89deb5bfefede91"),
+        // v0.9.195：NWX1 合并 v11/v12/v13/v14 上下文（新增单字前词高置信 bigram）；404,755 条 / 93,303 前词
+        AssetFingerprint("msime-nextword.bin", 11_386_231L, "e379b7a626c07bdbddbea91ff7b7b3a40ea3ad59eb2bb46e04871d13b3eda4ea"),
         // v0.9.193：CLM1+WFQ1 轻量字符 bigram + 词库候选词频先验（离线训练，仅作上下文重排二级回退，损坏自动禁用）
         AssetFingerprint("msime-contextlm.bin", 2_069_664L, "85990a1732acc1e7db1f3c2a41a08e6ba3cea7caf5ab6031e158a7e9dd0fcf84"),
         // v0.9.186：rime-qwen-freq 蒸馏的 Rime octagram 语法模型（MIT；Darts 只读 mmap，11.4 MiB），参与整句词格搭配打分

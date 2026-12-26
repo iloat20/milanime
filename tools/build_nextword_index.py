@@ -190,8 +190,9 @@ def build_entries(db_path: str, collocations_path: str | None, contexts_path: st
                 except ValueError as exc:
                     raise ValueError(f"上下文表分值非法（{ctx_path}:{lineno}）: {line!r}") from exc
                 # 上下文表条目来自语料统计，目标词可能是「过渡/地域/之后」等以虚词素开头的合法词；
-                # 只在合并上下文表时放宽首尾字过滤，仍限制纯汉字与 2–4 词长。
-                if not pinyin or not _is_han(prev) or len(prev) < 2 or not _is_han(nxt) or not (RIGHT_MIN_LEN <= len(nxt) <= RIGHT_MAX_LEN):
+                # v0.9.195：允许单字前词（的/和/少/兼 等，由高置信 v14 表提供）进入 NWX1，
+                # 仍限制前词与目标词为纯汉字、目标词 2–4 字。
+                if not pinyin or not _is_han(prev) or len(prev) < 1 or not _is_han(nxt) or not (RIGHT_MIN_LEN <= len(nxt) <= RIGHT_MAX_LEN):
                     continue
                 pair = (prev, nxt)
                 old = best.get(pair)

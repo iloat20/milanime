@@ -60,7 +60,7 @@ fn neural_keyboard_and_rerank_default_on() {
     // v0.9.97：评分在后台线程异步执行，按键线程不等待；轮询等待后台真实完成，再刷新快照应用缓存分数。
     milanime::engine::reset();
     for ch in "zhonggou".chars() { let _ = milanime::engine::push_key_snapshot(&ch.to_string()); }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut calls = 0;
     let mut scored = 0;
     let mut last_us = 0;
@@ -330,7 +330,7 @@ fn poll_rescoring_debounces_and_stops_when_idle() {
     assert_eq!(status, 0, "长句待重排时按键后 80ms 防抖内应返回继续轮询");
     std::thread::sleep(std::time::Duration::from_millis(95));
     status = milanime::engine::poll_rescoring();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while status == 0 && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
         status = milanime::engine::poll_rescoring();
