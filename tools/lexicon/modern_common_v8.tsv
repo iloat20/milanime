@@ -1,0 +1,1071 @@
+# 米兰键盘 v0.9.202 现代常用热词扩容（项目原创整理，词频/声调以 pypinyin 校验）
+# 覆盖 AI/科技、App/社交/直播、电商、办公职场、金融消费、教育、出行/新能源车、
+# 家居智能、医疗健康、游戏数码、内容创作、运动文旅、消费品牌等当代高频用词。
+# 列：词 <TAB> 全拼 <TAB> 类别
+
+向量数据库	xiang liang shu ju ku	现代热词
+闭源模型	bi yuan mo xing	现代热词
+推理卡	tui li ka	现代热词
+训练集群	xun lian ji qun	现代热词
+语音助手	yu yin zhu shou	现代热词
+容器化	rong qi hua	现代热词
+数据资产	shu ju zi chan	现代热词
+混合现实	hun he xian shi	现代热词
+扩展现实	kuo zhan xian shi	现代热词
+空间计算	kong jian ji suan	现代热词
+真无线耳机	zhen wu xian er ji	现代热词
+半固态电池	ban gu tai dian chi	现代热词
+钠离子电池	na li zi dian chi	现代热词
+超充	chao chong	现代热词
+超充站	chao chong zhan	现代热词
+增程式	zeng cheng shi	现代热词
+油电混动	you dian hun dong	现代热词
+两轮电动车	liang lun dian dong che	现代热词
+空气悬架	kong qi xuan jia	现代热词
+线控底盘	xian kong di pan	现代热词
+一体化压铸	yi ti hua ya zhu	现代热词
+城市辅助驾驶	cheng shi fu zhu jia shi	现代热词
+高速领航	gao su ling hang	现代热词
+代客泊车	dai ke bo che	现代热词
+记忆泊车	ji yi bo che	现代热词
+智能召唤	zhi neng zhao huan	现代热词
+露营模式	lu ying mo shi	现代热词
+宠物模式	chong wu mo shi	现代热词
+零重力座椅	ling zhong li zuo yi	现代热词
+女王副驾	nv wang fu jia	现代热词
+充电地图	chong dian di tu	现代热词
+找桩	zhao zhuang	现代热词
+快充站	kuai chong zhan	现代热词
+超充桩	chao chong zhuang	现代热词
+换电站	huan dian zhan	现代热词
+电池租用	dian chi zu yong	现代热词
+车电分离	che dian fen li	现代热词
+电池衰减	dian chi shuai jian	现代热词
+续航焦虑	xu hang jiao lv	现代热词
+补能	bu neng	现代热词
+补能网络	bu neng wang luo	现代热词
+城区领航	cheng qu ling hang	现代热词
+遥控泊车	yao kong bo che	现代热词
+车载导航	che zai dao hang	现代热词
+蓝牙钥匙	lan ya yao shi	现代热词
+数字钥匙	shu zi yao shi	现代热词
+无钥匙进入	wu yao shi jin ru	现代热词
+一键启动	yi jian qi dong	现代热词
+远程空调	yuan cheng kong tiao	现代热词
+冬季续航	dong ji xu hang	现代热词
+座椅通风	zuo yi tong feng	现代热词
+方向盘加热	fang xiang pan jia re	现代热词
+中控屏	zhong kong ping	现代热词
+副驾屏	fu jia ping	现代热词
+后排屏	hou pai ping	现代热词
+车机互联	che ji hu lian	现代热词
+视频号	shi pin hao	现代热词
+视频号直播	shi pin hao zhi bo	现代热词
+带货直播	dai huo zhi bo	现代热词
+一键三连	yi jian san lian	现代热词
+推荐页	tui jian ye	现代热词
+追更	zhui geng	现代热词
+好物推荐	hao wu tui jian	现代热词
+自营店	zi ying dian	现代热词
+跨境购	kua jing gou	现代热词
+全球购	quan qiu gou	现代热词
+次日达	ci ri da	现代热词
+当日达	dang ri da	现代热词
+到店团购	dao dian tuan gou	现代热词
+混合办公	hun he ban gong	现代热词
+居家办公	ju jia ban gong	现代热词
+线上会议	xian shang hui yi	现代热词
+实时字幕	shi shi zi mu	现代热词
+共享文档	gong xiang wen dang	现代热词
+协同编辑	xie tong bian ji	现代热词
+多维表格	duo wei biao ge	现代热词
+任务看板	ren wu kan ban	现代热词
+交付物	jiao fu wu	现代热词
+需求评审	xu qiu ping shen	现代热词
+技术评审	ji shu ping shen	现代热词
+站会	zhan hui	现代热词
+用户研究	yong hu yan jiu	现代热词
+可用性测试	ke yong xing ce shi	现代热词
+线框图	xian kuang tu	现代热词
+视觉稿	shi jue gao	现代热词
+组件库	zu jian ku	现代热词
+品牌升级	pin pai sheng ji	现代热词
+用户旅程	yong hu lv cheng	现代热词
+客单价	ke dan jia	现代热词
+公域流量	gong yu liu liang	现代热词
+流量池	liu liang chi	现代热词
+信息流广告	xin xi liu guang gao	现代热词
+搜索广告	sou suo guang gao	现代热词
+效果广告	xiao guo guang gao	现代热词
+达人营销	da ren ying xiao	现代热词
+种草营销	zhong cao ying xiao	现代热词
+内容营销	nei rong ying xiao	现代热词
+事件营销	shi jian ying xiao	现代热词
+数字营销	shu zi ying xiao	现代热词
+精准营销	jing zhun ying xiao	现代热词
+数字支付	shu zi zhi fu	现代热词
+省钱卡	sheng qian ka	现代热词
+地方补贴	di fang bu tie	现代热词
+免息分期	mian xi fen qi	现代热词
+基金定投	ji jin ding tou	现代热词
+场内基金	chang nei ji jin	现代热词
+场外基金	chang wai ji jin	现代热词
+养老理财	yang lao li cai	现代热词
+个人养老金	ge ren yang lao jin	现代热词
+税优健康险	shui you jian kang xian	现代热词
+惠民保	hui min bao	现代热词
+百万医疗	bai wan yi liao	现代热词
+定期寿险	ding qi shou xian	现代热词
+增额终身寿	zeng e zhong shen shou	现代热词
+年金险	nian jin xian	现代热词
+宠物险	chong wu xian	现代热词
+退货运费险	tui huo yun fei xian	现代热词
+价保	jia bao	现代热词
+录播课	lu bo ke	现代热词
+双师课堂	shuang shi ke tang	现代热词
+智慧课堂	zhi hui ke tang	现代热词
+智慧校园	zhi hui xiao yuan	现代热词
+电子黑板	dian zi hei ban	现代热词
+在线考试	zai xian kao shi	现代热词
+在线作业	zai xian zuo ye	现代热词
+错题整理	cuo ti zheng li	现代热词
+点读笔	dian du bi	现代热词
+扫描笔	sao miao bi	现代热词
+翻译笔	fan yi bi	现代热词
+学习平板	xue xi ping ban	现代热词
+护眼屏	hu yan ping	现代热词
+青少年模式	qing shao nian mo shi	现代热词
+未成年人模式	wei cheng nian ren mo shi	现代热词
+网课模式	wang ke mo shi	现代热词
+英语四六级	ying yu si liu ji	现代热词
+期末周	qi mo zhou	现代热词
+小组作业	xiao zu zuo ye	现代热词
+谈薪	tan xin	现代热词
+十三薪	shi san xin	现代热词
+远程实习	yuan cheng shi xi	现代热词
+精致露营	jing zhi lu ying	现代热词
+摩旅	mo lv	现代热词
+徒步路线	tu bu lu xian	现代热词
+徒步装备	tu bu zhuang bei	现代热词
+防晒衣	fang shai yi	现代热词
+皮肤衣	pi fu yi	现代热词
+露营椅	lu ying yi	现代热词
+折叠桌椅	zhe die zhuo yi	现代热词
+户外电源	hu wai dian yuan	现代热词
+快充头	kuai chong tou	现代热词
+氮化镓充电器	dan hua jia chong dian qi	现代热词
+磁吸支架	ci xi zhi jia	现代热词
+车载支架	che zai zhi jia	现代热词
+散热背夹	san re bei jia	现代热词
+人脸识别锁	ren lian shi bie suo	现代热词
+洗烘一体	xi hong yi ti	现代热词
+智能马桶盖	zhi neng ma tong gai	现代热词
+美容仪	mei rong yi	现代热词
+筋膜枪	jin mo qiang	现代热词
+按摩仪	an mo yi	现代热词
+颈椎按摩仪	jing chui an mo yi	现代热词
+护眼台灯	hu yan tai deng	现代热词
+氛围灯	fen wei deng	现代热词
+智能灯带	zhi neng deng dai	现代热词
+互联网医院	hu lian wang yi yuan	现代热词
+在线问诊	zai xian wen zhen	现代热词
+线上问诊	xian shang wen zhen	现代热词
+复诊开药	fu zhen kai yao	现代热词
+药品配送	yao pin pei song	现代热词
+送药上门	song yao shang men	现代热词
+医保电子凭证	yi bao dian zi ping zheng	现代热词
+医保码	yi bao ma	现代热词
+电子医保卡	dian zi yi bao ka	现代热词
+异地医保	yi di yi bao	现代热词
+门诊统筹	men zhen tong chou	现代热词
+医保个账	yi bao ge zhang	现代热词
+家庭共济	jia ting gong ji	现代热词
+带量采购	dai liang cai gou	现代热词
+膳食补充剂	shan shi bu chong ji	现代热词
+热量缺口	re liang que kou	现代热词
+低碳饮食	di tan yin shi	现代热词
+轻断食	qing duan shi	现代热词
+零卡	ling ka	现代热词
+植物基	zhi wu ji	现代热词
+健康管理	jian kang guan li	现代热词
+体检套餐	ti jian tao can	现代热词
+早癌筛查	zao ai shai cha	现代热词
+乙流	yi liu	现代热词
+九价疫苗	jiu jia yi miao	现代热词
+带状疱疹疫苗	dai zhuang pao zhen yi miao	现代热词
+精装房	jing zhuang fang	现代热词
+保障性租赁住房	bao zhang xing zu lin zhu fang	现代热词
+保租房	bao zu fang	现代热词
+组合贷	zu he dai	现代热词
+存量房贷	cun liang fang dai	现代热词
+全屋定制	quan wu ding zhi	现代热词
+定制柜	ding zhi gui	现代热词
+法式风	fa shi feng	现代热词
+中古风	zhong gu feng	现代热词
+悬浮电视柜	xuan fu dian shi gui	现代热词
+岛台	dao tai	现代热词
+开放式厨房	kai fang shi chu fang	现代热词
+干湿分离	gan shi fen li	现代热词
+三分离	san fen li	现代热词
+全屋网络	quan wu wang luo	现代热词
+弱电箱	ruo dian xiang	现代热词
+无线漫游	wu xian man you	现代热词
+宽带测速	kuan dai ce su	现代热词
+一网通办	yi wang tong ban	现代热词
+一网统管	yi wang tong guan	现代热词
+掌上办	zhang shang ban	现代热词
+指尖办	zhi jian ban	现代热词
+最多跑一次	zui duo pao yi ci	现代热词
+不见面审批	bu jian mian shen pi	现代热词
+电子证照	dian zi zheng zhao	现代热词
+电子身份证	dian zi shen fen zheng	现代热词
+电子驾驶证	dian zi jia shi zheng	现代热词
+电子行驶证	dian zi xing shi zheng	现代热词
+电子发票	dian zi fa piao	现代热词
+数电发票	shu dian fa piao	现代热词
+发票查验	fa piao cha yan	现代热词
+新就业形态	xin jiu ye xing tai	现代热词
+灵活就业人员	ling huo jiu ye ren yuan	现代热词
+类魂	lei hun	现代热词
+和平精英	he ping jing ying	现代热词
+云顶之弈	yun ding zhi yi	现代热词
+三角洲行动	san jiao zhou xing dong	现代热词
+游戏本	you xi ben	现代热词
+轻薄本	qing bo ben	现代热词
+全能本	quan neng ben	现代热词
+开源掌机	kai yuan zhang ji	现代热词
+游戏掌机	you xi zhang ji	现代热词
+电竞屏	dian jing ping	现代热词
+磁轴键盘	ci zhou jian pan	现代热词
+客制化键盘	ke zhi hua jian pan	现代热词
+电竞鼠标	dian jing shu biao	现代热词
+电竞椅	dian jing yi	现代热词
+人体工学椅	ren ti gong xue yi	现代热词
+数字人直播	shu zi ren zhi bo	现代热词
+虚拟主播	xu ni zhu bo	现代热词
+动捕	dong bu	现代热词
+动作捕捉	dong zuo bu zhuo	现代热词
+直播推流	zhi bo tui liu	现代热词
+推流	tui liu	现代热词
+拉流	la liu	现代热词
+互动剧	hu dong ju	现代热词
+宅舞	zhai wu	现代热词
+翻跳	fan tiao	现代热词
+追觅	zhui mi	现代热词
+云鲸	yun jing	现代热词
+极米	ji mi	现代热词
+华帝	hua di	现代热词
+摩飞	mo fei	现代热词
+北鼎	bei ding	现代热词
+徕芬	lai fen	现代热词
+零跑	ling pao	现代热词
+阿维塔	a wei ta	现代热词
+智界	zhi jie	现代热词
+享界	xiang jie	现代热词
+尊界	zun jie	现代热词
+鸿蒙智行	hong meng zhi xing	现代热词
+飞凡	fei fan	现代热词
+昊铂	hao bo	现代热词
+吉利银河	ji li yin he	现代热词
+通义	tong yi	现代热词
+千问	qian wen	现代热词
+阶跃	jie yue	现代热词
+旷视	kuang shi	现代热词
+苹果系统	ping guo xi tong	现代热词
+唯品会	wei pin hui	现代热词
+叮咚买菜	ding dong mai cai	现代热词
+开市客	kai shi ke	现代热词
+霸王茶姬	ba wang cha ji	现代热词
+古茗	gu ming	现代热词
+达美乐	da mei le	现代热词
+老乡鸡	lao xiang ji	现代热词
+乡村基	xiang cun ji	现代热词
+南城香	nan cheng xiang	现代热词
+袁记云饺	yuan ji yun jiao	现代热词
+亲子酒店	qin zi jiu dian	现代热词
+电竞酒店	dian jing jiu dian	现代热词
+动车站	dong che zhan	现代热词
+共享电单车	gong xiang dian dan che	现代热词
+充电车位	chong dian che wei	现代热词
+地面停车场	di mian ting che chang	现代热词
+立体车库	li ti che ku	现代热词
+高速费	gao su fei	现代热词
+百公里加速	bai gong li jia su	现代热词
+零百加速	ling bai jia su	现代热词
+续航里程	xu hang li cheng	现代热词
+智能钥匙	zhi neng yao shi	现代热词
+车机流量	che ji liu liang	现代热词
+无线投屏	wu xian tou ping	现代热词
+有线投屏	you xian tou ping	现代热词
+屏幕镜像	ping mu jing xiang	现代热词
+蓝牙配对	lan ya pei dui	现代热词
+热点分享	re dian fen xiang	现代热词
+个人热点	ge ren re dian	现代热词
+均衡模式	jun heng mo shi	现代热词
+游戏模式	you xi mo shi	现代热词
+护眼认证	hu yan ren zheng	现代热词
+低蓝光	di lan guang	现代热词
+防窥膜	fang kui mo	现代热词
+磨砂膜	mo sha mo	现代热词
+磁吸壳	ci xi ke	现代热词
+透明壳	tou ming ke	现代热词
+硅胶壳	gui jiao ke	现代热词
+液态硅胶	ye tai gui jiao	现代热词
+凯夫拉	kai fu la	现代热词
+芳纶纤维	fang lun xian wei	现代热词
+玻璃后盖	bo li hou gai	现代热词
+素皮	su pi	现代热词
+陶瓷版	tao ci ban	现代热词
+联名款	lian ming kuan	现代热词
+定制款	ding zhi kuan	现代热词
+顶配版	ding pei ban	现代热词
+入门版	ru men ban	现代热词
+青春版	qing chun ban	现代热词
+大模型应用	da mo xing ying yong	现代热词
+大模型训练	da mo xing xun lian	现代热词
+大模型推理	da mo xing tui li	现代热词
+模型评测	mo xing ping ce	现代热词
+上下文学习	shang xia wen xue xi	现代热词
+推理链	tui li lian	现代热词
+多轮对话	duo lun dui hua	现代热词
+单轮对话	dan lun dui hua	现代热词
+对话机器人	dui hua ji qi ren	现代热词
+问答机器人	wen da ji qi ren	现代热词
+向量模型	xiang liang mo xing	现代热词
+视觉模型	shi jue mo xing	现代热词
+语音模型	yu yin mo xing	现代热词
+图像生成	tu xiang sheng cheng	现代热词
+文生图	wen sheng tu	现代热词
+文生视频	wen sheng shi pin	现代热词
+图生视频	tu sheng shi pin	现代热词
+虚拟拍摄	xu ni pai she	现代热词
+表情驱动	biao qing qu dong	现代热词
+云渲染	yun xuan ran	现代热词
+云游戏	yun you xi	现代热词
+云电脑	yun dian nao	现代热词
+云手机	yun shou ji	现代热词
+算力租赁	suan li zu lin	现代热词
+通用算力	tong yong suan li	现代热词
+算力集群	suan li ji qun	现代热词
+推理集群	tui li ji qun	现代热词
+训练卡	xun lian ka	现代热词
+推理服务器	tui li fu wu qi	现代热词
+训练服务器	xun lian fu wu qi	现代热词
+边缘节点	bian yuan jie dian	现代热词
+边缘设备	bian yuan she bei	现代热词
+离线大模型	li xian da mo xing	现代热词
+本地大模型	ben di da mo xing	现代热词
+专属云	zhuan shu yun	现代热词
+专属模型	zhuan shu mo xing	现代热词
+行业模型	hang ye mo xing	现代热词
+垂类模型	chui lei mo xing	现代热词
+微调模型	wei tiao mo xing	现代热词
+蒸馏模型	zheng liu mo xing	现代热词
+轻量模型	qing liang mo xing	现代热词
+自监督学习	zi jian du xue xi	现代热词
+注意力机制	zhu yi li ji zhi	现代热词
+上下文长度	shang xia wen chang du	现代热词
+最大上下文	zui da shang xia wen	现代热词
+输入长度	shu ru chang du	现代热词
+输出长度	shu chu chang du	现代热词
+并发数	bing fa shu	现代热词
+并发请求	bing fa qing qiu	现代热词
+令牌数	ling pai shu	现代热词
+上下文缓存	shang xia wen huan cun	现代热词
+提示缓存	ti shi huan cun	现代热词
+智能体框架	zhi neng ti kuang jia	现代热词
+单智能体	dan zhi neng ti	现代热词
+插件调用	cha jian diao yong	现代热词
+检索增强生成	jian suo zeng qiang sheng cheng	现代热词
+模型上下文协议	mo xing shang xia wen xie yi	现代热词
+智能体协议	zhi neng ti xie yi	现代热词
+工作流编排	gong zuo liu bian pai	现代热词
+流程编排	liu cheng bian pai	现代热词
+可视化编排	ke shi hua bian pai	现代热词
+自动化流程	zi dong hua liu cheng	现代热词
+自动化办公	zi dong hua ban gong	现代热词
+智能办公	zhi neng ban gong	现代热词
+智能文档	zhi neng wen dang	现代热词
+文档解析	wen dang jie xi	现代热词
+表格识别	biao ge shi bie	现代热词
+语音唤醒	yu yin huan xing	现代热词
+掌纹识别	zhang wen shi bie	现代热词
+姿态识别	zi tai shi bie	现代热词
+拍照搜题	pai zhao sou ti	现代热词
+作业批改	zuo ye pi gai	现代热词
+作文批改	zuo wen pi gai	现代热词
+智能批改	zhi neng pi gai	现代热词
+智能阅卷	zhi neng yue juan	现代热词
+智能客服	zhi neng ke fu	现代热词
+客服机器人	ke fu ji qi ren	现代热词
+智能外呼	zhi neng wai hu	现代热词
+外呼系统	wai hu xi tong	现代热词
+智能质检	zhi neng zhi jian	现代热词
+智能审核	zhi neng shen he	现代热词
+内容审核	nei rong shen he	现代热词
+风险审核	feng xian shen he	现代热词
+智能风控	zhi neng feng kong	现代热词
+广告算法	guang gao suan fa	现代热词
+定价算法	ding jia suan fa	现代热词
+路径优化	lu jing you hua	现代热词
+运筹优化	yun chou you hua	现代热词
+供需匹配	gong xu pi pei	现代热词
+智能排班	zhi neng pai ban	现代热词
+智能仓储	zhi neng cang chu	现代热词
+智慧物流	zhi hui wu liu	现代热词
+智慧供应链	zhi hui gong ying lian	现代热词
+物流跟踪	wu liu gen zong	现代热词
+电子面单	dian zi mian dan	现代热词
+智能快递柜	zhi neng kuai di gui	现代热词
+无人车	wu ren che	现代热词
+无人配送车	wu ren pei song che	现代热词
+配送机器人	pei song ji qi ren	现代热词
+巡检机器人	xun jian ji qi ren	现代热词
+清洁机器人	qing jie ji qi ren	现代热词
+送餐机器人	song can ji qi ren	现代热词
+迎宾机器人	ying bin ji qi ren	现代热词
+陪伴机器人	pei ban ji qi ren	现代热词
+教育机器人	jiao yu ji qi ren	现代热词
+协作机器人	xie zuo ji qi ren	现代热词
+工业软件	gong ye ruan jian	现代热词
+工业大模型	gong ye da mo xing	现代热词
+智能制造	zhi neng zhi zao	现代热词
+黑灯工厂	hei deng gong chang	现代热词
+数字工厂	shu zi gong chang	现代热词
+智慧工厂	zhi hui gong chang	现代热词
+智能工厂	zhi neng gong chang	现代热词
+柔性制造	rou xing zhi zao	现代热词
+柔性生产	rou xing sheng chan	现代热词
+数字化改造	shu zi hua gai zao	现代热词
+数字化转型	shu zi hua zhuan xing	现代热词
+智能化改造	zhi neng hua gai zao	现代热词
+数智化转型	shu zhi hua zhuan xing	现代热词
+国产化替代	guo chan hua ti dai	现代热词
+供应链安全	gong ying lian an quan	现代热词
+零信任架构	ling xin ren jia gou	现代热词
+安全大模型	an quan da mo xing	现代热词
+数据合规	shu ju he gui	现代热词
+个人信息保护	ge ren xin xi bao hu	现代热词
+算法备案	suan fa bei an	现代热词
+深度合成	shen du he cheng	现代热词
+内容标识	nei rong biao shi	现代热词
+人工智能生成内容	ren gong zhi neng sheng cheng nei rong	现代热词
+安全多方计算	an quan duo fang ji suan	现代热词
+联盟链	lian meng lian	现代热词
+智能合约	zhi neng he yue	现代热词
+数字版权	shu zi ban quan	现代热词
+原创保护	yuan chuang bao hu	现代热词
+内容风控	nei rong feng kong	现代热词
+账号安全	zhang hao an quan	现代热词
+设备指纹	she bei zhi wen	现代热词
+滑块验证	hua kuai yan zheng	现代热词
+人机验证	ren ji yan zheng	现代热词
+人脸核验	ren lian he yan	现代热词
+身份核验	shen fen he yan	现代热词
+活体检测	huo ti jian ce	现代热词
+防刷单	fang shua dan	现代热词
+防薅羊毛	fang hao yang mao	现代热词
+交易风控	jiao yi feng kong	现代热词
+支付风控	zhi fu feng kong	现代热词
+账户安全	zhang hu an quan	现代热词
+资金安全	zi jin an quan	现代热词
+合规管理	he gui guan li	现代热词
+可疑交易	ke yi jiao yi	现代热词
+交易监控	jiao yi jian kong	现代热词
+金丝雀发布	jin si que fa bu	现代热词
+端到端测试	duan dao duan ce shi	现代热词
+测试覆盖率	ce shi fu gai lv	现代热词
+代码扫描	dai ma sao miao	现代热词
+分支管理	fen zhi guan li	现代热词
+代码合并	dai ma he bing	现代热词
+合并请求	he bing qing qiu	现代热词
+开源生态	kai yuan sheng tai	现代热词
+开发者生态	kai fa zhe sheng tai	现代热词
+技术大会	ji shu da hui	现代热词
+产品发布会	chan pin fa bu hui	现代热词
+圆桌论坛	yuan zhuo lun tan	现代热词
+分论坛	fen lun tan	现代热词
+媒体沟通会	mei ti gou tong hui	现代热词
+媒体专访	mei ti zhuan fang	现代热词
+官方公告	guan fang gong gao	现代热词
+功能更新	gong neng geng xin	现代热词
+补丁更新	bu ding geng xin	现代热词
+线上故障	xian shang gu zhang	现代热词
+告警通知	gao jing tong zhi	现代热词
+告警收敛	gao jing shou lian	现代热词
+告警风暴	gao jing feng bao	现代热词
+延迟队列	yan chi dui lie	现代热词
+事务消息	shi wu xiao xi	现代热词
+高扩展	gao kuo zhan	现代热词
+可观测	ke guan ce	现代热词
+跨端	kua duan	现代热词
+多端同步	duo duan tong bu	现代热词
+云端同步	yun duan tong bu	现代热词
+端云协同	duan yun xie tong	现代热词
+端云一体	duan yun yi ti	现代热词
+本地优先	ben di you xian	现代热词
+离线优先	li xian you xian	现代热词
+断网可用	duan wang ke yong	现代热词
+离线可用	li xian ke yong	现代热词
+弱网优化	ruo wang you hua	现代热词
+秒开	miao kai	现代热词
+首屏加载	shou ping jia zai	现代热词
+包体积	bao ti ji	现代热词
+安装包体积	an zhuang bao ti ji	现代热词
+崩溃率	beng kui lv	现代热词
+无崩溃	wu beng kui	现代热词
+掉帧率	diao zhen lv	现代热词
+触控延迟	chu kong yan chi	现代热词
+输入延迟	shu ru yan chi	现代热词
+双拼输入法	shuang pin shu ru fa	现代热词
+滑行输入	hua xing shu ru	现代热词
+展开候选	zhan kai hou xuan	现代热词
+剪贴板管理	jian tie ban guan li	现代热词
+短语输入	duan yu shu ru	现代热词
+表情输入	biao qing shu ru	现代热词
+颜文字	yan wen zi	现代热词
+快捷短语	kuai jie duan yu	现代热词
+拼音纠错	pin yin jiu cuo	现代热词
+错音提示	cuo yin ti shi	现代热词
+联想输入	lian xiang shu ru	现代热词
+下一词预测	xia yi ci yu ce	现代热词
+整句输入	zheng ju shu ru	现代热词
+长句输入	chang ju shu ru	现代热词
+混合输入	hun he shu ru	现代热词
+模糊音	mo hu yin	现代热词
+自定义词库	zi ding yi ci ku	现代热词
+用户词库	yong hu ci ku	现代热词
+个人词库	ge ren ci ku	现代热词
+输入统计	shu ru tong ji	现代热词
+打字统计	da zi tong ji	现代热词
+运动搭子	yun dong da zi	现代热词
+已读不回	yi du bu hui	现代热词
+意念回复	yi nian hui fu	现代热词
+花式打卡	hua shi da ka	现代热词
+沉浸式演出	chen jin shi yan chu	现代热词
+互动演出	hu dong yan chu	现代热词
+实景演出	shi jing yan chu	现代热词
+腰旗橄榄球	yao qi gan lan qiu	现代热词
+城市骑行	cheng shi qi xing	现代热词
+飞钓	fei diao	现代热词
+路亚	lu ya	现代热词
+室内攀岩	shi nei pan yan	现代热词
+双板滑雪	shuang ban hua xue	现代热词
+新中式茶饮	xin zhong shi cha yin	现代热词
+新中式穿搭	xin zhong shi chuan da	现代热词
+汉服体验	han fu ti yan	现代热词
+约拍	yue pai	现代热词
+形象照	xing xiang zhao	现代热词
+结婚登记照	jie hun deng ji zhao	现代热词
+亲子照	qin zi zhao	现代热词
+宠物摄影	chong wu she ying	现代热词
+酱香拿铁	jiang xiang na tie	现代热词
+冰美式	bing mei shi	现代热词
+澳白	ao bai	现代热词
+手冲咖啡	shou chong ka fei	现代热词
+精品咖啡	jing pin ka fei	现代热词
+挂耳咖啡	gua er ka fei	现代热词
+冻干咖啡	dong gan ka fei	现代热词
+纯茶	chun cha	现代热词
+轻乳茶	qing ru cha	现代热词
+鲜奶茶	xian nai cha	现代热词
+气泡水	qi pao shui	现代热词
+无糖茶	wu tang cha	现代热词
+东鹏特饮	dong peng te yin	现代热词
+低温酸奶	di wen suan nai	现代热词
+常温酸奶	chang wen suan nai	现代热词
+巴氏鲜奶	ba shi xian nai	现代热词
+植物奶	zhi wu nai	现代热词
+燕麦奶	yan mai nai	现代热词
+零添加	ling tian jia	现代热词
+零蔗糖	ling zhe tang	现代热词
+减盐	jian yan	现代热词
+减糖	jian tang	现代热词
+轻食	qing shi	现代热词
+健康餐	jian kang can	现代热词
+半成品菜	ban cheng pin cai	现代热词
+快手菜	kuai shou cai	现代热词
+自热火锅	zi re huo guo	现代热词
+自热米饭	zi re mi fan	现代热词
+外卖红包	wai mai hong bao	现代热词
+神券	shen quan	现代热词
+膨胀红包	peng zhang hong bao	现代热词
+拼好饭	pin hao fan	现代热词
+团购套餐	tuan gou tao can	现代热词
+四人餐	si ren can	现代热词
+抵扣券	di kou quan	现代热词
+秒杀券	miao sha quan	现代热词
+试喝	shi he	现代热词
+新品试吃	xin pin shi chi	现代热词
+限量发售	xian liang fa shou	现代热词
+冰箱贴	bing xiang tie	现代热词
+按动笔	an dong bi	现代热词
+活页本	huo ye ben	现代热词
+日程本	ri cheng ben	现代热词
+小城旅游	xiao cheng lv you	现代热词
+乡村游	xiang cun you	现代热词
+周末游	zhou mo you	现代热词
+长途游	chang tu you	现代热词
+入境游	ru jing you	现代热词
+跟团游	gen tuan you	现代热词
+定制游	ding zhi you	现代热词
+私家团	si jia tuan	现代热词
+小包团	xiao bao tuan	现代热词
+多日游	duo ri you	现代热词
+亲子游	qin zi you	现代热词
+研学游	yan xue you	现代热词
+康养游	kang yang you	现代热词
+红色旅游	hong se lv you	现代热词
+工业旅游	gong ye lv you	现代热词
+夜间旅游	ye jian lv you	现代热词
+夜经济	ye jing ji	现代热词
+文旅融合	wen lv rong he	现代热词
+拍照点	pai zhao dian	现代热词
+露营基地	lu ying ji di	现代热词
+房车营地	fang che ying di	现代热词
+渔家乐	yu jia le	现代热词
+胶囊旅馆	jiao nang lv guan	现代热词
+接送机	jie song ji	现代热词
+租车自驾	zu che zi jia	现代热词
+异地还车	yi di hai che	现代热词
+自驾路线	zi jia lu xian	现代热词
+景观公路	jing guan gong lu	现代热词
+网红公路	wang hong gong lu	现代热词
+海岛游	hai dao you	现代热词
+电子签	dian zi qian	现代热词
+申根签	shen gen qian	现代热词
+海关申报	hai guan shen bao	现代热词
+退税购物	tui shui gou wu	现代热词
+日上免税	ri shang mian shui	现代热词
+机场免税	ji chang mian shui	现代热词
+在线值机	zai xian zhi ji	现代热词
+升舱	sheng cang	现代热词
+民宿预订	min su yu ding	现代热词
+门票预订	men piao yu ding	现代热词
+景区门票	jing qu men piao	现代热词
+免预约	mian yu yue	现代热词
+实名预约	shi ming yu yue	现代热词
+精简护肤	jing jian hu fu	现代热词
+敏感肌	min gan ji	现代热词
+油痘肌	you dou ji	现代热词
+混油皮	hun you pi	现代热词
+混干皮	hun gan pi	现代热词
+屏障修护	ping zhang xiu hu	现代热词
+抗初老	kang chu lao	现代热词
+物理防晒	wu li fang shai	现代热词
+化学防晒	hua xue fang shai	现代热词
+防晒喷雾	fang shai pen wu	现代热词
+唇釉	chun you	现代热词
+唇泥	chun ni	现代热词
+卸妆膏	xie zhuang gao	现代热词
+颈霜	jing shuang	现代热词
+贴片面膜	tie pian mian mo	现代热词
+涂抹面膜	tu mo mian mo	现代热词
+面膜仪	mian mo yi	现代热词
+刷酸	shua suan	现代热词
+轻医美	qing yi mei	现代热词
+重医美	zhong yi mei	现代热词
+再生材料	zai sheng cai liao	现代热词
+胶原蛋白填充	jiao yuan dan bai tian chong	现代热词
+美白牙	mei bai ya	现代热词
+种植牙	zhong zhi ya	现代热词
+隐形牙套	yin xing ya tao	现代热词
+牙齿矫正	ya chi jiao zheng	现代热词
+头皮护理	tou pi hu li	现代热词
+挂耳染	gua er ran	现代热词
+穿戴甲	chuan dai jia	现代热词
+美睫	mei jie	现代热词
+嫁接睫毛	jia jie jie mao	现代热词
+半永久	ban yong jiu	现代热词
+无火香薰	wu huo xiang xun	现代热词
+香水小样	xiang shui xiao yang	现代热词
+腾讯会议	teng xun hui yi	现代热词
+石墨文档	shi mo wen dang	现代热词
+有道云笔记	you dao yun bi ji	现代热词
+夸克网盘	kua ke wang pan	现代热词
+必剪	bi jian	现代热词
+快影	kuai ying	现代热词
+快剪辑	kuai jian ji	现代热词
+醒图	xing tu	现代热词
+轻颜相机	qing yan xiang ji	现代热词
+黄油相机	huang you xiang ji	现代热词
+无他相机	wu ta xiang ji	现代热词
+同程	tong cheng	现代热词
+盒马鲜生	he ma xian sheng	现代热词
+朴朴超市	pu pu chao shi	现代热词
+便利蜂	bian li feng	现代热词
+喜士多	xi shi duo	现代热词
+见福	jian fu	现代热词
+唐久	tang jiu	现代热词
+红旗连锁	hong qi lian suo	现代热词
+五星电器	wu xing dian qi	现代热词
+名创优品	ming chuang you pin	现代热词
+蕉下	jiao xia	现代热词
+蕉内	jiao nei	现代热词
+曼妮芬	man ni fen	现代热词
+安莉芳	an li fang	现代热词
+歌瑞尔	ge rui er	现代热词
+芬腾	fen teng	现代热词
+南极人	nan ji ren	现代热词
+太平鸟女装	tai ping niao nv zhuang	现代热词
+伊芙丽	yi fu li	现代热词
+立白	li bai	现代热词
+雕牌	diao pai	现代热词
+纳爱斯	na ai si	现代热词
+菲洛嘉	fei luo jia	现代热词
+修丽可	xiu li ke	现代热词
+玉泽	yu ze	现代热词
+丸美	wan mei	现代热词
+相宜本草	xiang yi ben cao	现代热词
+韩束	han shu	现代热词
+一叶子	yi ye zi	现代热词
+膜法世家	mo fa shi jia	现代热词
+完美日记	wan mei ri ji	现代热词
+花西子	hua xi zi	现代热词
+彩棠	cai tang	现代热词
+橘朵	ju duo	现代热词
+酵色	jiao se	现代热词
+尔木萄	er mu tao	现代热词
+稚优泉	zhi you quan	现代热词
+玛丽黛佳	ma li dai jia	现代热词
+半亩花田	ban mu hua tian	现代热词
+傲本	ao ben	现代热词
+洁柔	jie rou	现代热词
+得宝	de bao	现代热词
+高洁丝	gao jie si	现代热词
+帮宝适	bang bao shi	现代热词
+雀氏	que shi	现代热词
+洗衣凝珠	xi yi ning zhu	现代热词
+厨房纸	chu fang zhi	现代热词
+洗脸巾	xi lian jin	现代热词
+一次性内裤	yi ci xing nei ku	现代热词
+智能体电商	zhi neng ti dian shang	现代热词
+智能体开发	zhi neng ti kai fa	现代热词
+智能体商店	zhi neng ti shang dian	现代热词
+大模型落地	da mo xing luo di	现代热词
+大模型商业化	da mo xing shang ye hua	现代热词
+大模型价格战	da mo xing jia ge zhan	现代热词
+算力荒	suan li huang	现代热词
+算力券	suan li quan	现代热词
+模型即服务	mo xing ji fu wu	现代热词
+数据飞轮	shu ju fei lun	现代热词
+数据闭环	shu ju bi huan	现代热词
+数据壁垒	shu ju bi lei	现代热词
+数据孤岛	shu ju gu dao	现代热词
+实时数仓	shi shi shu cang	现代热词
+指标平台	zhi biao ping tai	现代热词
+经营分析	jing ying fen xi	现代热词
+商业分析	shang ye fen xi	现代热词
+可视化看板	ke shi hua kan ban	现代热词
+实时看板	shi shi kan ban	现代热词
+自助分析	zi zhu fen xi	现代热词
+用户分层	yong hu fen ceng	现代热词
+用户标签	yong hu biao qian	现代热词
+画像平台	hua xiang ping tai	现代热词
+广告引擎	guang gao yin qing	现代热词
+检索引擎	jian suo yin qing	现代热词
+决策引擎	jue ce yin qing	现代热词
+风控引擎	feng kong yin qing	现代热词
+策略引擎	ce lve yin qing	现代热词
+调度平台	diao du ping tai	现代热词
+任务平台	ren wu ping tai	现代热词
+算法平台	suan fa ping tai	现代热词
+模型平台	mo xing ping tai	现代热词
+机器学习平台	ji qi xue xi ping tai	现代热词
+算法工程师	suan fa gong cheng shi	现代热词
+数据工程师	shu ju gong cheng shi	现代热词
+提示词工程师	ti shi ci gong cheng shi	现代热词
+大模型工程师	da mo xing gong cheng shi	现代热词
+人工智能工程师	ren gong zhi neng gong cheng shi	现代热词
+应用工程师	ying yong gong cheng shi	现代热词
+后端工程师	hou duan gong cheng shi	现代热词
+客户端工程师	ke hu duan gong cheng shi	现代热词
+安卓工程师	an zhuo gong cheng shi	现代热词
+苹果工程师	ping guo gong cheng shi	现代热词
+运维工程师	yun wei gong cheng shi	现代热词
+安全工程师	an quan gong cheng shi	现代热词
+算法专家	suan fa zhuan jia	现代热词
+产品专家	chan pin zhuan jia	现代热词
+运营专家	yun ying zhuan jia	现代热词
+增长负责人	zeng zhang fu ze ren	现代热词
+业务负责人	ye wu fu ze ren	现代热词
+技术负责人	ji shu fu ze ren	现代热词
+团队负责人	tuan dui fu ze ren	现代热词
+部门负责人	bu men fu ze ren	现代热词
+直线经理	zhi xian jing li	现代热词
+跨部门协作	kua bu men xie zuo	现代热词
+横向协作	heng xiang xie zuo	现代热词
+远程协作	yuan cheng xie zuo	现代热词
+异步协作	yi bu xie zuo	现代热词
+文档协作	wen dang xie zuo	现代热词
+会议协作	hui yi xie zuo	现代热词
+需求对齐	xu qiu dui qi	现代热词
+目标对齐	mu biao dui qi	现代热词
+信息同步	xin xi tong bu	现代热词
+月会	yue hui	现代热词
+复盘会	fu pan hui	现代热词
+结项会	jie xiang hui	现代热词
+团建活动	tuan jian huo dong	现代热词
+员工关怀	yuan gong guan huai	现代热词
+新人培训	xin ren pei xun	现代热词
+晋升答辩	jin sheng da bian	现代热词
+竞业协议	jing ye xie yi	现代热词
+弹性打卡	tan xing da ka	现代热词
+远程打卡	yuan cheng da ka	现代热词
+陪产假	pei chan jia	现代热词
+育儿假	yu er jia	现代热词
+带薪年假	dai xin nian jia	现代热词
+团建经费	tuan jian jing fei	现代热词
+零食柜	ling shi gui	现代热词
+独立工位	du li gong wei	现代热词
+开放工位	kai fang gong wei	现代热词
+共享工位	gong xiang gong wei	现代热词
+联合办公	lian he ban gong	现代热词
+共享办公	gong xiang ban gong	现代热词
+灵活办公	ling huo ban gong	现代热词
+办公室政治	ban gong shi zheng zhi	现代热词
+向上管理	xiang shang guan li	现代热词
+向下管理	xiang xia guan li	现代热词
+平级沟通	ping ji gou tong	现代热词
+职场沟通	zhi chang gou tong	现代热词
+职场社交	zhi chang she jiao	现代热词
+职场老人	zhi chang lao ren	现代热词
+带薪摸鱼	dai xin mo yu	现代热词
+摸鱼时间	mo yu shi jian	现代热词
+上班搭子	shang ban da zi	现代热词
+早八	zao ba	现代热词
+调休上班	tiao xiu shang ban	现代热词
+年假旅行	nian jia lv xing	现代热词
+互联网搭子	hu lian wang da zi	现代热词
+赛博许愿	sai bo xu yuan	现代热词
+赛博祈福	sai bo qi fu	现代热词
+赛博烧香	sai bo shao xiang	现代热词
+电子玄学	dian zi xuan xue	现代热词
+脆皮打工人	cui pi da gong ren	现代热词
+早八人	zao ba ren	现代热词
+晚八人	wan ba ren	现代热词
+熬夜党	ao ye dang	现代热词
+熬夜冠军	ao ye guan jun	现代热词
+早睡挑战	zao shui tiao zhan	现代热词
+睡眠经济	shui mian jing ji	现代热词
+情绪管理	qing xu guan li	现代热词
+互联网文学	hu lian wang wen xue	现代热词
+凡尔赛文学	fan er sai wen xue	现代热词
+茶言茶语	cha yan cha yu	现代热词
+键盘侠	jian pan xia	现代热词
+账号封禁	zhang hao feng jin	现代热词
+弹幕区	dan mu qu	现代热词
+神评	shen ping	现代热词
+朋友圈可见	peng you quan ke jian	现代热词
+仅三天可见	jin san tian ke jian	现代热词
+分组可见	fen zu ke jian	现代热词
+屏蔽朋友圈	ping bi peng you quan	现代热词
+删除好友	shan chu hao you	现代热词
+拉黑好友	la hei hao you	现代热词
+添加好友	tian jia hao you	现代热词
+好友申请	hao you shen qing	现代热词
+二维码名片	er wei ma ming pian	现代热词
+微信群聊	wei xin qun liao	现代热词
+群接龙	qun jie long	现代热词
+团购接龙	tuan gou jie long	现代热词
+报名接龙	bao ming jie long	现代热词
+群收款	qun shou kuan	现代热词
+群红包	qun hong bao	现代热词
+拼手气红包	pin shou qi hong bao	现代热词
+定向红包	ding xiang hong bao	现代热词
+口令红包	kou ling hong bao	现代热词
+视频红包	shi pin hong bao	现代热词
+电子红包	dian zi hong bao	现代热词
+微信转账	wei xin zhuan zhang	现代热词
+动态红包封面	dong tai hong bao feng mian	现代热词
+微信状态	wei xin zhuang tai	现代热词
+引用回复	yin yong hui fu	现代热词
+语音条	yu yin tiao	现代热词
+群语音	qun yu yin	现代热词
+远程开机	yuan cheng kai ji	现代热词
+远程唤醒	yuan cheng huan xing	现代热词
+远程打印	yuan cheng da yin	现代热词
+云打印	yun da yin	现代热词
+无线打印	wu xian da yin	现代热词
+近场通信	jin chang tong xin	现代热词
+多屏协同	duo ping xie tong	现代热词
+智慧互联	zhi hui hu lian	现代热词
+无缝流转	wu feng liu zhuan	现代热词
+跨设备协同	kua she bei xie tong	现代热词
+跨设备复制	kua she bei fu zhi	现代热词
+通用剪贴板	tong yong jian tie ban	现代热词
+华为分享	hua wei fen xiang	现代热词
+小米互传	xiao mi hu chuan	现代热词
+隔空播放	ge kong bo fang	现代热词
+无线传屏	wu xian chuan ping	现代热词
+镜像投屏	jing xiang tou ping	现代热词
+扩展屏	kuo zhan ping	现代热词
+双屏协同	shuang ping xie tong	现代热词
+桌面模式	zhuo mian mo shi	现代热词
+电脑模式	dian nao mo shi	现代热词
+车机模式	che ji mo shi	现代热词
+儿童模式	er tong mo shi	现代热词
+老人模式	lao ren mo shi	现代热词
+简易模式	jian yi mo shi	现代热词
+极简模式	ji jian mo shi	现代热词
+大字模式	da zi mo shi	现代热词
+无障碍模式	wu zhang ai mo shi	现代热词
+屏幕朗读	ping mu lang du	现代热词
+实时转写	shi shi zhuan xie	现代热词
+提醒事项	ti xing shi xiang	现代热词
+日历提醒	ri li ti xing	现代热词
+应用限额	ying yong xian e	现代热词
+应用锁	ying yong suo	现代热词
+应用分身	ying yong fen shen	现代热词
+系统分身	xi tong fen shen	现代热词
+隐私保险箱	yin si bao xian xiang	现代热词
+私密相册	si mi xiang ce	现代热词
+加密相册	jia mi xiang ce	现代热词
+最近删除	zui jin shan chu	现代热词
+换机克隆	huan ji ke long	现代热词
+一键换机	yi jian huan ji	现代热词
+开放麦	kai fang mai	现代热词
+沉浸式戏剧	chen jin shi xi ju	现代热词
+电影票根	dian ying piao gen	现代热词
+电影周边	dian ying zhou bian	现代热词
+集章	ji zhang	现代热词
+文创印章	wen chuang yin zhang	现代热词
+环球影城	huan qiu ying cheng	现代热词
+方特	fang te	现代热词
+室内乐园	shi nei le yuan	现代热词
+蹦床公园	beng chuang gong yuan	现代热词
+攀岩馆	pan yan guan	现代热词
+卡丁车场	ka ding che chang	现代热词
+射箭馆	she jian guan	现代热词
+密室馆	mi shi guan	现代热词
+剧本杀店	ju ben sha dian	现代热词
+电竞馆	dian jing guan	现代热词
+影院酒店	ying yuan jiu dian	现代热词
+温泉酒店	wen quan jiu dian	现代热词
+康养小镇	kang yang xiao zhen	现代热词
+文旅小镇	wen lv xiao zhen	现代热词
+网红景点	wang hong jing dian	现代热词
+网红城市	wang hong cheng shi	现代热词
+淄博烧烤	zi bo shao kao	现代热词
+天水麻辣烫	tian shui ma la tang	现代热词
+哈尔滨冰雪	ha er bin bing xue	现代热词
+尔滨	er bin	现代热词
+冰雪大世界	bing xue da shi jie	现代热词
+冰雪游	bing xue you	现代热词
+避寒游	bi han you	现代热词
+避暑游	bi shu you	现代热词
+康养旅居	kang yang lv ju	现代热词
+数字游民	shu zi you min	现代热词
+数字游民社区	shu zi you min she qu	现代热词
+慢旅行	man lv xing	现代热词
+智能屏	zhi neng ping	现代热词
+智能投影	zhi neng tou ying	现代热词
+蓝牙音箱	lan ya yin xiang	现代热词
+智能窗帘	zhi neng chuang lian	现代热词
+电动窗帘	dian dong chuang lian	现代热词
+智能晾衣架	zhi neng liang yi jia	现代热词
+电动晾衣架	dian dong liang yi jia	现代热词
+智能鞋柜	zhi neng xie gui	现代热词
+智能衣柜	zhi neng yi gui	现代热词
+智能镜子	zhi neng jing zi	现代热词
+智能魔镜	zhi neng mo jing	现代热词
+智能垃圾桶	zhi neng la ji tong	现代热词
+感应垃圾桶	gan ying la ji tong	现代热词
+智能水龙头	zhi neng shui long tou	现代热词
+感应水龙头	gan ying shui long tou	现代热词
+智能花洒	zhi neng hua sa	现代热词
+恒温花洒	heng wen hua sa	现代热词
+智能浴霸	zhi neng yu ba	现代热词
+风暖浴霸	feng nuan yu ba	现代热词
+智能热水器	zhi neng re shui qi	现代热词
+零冷水	ling leng shui	现代热词
+空气能热水器	kong qi neng re shui qi	现代热词
+中央新风	zhong yang xin feng	现代热词
+无线吸尘器	wu xian xi chen qi	现代热词
+蒸汽拖把	zheng qi tuo ba	现代热词
+电动拖把	dian dong tuo ba	现代热词
+擦窗机器人	ca chuang ji qi ren	现代热词
+擦窗机	ca chuang ji	现代热词
+智能晾衣机	zhi neng liang yi ji	现代热词
+智能猫砂盆	zhi neng mao sha pen	现代热词
+自动猫砂盆	zi dong mao sha pen	现代热词
+宠物喂食器	chong wu wei shi qi	现代热词
+自动喂食器	zi dong wei shi qi	现代热词
+宠物饮水机	chong wu yin shui ji	现代热词
+宠物烘干箱	chong wu hong gan xiang	现代热词
+宠物吹水机	chong wu chui shui ji	现代热词
+智能宠物用品	zhi neng chong wu yong pin	现代热词
+宠物智能用品	chong wu zhi neng yong pin	现代热词
+豆腐猫砂	dou fu mao sha	现代热词
+膨润土猫砂	peng run tu mao sha	现代热词
+混合猫砂	hun he mao sha	现代热词
+冻干粮	dong gan liang	现代热词
+烘焙粮	hong bei liang	现代热词
+风干粮	feng gan liang	现代热词
+主食罐	zhu shi guan	现代热词
+零食罐	ling shi guan	现代热词
+宠物零食	chong wu ling shi	现代热词
+猫抓板	mao zhua ban	现代热词
+猫爬架	mao pa jia	现代热词
+宠物窝	chong wu wo	现代热词
+宠物垫	chong wu dian	现代热词
+宠物背包	chong wu bei bao	现代热词
+宠物推车	chong wu tui che	现代热词
+宠物航空箱	chong wu hang kong xiang	现代热词
+宠物尿垫	chong wu niao dian	现代热词
+宠物湿巾	chong wu shi jin	现代热词
+宠物沐浴露	chong wu mu yu lu	现代热词
+宠物驱虫	chong wu qu chong	现代热词
+体内驱虫	ti nei qu chong	现代热词
+体外驱虫	ti wai qu chong	现代热词
+猫三联	mao san lian	现代热词
+犬三联	quan san lian	现代热词
+宠物疫苗	chong wu yi miao	现代热词
+宠物保险	chong wu bao xian	现代热词
+网络机顶盒	wang luo ji ding he	现代热词
+智能盒子	zhi neng he zi	现代热词
+子母路由	zi mu lu you	现代热词
+分布式路由	fen bu shi lu you	现代热词
+全屋路由	quan wu lu you	现代热词
+电力猫	dian li mao	现代热词
+物联网卡	wu lian wang ka	现代热词
+保号套餐	bao hao tao can	现代热词
+大流量套餐	da liu liang tao can	现代热词
+老年卡	lao nian ka	现代热词
+亲情号	qin qing hao	现代热词
+亲情网	qin qing wang	现代热词
+家庭套餐	jia ting tao can	现代热词
+宽带续费	kuan dai xu fei	现代热词
+话费充值	hua fei chong zhi	现代热词
+流量充值	liu liang chong zhi	现代热词
+话费账单	hua fei zhang dan	现代热词
+视频彩铃	shi pin cai ling	现代热词
+独立组网	du li zu wang	现代热词
+非独立组网	fei du li zu wang	现代热词
+应急通信	ying ji tong xin	现代热词
+应急呼叫	ying ji hu jiao	现代热词
+跌倒检测	die dao jian ce	现代热词
+血氧监测	xue yang jian ce	现代热词
+睡眠监测	shui mian jian ce	现代热词
+压力监测	ya li jian ce	现代热词
+体温监测	ti wen jian ce	现代热词
+动态血糖	dong tai xue tang	现代热词
+健康手表	jian kang shou biao	现代热词
+运动手表	yun dong shou biao	现代热词
+老人手表	lao ren shou biao	现代热词
+定位手表	ding wei shou biao	现代热词
+智能戒指	zhi neng jie zhi	现代热词
+智能指环	zhi neng zhi huan	现代热词
+智能项链	zhi neng xiang lian	现代热词
+智能首饰	zhi neng shou shi	现代热词
+智能服装	zhi neng fu zhuang	现代热词
+智能跑鞋	zhi neng pao xie	现代热词
+智能鞋垫	zhi neng xie dian	现代热词
+智能护腰	zhi neng hu yao	现代热词
+智能护膝	zhi neng hu xi	现代热词
+智能护眼	zhi neng hu yan	现代热词
+智能按摩	zhi neng an mo	现代热词
+智能艾灸	zhi neng ai jiu	现代热词
+智能拔罐	zhi neng ba guan	现代热词
+智能泡脚桶	zhi neng pao jiao tong	现代热词
+按摩泡脚桶	an mo pao jiao tong	现代热词

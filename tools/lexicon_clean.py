@@ -255,6 +255,9 @@ PROJECT_NETWORK_SLANG_MIN = 36_000
 PROJECT_NETWORK_SLANG_SHORT_FLOOR = 12_000
 PROJECT_LATEST_COMMON_MIN = 40_000
 PROJECT_LATEST_COMMON_SHORT_FLOOR = 14_000
+PROJECT_MODERN_HOT_MIN = 16_000
+PROJECT_MODERN_HOT_SHORT_FLOOR = 8_000
+PROJECT_COMMON_IDIOM_MIN = 12_000
 
 # 类别语义先验：只做粗粒度的领域/用法倾斜，不替代词频。
 # 同一类别内完全由 wordfreq zipf 决定相对顺序；新增词条无需再手写权重档位。
@@ -262,12 +265,14 @@ CATEGORY_PRIOR: dict[str, float] = {
     "人名": 0.6,
     "联想短语": 1.2,
     "成语": 4.0,
+    "常用成语": 4.0,
     "常用短语": 1.0,
     "地名": 1.0,
     "品牌": 1.8,
     "科技流行": 1.8,
     "网络流行": 1.6,
     "最新常用": 2.0,
+    "现代热词": 1.8,
     "金融经济": 1.8,
     "日常高频": 1.0,
     "日常常用": 1.5,
@@ -335,6 +340,11 @@ def project_auto_weight(word: str, zipf: float, category: str, priority: str = "
     elif category == "最新常用":
         floor = PROJECT_LATEST_COMMON_MIN if len(word) >= 3 else PROJECT_LATEST_COMMON_SHORT_FLOOR
         weight = max(weight, floor)
+    elif category == "现代热词":
+        floor = PROJECT_MODERN_HOT_MIN if len(word) >= 3 else PROJECT_MODERN_HOT_SHORT_FLOOR
+        weight = max(weight, floor)
+    elif category == "常用成语":
+        weight = max(weight, PROJECT_COMMON_IDIOM_MIN)
     return int(round(min(PROJECT_AUTO_MAX, max(PROJECT_AUTO_MIN, weight))))
 
 
