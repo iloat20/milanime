@@ -118,6 +118,7 @@ const RERANK_CACHE_ENTRIES: usize = 16;
 /// 没打切分时，同样覆盖的词典行里最前面留给音节行（最常用的单字）的位置数；其后的音节行和简拼行按权重归并，见 `interleave_initials`。
 const SYLLABLE_ROWS_BEFORE_INITIALS: usize = 3;
 /// 不打切分、首页里有拼满的多音节词时，完整读法的权重乘这个倍数再和补全比，见 `discount_completions_on_first_page`。
+#[allow(dead_code)] // 仍被 vendor 单测引用；运行时已改用对数域常量。
 const COMPLETION_WEIGHT_RATIO: i64 = 6;
 /// 混入 emoji、颜文字时最多按几种读法查。一串数字能拼出几十种读法，每种读法要各查一次 emoji 和颜文字；按候选列表排好先后之后只查前面这几种，最可能的读法总在里面。
 const EXPRESSIVE_READING_LIMIT: usize = 8;
@@ -2998,13 +2999,14 @@ fn discount_completions_on_first_page(
     if !spelled_phrase {
         return false;
     }
-    let ratio = COMPLETION_WEIGHT_RATIO;
+    // 定点对数概率域：完整读法乘 6 等价于加 round(1000*ln(6)) = 1792。
+    const COMPLETION_LOG_BOOST_Q: i64 = 1792;
     let key = |item: &WordItem| {
         let discounted = !item.fuzzy && completion(item);
-        let scaled = match (discounted, item.weight >= 0) {
-            (false, _) => item.weight.saturating_mul(ratio),
-            (true, true) => item.weight,
-            (true, false) => item.weight.saturating_mul(ratio).saturating_mul(ratio),
+        let scaled = if discounted {
+            item.weight
+        } else {
+            item.weight.saturating_add(COMPLETION_LOG_BOOST_Q)
         };
         (item.fuzzy, Reverse(scaled), discounted)
     };

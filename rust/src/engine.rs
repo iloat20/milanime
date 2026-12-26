@@ -30,7 +30,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_4_21";
+pub const DICT_CONTENT_ID: &str = "dict-v2_4_22";
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -674,6 +674,11 @@ pub fn init(dict_dir: &str) -> bool {
     if already_inited {
         return true;
     }
+    // 阈值表与 `.qj` 权重编码版本必须一起升级；不匹配时在调试构建立即暴露。
+    debug_assert_eq!(
+        crate::engine_policy::PRODUCTION_POLICY.weight_encoding_version,
+        msime_engine::weight_codec::STATIC_WEIGHT_ENCODING_VERSION,
+    );
 
     let resources = Path::new(dict_dir);
     // dict_dir 约定为 <filesDir>/dict，父目录即应用私有目录
@@ -3294,13 +3299,23 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
             // 避免 xie'x'e 这种已被纠正成「谢谢」的输入被「写的」这类更高频错词抢走。
             // v0.9.197：只有原候选本身是真实词典词时才保护它（如 xie'x'e 已被纠正为「谢谢」）；
             // 原串不可切分时常见「地球牛市」这类整句拼接噪声，不能拿它的虚高 LM 分数挡住正确纠错词。
+            // v0.9.207：词典行权重为定点对数概率，原「词频 ≥3 倍」等价于对数差
+            // ≥ ln(3)*1000 = 1099；整句生成行的 weight 是带词长奖励的路径分（非纯对数），
+            // 保留原有线性比值口径，避免改变整句间比较语义。
+            const LOG_RATIO_3_Q: i64 = 1099;
+            let both_dict = orig_has_strong_dict_word && is_dict_word(top);
+            let too_weak = if both_dict {
+                score.saturating_sub(orig_score) < LOG_RATIO_3_Q
+            } else {
+                score < orig_score.saturating_mul(3)
+            };
             if invalid_input
                 && orig_has_strong_dict_word
                 && collapsed_original != Some(variant)
                 && orig_top_han.as_deref().is_some_and(|w| {
                     w != top.word.as_str() && w.chars().count() == target_len
                 })
-                && score < orig_score.saturating_mul(3)
+                && too_weak
             {
                 continue;
             }
@@ -3321,9 +3336,16 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
             }
             // 末尾重复字母笔误：删掉多打字母的变体是唯一高置信读法；只要其词频不弱于字面句的一半，
             // 就锁定它，避免后续换位变体凭略高的整句 LM 权重（jintiantianqizhenhaoo）抢走 best。
+            // 原「不弱于一半」：词典对词典在对数域为 orig - score <= 693；
+            // 涉及整句路径分时保留原线性 2 倍比较。
+            let within_half = if orig_has_strong_dict_word && is_dict_word(top) {
+                score >= orig_score.saturating_sub(693)
+            } else {
+                score.saturating_mul(2) >= orig_score
+            };
             if is_collapsed
                 && score > 0
-                && (orig_score == i64::MIN || score.saturating_mul(2) >= orig_score)
+                && (orig_score == i64::MIN || within_half)
             {
                 break;
             }
@@ -3338,11 +3360,23 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
         // v0.9.95：末尾重复字母笔误（变体=原串删最后一个重复字母）与 CandidateRanker 的「精确音节长度优先」
         // 口径一致：正确整句与带语气词尾的错串词频接近时（≥0.5 倍）也接受，避免 …真好哦 压住 …真好。
         let collapsed_variant = collapsed_original == Some(best_variant.as_str());
+        // 词典对词典：对数域 3 倍 ↔ +1099，一半 ↔ -693；涉及整句路径分保留线性比较。
+        let best_both_dict = orig_has_strong_dict_word && best_top_is_dictionary;
+        let best_clearly_better = if best_both_dict {
+            best_score.saturating_sub(orig_score) >= 1099
+        } else {
+            best_score >= orig_score.saturating_mul(3)
+        };
+        let collapsed_not_worse = if best_both_dict {
+            best_score >= orig_score.saturating_sub(693)
+        } else {
+            best_score.saturating_mul(2) >= orig_score
+        };
         let clearly_better = orig_score == i64::MIN
             || (orig_score >= 0
-                && best_score >= orig_score.saturating_mul(3)
+                && best_clearly_better
                 && (!orig_has_strong_dict_word || best_top_is_dictionary))
-            || (collapsed_variant && orig_score >= 0 && best_score.saturating_mul(2) >= orig_score)
+            || (collapsed_variant && orig_score >= 0 && collapsed_not_worse)
             || (collapsed_variant && best_top_is_dictionary && best_score > 0)
             || (invalid_input && best_top_is_dictionary && best_score > orig_score && best_score > 0)
             || (invalid_input && best_top_is_dictionary && !orig_has_strong_dict_word && best_score > 0)

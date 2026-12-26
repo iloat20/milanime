@@ -23,7 +23,8 @@ use crate::place_names::PLACE_NAMES;
 const SIDE_LIMIT: usize = 8;
 /// 参与组合的单侧词最低词频权重：过滤词典里的负权/低频同音词（如 `senhuo` 的「森或」-1572），
 /// 避免与高频词交叉出「森或官方」这类低质组合盖过原有模糊音首选。
-const MIN_COMPONENT_WEIGHT: i64 = 1_000;
+// v0.9.207：q(raw 1,000) = 6909（log1p_milli_v1）。
+const MIN_COMPONENT_WEIGHT: i64 = 6_909;
 /// 最多返回多少条组合短语给快照层。
 const COMBO_LIMIT: usize = 12;
 /// 稀疏 bigram 分数权重（与引擎整句解码的 bigram_weight 同量级）。
@@ -33,7 +34,7 @@ const BIGRAM_WEIGHT: f64 = 2.0;
 const PLACE_BONUS: f64 = 2.0;
 /// 词库整词词频达到该阈值时，纯声母输入已由词库完整命中（如 g'l'd'q→格力电器），
 /// 缩写组合层不再用「地名+高频词」合成候选覆盖它。
-const MIN_FULL_WORD_OVERRIDE_WEIGHT: i64 = 1_000;
+const MIN_FULL_WORD_OVERRIDE_WEIGHT: i64 = 6_909;
 
 #[derive(Clone)]
 struct SpanWord {
@@ -274,7 +275,7 @@ fn build_multiword_combos(
                 if wchars < 2 {
                     continue;
                 }
-                let ww = (w.weight.max(1) as f64).ln();
+                let ww = crate::candidate_ranker::static_log_score(w.weight);
                 let wplace = is_place_name(&w.word);
                 for prev in &dp[start] {
                     if prev.word_count >= MAX_COMBO_WORDS {
@@ -437,7 +438,7 @@ pub(crate) fn build_abbrev_phrases(
             if l.word.chars().count() < 2 {
                 continue;
             }
-            let lw = (l.weight.max(1) as f64).ln();
+            let lw = crate::candidate_ranker::static_log_score(l.weight);
             for r in &right_words {
                 if r.word.chars().count() < 2 {
                     continue;
@@ -447,7 +448,7 @@ pub(crate) fn build_abbrev_phrases(
                 if chars < 2 || chars > 6 {
                     continue;
                 }
-                let mut score = lw + (r.weight.max(1) as f64).ln();
+                let mut score = lw + crate::candidate_ranker::static_log_score(r.weight);
                 if let Some(table) = bigram {
                     let b = table.bigram(&l.word, &r.word) as f64;
                     if b > 0.0 {

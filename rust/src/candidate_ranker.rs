@@ -41,7 +41,8 @@ pub fn is_pure_han(text: &str) -> bool {
 
 /// v0.9.205：用户学习采用「Dirichlet–多项后验 + 贝叶斯证据」融合。
 ///
-/// 系统分仍是 Laplace 平滑后的对数词频 `ln(1+weight)`；用户只选 1 次时对数似然比
+/// 系统分是离线写入 `.qj` 的定点对数概率 `weight / 1000`（`log1p_milli_v1`），
+/// 热路径不再对静态词频做 `ln` 二次压缩；用户只选 1 次时对数似然比
 /// 为 0，只保留有界对数增益（约 1.4×，防止误触一次就压过常用词）；随着累计/衰减后
 /// 的有效次数增长，按 Dirichlet 先验（Jeffreys α=0.5）对系统先验的边际似然比
 /// （Bayes factor）连续增加证据项，稀有词重复选择获得的证据大于本来已高频的词。
@@ -55,7 +56,13 @@ pub const USER_EVIDENCE_MAX: f64 = 8.0;
 
 #[inline]
 pub fn static_log_score(weight: i64) -> f64 {
-    ((1 + weight.max(0)) as f64).ln()
+    msime_engine::weight_codec::log_score(weight)
+}
+
+/// 静态权重对应的线性概率质量 `1 + raw_weight = exp(q / 1000)`，用于归一化先验。
+#[inline]
+pub fn static_prior_mass(weight: i64) -> f64 {
+    msime_engine::weight_codec::weight_mass(weight)
 }
 
 #[inline]

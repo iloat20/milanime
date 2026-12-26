@@ -527,7 +527,7 @@ pub fn learned_usage_count(context: &str, word: &str) -> u32 {
     })
 }
 
-/// 累计频率排序：静态对数先验 `ln(1+weight)` + 贝叶斯用户证据。
+/// 累计频率排序：静态定点对数先验 `weight / 1000` + 贝叶斯用户证据。
 /// 有效次数按 30 天半衰期衰减；用户证据只影响同硬分层内的相对顺序，
 /// 不跨精确/补全/纠错层。
 pub(super) fn apply_usage_order(engine: &mut Engine) {
@@ -588,7 +588,7 @@ pub(super) fn apply_usage_order_to(
         let word = snap.candidates[i].as_str();
         let weight = lookup_snapshot_weight(snapshot_weights, word);
         weights[i] = weight;
-        total_prior += (1 + weight.max(0)) as f64;
+        total_prior += crate::candidate_ranker::static_prior_mass(weight);
         if let Some(entry) = counts.get(word) {
             let eff = effective_usage_count(entry, now);
             if eff > 0.0 {
@@ -607,7 +607,8 @@ pub(super) fn apply_usage_order_to(
         return;
     }
     for i in 0..n {
-        let prior = ((1 + weights[i].max(0)) as f64 / total_prior).clamp(1e-12, 1.0 - 1e-12);
+        let prior = (crate::candidate_ranker::static_prior_mass(weights[i]) / total_prior)
+            .clamp(1e-12, 1.0 - 1e-12);
         let eff = user_scores[i];
         user_scores[i] = crate::candidate_ranker::usage_rank_score(weights[i], prior, eff);
     }

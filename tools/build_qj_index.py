@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import struct
 import sys
 from collections import defaultdict
@@ -38,6 +39,16 @@ QJ_HEADER = struct.Struct("<8sHHI16s")
 QJ_SECTION_ENTRY = struct.Struct("<4sIQ Q")
 QJ_KEY_INDEX = struct.Struct("<IIIHH")
 QJ_SLOT = struct.Struct("<IIHH")
+# v0.9.207：slot.frequency 存定点对数概率 q = round(1000 * ln(1 + raw_weight))。
+# header reserved[0] bit0 标记编码，读取端据此拒绝旧 raw 词库；版本号与 Rust 阈值表同步。
+QJ_FLAG_LOG_WEIGHT = 0x01
+LOG_WEIGHT_SCALE = 1000
+WEIGHT_ENCODING = "log1p_milli_v1"
+
+
+def encode_log_weight(raw_weight: int) -> int:
+    raw = max(0, int(raw_weight))
+    return int(math.floor(math.log1p(raw) * LOG_WEIGHT_SCALE + 0.5))
 
 
 def read_idxm(path: str):
@@ -87,7 +98,7 @@ def build_qj(rows, out_path: str, meta: dict) -> dict:
         space_key = key.replace("'", " ").strip()
         if not space_key:
             continue
-        grouped[space_key].append((value, weight))
+        grouped[space_key].append((value, encode_log_weight(weight)))
 
     # 2) 键严格升序；同键内词频降序 + 文本升序，保证跨平台可复现。
     sorted_keys = sorted(grouped.keys(), key=lambda s: s.encode("utf-8"))
@@ -133,6 +144,8 @@ def build_qj(rows, out_path: str, meta: dict) -> dict:
     meta = dict(meta)
     meta["entries"] = int(first_slot)
     meta.setdefault("generator", "milanime tools/build_qj_index.py")
+    meta["weight_encoding"] = WEIGHT_ENCODING
+    meta["weight_scale"] = str(LOG_WEIGHT_SCALE)
     # `entries` 在 qingjian Metadata 中是 u64，必须写成 TOML 整数而不是字符串。
     meta_toml = "".join(
         f"{k} = {v}\n" if k == "entries" else f"{k} = {toml_string(str(v))}\n"
@@ -158,8 +171,9 @@ def build_qj(rows, out_path: str, meta: dict) -> dict:
         table.extend(QJ_SECTION_ENTRY.pack(tag, 0, offset, len(payload)))
         body.extend(payload)
         offset += len(payload)
+    reserved = bytes([QJ_FLAG_LOG_WEIGHT]) + b"\x00" * 15
     header = QJ_HEADER.pack(
-        QJ_MAGIC, QJ_VERSION, QJ_KIND_DICTIONARY, len(sections), b"\x00" * 16
+        QJ_MAGIC, QJ_VERSION, QJ_KIND_DICTIONARY, len(sections), reserved
     )
     with open(out_path, "wb") as f:
         f.write(header)

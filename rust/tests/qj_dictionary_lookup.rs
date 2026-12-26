@@ -58,7 +58,7 @@ fn write_qj(directory: &Path, rows: &[(&str, &str, &str, i64)]) -> PathBuf {
         first_slot += group.slots.len();
     }
     let meta = format!(
-        "name = \"fixture\"\nlicense = \"test\"\nentries = {first_slot}\n"
+        "name = \"fixture\"\nlicense = \"test\"\nentries = {first_slot}\nweight_encoding = \"log1p_milli_v1\"\nweight_scale = \"1000\"\n"
     );
     let sections: [([u8; 4], &[u8]); 5] = [
         (*b"META", meta.as_bytes()),
@@ -87,7 +87,9 @@ fn write_qj(directory: &Path, rows: &[(&str, &str, &str, i64)]) -> PathBuf {
     bytes.extend_from_slice(&1u16.to_le_bytes());
     bytes.extend_from_slice(&1u16.to_le_bytes());
     bytes.extend_from_slice(&(sections.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&[0u8; 16]);
+    let mut reserved = [0u8; 16];
+    reserved[0] = 0x01; // log1p_milli_v1
+    bytes.extend_from_slice(&reserved);
     bytes.extend_from_slice(&table);
     bytes.extend_from_slice(&body);
     let path = directory.join("msime-pinyin.qj");

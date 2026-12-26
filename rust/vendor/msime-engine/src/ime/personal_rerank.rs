@@ -103,7 +103,11 @@ fn blended_order_indices(
     if personal_sum <= 0.0 {
         return None;
     }
-    let weight = |item: &WordItem| item.weight.max(1) as f64;
+    // v0.9.207：静态权重已是对数概率，按 softmax 还原相对质量；先减最大值防溢出。
+    let max_weight = group.iter().map(|item| item.weight.max(0)).max().unwrap_or(0);
+    let weight = |item: &WordItem| {
+        ((item.weight.max(0) - max_weight) as f64 / crate::weight_codec::LOG_WEIGHT_SCALE_F64).exp()
+    };
     let weight_sum: f64 = group.iter().map(weight).sum();
 
     let mut scored = [(0.0, 0usize); MAX_GROUP];

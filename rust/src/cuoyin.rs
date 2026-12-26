@@ -284,24 +284,23 @@ pub fn hint_for(preedit: &str, word: &str) -> &'static str {
         .unwrap_or("")
 }
 
-/// 错音提示置顶的权重门槛：
-/// - 当前编码已有常见词库整词（强候选权重 > 300）时，只有目标词本身也是足够常见的候选
-///   （权重不低于首位强候选的 15%）才允许顶到首位，避免低频生僻错音词（道行 275 / 浚县）
-///   盖过高频同音词（导航 25901 / 均线 42605）；
-/// - 编码本身没有常见词（强候选权重 <= 300）时，仍允许错音目标词召回并置顶
-///   （如 dongyangdao → 东庠岛、puguang → 曝光）。
-const CUOYIN_LEADER_CLEAR_WEIGHT: i64 = 300;
-const CUOYIN_TARGET_MIN_LEADER_PERCENT: i64 = 15;
+/// 错音提示置顶的权重门槛（v0.9.207：定点对数概率域，随 `log1p_milli_v1` 版本化）：
+/// - 当前编码已有常见词库整词（raw 权重 > 300 ↔ q > 5707）时，只有目标词本身也是足够常见的候选
+///   （概率不低于首位强候选的 15% ↔ 对数差不低于 -1897）才允许顶到首位，避免低频生僻错音词
+///   盖过高频同音词；
+/// - 编码本身没有常见词（q <= 5707）时，仍允许错音目标词召回并置顶。
+const CUOYIN_LEADER_CLEAR_WEIGHT_Q: i64 = 5707;
+const CUOYIN_TARGET_MIN_LEADER_LOG_DELTA_Q: i64 = -1897;
 
-/// 根据当前强候选最高权重与错音目标词权重判断是否应把目标词置顶。
+/// 根据当前强候选最高对数权重与错音目标词对数权重判断是否应把目标词置顶。
 pub fn should_promote(leader_weight: i64, target_weight: i64) -> bool {
-    if leader_weight <= CUOYIN_LEADER_CLEAR_WEIGHT {
+    if leader_weight <= CUOYIN_LEADER_CLEAR_WEIGHT_Q {
         return true;
     }
     if target_weight <= 0 {
         return false;
     }
-    (target_weight as i128) * 100 >= (leader_weight as i128) * (CUOYIN_TARGET_MIN_LEADER_PERCENT as i128)
+    target_weight.saturating_sub(leader_weight) >= CUOYIN_TARGET_MIN_LEADER_LOG_DELTA_Q
 }
 
 /// 把命中的错音目标词移到候选首位；不在原候选表里的目标词直接插到首位（来源记为精确桶 0）。
@@ -381,13 +380,14 @@ mod tests {
     #[test]
     fn weight_gate_blocks_rare_targets_over_common_homophones() {
         // 导航 25901 vs 道行 275：低频错音词不得顶掉常用词。
-        assert!(!should_promote(25901, 275));
+        let q = msime_engine::weight_codec::threshold;
+        assert!(!should_promote(q(25901), q(275)));
         // 均线 42605 vs 浚县（不在词库/权重 0）：不得凭空置顶。
-        assert!(!should_promote(42605, 0));
+        assert!(!should_promote(q(42605), 0));
         // 卡口 1175 vs 卡扣 301（约 25.6%）：允许保留错音提示置顶。
-        assert!(should_promote(1175, 301));
+        assert!(should_promote(q(1175), q(301)));
         // 没有常见强词的错码仍允许召回：dongyangdao 等。
-        assert!(should_promote(269, 0));
+        assert!(should_promote(q(269), 0));
         assert!(should_promote(0, 0));
     }
 

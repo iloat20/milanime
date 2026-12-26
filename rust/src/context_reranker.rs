@@ -283,12 +283,13 @@ pub fn rerank_weighted(
         for i in 0..limit {
             let weight = w.get(i).copied().unwrap_or(0).max(0);
             static_bases[i] = static_log_score(weight);
-            total += (1 + weight) as f64;
+            total += crate::candidate_ranker::static_prior_mass(weight);
         }
         if total > 0.0 {
             for i in 0..limit {
                 let weight = w.get(i).copied().unwrap_or(0).max(0);
-                priors[i] = ((1 + weight) as f64 / total).clamp(1e-12, 1.0 - 1e-12);
+                priors[i] = (crate::candidate_ranker::static_prior_mass(weight) / total)
+                    .clamp(1e-12, 1.0 - 1e-12);
             }
         }
     } else {

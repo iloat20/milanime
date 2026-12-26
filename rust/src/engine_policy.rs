@@ -19,8 +19,10 @@ pub(crate) struct CandidatePolicy {
     pub min_mixed_initial_two_char_weight: i64,
     /// 混合输入二字节词配额
     pub mixed_initial_two_char_quota: usize,
-    /// 完整词典命中最低词频
+    /// 完整词典命中最低词频（已编码为定点对数概率）
     pub min_full_dictionary_hit_weight: i64,
+    /// 当前策略阈值对应的 `.qj` 静态权重编码版本，必须与引擎/构建脚本一致
+    pub weight_encoding_version: u32,
     /// 默认全拼模糊音位掩码：默认 12 组全开（zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong）
     pub fuzzy_rules: u32,
 }
@@ -28,11 +30,17 @@ pub(crate) struct CandidatePolicy {
 pub(crate) const PRODUCTION_POLICY: CandidatePolicy = CandidatePolicy {
     max_candidates: 40,
     pool_limit: 96,
-    min_single_syllable_resplit_weight: 1_000,
-    min_mixed_initial_completion_weight: 600,
-    min_mixed_initial_two_char_weight: 50,
+    // v0.9.207：以下阈值随 `log1p_milli_v1` 一起编码；括号内为迁移前 raw 词频。
+    // 单音节重切：raw 1,000 → q 6909
+    min_single_syllable_resplit_weight: 6909,
+    // 混合补全：raw 600 → q 6399
+    min_mixed_initial_completion_weight: 6399,
+    // 混合两字兜底：raw 50 → q 3932
+    min_mixed_initial_two_char_weight: 3932,
     mixed_initial_two_char_quota: 24,
-    min_full_dictionary_hit_weight: 1_000,
+    // 完整词典命中：raw 1,000 → q 6909
+    min_full_dictionary_hit_weight: 6909,
+    weight_encoding_version: msime_engine::weight_codec::STATIC_WEIGHT_ENCODING_VERSION,
     fuzzy_rules: fuzzy_rule::Z_ZH
         | fuzzy_rule::C_CH
         | fuzzy_rule::S_SH
@@ -79,6 +87,16 @@ mod tests {
         assert!(p.min_mixed_initial_completion_weight > 0);
         assert!(p.min_mixed_initial_two_char_weight > 0);
         assert!(p.min_full_dictionary_hit_weight > 0);
+        assert_eq!(
+            p.weight_encoding_version,
+            msime_engine::weight_codec::STATIC_WEIGHT_ENCODING_VERSION,
+            "阈值编码版本必须与 .qj 权重编码同步",
+        );
+        let q = msime_engine::weight_codec::threshold;
+        assert_eq!(p.min_single_syllable_resplit_weight, q(1_000));
+        assert_eq!(p.min_mixed_initial_completion_weight, q(600));
+        assert_eq!(p.min_mixed_initial_two_char_weight, q(50));
+        assert_eq!(p.min_full_dictionary_hit_weight, q(1_000));
         assert_eq!(p.fuzzy_rules, fuzzy_rule::ALL, "默认必须全开 12 组模糊音");
         assert!(RESCORE_DEBOUNCE_MS > 0);
         assert!(RESCORE_POLL_INTERVAL_MS < RESCORE_DEBOUNCE_MS);
