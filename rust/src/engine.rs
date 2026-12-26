@@ -1820,7 +1820,7 @@ fn snapshot_of_into(engine: &mut Engine) {
             if word.is_empty() {
                 continue;
             }
-            if item.sentence_association && crate::candidate_hygiene::has_rare_han(word) {
+            if item.sentence_association && crate::candidate_hygiene::sentence_has_rare_han(word) {
                 continue;
             }
             if item.sentence_association
@@ -2006,7 +2006,7 @@ fn snapshot_of_into(engine: &mut Engine) {
                 }
             }
         }
-        if item.sentence_association && crate::candidate_hygiene::has_rare_han(word) {
+        if item.sentence_association && crate::candidate_hygiene::sentence_has_rare_han(word) {
             continue;
         }
         let src = item.source;

@@ -38,12 +38,12 @@ fn active_ngram_options_clone_without_allocating_and_release_with_the_owner() {
         for trigram in [false, true] {
             let fixture = fixture(bigram, trigram);
             let tables = SentenceNgramTables::load(&fixture.paths);
-            let captured = tables.options(true);
+            let captured = tables.options(true, 16);
             let (old, old_count) = count(|| make_sentence_lattice_options(&fixture.paths, true));
             assert!(old_count >= 2);
             println!("二元={bigram}/三元={trigram}：配置申请 {old_count}→0");
             for alternatives in [false, true] {
-                let (options, allocations) = count(|| tables.options(alternatives));
+                let (options, allocations) = count(|| tables.options(alternatives, 16));
                 assert_eq!(allocations, 0);
                 assert_eq!(
                     (options.nbest, options.emit),
@@ -108,9 +108,9 @@ fn new_generation_captures_its_own_tables_and_missing_tables_stay_missing() {
         1,
     );
     evict_shared(&missing.paths);
-    assert!(old.options(false).bigram.is_none());
+    assert!(old.options(false, 16).bigram.is_none());
     let next = fixture(true, true);
-    let new = SentenceNgramTables::load(&next.paths).options(false);
+    let new = SentenceNgramTables::load(&next.paths).options(false, 16);
     assert_eq!(new.bigram.unwrap().bigram("甲", "乙"), 3.0);
     assert_eq!(new.trigram.unwrap().trigram("甲", "乙", "丙"), 3.0);
 }
