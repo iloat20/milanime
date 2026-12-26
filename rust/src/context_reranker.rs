@@ -115,7 +115,8 @@ fn promote_by_next_word(
         return None;
     }
     let mut suffix_buf = [0u8; MAX_SUFFIX_HAN * 4];
-    for len in (2..=n).rev() {
+    // v0.9.195：后缀长度从 1 开始，兼容高置信单字前词表（的/和/少/兼 等）。
+    for len in (1..=n).rev() {
         let mut s_len = 0usize;
         for idx in (0..len).rev() {
             let mut ch_buf = [0u8; 4];

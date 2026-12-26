@@ -30,7 +30,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_4_14";
+pub const DICT_CONTENT_ID: &str = "dict-v2_4_15";
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -2513,12 +2513,12 @@ fn refresh_snapshot(engine: &mut Engine, allow_sentence_infer: bool) {
 }
 
 /// 整句异步重排统一调度状态（与青简 RescoringScheduler 相同的语义，数值按本项目验收基线）：
-/// 按键后 80ms 防抖再入队/取结果，由宿主每 20ms 轮询 `poll_rescoring()`，单轮最多等 2s。
+/// 按键后 80ms 防抖再入队/取结果，由宿主每 20ms 轮询 `poll_rescoring()`，单轮最长等 6s（覆盖慢速 CI/低端设备上的句模型推理）。
 
 /// 宿主空闲轮询入口（必须在引擎线程 FIFO 调用）：
 /// - 返回 0：尚未到 80ms 防抖，或后台推理尚未完成，继续按 20ms 轮询；
 /// - 返回 1：本轮结果已应用到当前快照（命中缓存/推理完成），宿主刷新候选栏后可停止轮询；
-/// - 返回 -1：无待处理任务或等待超过 2s 超时，宿主停止轮询。
+/// - 返回 -1：无待处理任务或等待超过 6s 超时，宿主停止轮询。
 pub fn poll_rescoring() -> i32 {
     ENGINE.with(|cell| {
         let mut borrow = cell.borrow_mut();

@@ -115,7 +115,8 @@ class BuildNextWordTest(unittest.TestCase):
             ctx = Path(td) / "ctx.tsv"
             ctx.write_text(
                 "中间\t过渡\tguo du\t654500\t1:0\n"
-                "中间\t阶段\tjie duan\t654500\t1:0\n",
+                "中间\t阶段\tjie duan\t654500\t1:0\n"
+                "的\t一部\tyi bu\t1000000\t172:5\n",
                 encoding="utf-8",
             )
             entries = mod.build_entries(db, None, str(ctx))
@@ -123,6 +124,7 @@ class BuildNextWordTest(unittest.TestCase):
             for e in entries:
                 by_prev.setdefault(e.prev, {})[e.next] = e.score
             self.assertEqual(by_prev["中间"]["过渡"], 654500)
+            self.assertEqual(by_prev["的"]["一部"], 1000000)
             out = os.path.join(td, "n.bin")
             mod.write_index(entries, out)
             data = Path(out).read_bytes()
@@ -132,6 +134,7 @@ class BuildNextWordTest(unittest.TestCase):
             po2 = struct.unpack_from("<IHIHIH i", data, e_off + 22)[0]
             self.assertEqual(po1, po2)
             self.assertEqual({e[0] for e in mod.lookup(out, "中间")}, {"过渡", "阶段"})
+            self.assertEqual(mod.lookup(out, "的"), [("一部", "yi'bu", 1000000)])
 
 
 if __name__ == "__main__":

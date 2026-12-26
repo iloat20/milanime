@@ -95,3 +95,38 @@ fn context_promotes_without_new_candidates_and_v191_words_are_first() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn single_char_context_table_promotes_high_confidence_bigrams() {
+    let (work, dict) = setup_dict("ctx1char");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    // v0.9.195：v14 单字前词表只在高置信（count>=2 且 >=2x 其他候选）时进入 NWX1；
+    // 这些「虚词/单字结尾 + 同音词」原先一级无命中，只能依赖二级字符模型而选错。
+    for (ctx, keys, expected) in [
+        ("而反对方案的报导则很少", "tiji", "提及"),
+        ("所站及第一阶段的篱仔内站", "yanchang", "延长"),
+        ("指几部存在于希腊文七十士", "yiben", "译本"),
+        ("首席测试工程师兼", "zhuren", "主任"),
+        ("都会区是盐湖城的", "yibu", "一部"),
+    ] {
+        milanime::engine::reset();
+        milanime::engine::set_rescoring_context(ctx);
+        let snap = type_keys(keys);
+        assert_eq!(snap.candidates.first().map(String::as_str), Some(expected), "{ctx} + {keys} 首选应为 {expected}: {:?}", snap.candidates.iter().take(5).collect::<Vec<_>>());
+    }
+    // 单字前词表仍只重排既有候选池，不新增或丢弃候选。
+    milanime::engine::reset();
+    milanime::engine::set_rescoring_context("首席测试工程师兼");
+    let ctx = type_keys("zhuren");
+    milanime::engine::reset();
+    milanime::engine::set_rescoring_context("");
+    let base = type_keys("zhuren");
+    let mut a = base.candidates.clone();
+    let mut b = ctx.candidates.clone();
+    a.sort();
+    b.sort();
+    assert_eq!(a, b, "单字上下文重排只能置换顺序，候选集合必须一致");
+    milanime::engine::reset();
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
