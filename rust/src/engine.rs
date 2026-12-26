@@ -41,8 +41,8 @@ use crate::engine_policy::*;
 use crate::learning_store::prune_learning_db;
 mod usage_store;
 use self::usage_store::{
-    apply_permutation, apply_usage_order, learn_selected_candidate, load_usage_cache,
-    normalize_usage_context,
+    apply_permutation, apply_usage_order, apply_usage_order_to, learn_selected_candidate,
+    load_usage_cache, normalize_usage_context,
 };
 pub use self::usage_store::{learned_usage_count, note_backspace};
 pub use crate::engine_policy::{RESCORE_DEBOUNCE_MS, RESCORE_MAX_WAIT_MS, RESCORE_POLL_INTERVAL_MS};
@@ -2572,6 +2572,8 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
         snapshot_leader_weight,
         snapshot_cuoyin_target_weight,
         snapshot_weights,
+        usage_any_learned,
+        usage_cache,
         ..
     } = engine;
     HIDDEN_WORDS.with(|hidden| {
@@ -2642,6 +2644,9 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
             });
         }
         if snap.composing && !snap.prediction && !snap.preedit.is_empty() {
+            // v0.9.198：已上屏记忆提升后再按累计频率校正一次——同一上下文选过 ≥2 次的词
+            // 优先于最近只选过 1 次的记忆词，保证「经常打的字/词」排前面。
+            apply_usage_order_to(snap, *usage_any_learned, usage_cache, snapshot_weights);
             // v0.9.155：数字后量词调频（1 + jin → 斤），复用已上屏上下文最后几位。
             let _ = crate::context_rules::promote_classifier(
                 snap.preedit.as_str(),

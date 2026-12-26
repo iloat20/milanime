@@ -39,11 +39,15 @@ pub fn is_pure_han(text: &str) -> bool {
     text.chars().all(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
 }
 
-/// 累计/记忆学习采用对数权重融合：系统静态分 = ln(1 + weight)，用户次数只提供
-/// 有上限的加性增益（同量纲、不会把低几个数量级的生僻词抬到常用词前）。
-/// count=1 约相当于 1.74× 词频，最多约 6× 词频（USER_BOOST_MAX）。
+/// 累计/记忆学习采用对数权重融合：系统静态分 = ln(1 + weight)。
+/// 选过 1 次只给有上限的对数增益（约 1.74×，避免误触一次就压过常用词）；
+/// v0.9.198：同一编码/上下文累计选满 USER_PRIORITY_MIN_COUNT 次后，用户偏好优先于系统词频，
+/// 次数越多越靠前（同硬分层内），让「经常打的字/词」稳定排到前面。
 pub const USER_BOOST_PER_LN: f64 = 0.8;
 pub const USER_BOOST_MAX: f64 = 1.8;
+pub const USER_PRIORITY_MIN_COUNT: u32 = 2;
+const USER_PRIORITY_BASE: f64 = 1_000.0;
+const USER_PRIORITY_COUNT_STEP: f64 = 100.0;
 
 #[inline]
 pub fn static_log_score(weight: i64) -> f64 {
@@ -63,6 +67,18 @@ pub fn user_boost(count: u32) -> f64 {
 #[inline]
 pub fn blended_log_score(weight: i64, count: u32) -> f64 {
     static_log_score(weight) + user_boost(count)
+}
+
+/// 累计频率排序分：一次选择走有界对数增益；同一上下文累计 ≥2 次后进入用户优先档，
+/// 分数按次数严格递增并高于任意静态词频，使高频个人用词在相同硬分层内排到最前。
+#[inline]
+pub fn usage_rank_score(weight: i64, count: u32) -> f64 {
+    let base = static_log_score(weight);
+    if count >= USER_PRIORITY_MIN_COUNT {
+        USER_PRIORITY_BASE + count as f64 * USER_PRIORITY_COUNT_STEP + base
+    } else {
+        base + user_boost(count)
+    }
 }
 
 pub fn layer_of(source: u8) -> u8 {

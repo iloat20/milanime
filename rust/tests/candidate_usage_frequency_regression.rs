@@ -1,7 +1,8 @@
 //! v0.9.101 回归：
 //! 1) 每键最多 40 个候选（单字母展开 / 普通候选 / 展示快照 / 选词下标映射一致）；
-//! 2) 真正的累计频率排序：按 (编码/上下文, 候选词) 持久记录选择次数，按次数降序稳定排序，
-//!    次数相同保持原有静态/神经/句模型顺序；A 选 3 次 > B 选 1 次（即使 B 后选），跨会话/重启保持；
+//! 2) 真正的累计频率排序：按 (编码/上下文, 候选词) 持久记录选择次数；同一编码/上下文累计选过
+//!    2 次及以上后进入用户优先档（次数越多越前，优先于任意静态词频），只选 1 次仍只给有界对数增益；
+//!    A 选 3 次 > B 选 1 次（即使 B 后选），跨会话/重启保持；
 //! 3) 单字、词组、单字母展开、模糊音、简拼均生效；重置学习数据清空计数；未使用词不被误伤。
 use std::path::{Path, PathBuf};
 
@@ -85,24 +86,23 @@ fn cumulative_usage_orders_a3_before_b1_across_restart_and_reset_clears_counts()
     assert_ne!(a, b);
     assert!(is_han(&a) && is_han(&b), "回归词应选单字: {a} {b}");
 
-    // A 选 3 次、B 最后才选 1 次：同一量级内 A 融合分更高，应排在 B 前；
-    // 但高频首位「你」权重高两个数量级以上，不得被低频词学习覆盖。
+    // A 选 3 次、B 最后才选 1 次：A 已进入用户优先档，应排在首位（即使「你」静态词频高两个数量级）；
+    // B 仅选 1 次只得到有界对数增益，不得越过累计 3 次的 A。
     for _ in 0..3 {
         assert_eq!(pick_word("ni", &a), a, "展示下标选词必须上屏同一词");
     }
     let after_a = candidates_for("ni");
-    assert_eq!(after_a.candidates[0], top, "高频首位不得被低频词学习覆盖");
-    assert_eq!(after_a.candidates[1], a, "选 3 次后 A 应在同量级组置前（第 2 位）");
+    assert_eq!(after_a.candidates[0], a, "累计选 3 次的个人用字应排首位: {:?}", after_a.candidates);
+    assert_eq!(after_a.candidates[1], top, "原高频首位退居第 2: {:?}", after_a.candidates);
     assert!(after_a.candidates.len() <= 40);
 
     assert_eq!(pick_word("ni", &b), b, "展示下标选词必须上屏同一词");
     let learned = candidates_for("ni");
     assert_eq!(learned.candidates.len(), 40);
-    assert_eq!(learned.candidates[0], top);
+    assert_eq!(learned.candidates[0], a, "A(3次) 应保持首位");
     let pos_a = learned.candidates.iter().position(|w| *w == a).unwrap();
     let pos_b = learned.candidates.iter().position(|w| *w == b).unwrap();
     assert!(pos_a < pos_b, "A(3次) 应压过更近但只选 1 次的 B: a={pos_a} b={pos_b}");
-    assert_eq!(pick_word("ni", &b), b, "重排后展示下标仍必须正确映射到 B");
 
     // 未使用词不被误伤：过滤 A/B 后，其余候选保持原静态/神经顺序。
     let rest_before: Vec<&String> = base.candidates.iter().filter(|w| **w != a && **w != b).collect();
@@ -164,46 +164,44 @@ fn phrase_fuzzy_and_jianpin_usage_ranking_persist_and_reset_clears_all() {
     let dict_dir = dict.to_str().unwrap();
     assert!(milanime::engine::init(dict_dir), "engine init failed");
 
-    // 1) 完整全拼 nihao：低频「拟好」(64) 选 2 次也不得压过常用「你好」(34847)。
+    // 1) 完整全拼 nihao：低频「拟好」选 1 次仅给有界增益，不得压过常用「你好」；
+    // 同一编码累计选满 2 次后进入用户优先档，稳定排首位。
     let base_nihao = candidates_for("nihao");
     assert_eq!(base_nihao.candidates[0], "你好");
     let low_phrase = "拟好".to_owned();
-    for _ in 0..2 {
-        assert_eq!(pick_word("nihao", &low_phrase), low_phrase);
-    }
+    assert_eq!(pick_word("nihao", &low_phrase), low_phrase);
+    assert_eq!(candidates_for("nihao").candidates[0], "你好", "只选 1 次不得压过常用词");
+    assert_eq!(pick_word("nihao", &low_phrase), low_phrase);
     let learned_nihao = candidates_for("nihao");
-    assert_eq!(learned_nihao.candidates[0], "你好", "低频词不得因选过一次压过常用词");
+    assert_eq!(learned_nihao.candidates[0], low_phrase, "累计选 2 次应排首选: {:?}", learned_nihao.candidates);
 
     // 1b) 同量级词组 shide：是的(76441) > 使得(28413) > 时的(18395)。
-    // 时的 选 2 次只能越过 使得、不能越过 是的；累计选 5 次后才合法压过 是的。
+    // 时的 选 1 次只能越过 使得、不能越过 是的；累计选满 2 次后进入用户优先档排首位。
     let base_shide = candidates_for("shide");
     assert_eq!(base_shide.candidates[0], "是的");
     assert_eq!(base_shide.candidates[1], "使得");
     assert_eq!(base_shide.candidates[2], "时的");
-    for _ in 0..2 {
-        assert_eq!(pick_word("shide", "时的"), "时的");
-    }
+    assert_eq!(pick_word("shide", "时的"), "时的");
+    let one_shide = candidates_for("shide");
+    assert_eq!(one_shide.candidates[0], "是的", "选 1 次不得越过 4 倍权重的 是的");
+    assert_eq!(one_shide.candidates[1], "时的", "选 1 次应越过 使得");
+    assert_eq!(pick_word("shide", "时的"), "时的");
     let learned_shide = candidates_for("shide");
-    assert_eq!(learned_shide.candidates[0], "是的", "选 2 次不得越过 4 倍权重的 是的");
-    assert_eq!(learned_shide.candidates[1], "时的", "选 2 次应越过 使得");
-    for _ in 0..3 {
-        assert_eq!(pick_word("shide", "时的"), "时的");
-    }
-    let learned_shide = candidates_for("shide");
-    assert_eq!(learned_shide.candidates[0], "时的", "累计选 5 次后可合法超过 是的");
+    assert_eq!(learned_shide.candidates[0], "时的", "累计选 2 次后排首位");
 
-    // 2) 模糊音（z/zh 模糊串 zongguo）：低频「种过」(78) 选 2 次不得压过高频「中国」(139769)。
+    // 2) 模糊音（z/zh 模糊串 zongguo）：低频「种过」选 1 次仍不得压过高频「中国」；
+    // 累计选满 2 次后作为个人常用词排首位。
     let base_fuzzy = candidates_for("zongguo");
     assert!(base_fuzzy.candidates.len() >= 2, "模糊音串应有至少 2 个候选: {:?}", base_fuzzy.candidates);
     assert_eq!(base_fuzzy.candidates[0], "中国", "zongguo 首选应为模糊整词中国");
     assert_eq!(base_fuzzy.sources[0], milanime::engine::CAND_SOURCE_FUZZY);
-    for _ in 0..2 {
-        assert_eq!(pick_word("zongguo", "种过"), "种过");
-    }
+    assert_eq!(pick_word("zongguo", "种过"), "种过");
+    assert_eq!(candidates_for("zongguo").candidates[0], "中国", "模糊候选只选 1 次不得覆盖高频中国");
+    assert_eq!(pick_word("zongguo", "种过"), "种过");
     let learned_fuzzy = candidates_for("zongguo");
-    assert_eq!(learned_fuzzy.candidates[0], "中国", "低频模糊候选不得覆盖高频中国");
+    assert_eq!(learned_fuzzy.candidates[0], "种过", "累计选 2 次后模糊个人用词应排首选");
 
-    // 3) 声母简拼（zg）：持续选择 6 次「中国」后（有界增益封顶约 6×），可合法超过「这个」。
+    // 3) 声母简拼（zg）：持续选择「中国」后应能稳定排在「这个」前，且次数越多越稳。
     let base_jianpin = candidates_for("zg");
     assert!(base_jianpin.candidates.len() >= 2, "简拼 zg 应有至少 2 个候选: {:?}", base_jianpin.candidates);
     assert_eq!(base_jianpin.candidates[0], "这个");
@@ -218,7 +216,7 @@ fn phrase_fuzzy_and_jianpin_usage_ranking_persist_and_reset_clears_all() {
     milanime::engine::shutdown();
     assert!(milanime::engine::init(dict_dir), "engine re-init failed");
     assert_eq!(candidates_for("shide").candidates[0], "时的", "重启后词组累计排序保持");
-    assert_eq!(candidates_for("nihao").candidates[0], "你好", "重启后低频保护保持");
+    assert_eq!(candidates_for("nihao").candidates[0], "拟好", "重启后个人常用词排序保持");
     assert_eq!(candidates_for("zg").candidates[0], "中国", "重启后简拼累计排序保持");
 
     // 重置学习数据清空全部累计计数，恢复原始顺序
@@ -244,13 +242,13 @@ fn private_mode_keeps_learned_ranking_and_composition_but_mutes_new_writes() {
     let b = base.candidates[5].clone();
     assert!(is_han(&a) && is_han(&b));
 
-    // 公开输入里学习 A 两次，建立学习排序基线（A 在同量级组上浮，但不越过高频首位）。
+    // 公开输入里学习 A 两次，建立用户优先排序基线（A 排首位，原高频首位第 2）。
     for _ in 0..2 {
         assert_eq!(pick_word("ni", &a), a);
     }
     let learned = candidates_for("ni");
-    assert_eq!(learned.candidates[0], top, "高频首位保持");
-    assert_eq!(learned.candidates[1], a, "A 学习后应在同量级组置前");
+    assert_eq!(learned.candidates[0], a, "累计选 2 次后 A 应排首位");
+    assert_eq!(learned.candidates[1], top, "原高频首位退居第 2");
 
     // 进入私有输入：只静音写入，不重建会话、不清当前组字，候选顺序保持学习后的结果。
     milanime::engine::reset();
@@ -263,7 +261,7 @@ fn private_mode_keeps_learned_ranking_and_composition_but_mutes_new_writes() {
     let in_private = milanime::engine::snapshot();
     assert_eq!(in_private.preedit, before_private.preedit, "静音写入不得清空当前组字");
     assert_eq!(in_private.candidates, before_private.candidates, "静音写入不得改变候选排序");
-    assert_eq!(in_private.candidates[0], top, "私有输入仍应读到已学排序");
+    assert_eq!(in_private.candidates[0], a, "私有输入仍应读到已学排序");
 
     // 私有输入中连续选 B 三次：排序保持学习后的结果，B 的选择次数不得写入学习库。
     for _ in 0..3 {
@@ -281,12 +279,40 @@ fn private_mode_keeps_learned_ranking_and_composition_but_mutes_new_writes() {
     assert_eq!(restarted.candidates, learned.candidates, "私有输入期间的选词不得写入持久化学习");
     assert_eq!(milanime::engine::learned_usage_count("ni", &b), 0);
 
-    // 公开输入里选择 B 一次，确认写入开关恢复正常且高频首位仍受保护。
+    // 公开输入里选择 B 一次，确认写入开关恢复；B 只选 1 次不得越过已累计 2 次的 A。
     assert_eq!(pick_word("ni", &b), b);
     let after_public = candidates_for("ni");
-    assert_eq!(after_public.candidates[0], top, "恢复公开后高频首位仍受保护");
+    assert_eq!(after_public.candidates[0], a, "恢复公开后累计 2 次的 A 仍排首位");
     assert_eq!(milanime::engine::learned_usage_count("ni", &b), 1, "恢复公开后学习次数正常写入");
 
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
+
+#[test]
+fn repeated_word_beats_one_off_typed_history_promotion() {
+    let (work, dict) = setup_dict("history_priority");
+    let dict_dir = dict.to_str().unwrap();
+    assert!(milanime::engine::init(dict_dir), "engine init failed");
+    milanime::engine::set_typed_history(Vec::new());
+    milanime::engine::set_typed_history_allowed(true);
+
+    let base = candidates_for("ni");
+    let top = base.candidates[0].clone();
+    let a = base.candidates[3].clone();
+    assert_ne!(a, top);
+    for _ in 0..2 {
+        assert_eq!(pick_word("ni", &a), a);
+    }
+    assert_eq!(candidates_for("ni").candidates[0], a, "累计 2 次后 A 应排首位");
+
+    // 宿主同步的“上次上屏词”是原高频首位「你」，只选过 1 次；其记忆提升不得把累计 2 次的 A 顶下去。
+    milanime::engine::set_typed_history(vec![format!("ni\u{1}{top}")]);
+    let snap = candidates_for("ni");
+    assert_eq!(snap.candidates[0], a, "经常打的字应继续压过一次性的最近上屏记忆: {:?}", snap.candidates);
+    assert_eq!(snap.candidates[1], top, "最近上屏词保持第 2: {:?}", snap.candidates);
+
+    milanime::engine::set_typed_history(Vec::new());
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }

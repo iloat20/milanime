@@ -480,41 +480,68 @@ pub fn learned_usage_count(context: &str, word: &str) -> u32 {
     })
 }
 
-/// 累计频率排序：系统静态分 = ln(1+词频)，用户选择次数只提供有上限的对数增益，
-/// 同一个硬分桶内仅把「增益后确实超过前序词」的学习候选稳定上浮；不重排未使用候选。
+/// 累计频率排序：系统静态分 = ln(1+词频)，用户选择次数提供个人偏好增益。
+/// v0.9.198：同一编码/上下文累计选满 2 次后进入用户优先档（次数越多越前，优先于任意静态词频），
+/// 只选 1 次仍走有界对数增益；只在相同硬分层内上浮，不跨精确/补全/纠错层。
 pub(super) fn apply_usage_order(engine: &mut Engine) {
-    if !engine.usage_any_learned {
+    let Engine {
+        snapshot_buf,
+        usage_any_learned,
+        usage_cache,
+        snapshot_weights,
+        ..
+    } = engine;
+    apply_usage_order_to(
+        snapshot_buf,
+        *usage_any_learned,
+        usage_cache,
+        snapshot_weights,
+    );
+}
+
+/// 可独立调用的累计频率排序（finalize 中在已上屏记忆提升后再次调用，防止最近一次选择
+/// 盖过累计多次使用的偏好）。
+pub(super) fn apply_usage_order_to(
+    snap: &mut UiSnapshot,
+    usage_any_learned: bool,
+    usage_cache: &HashMap<String, HashMap<String, u32>>,
+    snapshot_weights: &[(u64, i64)],
+) {
+    if !usage_any_learned {
         return;
     }
-    let n = engine.snapshot_buf.candidates.len();
-    if n < 2 || engine.snapshot_buf.prediction {
+    let n = snap.candidates.len();
+    // 正常输出受 MAX_CANDIDATES=40 约束；typed_history 可额外补 1 个 DYNAMIC 合成词，
+    // 这里留出余量，避免 finalize 后二次排序越界。
+    const USAGE_ORDER_BUF: usize = 64;
+    if n < 2 || n > USAGE_ORDER_BUF || snap.prediction {
         return;
     }
-    let context = normalize_usage_context(&engine.snapshot_buf.preedit);
+    let context = normalize_usage_context(&snap.preedit);
     let context_key = context.as_ref();
     if context_key.is_empty() {
         return;
     }
-    let Some(counts) = engine.usage_cache.get(context_key) else {
+    let Some(counts) = usage_cache.get(context_key) else {
         return;
     };
     if counts.is_empty() {
         return;
     }
-    let mut order = [0usize; MAX_CANDIDATES];
-    let mut usage_counts = [0u32; MAX_CANDIDATES];
-    let mut static_scores = [0.0f64; MAX_CANDIDATES];
-    let mut user_scores = [0.0f64; MAX_CANDIDATES];
+    let mut order = [0usize; USAGE_ORDER_BUF];
+    let mut usage_counts = [0u32; USAGE_ORDER_BUF];
+    let mut static_scores = [0.0f64; USAGE_ORDER_BUF];
+    let mut user_scores = [0.0f64; USAGE_ORDER_BUF];
     let mut any_used = false;
     for i in 0..n {
         order[i] = i;
-        let word = engine.snapshot_buf.candidates[i].as_str();
+        let word = snap.candidates[i].as_str();
         let c = counts.get(word).copied().unwrap_or(0);
         usage_counts[i] = c;
-        let weight = lookup_snapshot_weight(&engine.snapshot_weights, word);
+        let weight = lookup_snapshot_weight(snapshot_weights, word);
         let base = crate::candidate_ranker::static_log_score(weight);
         static_scores[i] = base;
-        user_scores[i] = base + crate::candidate_ranker::user_boost(c);
+        user_scores[i] = crate::candidate_ranker::usage_rank_score(weight, c);
         if c > 0 {
             any_used = true;
         }
@@ -522,7 +549,7 @@ pub(super) fn apply_usage_order(engine: &mut Engine) {
     if !any_used {
         return;
     }
-    let sources = &engine.snapshot_buf.sources;
+    let sources = &snap.sources;
     // 冒泡上浮：只移动使用过的候选，且仅当同层内其融合分严格高于前序候选。
     for i in 1..n {
         let mut j = i;
@@ -546,15 +573,15 @@ pub(super) fn apply_usage_order(engine: &mut Engine) {
             }
         }
     }
-    let mut dest = [0usize; MAX_CANDIDATES];
+    let mut dest = [0usize; USAGE_ORDER_BUF];
     for (new_pos, &old_idx) in order[..n].iter().enumerate() {
         dest[old_idx] = new_pos;
     }
     if (0..n).all(|i| dest[i] == i) {
         return;
     }
-    apply_permutation(&mut engine.snapshot_buf.candidates[..n], &dest[..n]);
-    apply_permutation(&mut engine.snapshot_buf.sources[..n], &dest[..n]);
+    apply_permutation(&mut snap.candidates[..n], &dest[..n]);
+    apply_permutation(&mut snap.sources[..n], &dest[..n]);
 }
 
 /// 按 `dest[旧下标] = 新下标` 原地重排（不分配，`String` 通过 `mem::take/swap` 搬移保持原有堆缓冲）。
