@@ -536,7 +536,7 @@ impl ShuangpinDictionary {
         {
             return Vec::new();
         }
-        let mut options = self.sentence_tables.options(self.sentence_alternatives);
+        let mut options = self.sentence_tables.options(self.sentence_alternatives, segments.len());
         let scorer;
         if has_collocation {
             let db = self.collocation_db.as_ref().expect("collocation db loaded");
@@ -592,7 +592,7 @@ impl ShuangpinDictionary {
         if !word_lattice && self.rerankers.is_empty() && !include_collocation_best {
             return;
         }
-        let mut options = self.sentence_tables.options(self.sentence_alternatives);
+        let mut options = self.sentence_tables.options(self.sentence_alternatives, segments.len());
         if !self.rerankers.is_empty() {
             options.nbest = MAX_RERANK_PATHS;
         }

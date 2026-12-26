@@ -1175,7 +1175,7 @@ impl QuanpinDictionary {
         self.validate_row_caches();
         let personal = Arc::clone(&self.personal);
         let model = personal.model();
-        let mut options = self.sentence_tables.options(false);
+        let mut options = self.sentence_tables.options(false, syllables.len());
         options.personal = Some(&*model);
         options.bigram_memo = Some(&self.bigram_memo);
         let span_limit = options.span_limit;
@@ -1961,7 +1961,7 @@ impl QuanpinDictionary {
         // Held for the whole merge: the options borrow the model.
         let personal = Arc::clone(&self.personal);
         let model = personal.model();
-        let mut options = self.sentence_tables.options(self.sentence_alternatives);
+        let mut options = self.sentence_tables.options(self.sentence_alternatives, segments.len());
         if !self.rerankers.is_empty() {
             options.nbest = MAX_RERANK_PATHS;
         }

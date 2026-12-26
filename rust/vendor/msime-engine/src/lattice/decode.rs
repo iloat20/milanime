@@ -82,6 +82,24 @@ pub struct LatticeOptions<'a> {
 
 /// 多字词每音节奖励，并扣一份作为每词插入代价。九宫格跨切分比较再扣音节奖励，保留已经计入的每词代价，见 `nine_key::comparable_weight`。
 pub const PHRASE_LENGTH_BONUS: f64 = 20.0;
+/// 长句词格查询使用的单字词归一化基准。默认 1e6 把高频单字压得比低权多字词低约 10~14 个自然对数，
+/// 使「提示词+里」这类“三字词+常用单字”路径稳定输给「提示+磁力」；长句 A/B（v1/v2/v3 与 zh_eval 共 282 条）
+/// 校准到 300，提升长句 Top1/Top5。仅用于 ≥5 个音节的长句：短输入若同样放宽，逐字拼凑的
+/// 「森或国风」会压过整词「神火股份」（`senhuogf` 回归）。
+pub const SENTENCE_SINGLE_CHAR_Z: f64 = 300.0;
+/// 短输入（≤4 个音节）整句词格保持的强单字惩罚。
+pub const SENTENCE_FULL_SINGLE_CHAR_Z: f64 = 1e6;
+/// 启用长句单字归一化基准的最少音节数。
+pub const SENTENCE_SINGLE_CHAR_Z_MIN_SYLLABLES: usize = 5;
+
+/// 按音节数选择整句单字惩罚：长句用校准值，短输入退回默认强惩罚，避免逐字拼凑压过整词。
+pub fn sentence_single_char_z(syllable_count: usize) -> f64 {
+    if syllable_count >= SENTENCE_SINGLE_CHAR_Z_MIN_SYLLABLES {
+        SENTENCE_SINGLE_CHAR_Z
+    } else {
+        SENTENCE_FULL_SINGLE_CHAR_Z
+    }
+}
 
 /// 句末语气词：整句最后一条边是这些单字之一、前面还有别的词时，加 `SENTENCE_FINAL_PARTICLE_BONUS`。n-gram 表只有句首记号、没有句尾，又是从维基百科统计的，几乎见不到口语句尾，「债券吗」「标注呀」只能按单字词频和同码或同音的「那」「亚」比，十有八九输掉。
 pub const SENTENCE_FINAL_PARTICLES: &[char] = &[
@@ -161,10 +179,15 @@ impl SentenceNgramTables {
         }
     }
 
-    pub(crate) fn options<'a>(&self, sentence_alternatives: bool) -> LatticeOptions<'a> {
+    pub(crate) fn options<'a>(
+        &self,
+        sentence_alternatives: bool,
+        syllable_count: usize,
+    ) -> LatticeOptions<'a> {
         LatticeOptions {
             nbest: 6,
             emit: if sentence_alternatives { 0 } else { 1 },
+            unigram_z: sentence_single_char_z(syllable_count),
             bigram: self.bigram.clone(),
             trigram: self.trigram.clone(),
             ..LatticeOptions::default()
@@ -181,6 +204,7 @@ pub fn make_sentence_lattice_options<'a>(
     LatticeOptions {
         nbest: 6,
         emit: if sentence_alternatives { 0 } else { 1 },
+        unigram_z: SENTENCE_SINGLE_CHAR_Z,
         bigram: NgramTable::shared(&paths.dictionary(assets::BIGRAM_TABLE)),
         trigram: NgramTable::shared(&paths.dictionary(assets::TRIGRAM_TABLE)),
         ..LatticeOptions::default()
@@ -1711,6 +1735,14 @@ pub(super) mod tests {
         assert!(all.bigram.is_none() && all.trigram.is_none());
         assert_eq!(all.beam, 32);
         assert!(all.include_lattice_best && !all.show_next_on_duplicate);
+    }
+
+    #[test]
+    fn sentence_single_char_z_only_relaxes_long_sentences() {
+        assert_eq!(sentence_single_char_z(1), SENTENCE_FULL_SINGLE_CHAR_Z);
+        assert_eq!(sentence_single_char_z(4), SENTENCE_FULL_SINGLE_CHAR_Z);
+        assert_eq!(sentence_single_char_z(5), SENTENCE_SINGLE_CHAR_Z);
+        assert_eq!(sentence_single_char_z(18), SENTENCE_SINGLE_CHAR_Z);
     }
 
     #[test]
