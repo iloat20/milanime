@@ -7,7 +7,9 @@ use crate::pinyin::autocorrect::{
     autocorrect_cut_kbest, looks_like_syllable_with_jianpin_tail, AutocorrectCut,
 };
 use crate::pinyin::segment::join_segments;
-use crate::pinyin::syllables::{has_only_complete_pinyin_segments, is_intact, is_prefix};
+use crate::pinyin::syllables::{
+    has_only_complete_pinyin_segments, intact_pinyin_list, is_intact, is_prefix,
+};
 use crate::types::{autocorrect_type, WordItem};
 
 /// How many ranked correction cuts feed the query pipeline: the primary cut becomes the query key and the rest ride along as alternative segmentations. Dropped-initial keys such as `uan` have 10-15 equally weighted deletion targets (cuan/duan/guan/...), and k = 3 cut the list by table order before reaching the right reading (quan'li for uanli); k = 9 lifted R@1/R@3 on the deletion and mixed eval sets with no p95 change (QD:90-97).
@@ -60,10 +62,46 @@ pub fn resolve_series_query(
         && !is_prefix_plus_complete_syllable(raw);
     if eligible {
         let cuts = autocorrect_cut_kbest(raw, autocorrect_types, AUTOCORRECT_CUT_KBEST);
-        if !cuts.is_empty() {
+        // 「do」是 dou/dong 的未完成前缀，「y」是末音节声母：doy 应按 dou'y / dong'y 的双字混合输入读，
+        // 而不是整串纠成一个 dou 后只剩单字。整串 k-best 已有双音节纠错（如 zhopin -> zuo'pin）时
+        // 保留它作主读法，只把前缀补全当同成本备选参与词频竞争；否则前缀补全直接作主读法。
+        let whole_correction_is_multi_syllable =
+            cuts.first().is_some_and(|cut| cut.segments.len() >= 2);
+        let prefix_completion = incomplete_prefix_with_jianpin_tail(raw).and_then(|(head, tail)| {
+            let mut completions: Vec<&'static str> = intact_pinyin_list()
+                .iter()
+                .copied()
+                .filter(|completion| completion.starts_with(head))
+                .collect();
+            // 补全成本按漏掉的字母数算：do -> dou 比 do -> dong 更接近原串，优先作主读法
+            // （doyin 应先把抖音放在前排，而不是 dong'yin 的动因）。
+            completions.sort_by_key(|completion| completion.len());
+            let (first, rest) = completions.split_first()?;
+            let mut cuts = vec![vec![(*first).to_owned(), tail.to_owned()]];
+            cuts.extend(
+                rest.iter()
+                    .map(|completion| vec![(*completion).to_owned(), tail.to_owned()]),
+            );
+            Some(cuts)
+        });
+        if whole_correction_is_multi_syllable {
+            if !cuts.is_empty() {
+                result.corrected_input = true;
+                populate_from_cuts(&mut result, cuts.clone(), "");
+                if let Some(prefix_cuts) = prefix_completion {
+                    result.alternative_corrected_cuts.extend(prefix_cuts);
+                }
+            }
+        } else if let Some(mut prefix_cuts) = prefix_completion {
+            let primary = prefix_cuts.remove(0);
             result.corrected_input = true;
-            populate_from_cuts(&mut result, cuts, "");
-        } else {
+            result.corrected = primary;
+            result.alternative_corrected_cuts = prefix_cuts;
+        }
+        if !result.corrected_input && !cuts.is_empty() {
+            result.corrected_input = true;
+            populate_from_cuts(&mut result, cuts.clone(), "");
+        } else if !result.corrected_input {
             // The k-best search only reaches the end when every segment is a complete syllable, so "hauzh" (hau typo + zh jianpin) fails outright. Retry on the head without a trailing incomplete syllable, shortest tail first so the correction explains as much of the input as possible. Neighbor corrections are left out of the head: they have the widest false-positive surface, and stacking them on a speculative jianpin boundary turns deletion-shaped input into noise (shng -> sun + g -> 笋干).
             let head_types = autocorrect_types & !autocorrect_type::NEIGHBOR;
             let mut tail_len = 1;
@@ -98,6 +136,34 @@ pub fn resolve_series_query(
         result.corrected_input,
     );
     result
+}
+
+/// 未完成音节前缀 + 后一音节（如 doy = do + y、doyu = do + yu、doyin = do + yin）：
+/// `do` 是 dou/dong 的合法音节前缀但不是完整音节，漏打韵母时原先会被整串纠成 dou 只剩单字。
+/// 尾巴只接受单个非韵母声母，或一个完整音节；避免把 sahng 这类整串换位笔误拆成两字。
+fn incomplete_prefix_with_jianpin_tail(raw: &str) -> Option<(&str, &str)> {
+    if raw.len() < 3 || !raw.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        return None;
+    }
+    let head_len = raw
+        .char_indices()
+        .map(|(index, _)| index)
+        .find(|&index| {
+            index >= 2 && {
+                let tail = &raw[index..];
+                (tail.len() == 1
+                    && !matches!(tail, "a" | "e" | "i" | "o" | "u" | "v"))
+                    || (tail.len() >= 2 && is_intact(tail))
+            }
+        })?;
+    let (head, tail) = raw.split_at(head_len);
+    if matches!(head, "zh" | "ch" | "sh") || is_intact(head) || !is_prefix(head) {
+        return None;
+    }
+    if tail.len() == 1 && (!is_prefix(tail) || is_intact(tail)) {
+        return None;
+    }
+    Some((head, tail))
 }
 
 /// The primary cut defines the cost tier; same-cost readings compete with it on frequency, costlier ones stay behind it.
@@ -602,6 +668,31 @@ mod tests {
     }
 
     #[test]
+    fn resolution_completes_an_incomplete_prefix_before_a_jianpin_tail() {
+        let all = autocorrect_type::TRANSPOSITION
+            | autocorrect_type::NEIGHBOR
+            | autocorrect_type::MISSING_OR_EXTRA;
+        // do 是 dou/dong 的未完成前缀，y 是末音节声母：不能整串纠成 dou 后只剩单字，应组成双字混合读法。
+        let doy = resolve_series_query("doy", &[], all);
+        assert!(doy.corrected_input);
+        assert_eq!(doy.corrected, owned(&["dou", "y"]));
+        assert!(doy.alternative_corrected_cuts.contains(&owned(&["dong", "y"])));
+        assert_eq!(doy.segmentation, "dou'y");
+        assert_eq!(incomplete_prefix_with_jianpin_tail("doyu"), Some(("do", "yu")));
+        assert_eq!(incomplete_prefix_with_jianpin_tail("doyin"), Some(("do", "yin")));
+        assert_eq!(incomplete_prefix_with_jianpin_tail("sahng"), None);
+        for raw in ["doyu", "doyin"] {
+            let resolved = resolve_series_query(raw, &[], all);
+            assert!(resolved.corrected_input, "{raw}");
+            assert!(resolved.corrected.len() == 2, "{raw}: {:?}", resolved.corrected);
+        }
+        // 整串换位笔误 sahng 的 head 并非合法音节前缀，仍保留整串 shang 纠错。
+        let sahng = resolve_series_query("sahng", &[], all);
+        assert_eq!(sahng.corrected, owned(&["shang"]));
+        assert_eq!(sahng.segmentation, "shang");
+    }
+
+    #[test]
     fn resolution_leaves_legal_and_unmasked_input_alone() {
         let segments = owned(&["ke", "neng"]);
         let legal = resolve_series_query("keneng", &segments, 15);
@@ -946,6 +1037,11 @@ fn is_prefix_plus_complete_syllable(raw: &str) -> bool {
     for prefix_len in 1..=2usize.min(bytes.len() - 2) {
         let prefix = &raw[..prefix_len];
         let suffix = &raw[prefix_len..];
+        // 两字母前缀里只有 zh/ch/sh 本身能当声母；do/ro/to 这类只是普通音节前缀，
+        // 不能当成简拼首字母（否则 doyu / doyin 会被挡在纠错外，只剩单字）。
+        if prefix_len == 2 && !matches!(prefix, "zh" | "ch" | "sh") {
+            continue;
+        }
         // 前缀必须是合法声母/简拼前缀且自身不是完整音节（排除 a/e/o 等独立韵母）
         if is_prefix(prefix) && !is_intact(prefix) && suffix.len() >= 2 && is_intact(suffix) {
             return true;
@@ -962,6 +1058,9 @@ mod prefix_syllable_tests {
         assert!(is_prefix_plus_complete_syllable("sji"), "s + ji");
         assert!(is_prefix_plus_complete_syllable("zji"), "z + ji");
         assert!(is_prefix_plus_complete_syllable("dhui"), "d + hui");
+        assert!(is_prefix_plus_complete_syllable("zhyu"), "zh + yu");
+        assert!(!is_prefix_plus_complete_syllable("doyu"), "do 不是声母，doyu 是待纠错的 dou'yu/duo'yu");
+        assert!(!is_prefix_plus_complete_syllable("doyin"), "do 不是声母，doyin 是待纠错的 dou'yin");
         assert!(is_prefix_plus_complete_syllable("shiji") == false, "shiji 可完整切分 shi'ji");
         assert!(!is_prefix_plus_complete_syllable("sj"));
         assert!(!is_prefix_plus_complete_syllable("shi"));

@@ -184,6 +184,37 @@ fn mixed_complete_syllable_plus_trailing_initial_keeps_common_completions_only()
 }
 
 #[test]
+fn incomplete_prefix_plus_trailing_syllable_expands_to_two_char_words() {
+    let (work, dict) = setup_dict("incomplete-prefix-tail");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // do 是 dou/dong 的未完成音节前缀，y 是末声母：doy 不能再只纠成单音节 dou 输出单字，
+    // 应像 dou'y 一样给出整排双字词，并把单字作为兜底保留。
+    let doy = type_snapshot("doy");
+    assert_eq!(doy.candidates.first().map(String::as_str), Some("都有"), "doy 首选应为 都有: {:?}", doy.candidates.iter().take(8).collect::<Vec<_>>());
+    for top in ["都有", "都已", "都要", "抖音", "斗鱼"] {
+        assert!(doy.candidates.iter().take(12).any(|w| w == top), "doy 前排应含 {top}: {:?}", doy.candidates.iter().take(12).collect::<Vec<_>>());
+    }
+    let doy_two = doy.candidates.iter().filter(|w| w.chars().count() == 2).count();
+    assert!(doy_two >= 20, "doy 应给出足量双字词，实际 {doy_two}: {:?}", doy.candidates);
+    assert!(doy.candidates.iter().any(|w| w == "都"), "doy 应保留单字兜底: {:?}", doy.candidates);
+
+    // 同样的前缀补全也覆盖漏打韵母 + 完整第二音节：doyin / doyu 不再只剩单字。
+    let doyin = type_snapshot("doyin");
+    assert!(doyin.candidates.iter().take(12).any(|w| w == "抖音"), "doyin 应召回 抖音: {:?}", doyin.candidates.iter().take(12).collect::<Vec<_>>());
+    let doyu = type_snapshot("doyu");
+    assert!(doyu.candidates.iter().take(12).any(|w| w == "斗鱼"), "doyu 应召回 斗鱼: {:?}", doyu.candidates.iter().take(12).collect::<Vec<_>>());
+
+    // 整串换位笔误 sahng 仍按整串纠错读作 shang，不会被拆成 shan + g。
+    let sahng = type_snapshot("sahng");
+    assert!(sahng.candidates.iter().take(12).any(|w| w == "上"), "sahng 应保留 上 纠错: {:?}", sahng.candidates.iter().take(12).collect::<Vec<_>>());
+    assert!(!sahng.candidates.iter().any(|w| w == "山歌"), "sahng 不应被拆成 shan'g: {:?}", sahng.candidates);
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
+
+#[test]
 fn two_char_word_coverage_expands_for_mixed_initial_and_sparse_exact_keys() {
     let (work, dict) = setup_dict("two-char-coverage");
     assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
