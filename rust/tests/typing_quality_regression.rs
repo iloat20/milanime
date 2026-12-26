@@ -496,3 +496,35 @@ fn modern_hot_and_common_idiom_expansion_visible() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn qwen_v12_low_confidence_calibration_raises_recall_without_hijacking_top1() {
+    let (work, dict) = setup_dict("qwen-v12-v204");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // v0.9.204：离线 Qwen 多源共识校准抬高低置信既有词，只抬不降且保护同键首词。
+    // 断言同键 Top1 不回退，同时被校准词进入 TopN 可见区。
+    for (input, top1, boosted, top_n) in [
+        ("da'fu", "答复", "大夫", 3),
+        ("cheng'fen", "成分", "成份", 2),
+        ("chong'zhi", "充值", "重制", 3),
+        ("ji'che", "级车", "机车", 2),
+        ("bu'shi", "不是", "布什", 8),
+    ] {
+        let snap = type_snapshot(input);
+        assert_top(&snap, top1, input);
+        let pos = snap
+            .candidates
+            .iter()
+            .position(|w| w == boosted)
+            .unwrap_or(usize::MAX);
+        assert!(
+            pos < top_n,
+            "{input}: {boosted} 应进入 Top{top_n}，实际前 10={:?}",
+            snap.candidates.iter().take(10).collect::<Vec<_>>()
+        );
+    }
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
