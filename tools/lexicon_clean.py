@@ -20,6 +20,11 @@ try:
 except Exception:  # pragma: no cover
     OpenCC = None
 
+try:
+    from unified_weights import PROJECT_PIN_WEIGHT, default_scale
+except ImportError:  # pragma: no cover
+    from tools.unified_weights import PROJECT_PIN_WEIGHT, default_scale
+
 Row = collections.namedtuple("Row", "key jp value weight")
 SourceRow = collections.namedtuple("SourceRow", "word pinyin category priority source_id")
 TsvSource = collections.namedtuple("TsvSource", "id path license")
@@ -242,110 +247,19 @@ def _split_pinyin(raw: str) -> str:
     return "'".join(strip_tone(t) for t in tokens if t)
 
 
-PROJECT_AUTO_BASE = 24_000
-PROJECT_AUTO_ZIPF_ANCHOR = 4.0
-PROJECT_AUTO_MIN = 1_000
-PROJECT_AUTO_MAX = 400_000
-PROJECT_PIN_WEIGHT = 400_000
-PROJECT_LONG_PHRASE_MIN = 12_000
-PROJECT_LONG_PHRASE_LEN = 4
-PROJECT_LONG_PHRASE_STEP = 2_000
-PROJECT_DAILY_PHRASE_MIN = 16_000
-PROJECT_NETWORK_SLANG_MIN = 36_000
-PROJECT_NETWORK_SLANG_SHORT_FLOOR = 12_000
-PROJECT_LATEST_COMMON_MIN = 40_000
-PROJECT_LATEST_COMMON_SHORT_FLOOR = 14_000
-PROJECT_MODERN_HOT_MIN = 16_000
-PROJECT_MODERN_HOT_SHORT_FLOOR = 8_000
-PROJECT_COMMON_IDIOM_MIN = 12_000
-
-# 类别语义先验：只做粗粒度的领域/用法倾斜，不替代词频。
-# 同一类别内完全由 wordfreq zipf 决定相对顺序；新增词条无需再手写权重档位。
-CATEGORY_PRIOR: dict[str, float] = {
-    "人名": 0.6,
-    "联想短语": 1.2,
-    "成语": 4.0,
-    "常用成语": 4.0,
-    "常用短语": 1.0,
-    "地名": 1.0,
-    "品牌": 1.8,
-    "科技流行": 1.8,
-    "网络流行": 1.6,
-    "最新常用": 2.0,
-    "现代热词": 1.8,
-    "金融经济": 1.8,
-    "日常高频": 1.0,
-    "日常常用": 1.5,
-    "日常口语": 1.6,
-    "生活常用": 1.5,
-    "现代常用": 1.6,
-    "数量单位": 1.5,
-    "社交娱乐": 1.4,
-    "自然天气": 1.2,
-    "出行地点": 1.1,
-    "医疗健康": 1.3,
-    "个人财务": 1.5,
-    "日常问候": 0.9,
-    "日常地点": 0.8,
-    "常用词": 1.4,
-    "低优先补充": 0.15,
-    "书面常用": 1.2,
-    "技术常用": 1.2,
-    "文化常用": 1.2,
-    "政治常用": 1.0,
-    "金融常用": 1.8,
-    "股市交易": 1.5,
-    "公司财报": 1.4,
-    "交易盘口": 1.4,
-    "基金理财": 1.6,
-    "银行宏观": 1.6,
-    "商品衍生品": 1.8,
-    "常用公司": 3.5,
-    "热门公司": 3.0,
-}
-DEFAULT_CATEGORY_PRIOR = 1.0
+PROJECT_WEIGHT_CAP = 400_000
 
 
 def project_auto_weight(word: str, zipf: float, category: str, priority: str = "") -> int:
-    """项目词自动权重：external zipf 指数 + 类别先验；pin 仅作少量显式置顶。"""
+    """项目词权重（已废弃的独立口径）：统一校准构建不再用它算最终权重。
+
+    仅保留给历史离线脚本做兼容：pin 使用统一参考锚点，其余按 wordfreq Zipf
+    直接映射到同一参考尺度；不再应用类别乘数或长度/类别保底。
+    运行时 `build_clean_lexicon.py` 走 `ReferenceScale` 证据池化。
+    """
     if priority == "pin":
         return PROJECT_PIN_WEIGHT
-    z = min(8.0, max(0.0, float(zipf)))
-    base = PROJECT_AUTO_BASE * (2.0 ** (z - PROJECT_AUTO_ZIPF_ANCHOR))
-    prior = CATEGORY_PRIOR.get(category, DEFAULT_CATEGORY_PRIOR)
-    weight = base * prior
-    # 长句在 wordfreq 中常缺统计（zipf=0），按长度给短语类别一个温和下限，避免被压成噪声。
-    if (
-        category == "常用短语"
-        and len(word) >= PROJECT_LONG_PHRASE_LEN
-        and z < 0.5
-    ):
-        phrase_floor = (
-            PROJECT_LONG_PHRASE_MIN
-            + max(0, len(word) - PROJECT_LONG_PHRASE_LEN) * PROJECT_LONG_PHRASE_STEP
-        )
-        weight = max(weight, phrase_floor)
-    # 精选日常口语句：无论 wordfreq 是否收录，4 字以上都保底到 16,000，
-    # 避免「你吃饭了吗 / 天气怎么样」等短句权重只有 10~20 被单字/碎片切分压掉。
-    if category == "日常口语" and len(word) >= PROJECT_LONG_PHRASE_LEN:
-        weight = max(weight, PROJECT_DAILY_PHRASE_MIN)
-    # 年度网络流行语 / 最新常用词在 wordfreq 中常无统计（zipf=0），按词长保底，
-    # 让“夯爆了 / 数字员工 / 中国购物开箱 / 词元 / 短剧”等整词优先于逐字切分与低权同音词。
-    # v0.9.197：用户反馈最新常用词数量少、权重低，整体上调：
-    # 网络流行 3 字+ 18,000→36,000、2 字 2,000→12,000（下限而非封顶）；
-    # 最新常用 3 字+ 40,000、2 字 14,000。
-    if category == "网络流行":
-        floor = PROJECT_NETWORK_SLANG_MIN if len(word) >= 3 else PROJECT_NETWORK_SLANG_SHORT_FLOOR
-        weight = max(weight, floor)
-    elif category == "最新常用":
-        floor = PROJECT_LATEST_COMMON_MIN if len(word) >= 3 else PROJECT_LATEST_COMMON_SHORT_FLOOR
-        weight = max(weight, floor)
-    elif category == "现代热词":
-        floor = PROJECT_MODERN_HOT_MIN if len(word) >= 3 else PROJECT_MODERN_HOT_SHORT_FLOOR
-        weight = max(weight, floor)
-    elif category == "常用成语":
-        weight = max(weight, PROJECT_COMMON_IDIOM_MIN)
-    return int(round(min(PROJECT_AUTO_MAX, max(PROJECT_AUTO_MIN, weight))))
+    return min(PROJECT_WEIGHT_CAP, default_scale().zipf_to_weight(max(0.0, float(zipf))))
 
 
 def load_tsv_sources(lock: SourceLock) -> list[SourceRow]:

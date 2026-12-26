@@ -77,16 +77,14 @@ class LexiconCleanTest(unittest.TestCase):
         self.assertGreaterEqual(len(v6), 60)
         for word in ("词元", "手搓", "夯爆了", "不烧心", "数字员工", "中国购物开箱", "邪修", "搭子"):
             self.assertIn(word, v6)
-        # v0.9.197：3 字以上网络流行语 36,000 保底；2 字词按 12,000 下限提权，
-        # 即使外部词频为 0 也能压过普通低权同音词（如 dazi→搭子 优先于 打字）。
-        self.assertEqual(mod.project_auto_weight("夯爆了", 0.0, "网络流行"), 36_000)
-        self.assertEqual(mod.project_auto_weight("中国购物开箱", 0.0, "网络流行"), 36_000)
-        self.assertEqual(mod.project_auto_weight("词元", 0.0, "网络流行"), 12_000)
-        self.assertEqual(mod.project_auto_weight("搭子", 0.0, "网络流行"), 12_000)
-        self.assertGreaterEqual(mod.project_auto_weight("词元", 5.0, "网络流行"), 12_000)
-        # 「最新常用」再高一档：2 字 14,000、3 字及以上 40,000。
-        self.assertEqual(mod.project_auto_weight("搭子", 0.0, "最新常用"), 14_000)
-        self.assertEqual(mod.project_auto_weight("词元经济", 0.0, "最新常用"), 40_000)
+        # 统一校准后 project_auto_weight 仅作历史兼容：不再有网络流行/最新常用类别保底，
+        # 同一 zipf 映射到同一参考权重，随 zipf 单调递增。
+        self.assertEqual(mod.project_auto_weight("夯爆了", 0.0, "网络流行"),
+                         mod.project_auto_weight("词元", 0.0, "最新常用"))
+        self.assertGreater(mod.project_auto_weight("词元", 5.0, "网络流行"),
+                           mod.project_auto_weight("词元", 0.0, "网络流行"))
+        self.assertEqual(mod.project_auto_weight("搭子", 4.0, "网络流行"),
+                         mod.project_auto_weight("搭子", 4.0, "最新常用"))
         rows_v7 = [r for r in rows if r.source_id == "latest_v7"]
         self.assertEqual(len(rows_v7), 524)
         self.assertIn("搭子", {r.word for r in rows_v7})
@@ -104,10 +102,11 @@ class LexiconCleanTest(unittest.TestCase):
         self.assertEqual(modern["大模型应用"].category, "现代热词")
         self.assertIn("颠倒乾坤", idioms)
         self.assertNotIn("扭转干坤", idioms)
-        # 现代热词 2 字保底 8,000、3 字及以上 16,000；常用成语保底 12,000。
-        self.assertEqual(mod.project_auto_weight("超充", 0.0, "现代热词"), 8_000)
-        self.assertEqual(mod.project_auto_weight("大模型应用", 0.0, "现代热词"), 16_000)
-        self.assertEqual(mod.project_auto_weight("打草惊蛇", 0.0, "常用成语"), 12_000)
+        # 不再按类别/词长设保底；同 zipf 下现代热词与常用成语走同一参考尺度。
+        self.assertEqual(mod.project_auto_weight("超充", 4.0, "现代热词"),
+                         mod.project_auto_weight("打草惊蛇", 4.0, "常用成语"))
+        self.assertGreater(mod.project_auto_weight("大模型应用", 5.0, "现代热词"),
+                           mod.project_auto_weight("超充", 4.0, "现代热词"))
 
     def test_source_lock_rejects_bad_sha(self):
         mod = load_module()

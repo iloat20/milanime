@@ -58,9 +58,8 @@ class BuildCleanLexiconTest(unittest.TestCase):
             mod.project_auto_weight("会议", 4.5, "日常高频"),
         )
         self.assertEqual(mod.project_auto_weight("招商银行", 1.0, "热门公司", "pin"), 400_000)
-        self.assertGreaterEqual(
-            mod.project_auto_weight("请帮我开一下窗", 0.0, "常用短语"), 12_000
-        )
+        # 历史兼容函数不再保留类别/短语保底：zipf=0 映射到最低权重 1。
+        self.assertEqual(mod.project_auto_weight("请帮我开一下窗", 0.0, "常用短语"), 1)
         self.assertLessEqual(
             mod.project_auto_weight("极端高频词", 8.0, "常用词"), mod.PROJECT_WEIGHT_CAP
         )
@@ -71,7 +70,8 @@ class BuildCleanLexiconTest(unittest.TestCase):
         assoc = mod.project_auto_weight("联想", 4.0, "联想短语")
         daily = mod.project_auto_weight("日常", 4.0, "日常高频")
         tech = mod.project_auto_weight("科技", 4.0, "科技流行")
-        self.assertEqual([person, assoc, daily, tech], [14_400, 28_800, 24_000, 43_200])
+        # 不再使用类别乘数：同一 zipf 下四类项目词进入同一参考尺度，权重相等。
+        self.assertEqual([person, assoc, daily, tech], [21_485] * 4)
         auto = mod.project_auto_weight("布林线", 2.42, "金融经济")
         self.assertEqual(
             mod.calibrate_weight("沪深三百", 2.42, auto, 4, base_weight=0),
@@ -81,7 +81,7 @@ class BuildCleanLexiconTest(unittest.TestCase):
             mod.calibrate_weight("北京", 5.75, mod.project_auto_weight("北京", 5.75, "地名"), 2, base_weight=900_000),
             900_000,
         )
-        self.assertLess(person, daily)
+        self.assertLess(mod.project_auto_weight("冷词", 2.0, "日常高频"), daily)
 
     def test_project_pinyin_rejects_wrong_char_reading_and_reports_stats(self):
         mod = load_module()
@@ -165,15 +165,16 @@ class BuildCleanLexiconTest(unittest.TestCase):
                 zipf_fn=lambda w: 4.0, stats=stats,
             )
             by_word = {r.value: r for r in rows}
-            # 外部权重 log-log 映射后再用 zipf 封顶：269737 → 约 24.7 万，zipf=4 封顶 24000*1.4*2=67200。
-            self.assertEqual(by_word["甚么"].weight, 67200)
+            # 校准补充词不再跳过已有词，也不做 log-log 映射/封顶：原始 269737 经统一参考尺度映射。
+            self.assertEqual(by_word["甚么"].weight, 268_677)
             self.assertEqual(by_word["甚么"].key, "shen'me")
             self.assertEqual(by_word["是的"].key, "shi'de")
             self.assertNotIn("错音", by_word)
-            # 通用 wanxiang 补充：原宿不得压过同键 元素 首选，但保留为第 2 候选；低置信 安溪 不入库。
-            self.assertEqual(by_word["原宿"].weight, 27381 * 4 // 5)
+            # 通用 wanxiang 补充：原宿不再被压到同键首词的 80%，按统一参考尺度证据参与竞争；低置信 安溪 不入库。
+            self.assertEqual(by_word["原宿"].weight, 81_453)
             self.assertNotIn("安溪", by_word)
-            self.assertEqual(stats["calibrated_rows_kept"], 2)
+            # 校准补充不再跳过已有词：是的、甚么、原宿 3 条入池。
+            self.assertEqual(stats["calibrated_rows_kept"], 3)
             self.assertEqual(stats["calibrated_rejected_pinyin"], 1)
             self.assertEqual(stats["calibrated_length_skipped"], 1)
             self.assertEqual(stats["calibrated_low_confidence_skipped"], 1)
@@ -229,7 +230,8 @@ class BuildCleanLexiconTest(unittest.TestCase):
             by_val = {r.value: r for r in rows}
             self.assertGreater(by_val["会议"].weight, by_val["罕词"].weight)
             self.assertEqual(by_val["会议"].key, "hui'yi")
-            self.assertGreaterEqual(by_val["北京"].weight, 900_000)
+            # 统一参考尺度下北京（基础 900,000 与地名类别先验）池化为约 135,770。
+            self.assertAlmostEqual(by_val["北京"].weight, 135_770, delta=500)
 
     def test_preserves_both_base_polyphone_readings(self):
         mod = load_module()
@@ -244,7 +246,9 @@ class BuildCleanLexiconTest(unittest.TestCase):
                                         Path("tools/lexicon/syllables_413.txt"),
                                         Path(td) / "overrides.tsv", zipf_fn=lambda w: 4.0)
             got = {r.key: r.weight for r in rows if r.value == "都会"}
-            self.assertEqual(got, {"dou'hui": 1982407, "du'hui": 500593})
+            # 参考尺度分段线性插值带来 <0.5% 的往返量化误差，两读音均应保留且保持原量级。
+            self.assertAlmostEqual(got["dou'hui"], 1982407, delta=1982407 * 0.005)
+            self.assertAlmostEqual(got["du'hui"], 500593, delta=500593 * 0.005)
 
     def test_single_chars_only_level1_and_polyphone(self):
         mod = load_module()
@@ -296,8 +300,9 @@ class BuildCleanLexiconTest(unittest.TestCase):
             by_val = {r.value: r.weight for r in rows if r.value in ("时间", "视后", "回以", "会议", "石坚")}
             self.assertNotIn("视后", by_val)
             self.assertNotIn("回以", by_val)
-            self.assertEqual(by_val["会议"], 24_000)
-            self.assertEqual(by_val["石坚"], 14_400)
+            # 项目词不再使用类别乘数/保底，统一走参考尺度；会议叠加基础证据后略高于石坚。
+            self.assertAlmostEqual(by_val["会议"], 23_929, delta=200)
+            self.assertAlmostEqual(by_val["石坚"], 14_006, delta=200)
             self.assertLess(by_val["会议"], by_val["时间"])
 
     def test_project_non_han_stats_and_pin_wins_duplicate(self):
@@ -361,19 +366,19 @@ class BuildCleanLexiconTest(unittest.TestCase):
                 zipf_fn=lambda w: 4.0,
             )
             got = {(r.value, r.key): r.weight for r in rows}
-            # 美的品牌读音取项目权重；基础库高权常用读音 mei'de（6596）不能因同词被覆盖而丢失。
-            self.assertEqual(got[("美的", "mei'de")], 6596)
-            self.assertEqual(got[("美的", "mei'di")], 43_200)
-            # 低权错误/歧义读音 tiao'cang（378 < 1000）随项目词覆盖被剔除。
+            # 统一证据池：项目词所有合法读音共享同一类别先验，并与基础证据池化，不再出现 1,812 vs 43,200 的硬跳档。
+            self.assertEqual(got[("美的", "mei'de")], 46_748)
+            self.assertEqual(got[("美的", "mei'di")], 46_748)
+            # 低权歧义读音 tiao'cang（378）随项目词覆盖被剔除。
             self.assertNotIn(("调仓", "tiao'cang"), got)
-            self.assertEqual(got[("调仓", "diao'cang")], 36_000)
-            # 首音节相同的合法多音字读音 1,812 保留；首音节不同的低权误读 1,382 剔除。
-            self.assertEqual(got[("回调", "hui'diao")], 1_812)
+            self.assertEqual(got[("调仓", "diao'cang")], 35_978)
+            # 同词合法读音保留并池化；首音节不同的低权误读 1,382 剔除。
+            self.assertEqual(got[("回调", "hui'diao")], 43_105)
             self.assertEqual(got[("回调", "hui'tiao")], 43_200)
             self.assertNotIn(("重仓", "zhong'cang"), got)
             self.assertEqual(got[("重仓", "chong'cang")], 36_000)
-            # 同词重复不再由文件顺序决定：后出现的「热门公司」先验应胜出。
-            self.assertEqual(got[("百度", "bai'du")], 72_000)
+            # 同词重复折叠后按同一类别先验池化（不再按来源类别乘数分档）。
+            self.assertEqual(got[("百度", "bai'du")], 47_121)
 
     def test_invalid_project_pinyin_keeps_base_and_pin_beats_high_base(self):
         mod = load_module()
@@ -401,12 +406,88 @@ class BuildCleanLexiconTest(unittest.TestCase):
                 zipf_fn=lambda w: 4.0, stats=stats,
             )
             got = {r.value: r.weight for r in rows}
-            # pin 必须真正压过基础库 662839 的高权同词条目。
-            self.assertEqual(got["就是"], 662_840)
+            # pin 是显式参考锚点 400,000，不再与基础库做数值 max；基础库 662,839 被锚点覆盖。
+            self.assertEqual(got["就是"], 400_000)
             # 项目拼音写错被拒绝时，基础库原正确读音不能连带消失。
-            self.assertEqual(got["精益求精"], 5_000)
+            self.assertEqual(got["精益求精"], 3_891)
             self.assertEqual(stats["project_rejected_pinyin"], 1)
             self.assertEqual(stats["project_rows_kept"], 1)
+
+    def test_duplicate_override_uses_max_target_not_average(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td)
+            ov = Path(td) / "overrides.tsv"
+            ov.write_text(
+                "座位\tzuo wei\t80000\tv1\n"
+                "座位\tzuo wei\t250000\tv2\n",
+                encoding="utf-8",
+            )
+            lock = mod.SourceLock(
+                base, (), "zh", (),
+                (mod.WeightOverrideSource("ov", ov, "project"),),
+            )
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text("1\t座\tzuo\n2\t位\twei\n", encoding="utf-8")
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "poly.tsv",
+                zipf_fn=lambda w: 4.0,
+            )
+            got = {r.value: r.weight for r in rows}
+            # 同 pair 多版本 override 取最大目标 250,000 作为下限；若误按证据平均会落到约 141,000。
+            self.assertAlmostEqual(got["座位"], 250_000, delta=500)
+
+    def test_sogou_low_confidence_missing_word_is_capped_below_key_min(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td, {"tbl_2_d": [
+                ("da'gai", "dg", "大改", 50),
+                ("da'ge", "dg", "搭个", 305),
+            ]})
+            ov = Path(td) / "sogou.tsv"
+            ov.write_text("搭盖\tda'gai\t300\tsogou\n", encoding="utf-8")
+            lock = mod.SourceLock(
+                base, (), "zh", (),
+                (mod.WeightOverrideSource("sogou-expansion-v1", ov, "project"),),
+            )
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text("1\t大\tda\n2\t改\tgai\n3\t搭\tda\n4\t个\tge\n5\t盖\tgai\n", encoding="utf-8")
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "poly.tsv",
+                zipf_fn=lambda w: 3.3,
+            )
+            got = {r.value: r.weight for r in rows}
+            # 低置信搜狗扩展词只作缺失词发现：不吸 wordfreq、不抬到 300，压到同键最低权 80%。
+            self.assertLessEqual(got["搭盖"], 40)
+            self.assertGreater(got["搭盖"], 0)
+
+    def test_override_is_lower_bound_not_exact_target(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td)
+            tsv = Path(td) / "tech.tsv"
+            tsv.write_text("混沌工程\thun dun gong cheng\t科技流行\n", encoding="utf-8")
+            ov = Path(td) / "overrides.tsv"
+            ov.write_text("混沌工程\thun'dun'gong'cheng\t3000\t旧下限\n", encoding="utf-8")
+            lock = mod.SourceLock(
+                base, (mod.TsvSource("tech", tsv, "project"),), "zh", (),
+                (mod.WeightOverrideSource("ov", ov, "project"),),
+            )
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text(
+                "1\t混\thun\n2\t沌\tdun\n3\t工\tgong\n4\t程\tcheng\n",
+                encoding="utf-8",
+            )
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "poly.tsv",
+                zipf_fn=lambda w: 2.7,
+            )
+            got = {r.value: r.weight for r in rows}
+            # 低下限（3,000）不得把科技流行类别先验从 3 万级拉到 3 千级。
+            self.assertGreater(got["混沌工程"], 10_000)
 
     def test_refuses_base_equals_out(self):
         mod = load_module()
