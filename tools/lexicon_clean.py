@@ -251,8 +251,10 @@ PROJECT_LONG_PHRASE_MIN = 12_000
 PROJECT_LONG_PHRASE_LEN = 4
 PROJECT_LONG_PHRASE_STEP = 2_000
 PROJECT_DAILY_PHRASE_MIN = 16_000
-PROJECT_NETWORK_SLANG_MIN = 18_000
-PROJECT_NETWORK_SLANG_SHORT_CAP = 2_000
+PROJECT_NETWORK_SLANG_MIN = 36_000
+PROJECT_NETWORK_SLANG_SHORT_FLOOR = 12_000
+PROJECT_LATEST_COMMON_MIN = 40_000
+PROJECT_LATEST_COMMON_SHORT_FLOOR = 14_000
 
 # 类别语义先验：只做粗粒度的领域/用法倾斜，不替代词频。
 # 同一类别内完全由 wordfreq zipf 决定相对顺序；新增词条无需再手写权重档位。
@@ -265,6 +267,7 @@ CATEGORY_PRIOR: dict[str, float] = {
     "品牌": 1.8,
     "科技流行": 1.8,
     "网络流行": 1.6,
+    "最新常用": 2.0,
     "金融经济": 1.8,
     "日常高频": 1.0,
     "日常常用": 1.5,
@@ -321,16 +324,17 @@ def project_auto_weight(word: str, zipf: float, category: str, priority: str = "
     # 避免「你吃饭了吗 / 天气怎么样」等短句权重只有 10~20 被单字/碎片切分压掉。
     if category == "日常口语" and len(word) >= PROJECT_LONG_PHRASE_LEN:
         weight = max(weight, PROJECT_DAILY_PHRASE_MIN)
-    # 年度网络流行语在 wordfreq 中常无统计（zipf=0），3 字以上给 18,000 保底，
-    # 让“夯爆了 / 数字员工 / 中国购物开箱”等整词优先于逐字切分；
-    # 2 字词歧义大（如“搭子/打字”），即使外部词频高也封顶 2,000。
+    # 年度网络流行语 / 最新常用词在 wordfreq 中常无统计（zipf=0），按词长保底，
+    # 让“夯爆了 / 数字员工 / 中国购物开箱 / 词元 / 短剧”等整词优先于逐字切分与低权同音词。
+    # v0.9.197：用户反馈最新常用词数量少、权重低，整体上调：
+    # 网络流行 3 字+ 18,000→36,000、2 字 2,000→12,000（下限而非封顶）；
+    # 最新常用 3 字+ 40,000、2 字 14,000。
     if category == "网络流行":
-        if len(word) >= 3:
-            weight = max(weight, PROJECT_NETWORK_SLANG_MIN)
-        else:
-            # 2 字网络词歧义大（如「搭子/打字」），即使外部词频高也封顶 2,000，
-            # 保证能进入首屏但不抢走既有更高频常用词的首选。
-            weight = min(weight, PROJECT_NETWORK_SLANG_SHORT_CAP)
+        floor = PROJECT_NETWORK_SLANG_MIN if len(word) >= 3 else PROJECT_NETWORK_SLANG_SHORT_FLOOR
+        weight = max(weight, floor)
+    elif category == "最新常用":
+        floor = PROJECT_LATEST_COMMON_MIN if len(word) >= 3 else PROJECT_LATEST_COMMON_SHORT_FLOOR
+        weight = max(weight, floor)
     return int(round(min(PROJECT_AUTO_MAX, max(PROJECT_AUTO_MIN, weight))))
 
 

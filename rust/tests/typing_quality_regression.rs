@@ -380,12 +380,12 @@ fn internet_slang_2026_first_choice_and_short_word_safety() {
         assert_top(&snap, expected, input);
     }
 
-    // 2 字网络词权重封顶：搭子要进前排，但不能抢走更高频的「打字」首选。
+    // v0.9.197：最新常用词提权后「搭子」优先，「打字」仍保留在前排。
     let dazi = type_snapshot("dazi");
-    assert_top(&dazi, "打字", "dazi");
+    assert_top(&dazi, "搭子", "dazi");
     assert!(
-        dazi.candidates.iter().take(5).any(|w| w == "搭子"),
-        "dazi 前排应保留网络词 搭子: {:?}",
+        dazi.candidates.iter().take(5).any(|w| w == "打字"),
+        "dazi 前排应保留高频词 打字: {:?}",
         dazi.candidates.iter().take(8).collect::<Vec<_>>()
     );
 

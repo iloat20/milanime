@@ -30,7 +30,7 @@ use msime_engine::{
 
 /// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
 /// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_4_15";
+pub const DICT_CONTENT_ID: &str = "dict-v2_4_16";
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -3195,6 +3195,10 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
         let mut best_words: Vec<String> = Vec::new();
         let mut best_score = i64::MIN;
         let mut best_top_is_dictionary = false;
+        // v0.9.197：记录每个有效变体的首选词典词。不同变体常对应不同候选词
+        // （如 xing'q'k → xingqu 兴趣 / xingqi 星期），只保留单一最高分变体会把正确词吞掉；
+        // 改为先按分数收录各变体首选词，再补最佳变体的其余候选。
+        let mut variant_tops: Vec<(i64, String)> = Vec::new();
         for variant in variants.split_whitespace().take(8) {
             if variant.len() < 2 || variant.len() > 24 || variant == original {
                 continue;
@@ -3221,8 +3225,12 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 }
             } else if probe_segments > 0
                 && (probe_segments == orig_segments
-                    || (same_length_valid && !orig_has_strong_dict_word))
+                    || same_length_valid
+                    || (probe_segments >= 2 && msime_engine::is_complete_pinyin_input(variant)))
             {
+                // v0.9.197：可完整切分且至少 2 音节的变体以自身音节数为准（yonghy→yonghu、
+                // hnduo→henduo、rnhou→ranhou），不再被原串的 3/4 字整句拼接候选长度带偏；
+                // 仍保留单音节删字守卫（nih'kao→niao 不能拿高频单字「你」压过整词）。
                 probe_segments
             } else {
                 expected_len
@@ -3256,7 +3264,10 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
             let score = top.weight;
             // 非法输入若原引擎已有首选整词，除非某变体词频明显≥3倍，否则只接受与原首选相同的目标词；
             // 避免 xie'x'e 这种已被纠正成「谢谢」的输入被「写的」这类更高频错词抢走。
+            // v0.9.197：只有原候选本身是真实词典词时才保护它（如 xie'x'e 已被纠正为「谢谢」）；
+            // 原串不可切分时常见「地球牛市」这类整句拼接噪声，不能拿它的虚高 LM 分数挡住正确纠错词。
             if invalid_input
+                && orig_has_strong_dict_word
                 && collapsed_original != Some(variant)
                 && orig_top_han.as_deref().is_some_and(|w| {
                     w != top.word.as_str() && w.chars().count() == target_len
@@ -3266,6 +3277,7 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 continue;
             }
             let is_collapsed = collapsed_original == Some(variant);
+            variant_tops.push((score, top.word.to_string()));
             if score > best_score {
                 best_score = score;
                 best_variant = variant.to_owned();
@@ -3305,6 +3317,7 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
             || (collapsed_variant && orig_score >= 0 && best_score.saturating_mul(2) >= orig_score)
             || (collapsed_variant && best_top_is_dictionary && best_score > 0)
             || (invalid_input && best_top_is_dictionary && best_score > orig_score && best_score > 0)
+            || (invalid_input && best_top_is_dictionary && !orig_has_strong_dict_word && best_score > 0)
             || (invalid_input
                 && best_top_is_dictionary
                 && best_score == orig_score
@@ -3319,9 +3332,28 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
         if best_words.is_empty() || !clearly_better {
             return Vec::new();
         }
-        let mut out = Vec::with_capacity(best_words.len() + 1);
+        // 各变体首选词按分数降序，再补最佳变体的其余候选；总共最多 8 个汉字词。
+        variant_tops.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let mut merged_words: Vec<String> = Vec::new();
+        for (_, w) in &variant_tops {
+            if !merged_words.iter().any(|x| x == w) {
+                merged_words.push(w.clone());
+            }
+            if merged_words.len() >= 8 {
+                break;
+            }
+        }
+        for w in &best_words {
+            if merged_words.len() >= 8 {
+                break;
+            }
+            if !merged_words.iter().any(|x| x == w) {
+                merged_words.push(w.clone());
+            }
+        }
+        let mut out = Vec::with_capacity(merged_words.len() + 1);
         out.push(best_variant);
-        out.extend(best_words);
+        out.extend(merged_words);
         out
     })
 }
