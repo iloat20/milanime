@@ -179,14 +179,10 @@ pub fn apply_corrections(
     // 不能当作强精确候选压住纠错整词；只有存在多字强精确候选时才保持精确优先。
     let invalid_raw = normalized_raw(preedit)
         .is_some_and(|raw| !is_valid_pinyin(&raw));
-    let strong_exact_multi = has_sources
-        && words
-            .iter()
-            .zip(sources.iter())
-            .any(|(w, &s)| matches!(s, EXACT | JIANPIN | INLINE) && w.chars().count() >= 2);
-    // 已有两字及以上强精确候选时仍保持「精确 → 纠错」硬分层；只有非法原始串且
-    // 强精确候选仅为单字残片时才允许纠错整词前置。
-    let allow_promote = !strong_exact || (invalid_raw && !strong_exact_multi);
+    // v0.9.197：用户反馈拼音纠错能力不足。原始串本身无法完整切分时，无论原候选是单字残片
+    // 还是混合缩写/整句拼接出来的多字强精确项（如 xing'q'k → 星趣控、yi'g'w → 一个吻），
+    // 都允许词典纠错整词前置；合法拼音输入仍保持「精确 → 纠错」硬分层，避免误改。
+    let allow_promote = !strong_exact || invalid_raw;
     let (front, tail) = correction_order(preedit, corrections, words, allow_promote);
     if front.is_empty() && tail.is_empty() {
         return false;
@@ -346,16 +342,17 @@ mod tests {
     }
 
     #[test]
-    fn strong_exact_blocks_short_promotion_but_allows_recoverable_transposition() {
-        // nih'kao raw 不是合法切分，强精确候选存在 → allowPromote = false → 纠错只进尾部
+    fn invalid_raw_allows_promotion_but_valid_exact_keeps_layer_order() {
+        // v0.9.197：nih'kao 原串不是合法切分，即使已有「您靠」这类强精确候选，
+        // 也应把纠错整词前置，避免混合缩写打错时正确词被压到后面。
         let mut words = s(&["您靠"]);
         let mut sources = vec![EXACT];
         let mut synth = Vec::new();
         apply_corrections("nih'kao", &s(&["你好", "你好像"]), &mut words, &mut sources, &mut synth);
-        assert_eq!(words, s(&["您靠", "你好", "你好像"]));
-        assert_eq!(sources, vec![EXACT, CORRECTION, CORRECTION]);
+        assert_eq!(words, s(&["你好", "你好像", "您靠"]));
+        assert_eq!(sources, vec![CORRECTION, CORRECTION, EXACT]);
 
-        // 强精确候选存在时一律不跨层前置，纠错词进入精确层之后的纠错层。
+        // 原串是合法完整拼音（zhong'gou）时仍保持「精确 → 纠错」硬分层。
         let mut words = s(&["您靠"]);
         let mut sources = vec![EXACT];
         let mut synth = Vec::new();

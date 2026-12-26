@@ -77,13 +77,19 @@ class LexiconCleanTest(unittest.TestCase):
         self.assertGreaterEqual(len(v6), 60)
         for word in ("词元", "手搓", "夯爆了", "不烧心", "数字员工", "中国购物开箱", "邪修", "搭子"):
             self.assertIn(word, v6)
-        # 3 字以上网络流行语有 18,000 保底，避免被逐字切分或低权同音词压掉。
-        self.assertEqual(mod.project_auto_weight("夯爆了", 0.0, "网络流行"), 18_000)
-        self.assertEqual(mod.project_auto_weight("中国购物开箱", 0.0, "网络流行"), 18_000)
-        # 2 字词不享受高保底，且即使外部词频高也封顶 2,000，避免“搭子”压过更高频的“打字”（当前词典 2,967）。
-        self.assertEqual(mod.project_auto_weight("词元", 5.0, "网络流行"), 2_000)
-        self.assertEqual(mod.project_auto_weight("搭子", 5.0, "网络流行"), 2_000)
-        self.assertLess(mod.project_auto_weight("搭子", 5.0, "网络流行"), 3_000)
+        # v0.9.197：3 字以上网络流行语 36,000 保底；2 字词按 12,000 下限提权，
+        # 即使外部词频为 0 也能压过普通低权同音词（如 dazi→搭子 优先于 打字）。
+        self.assertEqual(mod.project_auto_weight("夯爆了", 0.0, "网络流行"), 36_000)
+        self.assertEqual(mod.project_auto_weight("中国购物开箱", 0.0, "网络流行"), 36_000)
+        self.assertEqual(mod.project_auto_weight("词元", 0.0, "网络流行"), 12_000)
+        self.assertEqual(mod.project_auto_weight("搭子", 0.0, "网络流行"), 12_000)
+        self.assertGreaterEqual(mod.project_auto_weight("词元", 5.0, "网络流行"), 12_000)
+        # 「最新常用」再高一档：2 字 14,000、3 字及以上 40,000。
+        self.assertEqual(mod.project_auto_weight("搭子", 0.0, "最新常用"), 14_000)
+        self.assertEqual(mod.project_auto_weight("词元经济", 0.0, "最新常用"), 40_000)
+        rows_v7 = [r for r in rows if r.source_id == "latest_v7"]
+        self.assertEqual(len(rows_v7), 524)
+        self.assertIn("搭子", {r.word for r in rows_v7})
 
     def test_source_lock_rejects_bad_sha(self):
         mod = load_module()
