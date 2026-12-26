@@ -56,6 +56,42 @@ class PanelLayoutPolicyTest {
     }
 
     @Test
+    fun constrainedParentShrinksExpandedViewportAndKeepsGridScrollable() {
+        // 复现：应用自身底部面板占位后系统把 IME 窗口裁短，候选栏自测高 330dp 但父容器只剩 908px。
+        // 可见高度必须取父容器高度，否则 7 行内容会被误判为放得下（maxScroll=0）而无法滑动。
+        val density = 3.5f
+        val measuredH = 330f * density
+        val parentH = 908f
+        val visibleH = PanelLayoutPolicy.visiblePanelHeightPx(measuredH, parentH, 0f)
+        assertEquals(parentH, visibleH, 0.01f)
+        // 父容器未知/更大时仍沿用自测高
+        assertEquals(measuredH, PanelLayoutPolicy.visiblePanelHeightPx(measuredH, 0f, 0f), 0.01f)
+        assertEquals(measuredH, PanelLayoutPolicy.visiblePanelHeightPx(measuredH, 2000f, 0f), 0.01f)
+
+        val width = 1256f
+        val firstTop = CandidateSpacing.candidateRowTopPx(density)
+        val rowBottom = firstTop + CandidateSpacing.CANDIDATE_ROW_DP * density
+        val firstRow = (0 until 5).map { c ->
+            val l = 15f * density + c * 60f * density
+            ExpandedGridPolicy.Cell(l, firstTop, l + 50f * density, rowBottom)
+        }
+        val gridTop = CandidateSpacing.candidateRowTopPx(density)
+        val g = ExpandedGridPolicy.geom(width, visibleH, gridTop, 15f, density, firstRow)
+        // qq 有 40 个候选：首行 5 个 + 7 行 = 7 * 40dp 滚动内容
+        val widths = FloatArray(40) { 2f * 19f * density }
+        val layout = ExpandedGridPolicy.layoutGrid(widths, g)
+        assertEquals(8, layout.rowCount)
+        val topGap = (g.restTop - g.firstRowBottom).coerceAtLeast(0f)
+        val contentH = topGap + (layout.rowCount - 1) * g.cellH
+        // 注意 maxGridScroll 必须直接求范围；旧实现误用 clampScroll(0f, ...) 恒返回 0，导致永远进不了滚动。
+        val maxScroll = PanelLayoutPolicy.maxScroll(contentH, g.restViewportH)
+        assertTrue("被父容器裁短的展开网格必须可滚动，maxScroll=$maxScroll", maxScroll > 0f)
+        // 滚到底时最后一行底边必须落在可见区内
+        val lastRowBottom = g.restTop + (layout.rowCount - 1) * g.cellH
+        assertTrue(lastRowBottom - maxScroll <= visibleH + 0.01f)
+    }
+
+    @Test
     fun expandedGridStartsBelowPreeditRowAndCoversKeyboardArea() {
         // 折叠栏高 + 键区高：展开网格向下覆盖键区，不向上顶到预编辑行/应用区域
         val density = 3f

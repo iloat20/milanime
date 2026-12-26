@@ -884,9 +884,19 @@ class CandidateBar(context: Context) : View(context) {
         return geom.map { ExpandedGridPolicy.Cell(it.left, top, it.right, bottom) }
     }
 
+    /**
+     * 展开面板实际可见高度（px）：优先取自身测量高与父容器剩余高的较小值。
+     * 系统把 IME 窗口裁短时，候选栏自身测量高可能仍是完整偏好高度，只按 height 计算会得到
+     * maxGridScroll()==0，导致末尾候选被裁掉且无法滑动；这里统一用可见高度做网格视口。
+     */
+    private fun visiblePanelHeight(): Float =
+        PanelLayoutPolicy.visiblePanelHeightPx(
+            height.toFloat(), (parent as? View)?.height?.toFloat() ?: 0f, top.toFloat()
+        )
+
     private fun gridGeom(firstRow: List<ExpandedGridPolicy.Cell> = emptyList()): ExpandedGridPolicy.Geom =
         ExpandedGridPolicy.geom(
-            width.toFloat(), height.toFloat(), expandedGridTop(), sidePad, density, firstRow
+            width.toFloat(), visiblePanelHeight(), expandedGridTop(), sidePad, density, firstRow
         )
 
     /** 展开网格按首行全部列锚点排布（含首行；长词按文字宽度顺延/跳列），命中/绘制/滚动都复用同一份矩形。 */
@@ -897,7 +907,12 @@ class CandidateBar(context: Context) : View(context) {
         val first = foldedFirstRowCells()
         val g = gridGeom(first)
         val gl = gridLayout(g)
-        return ((gl.rowCount - 1).coerceAtLeast(0)) * g.cellH
+        val rows = (gl.rowCount - 1).coerceAtLeast(0)
+        if (rows <= 0) return 0f
+        // 滚动视口从首行底开始，但第 2 行起内容从 restTop 开始（两者相差约 6dp）；
+        // 把这截顶部偏移计入可滚动内容高，滚到底时最后一行底才能刚好贴住面板底，不被裁掉一截。
+        val topGap = (g.restTop - g.firstRowBottom).coerceAtLeast(0f)
+        return topGap + rows * g.cellH
     }
 
     /** 滚动区（第二行起、首行固定）的可用高度 */
@@ -905,7 +920,7 @@ class CandidateBar(context: Context) : View(context) {
 
     /** 滚动区内容超出可视区时的最大滚动偏移；放不下内容时为 0 */
     private fun maxGridScroll(): Float =
-        PanelLayoutPolicy.clampScroll(0f, gridHeight(), gridAreaHeight())
+        PanelLayoutPolicy.maxScroll(gridHeight(), gridAreaHeight())
 
     /** 把当前滚动偏移钳制到合法范围（0 .. 内容-区域） */
     private fun clampGridScroll() {
@@ -1135,7 +1150,7 @@ class CandidateBar(context: Context) : View(context) {
                 canvas.restore()
                 // 滚动层：第二行起随 gridScrollY 上下平移；硬裁剪在首行底部下方，绝不盖到首行
                 canvas.save()
-                canvas.clipRect(0f, g.firstRowBottom, width.toFloat(), height.toFloat())
+                canvas.clipRect(0f, g.firstRowBottom, width.toFloat(), visiblePanelHeight())
                 canvas.translate(0f, -gridScrollY)
                 for (slot in slots) {
                     if (slot.kind != KIND_SELECT || slot.index < firstCount) continue
@@ -2045,7 +2060,22 @@ internal object PanelLayoutPolicy {
     /** 覆盖层（展开网格 / 剪贴板）可用高度：精确等于键区实测高度，不多占 */
     fun overlayHeightPx(keyboardPx: Int): Int = keyboardPx
 
+    /** 最大滚动偏移：内容放得下时为 0，放不下时为 内容高-区域高 */
+    fun maxScroll(contentH: Float, areaH: Float): Float =
+        (contentH - areaH).coerceAtLeast(0f)
+
     /** 网格滚动偏移钳制：内容放得下时不滚动；放不下时滚动范围 0 .. 内容高-区域高 */
     fun clampScroll(scroll: Float, contentH: Float, areaH: Float): Float =
-        scroll.coerceIn(0f, (contentH - areaH).coerceAtLeast(0f))
+        scroll.coerceIn(0f, maxScroll(contentH, areaH))
+
+    /**
+     * 展开面板实际可见高度：IME 窗口/父容器可能比候选栏自测高度矮（例如应用自身底部面板占位后
+     * 系统把输入法窗口裁短），此时以父容器实际可用高度为准，否则网格会误判「内容放得下」而无法滚动。
+     * [parentH] <= 0（尚未布局/父容器未知）时退回 [measuredH]。
+     */
+    fun visiblePanelHeightPx(measuredH: Float, parentH: Float, topPx: Float): Float {
+        if (parentH <= 0f) return measuredH
+        val parentVisible = (parentH - topPx).coerceAtLeast(1f)
+        return if (measuredH > 0f) minOf(measuredH, parentVisible) else parentVisible
+    }
 }

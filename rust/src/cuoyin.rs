@@ -209,6 +209,8 @@ pub static ENTRIES: &[CuoyinEntry] = &[
     CuoyinEntry { code: "yinjiuzhike", word: "饮鸩止渴", hint: "饮鸩(zhèn)止渴" },
     CuoyinEntry { code: "muranhuishou", word: "蓦然回首", hint: "蓦(mò)然回首" },
     CuoyinEntry { code: "shijiershang", word: "拾级而上", hint: "拾(shè)级而上" },
+    // shuai 少打/错打韵尾 n：输入 shuai 时仍提示并补回「涮」(shuàn)。
+    CuoyinEntry { code: "shuai", word: "涮", hint: "涮(shuàn)" },
 ];
 /// 预编辑串规整成纯小写字母码（忽略分隔撇号；出现其他字符则放弃提示）。
 pub fn normalize_code(preedit: &str) -> Option<String> {
@@ -373,6 +375,7 @@ mod tests {
         assert_eq!(hint_for("moban", "模板"), "mú bǎn");
         assert_eq!(hint_for("dong'yang'dao", "东庠岛"), "东庠(xiáng)岛");
         assert_eq!(hint_for("muban", "模板"), "");
+        assert_eq!(hint_for("shuai", "涮"), "涮(shuàn)");
     }
 
     #[test]
