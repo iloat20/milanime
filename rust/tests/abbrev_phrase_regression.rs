@@ -100,6 +100,20 @@ fn mixed_abbreviation_phrase_combines_and_commits() {
         zgrm.candidates.iter().take(8).collect::<Vec<_>>()
     );
 
+    // 7 段长句混合缩写：大概 + 还有 + 多少人（v0.9.203 修复 7 段被 MAX_SEGMENTS=6
+    // 与“左右各 ≤3 段”双门槛整体跳过的问题）。
+    let long_sentence = type_keys("dag'hai'y'd's'r");
+    assert_eq!(
+        long_sentence.candidates.first().map(String::as_str),
+        Some("大概还有多少人"),
+        "dag'hai'y'd's'r 首选应为 大概还有多少人，实际前 12={:?}",
+        long_sentence.candidates.iter().take(12).collect::<Vec<_>>()
+    );
+    assert_eq!(long_sentence.sources[0], milanime::engine::CAND_SOURCE_JIANPIN);
+    let (long_commit, long_after) = milanime::engine::select_snapshot(0);
+    assert_eq!(long_commit, "大概还有多少人");
+    assert!(!long_after.composing, "长句上屏后应清空组字，实际 preedit={:?}", long_after.preedit);
+
     // 全拼与纯简拼既有路径不回归
     let full = type_keys("ni'hao'bei'jing");
     assert_eq!(full.candidates.first().map(String::as_str), Some("你好北京"));
