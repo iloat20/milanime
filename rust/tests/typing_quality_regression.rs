@@ -469,3 +469,30 @@ fn kuai_lian_feedback_prefers_whole_word() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn modern_hot_and_common_idiom_expansion_visible() {
+    let (work, dict) = setup_dict("modern-idioms-v202");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // v0.9.202 词库扩容：现代热词与常用成语应整词直达首选；
+    // 同时覆盖「超充」2 字地板、多音词「微调/调休」读音修正与成语规范形「颠倒乾坤」。
+    for (input, expected) in [
+        ("chao'chong", "超充"),
+        ("da'mo'xing'ying'yong", "大模型应用"),
+        ("shi'pin'hao", "视频号"),
+        ("wei'tiao'mo'xing", "微调模型"),
+        ("tiao'xiu'shang'ban", "调休上班"),
+        ("da'cao'jing'she", "打草惊蛇"),
+        ("dian'dao'qian'kun", "颠倒乾坤"),
+    ] {
+        let snap = type_snapshot(input);
+        assert_top(&snap, expected, input);
+    }
+
+    // 旧回归不退化：快连仍居首位。
+    assert_top(&type_snapshot("kuai'lian"), "快连", "kuai'lian");
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}

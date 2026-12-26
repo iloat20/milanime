@@ -91,6 +91,24 @@ class LexiconCleanTest(unittest.TestCase):
         self.assertEqual(len(rows_v7), 524)
         self.assertIn("搭子", {r.word for r in rows_v7})
 
+    def test_modern_hot_and_common_idiom_categories(self):
+        mod = load_module()
+        lock = mod.load_source_lock(Path("tools/lexicon/sources.lock.json"))
+        rows = mod.load_tsv_sources(lock)
+        modern = {r.word: r for r in rows if r.source_id == "modern_v8"}
+        idioms = {r.word: r for r in rows if r.source_id == "idioms_v1"}
+        self.assertEqual(len(modern), 1066)
+        self.assertEqual(len(idioms), 486)
+        self.assertEqual(modern["微调模型"].pinyin, "wei'tiao'mo'xing")
+        self.assertEqual(modern["调休上班"].pinyin, "tiao'xiu'shang'ban")
+        self.assertEqual(modern["大模型应用"].category, "现代热词")
+        self.assertIn("颠倒乾坤", idioms)
+        self.assertNotIn("扭转干坤", idioms)
+        # 现代热词 2 字保底 8,000、3 字及以上 16,000；常用成语保底 12,000。
+        self.assertEqual(mod.project_auto_weight("超充", 0.0, "现代热词"), 8_000)
+        self.assertEqual(mod.project_auto_weight("大模型应用", 0.0, "现代热词"), 16_000)
+        self.assertEqual(mod.project_auto_weight("打草惊蛇", 0.0, "常用成语"), 12_000)
+
     def test_source_lock_rejects_bad_sha(self):
         mod = load_module()
         with tempfile.TemporaryDirectory() as td:
