@@ -14,7 +14,7 @@
 //! - 每次运行受微秒级预算约束（目标 ≤1ms），由 `HOT_CONTEXT_RERANK_US` 观测。
 
 use crate::context_charlm::CharLm;
-use crate::candidate_ranker::is_pure_han;
+use crate::candidate_ranker::{is_pure_han, static_log_score, user_evidence_bonus};
 use msime_engine::NextWordIndex;
 
 pub const MAX_RERANK_CANDIDATES: usize = 40;
@@ -86,15 +86,18 @@ fn move_to_layer_front(candidates: &mut Vec<String>, sources: &mut Vec<u8>, from
     true
 }
 
-/// 一级证据：前文最多 8 个汉字后缀查 NWX1，同硬分层内把最强命中项提到桶首。
+/// 一级证据：前文最多 8 个汉字后缀查 NWX1，同硬分层内按统一对数分（先验 + 用户证据 + 上下文）
+/// 选择最强候选，不再让弱上下文无条件覆盖高置信用户偏好。
 fn promote_by_next_word(
     index: &NextWordIndex,
     context: &str,
     candidates: &mut Vec<String>,
     sources: &mut Vec<u8>,
+    static_bases: &[f64; MAX_RERANK_CANDIDATES],
+    user_bonuses: &[f64; MAX_RERANK_CANDIDATES],
     max_candidates: usize,
 ) -> Option<(usize, usize)> {
-    let limit = candidates.len().min(max_candidates).min(sources.len());
+    let limit = candidates.len().min(max_candidates).min(sources.len()).min(MAX_RERANK_CANDIDATES);
     if limit < 2 || context.is_empty() {
         return None;
     }
@@ -116,6 +119,7 @@ fn promote_by_next_word(
     }
     let mut suffix_buf = [0u8; MAX_SUFFIX_HAN * 4];
     // v0.9.195：后缀长度从 1 开始，兼容高置信单字前词表（的/和/少/兼 等）。
+    // v0.9.205：同一后缀内所有同层命中均参与统一打分，ln(1+NWX分) 作为上下文对数证据。
     for len in (1..=n).rev() {
         let mut s_len = 0usize;
         for idx in (0..len).rev() {
@@ -125,44 +129,59 @@ fn promote_by_next_word(
             s_len += enc.len();
         }
         let Ok(suffix) = std::str::from_utf8(&suffix_buf[..s_len]) else { continue; };
-        let mut hit: Option<(usize, i64)> = None;
+        let mut context_bonus = [0.0f64; MAX_RERANK_CANDIDATES];
+        let mut any_hit = false;
         index.visit(suffix, NWX1_VISIT_LIMIT, |_, next, score| {
             if let Some(pos) = candidates[..limit].iter().position(|w| w == next) {
                 if layer_of(sources.get(pos).copied().unwrap_or(255)) == leader_layer {
-                    // visit 按分值降序输出：同一后缀只取首个同层命中。
-                    hit = Some((pos, score));
-                    return false;
+                    let bonus = (1.0 + score.max(0) as f64).ln();
+                    if bonus > context_bonus[pos] {
+                        context_bonus[pos] = bonus;
+                    }
+                    any_hit = true;
                 }
             }
             true
         });
-        if let Some((pos, _score)) = hit {
-            // 命中即视为上下文证据：语料统计的强上下文表与既有手写搭配（如 手机→号码）
-            // 都只在当前硬分层桶内把该候选提到桶首；visit 已按分值降序，强证据优先。
-            // 若命中项已是当前桶首（pos 位于桶首），同样视为一级证据已裁决，
-            // 不能再回落到二级字符模型把首选改走。
-            if move_to_layer_front(candidates, sources, pos) {
-                return Some((pos, len));
+        if !any_hit {
+            continue;
+        }
+        let mut best_pos = 0usize;
+        let mut best_score = static_bases[0] + user_bonuses[0] + context_bonus[0];
+        for pos in 1..limit {
+            if layer_of(sources.get(pos).copied().unwrap_or(255)) != leader_layer {
+                continue;
             }
-            if pos == 0 {
-                return Some((0, len));
+            let score = static_bases[pos] + user_bonuses[pos] + context_bonus[pos];
+            if score > best_score + 1e-9 {
+                best_score = score;
+                best_pos = pos;
             }
         }
+        if best_pos == 0 {
+            // 上下文一级证据已裁决且当前桶首仍有更高融合分：不再回落二级字符模型。
+            return Some((0, len));
+        }
+        if move_to_layer_front(candidates, sources, best_pos) {
+            return Some((best_pos, len));
+        }
+        return Some((0, len));
     }
     None
 }
 
-/// 二级证据：字符 bigram 模型在硬分层内选择上下文最通顺的候选，仅当置信优势足够时提升。
+/// 二级证据：字符 bigram + 词频先验 + 用户证据在硬分层内统一打分，仅当置信优势足够时提升。
 fn promote_by_charlm(
     lm: &CharLm,
     context: &str,
     candidates: &mut Vec<String>,
     sources: &mut Vec<u8>,
+    user_bonuses: &[f64; MAX_RERANK_CANDIDATES],
     max_candidates: usize,
     margin: f64,
     word_alpha: f64,
 ) -> Option<usize> {
-    let limit = candidates.len().min(max_candidates).min(sources.len());
+    let limit = candidates.len().min(max_candidates).min(sources.len()).min(MAX_RERANK_CANDIDATES);
     if limit < 2 || context.is_empty() || margin <= 0.0 {
         return None;
     }
@@ -182,12 +201,11 @@ fn promote_by_charlm(
     if lm.observes(last_ctx, leader_first) {
         return None;
     }
-    // 词频先验与字符上下文分相加：字符 bigram 捕捉跨词搭配，词频先验抑制
-    // “罕见同音词因偶然字符搭配压过常用首选”的噪声翻转。
-    let score_of = |word: &str| -> f64 {
-        lm.score(context, word) + word_alpha * lm.word_log_prob(word)
+    // 字符上下文分 + WFQ1 语料词频先验 + 用户证据，全部为自然对数域可加项。
+    let score_of = |pos: usize, word: &str| -> f64 {
+        user_bonuses[pos] + lm.score(context, word) + word_alpha * lm.word_log_prob(word)
     };
-    let leader_score = score_of(&candidates[0]);
+    let leader_score = score_of(0, &candidates[0]);
     let leader_observed = lm.has_observed_transition(context, &candidates[0]);
     let mut best: Option<(f64, usize)> = None;
     for pos in 1..limit {
@@ -199,7 +217,7 @@ fn promote_by_charlm(
         if leader_observed && !lm.has_observed_transition(context, &candidates[pos]) {
             continue;
         }
-        let score = score_of(&candidates[pos]);
+        let score = score_of(pos, &candidates[pos]);
         if score - leader_score >= margin {
             if best.is_none_or(|(b, _)| score > b) {
                 best = Some((score, pos));
@@ -214,7 +232,7 @@ fn promote_by_charlm(
     }
 }
 
-/// 可插拔上下文重排入口；返回是否改动以及改动来源，便于观测与回归测试。
+/// 可插拔上下文重排入口（兼容旧调用，不带用户证据）。
 pub fn rerank(
     context: &str,
     candidates: &mut Vec<String>,
@@ -225,17 +243,91 @@ pub fn rerank(
     word_alpha: f64,
     max_candidates: usize,
 ) -> RerankOutcome {
+    rerank_weighted(
+        context,
+        candidates,
+        sources,
+        None,
+        None,
+        next_word_index,
+        char_lm,
+        lm_margin,
+        word_alpha,
+        max_candidates,
+    )
+}
+
+/// v0.9.205：带系统权重与用户有效次数的统一打分入口。
+/// `weights` 与 `user_effective_counts` 均按当前候选下标对齐；缺失时退化为原行为。
+pub fn rerank_weighted(
+    context: &str,
+    candidates: &mut Vec<String>,
+    sources: &mut Vec<u8>,
+    weights: Option<&[i64]>,
+    user_effective_counts: Option<&[f64]>,
+    next_word_index: Option<&NextWordIndex>,
+    char_lm: Option<&CharLm>,
+    lm_margin: f64,
+    word_alpha: f64,
+    max_candidates: usize,
+) -> RerankOutcome {
     if context.is_empty() || candidates.len() < 2 {
         return RerankOutcome::default();
     }
-    let limit = max_candidates.clamp(2, MAX_RERANK_CANDIDATES);
+    let limit = max_candidates.clamp(2, MAX_RERANK_CANDIDATES).min(candidates.len());
+    let mut priors = [1.0f64; MAX_RERANK_CANDIDATES];
+    let mut static_bases = [0.0f64; MAX_RERANK_CANDIDATES];
+    let mut user_bonuses = [0.0f64; MAX_RERANK_CANDIDATES];
+    if let Some(w) = weights {
+        let mut total = 0.0f64;
+        for i in 0..limit {
+            let weight = w.get(i).copied().unwrap_or(0).max(0);
+            static_bases[i] = static_log_score(weight);
+            total += (1 + weight) as f64;
+        }
+        if total > 0.0 {
+            for i in 0..limit {
+                let weight = w.get(i).copied().unwrap_or(0).max(0);
+                priors[i] = ((1 + weight) as f64 / total).clamp(1e-12, 1.0 - 1e-12);
+            }
+        }
+    } else {
+        for i in 0..limit {
+            priors[i] = 1.0 / limit as f64;
+        }
+    }
+    if let Some(counts) = user_effective_counts {
+        for i in 0..limit {
+            let eff = counts.get(i).copied().unwrap_or(0.0);
+            if eff > 0.0 {
+                user_bonuses[i] = user_evidence_bonus(priors[i], eff);
+            }
+        }
+    }
     if let Some(index) = next_word_index {
-        if let Some((pos, _suffix_len)) = promote_by_next_word(index, context, candidates, sources, limit) {
+        if let Some((pos, _suffix_len)) = promote_by_next_word(
+            index,
+            context,
+            candidates,
+            sources,
+            &static_bases,
+            &user_bonuses,
+            limit,
+        ) {
             return RerankOutcome { changed: true, source: RerankSource::NextWord, moved_from: Some(pos) };
         }
     }
     if let Some(lm) = char_lm {
-        if let Some(pos) = promote_by_charlm(lm, context, candidates, sources, limit, lm_margin, word_alpha) {
+        if let Some(pos) = promote_by_charlm(
+            lm,
+            context,
+            candidates,
+            sources,
+            &user_bonuses,
+            limit,
+            lm_margin,
+            word_alpha,
+        ) {
             return RerankOutcome { changed: true, source: RerankSource::CharLm, moved_from: Some(pos) };
         }
     }
@@ -316,6 +408,30 @@ mod tests {
         a.sort(); b.sort();
         assert_eq!(a, b, "重排只能置换顺序，不能新增或删除候选");
         assert_eq!(s.len(), c.len());
+    }
+
+    #[test]
+    fn rerank_with_user_evidence_prevents_weak_context_from_overriding_learned_leader() {
+        let lm = lm_asset();
+        let mut c = vec!["们好".to_string(), "好的".to_string()];
+        let mut s = vec![0u8, 0];
+        // 没有用户证据时，字符模型会在 margin 0.5 以上把「好的」提首。
+        let baseline = rerank("你好", &mut c.clone(), &mut s.clone(), None, Some(&lm), 0.5, DEFAULT_WORD_ALPHA, 40);
+        assert_eq!(baseline.source, RerankSource::CharLm);
+        // 用户对「们好」有足够多次选择，同一量纲的先验 + 用户证据应阻止弱上下文覆盖。
+        let out = rerank_weighted(
+            "你好",
+            &mut c,
+            &mut s,
+            Some(&[1000, 200]),
+            Some(&[10.0, 0.0]),
+            None,
+            Some(&lm),
+            0.5,
+            DEFAULT_WORD_ALPHA,
+            40,
+        );
+        assert_eq!(c[0], "们好", "用户证据必须参与上下文重排的统一打分: {out:?}");
     }
 
     #[test]
