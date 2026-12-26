@@ -241,8 +241,8 @@ fn qj_pattern_alt_supports_fuzzy_multi_spelling_parallel_lookup() {
 fn real_qj_asset_loads_and_serves_core_queries() {
     let dir = real_dict_dir();
     let qj = QjIndex::load(&dir.join("msime-pinyin.qj")).expect("load shipped .qj asset");
-    assert_eq!(qj.key_count(), 344_704);
-    assert_eq!(qj.slot_count(), 412_954);
+    assert_eq!(qj.key_count(), 344_705);
+    assert_eq!(qj.slot_count(), 412_955);
 
     let zh = qj.exact("zhong'guo");
     assert!(!zh.is_empty());

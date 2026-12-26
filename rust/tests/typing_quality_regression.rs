@@ -448,3 +448,24 @@ fn corrected_pinyin_and_weight_merges_keep_first_choice() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn kuai_lian_feedback_prefers_whole_word() {
+    let (work, dict) = setup_dict("kuai-lian-v201");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // v0.9.201 用户反馈：kuai'lian 曾只出「酷爱李安/快李安/块料/酷爱」，
+    // 补入整词「快连」后应直接首位，且全拼连写一致。
+    for input in ["kuai'lian", "kuailian"] {
+        let snap = type_snapshot(input);
+        assert_top(&snap, "快连", input);
+        assert!(
+            snap.candidates.iter().take(8).any(|w| w == "酷爱"),
+            "{input}: 原有前排候选不应丢失: {:?}",
+            snap.candidates.iter().take(8).collect::<Vec<_>>()
+        );
+    }
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
