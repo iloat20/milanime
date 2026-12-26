@@ -19,6 +19,25 @@ from pypinyin import Style, lazy_pinyin, pinyin
 from wordfreq import zipf_frequency
 
 try:
+    from unified_weights import (
+        BASE_PRECISION, BASE_PRECISION_COUNT_SCALE, CALIBRATED_PRECISION, CATEGORY_FALLBACK_PRECISION,
+        CATEGORY_MIN_SAMPLES, GLOBAL_UNKNOWN_ZIPF, PIN_PRECISION,
+        PROJECT_BASE_COUNT_SCALE, PROJECT_BASE_PRECISION, PROJECT_PIN_WEIGHT,
+        PROJECT_PRIOR_PRECISION, WORD_FREQ_PRECISION, CategoryReference,
+        ReferenceScale, default_scale, default_wordfreq_reference, length_bucket,
+        pooled_reference,
+    )
+except ImportError:  # package-style import from repo root
+    from tools.unified_weights import (
+        BASE_PRECISION, BASE_PRECISION_COUNT_SCALE, CALIBRATED_PRECISION, CATEGORY_FALLBACK_PRECISION,
+        CATEGORY_MIN_SAMPLES, GLOBAL_UNKNOWN_ZIPF, PIN_PRECISION,
+        PROJECT_BASE_COUNT_SCALE, PROJECT_BASE_PRECISION, PROJECT_PIN_WEIGHT,
+        PROJECT_PRIOR_PRECISION, WORD_FREQ_PRECISION, CategoryReference,
+        ReferenceScale, default_scale, default_wordfreq_reference, length_bucket,
+        pooled_reference,
+    )
+
+try:
     from lexicon_clean import (
         Row, SourceRow, SourceLock, TsvSource, CalibratedSource, CalibratedRow,
         WeightOverrideSource, WeightOverrideRow,
@@ -202,13 +221,27 @@ def build_clean_rows(
     project_by_word: dict[str, SourceRow] = {}
     project_han_rows = 0
     zipf_cache: dict[str, float] = {}
+    scale: ReferenceScale = default_scale()
 
-    def _project_rank(word: str, row: SourceRow) -> tuple[bool, int]:
+    def _zipf(word: str) -> float:
         if word not in zipf_cache:
-            zipf_cache[word] = float(zipf_fn(word))
+            zipf_cache[word] = max(0.0, float(zipf_fn(word)))
+        return zipf_cache[word]
+
+    # 类别先验校准：类别不再作为乘数或长度/类别保底，而是用 v0.9.205 基线拟合的
+    # “类别 -> 参考 Zipf 分位数曲线”（CategoryReference）把类别内 wordfreq 排名映射到
+    # 同一参考尺度；缺失 wordfreq 的词回退到类别中位数。
+    # wordfreq 原值先经全局等渗曲线映射到参考 Zipf，避免其网络语料量纲直接与本地竞争。
+    category_ref = CategoryReference.load()
+    wf_reference = default_wordfreq_reference()
+
+    def _project_rank(word: str, row: SourceRow) -> tuple[bool, float, float]:
+        # 同词重复：pin 优先，其次实测 wordfreq，最后类别参考中位数；不再依赖类别乘数排名。
+        cat_med = category_ref.median(row.category)
         return (
             row.priority == "pin",
-            project_auto_weight(word, zipf_cache[word], row.category, row.priority),
+            _zipf(word),
+            cat_med if cat_med is not None else category_ref.global_median(),
         )
 
     for pr in project_rows:
@@ -221,20 +254,20 @@ def build_clean_rows(
             continue
         project_han_rows += 1
         old = project_by_word.get(norm)
-        # 同词重复时按「pin 优先 + 实际自动权重更高者优先」合并，不再依赖源文件顺序；
-        # 否则 common 的「品牌 / 日常高频」会先到先得，吞掉 finance 的「热门公司 / 银行宏观」先验。
         if old is None or _project_rank(norm, pr) > _project_rank(norm, old):
             project_by_word[norm] = pr
     bump("project_rows_input", len(project_rows))
     bump("project_rows_unique", len(project_by_word))
     bump("project_duplicates_collapsed", project_han_rows - len(project_by_word))
 
-    # 仅当项目词拼音本身合法时才屏蔽基础库同名同键条目；若项目拼音写错，基础库词条必须保底留下。
+    # 仅当项目词拼音本身合法时才标记项目读音；若项目拼音写错，基础库词条必须保底留下。
     project_key_by_word: dict[str, str] = {}
     for word, pr in project_by_word.items():
         key = pinyin_key_for(word, None, pr.pinyin, overrides, syllables)
         if key and _project_pinyin_matches(word, key):
             project_key_by_word[word] = key
+
+    project_global_prior = category_ref.global_median()
 
     result: dict[tuple[str, str], int] = {}
 
@@ -266,24 +299,26 @@ def build_clean_rows(
             continue
         base_by_word[norm].append(br)
 
+    # 统一证据池：所有多字词先映射到同一条 Zipf 参考尺度，再在池内按证据精度加权平均。
+    # 不再用类别乘数、长度/类别保底或 max(base, project) 混拼。
+    evidence: dict[tuple[str, str], list[tuple[float, float]]] = collections.defaultdict(list)
+
+    def add_evidence(key: str, word: str, reference_zipf: float, precision: float) -> None:
+        evidence[(key, word)].append((reference_zipf, precision))
+
     for word, prs in list(base_by_word.items()):
         if is_stopped(word, stop_rules):
             continue
         if len(word) > 8:
             continue
-        z = max(0.0, float(zipf_fn(word)))
         project_key = project_key_by_word.get(word)
         weighted_by_key: dict[str, int] = {}
         for br in prs:
             key = pinyin_key_for(word, br.key, None, overrides, syllables)
             if key:
-                # 项目词同键条目由项目权重接管；不同键的多音字读音则只在基础权重足够时保留，
-                # 避免低权错误变体回灌，同时保留「美的 mei'de」这类常用读音。
-                if project_key is not None:
-                    if key == project_key:
-                        continue
-                    # 首音节不同往往是另一个词/错误读音（如「重仓 zhong'cang」），
-                    # 需要更高基础权重才保留；首音节相同的多音字（美的/回调）放宽到 1000。
+                # 项目词同读音键不再吞掉基础权重，而是在证据池中与项目/wordfreq 证据共同校准；
+                # 不同键的多音字读音则只在基础权重足够时保留（美的 mei'de / 回调 hui'diao）。
+                if project_key is not None and key != project_key:
                     min_base = (
                         SECONDARY_READING_MIN_BASE
                         if key.split("'", 1)[0] == project_key.split("'", 1)[0]
@@ -291,71 +326,59 @@ def build_clean_rows(
                     )
                     if max(1, br.weight) < min_base:
                         continue
-                # rime-frost 中 weight=0 表示有词条但无统计排序，按最低有效权重 1 标记，
-                # 不能走「缺失基础词」分支被 wordfreq 抬到核心层；后续校准会丢弃该低权条目。
                 weighted_by_key[key] = max(weighted_by_key.get(key, 0), max(1, br.weight))
         for key, base_w in weighted_by_key.items():
-            w = calibrate_weight(word, z, 0, len(word), base_weight=base_w)
-            if w == 0:
+            # rime-frost 中 weight<10 的长词是极低频名/短语碎片；weight=9/100 的平坦噪声簇
+            # 用 wordfreq 做删除门禁，其余保留为基础证据（由参考曲线映射到 Zipf 尺度）。
+            if 0 < base_w < 10:
                 continue
-            result[(key, word)] = max(result.get((key, word), 0), w)
+            if base_w in (9, 100) and _zipf(word) < 1.0:
+                continue
+            if word in project_by_word:
+                base_precision = min(
+                    PROJECT_BASE_PRECISION,
+                    max(0.0, float(base_w) / PROJECT_BASE_COUNT_SCALE),
+                )
+            else:
+                base_precision = min(
+                    BASE_PRECISION,
+                    max(0.0, float(base_w) / BASE_PRECISION_COUNT_SCALE),
+                )
+            if base_precision > 0:
+                add_evidence(key, word, scale.weight_to_zipf(base_w), base_precision)
 
+    # 项目词：不再单独生成 auto_weight，而是把词条登记到统一证据池；
+    # pin 作为显式高精度锚点（v0.9.205 的 400,000 参考锚）而非 max() 覆盖。
+    project_pairs: set[tuple[str, str]] = set()
+    project_category_by_word: dict[str, str] = {}
+    pinned_pairs: set[tuple[str, str]] = set()
     for word, pr in project_by_word.items():
         if len(word) < 2:
             bump("project_short_skipped")
             continue
         key = pinyin_key_for(word, None, pr.pinyin, overrides, syllables)
-        if not key:
+        if not key or not _project_pinyin_matches(word, key):
             bump("project_rejected_pinyin")
             continue
-        if not _project_pinyin_matches(word, key):
-            bump("project_rejected_pinyin")
-            continue
-        z = max(0.0, float(zipf_fn(word)))
-        # 只继承同一读音的基础权重，避免多音词把另一读音的高权错误地算到当前词条上。
-        base_best = 0
-        for br in base_by_word.get(word, []):
-            if pinyin_key_for(word, br.key, None, overrides, syllables) == key:
-                base_best = max(base_best, br.weight)
-        auto_weight = project_auto_weight(word, z, pr.category, pr.priority)
-        w = calibrate_weight(
-            word, z, auto_weight, len(word), base_weight=base_best,
-            pinned=(pr.priority == "pin"),
-        )
-        if w == 0:
-            continue
+        pair = (key, word)
+        project_pairs.add(pair)
+        project_category_by_word[word] = pr.category
+        if pr.priority == "pin":
+            pinned_pairs.add(pair)
         bump("project_rows_kept")
-        result[(key, word)] = max(result.get((key, word), 0), w)
 
-    # 校准补充词表：只填补当前词库完全缺失的词，绝不覆盖既有词条与权重。
-    # 外部权重先按公开词库同现样本拟合的 log-log 曲线映射回本地尺度，再用 wordfreq zipf
-    # 封顶；非人工白名单的通用补充词若同键已有词，则权重压到同键首词的 80%，只做召回候选，
-    # 绝不让专名/低频词凭外部尺度抢走既有常用词首选（如 原宿 不压过 元素）。
-    # qwen-curated 是人工审定术语（验证集/知识图谱），允许正常竞争；qwen-bulk 是流行语与
-    # 百科共现词，按召回补充处理，同键已有首词时同样压到 80%。
-    existing_words = {word for (_key, word) in result}
-    key_top_weight: dict[str, int] = {}
-    key_min_weight: dict[str, int] = {}
-    for (key, _word), weight in result.items():
-        key_top_weight[key] = max(key_top_weight.get(key, 0), weight)
-        prev_min = key_min_weight.get(key)
-        key_min_weight[key] = weight if prev_min is None else min(prev_min, weight)
+    # 校准补充词表：现在所有来源都进入同一参考尺度证据池，不再跳过“已存在词”，
+    # 也不再做 log-log 映射、zipf*2 封顶、同键 80%/90% 压权或 max() 覆盖；
+    # 仅保留人工审定的低置信过滤（wanxiang-jichu 原始权重 <5000）。
     for cr in load_calibrated_sources(lock):
         bump("calibrated_rows_input")
-        # 校准词表本身已人工复核，跳过基础库通用的重复字/碎片停用规则（保留 哈哈哈 等常用口语）。
         norm = normalize_word(cr.word)
         if not norm:
             bump("calibrated_invalid_skipped")
             continue
-        if norm in existing_words:
-            bump("calibrated_existing_skipped")
-            continue
         if not (2 <= len(norm) <= 4):
             bump("calibrated_length_skipped")
             continue
-        # wanxiang 里 1000–3000 权重段混入大量地名/专名/碎片（安溪、打匀等），与本地尺度
-        # 对齐后只有 1000 左右，补进来只会污染低权尾部；通用补充只收原始权重 >=5000 的高置信词，
-        # 人工/模型精选的 qwen 与白名单词不受此阈值限制。
         if cr.source_id.endswith("wanxiang-jichu") and cr.weight < 5000:
             bump("calibrated_low_confidence_skipped")
             continue
@@ -363,30 +386,19 @@ def build_clean_rows(
         if not key or not _project_pinyin_matches(norm, key):
             bump("calibrated_rejected_pinyin")
             continue
-        raw = float(max(1, cr.weight))
-        mapped = math.exp((math.log(raw) - 2.043864) / 0.825259)
-        z = max(0.0, float(zipf_fn(norm)))
-        zipf_cap = project_auto_weight(norm, z, "常用词", "") * 2
-        w = int(round(min(mapped, float(zipf_cap), float(PROJECT_WEIGHT_CAP))))
-        # 不做 1000 保底：低 zipf 的百科/标题词（手机少年 388→约 115）应自然落在既有
-        # 常用整词（手机号码 726）之后，不能凭保底把既有候选挤出 40 槽。
-        w = max(1, min(MAX_WEIGHT, w))
-        # 同类补充词（wanxiang 基础包 / qwen-bulk）在同拼音键已有词时压到该键首词 80%，
-        # 只作低权召回；不再保留 1000 的下限，否则同键既有低频常用词（如 词频 279）会被
-        # 新增百科词（词品 1000）反超，长句「词频校准流程」会退化成「词品校准」。
-        if (cr.source_id.endswith("wanxiang-jichu") or cr.source_id.endswith("qwen-bulk")) and key_top_weight.get(key, 0) > 0:
-            w = min(w, max(1, key_top_weight[key] * 4 // 5))
-        # v10 的 Qwen 校准补充词是定向领域扩展，不是替代既有常用词：同拼音键已有词时封顶到
-        # 既有首词的 90%，只参与召回补位，绝不把「分布式/数据流」等既有候选挤出首选。
-        if (cr.source_id.startswith("calibrated-v10:") or cr.source_id.startswith("calibrated-v11:")) and key_top_weight.get(key, 0) > 0:
-            w = min(w, max(1, key_top_weight[key] * 9 // 10))
-        result[(key, norm)] = w
-        existing_words.add(norm)
-        key_top_weight[key] = max(key_top_weight.get(key, 0), w)
+        raw_weight = max(1, min(MAX_WEIGHT, int(cr.weight)))
+        add_evidence(key, norm, scale.weight_to_zipf(raw_weight), CALIBRATED_PRECISION)
         bump("calibrated_rows_kept")
 
-    # 同音桶/词频校准（floor）：在项目词与补充词之后应用，只抬低权重不超过目标值的条目，
-    # 不降低既有高权重，也不覆盖同键首词保护；每条理由记录在 TSV 第 4 列，便于审计与回滚。
+    # 人工同音/词频校准表语义是“权重下限（只抬不降）”。先把所有概率型来源在统一参考
+    # 尺度池化，再把人工下限作为截断约束（MAP under lower-bound）：只抬到下限，不会
+    # 像精确观测那样把高于下限的有效先验拉低（如 混沌工程 类别先验 32k vs 旧下限 3k）。
+    # 同 pair 多条 override 是不同版本的逐级下限（如 座位 v1=80,000 / v2=250,000），
+    # 取其最大目标作为唯一人工下限锚点。
+    # sogou-expansion 只做“缺失词发现”：若该词已由基础库/项目/校准源提供证据，则忽略其
+    # 低置信下限，避免像「搭盖」12→300 这样挤掉同前缀常用词（否则 dag 会把 搭个 挤出配额）。
+    override_targets: dict[tuple[str, str], int] = {}
+    non_sogou_override_pairs: set[tuple[str, str]] = set()
     for wr in load_weight_overrides(lock):
         bump("weight_override_rows_input")
         norm = normalize_word(wr.word)
@@ -398,18 +410,75 @@ def build_clean_rows(
             bump("weight_override_rejected_pinyin")
             continue
         target = max(1, min(MAX_WEIGHT, int(wr.weight)))
-        old = result.get((key, norm), 0)
-        # 搜狗扩展词只用于缺失词发现：高置信词（wordfreq 映射 >=2000，如 中和/后年/内人）按词频
-        # 正常参与竞争；低置信新增词（如 大故 708）按低权召回处理，同拼音键已有词时不超过该键
-        # 最低权词的 80%，只排在既有候选之后，不挤占同音/前缀补全配额。
-        if wr.source_id.startswith("sogou-expansion") and old == 0 and target < 2_000 and key_min_weight.get(key, 0) > 0:
-            target = min(target, max(1, key_min_weight[key] * 4 // 5))
-        if target <= old:
-            bump("weight_override_noop")
+        pair = (key, norm)
+        override_targets[pair] = max(override_targets.get(pair, 0), target)
+        if not wr.source_id.startswith("sogou-expansion"):
+            non_sogou_override_pairs.add(pair)
+
+    # 搜狗低置信缺失词（target<2000 且基础/项目/校准源均无证据）：只按 80% 同键最低权
+    # 召回，不额外吸收 wordfreq 证据，避免其被抬到正常候选层（搭盖 300 !=> 应约 12）。
+    sogou_low_conf_missing = {
+        pair for pair, target in override_targets.items()
+        if pair not in non_sogou_override_pairs and target < 2_000 and pair not in evidence
+    }
+
+    all_pairs = set(evidence) | project_pairs | set(override_targets)
+    base_weights: dict[tuple[str, str], int] = {}
+    for key, word in all_pairs:
+        pair = (key, word)
+        ev = list(evidence.get(pair, ()))
+        z_wf = _zipf(word)
+        z_wf_ref = wf_reference.calibrate(z_wf)
+        if pair in pinned_pairs:
+            # pin 是显式参考锚点（与 v0.9.205 的 400,000 对齐），不与其他来源做数值 max。
+            ev = [(scale.weight_to_zipf(PROJECT_PIN_WEIGHT), PIN_PRECISION)]
+        else:
+            project_cat = project_category_by_word.get(word)
+            if project_cat is not None:
+                # 项目词：类别 + 词长分层的参考曲线，按类别内 wordfreq 分位数校准（同尺度证据），
+                # 不再用 category * multiplier、类别保底或 max()，也不重复叠加裸 wordfreq。
+                bucket = length_bucket(word)
+                cat_bucket = bucket if category_ref.has(project_cat, bucket) else "*"
+                z_proj = category_ref.calibrate(project_cat, z_wf, (), cat_bucket)
+                if z_proj is not None:
+                    ev.append((z_proj, PROJECT_PRIOR_PRECISION))
+                elif z_wf_ref is not None:
+                    ev.append((z_wf_ref, WORD_FREQ_PRECISION))
+                else:
+                    ev.append((project_global_prior, CATEGORY_FALLBACK_PRECISION))
+            elif z_wf_ref is not None and pair not in sogou_low_conf_missing:
+                ev.append((z_wf_ref, WORD_FREQ_PRECISION))
+        z_ref = pooled_reference(ev)
+        if z_ref is None:
             continue
-        result[(key, norm)] = target
-        key_top_weight[key] = max(key_top_weight.get(key, 0), target)
-        bump("weight_override_raised")
+        w = max(1, min(MAX_WEIGHT, scale.zipf_to_weight(z_ref)))
+        base_weights[pair] = w
+
+    # 同键最低基础权重：用于低置信搜狗扩展词的 80% 封顶（只做缺失词发现）。
+    key_min_weight: dict[str, int] = {}
+    for (key, _word), w in base_weights.items():
+        prev = key_min_weight.get(key)
+        key_min_weight[key] = w if prev is None else min(prev, w)
+
+    # 保留单字层，把统一参考尺度池化后的多字词合入。
+    singles = {pair: w for pair, w in result.items() if len(pair[1]) == 1}
+    result = {**singles, **base_weights}
+    for pair, target in override_targets.items():
+        key, word = pair
+        old_w = base_weights.get(pair, 0)
+        # 搜狗扩展词只用于缺失词发现：高置信词（target>=2000）按词频正常竞争；低置信
+        # 缺失词（如 大故 708）同键已有词时压到该键最低权词的 80%，避免把 搭盖 12→300
+        # 后挤占 dag 前缀补全配额（搭个 被挤出 24 个两字词名额）。
+        if pair in sogou_low_conf_missing:
+            floor = key_min_weight.get(key, 0)
+            if floor > 0:
+                target = min(target, max(1, floor * 4 // 5))
+                bump("weight_override_sogou_capped")
+        if target > old_w:
+            result[pair] = target
+            bump("weight_override_raised")
+        else:
+            bump("weight_override_noop")
 
     rows = [Row(key, _jp_of(key), word, weight) for (key, word), weight in result.items()]
     rows.sort(key=lambda r: (r.value, r.key))
