@@ -127,3 +127,49 @@ fn mixed_abbreviation_phrase_combines_and_commits() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
+#[test]
+fn colloquial_three_char_pronoun_phrase_is_composable() {
+    let (work, dict) = setup_dict("pronoun-ne");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // 用户反馈「ni'r'n」打不出「你人呢」：单字主谓短语走混合缩写整词命中，
+    // 必须排在模糊音节候选之前，且点选直接上屏整句。
+    let snap = type_keys("ni'r'n");
+    assert_eq!(snap.preedit, "ni'r'n");
+    assert_eq!(
+        snap.candidates.first().map(String::as_str),
+        Some("你人呢"),
+        "ni'r'n 首选应为 你人呢，实际前 12={:?}",
+        snap.candidates.iter().take(12).collect::<Vec<_>>()
+    );
+    assert_eq!(snap.sources[0], milanime::engine::CAND_SOURCE_JIANPIN);
+    let (commit, after) = milanime::engine::select_snapshot(0);
+    assert_eq!(commit, "你人呢");
+    assert!(!after.composing, "上屏后应清空组字，实际 preedit={:?}", after.preedit);
+
+    // 全拼同样应首选「你人呢」；同类高频口语短语保留一致行为。
+    let full = type_keys("ni'ren'ne");
+    assert_eq!(
+        full.candidates.first().map(String::as_str),
+        Some("你人呢"),
+        "ni'ren'ne 首选应为 你人呢，实际前 8={:?}",
+        full.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+    let wo = type_keys("wo'r'n");
+    assert_eq!(
+        wo.candidates.first().map(String::as_str),
+        Some("我人呢"),
+        "wo'r'n 首选应为 我人呢，实际前 8={:?}",
+        wo.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+    let tamen = type_keys("ta'men'r'n");
+    assert_eq!(
+        tamen.candidates.first().map(String::as_str),
+        Some("他们呢"),
+        "ta'men'r'n 首选应为 他们呢，实际前 8={:?}",
+        tamen.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}

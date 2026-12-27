@@ -2,14 +2,14 @@
 
 现行运行时词典由 `scripts/rebuild-lexicon.sh` 从不可变白霜基线（`sources.lock.json` 登记，当前 `sources/base-rime-frost-bd804bd.db.gz`，上游 `bd804bd`）经 `tools/build_clean_lexicon.py` 统一清洗/校准生成，输入包括基线与 `sources.lock.json` 登记的原创 TSV、Qwen v7/v8~v12 统一管线产物。旧审计/补全脚本（`audit-dict-coverage.py`、`merge-common-lexicon.py`、`merge-rime-ice.py`、`build-english-tail-index.py`、`gen_english_common.py`、`build_english_shell_db.py`）已在 v0.9.219 删除，需溯源请查 git 历史。不引入有版权争议的商业词库（搜狗仅用于缺失词发现，不导入原始权重）。
 
-## 现行产物（DATA_VERSION 2.4.28 / 2026-12-27）
+## 现行产物（DATA_VERSION 2.4.29 / 2026-12-27）
 
 | 文件 | 规模 | SHA-256 | 说明 |
 | --- | --- | --- | --- |
-| `tools/lexicon/msime-pinyin.full.db.gz` | 13,474,974 B / 414,745 条（单字 3,726 / 多字 411,019） | `c093895feae20380b22370341838bddfef1e0135d301fc1eb228c4e228e1bd74` | 完整 SQLite 构建源（不进 APK） |
-| `app/src/main/assets/dict/msime-pinyin.qj` | 19,214,684 B / 346,285 keys | `9973fc7bef9e25b7164eab4da8e50a2e1f86d16fbb9752111dc49dd9570a8b74` | 青简只读 mmap 词典（META version 2.4.28） |
-| `app/src/main/assets/dict/msime-pinyin.db` | 2,338,816 B | `5cba33ed66aa2006ab5a6b4ffa40fb8a4826bf8ab05d3260d290aac8742f93aa` | 最小 schema 壳库（含快捷短语表结构） |
-| `app/src/main/assets/dict/dict_manifest.json` | 1,499 B | `4cf8d6e17b62a73760bddbc0bcaa7ad45d4f7ceaab87cc97277f121486a017bf` | 9 个运行时资产 + manifest 自身指纹（+ `DictManifestData.kt` 自动生成） |
+| `tools/lexicon/msime-pinyin.full.db.gz` | 13,475,241 B / 414,749 条（单字 3,726 / 多字 411,023） | `d83ccae03349c7e30acb3d3ee36ff6484ba45e3ebbef5560a00e835e10e305b4` | 完整 SQLite 构建源（不进 APK） |
+| `app/src/main/assets/dict/msime-pinyin.qj` | 19,214,852 B / 346,288 keys | `c263feaa437d9f184e2439c4cfafc32f23d8970089a3a3bd98b550ba4a59c6ef` | 青简只读 mmap 词典（META version 2.4.29） |
+| `app/src/main/assets/dict/msime-pinyin.db` | 2,338,816 B | `e4530c6ab5fd43797996642e862c150c62c97b78eaa1e3565619c4a6db0b7f53` | 最小 schema 壳库（含快捷短语表结构） |
+| `app/src/main/assets/dict/dict_manifest.json` | 1,499 B | `4a0f4bd809e0e9e32f21f74e39e0f22d90961e3187e14154d5f25b7b943ea693` | 9 个运行时资产 + manifest 自身指纹（+ `DictManifestData.kt` 自动生成） |
 | `msime-nextword.bin` | 11,413,958 B | `0002a2d2434177a5c432c2f00bbf8e2b21fc94c7056b6ae64ec2cbbdda18b701` | NWX1 下一词索引（本轮不变） |
 | `msime-contextlm.bin` | 921,440 B | `8e80bf80a6d50667481be869f199e3d78c1ef258d068adf6ae0425e286795f8c` | 纯 CLM1 字符 bigram 模型（v0.9.222 移除 WFQ1 词频尾段） |
 | `msime-rerank.bin` | 36,944 B | `4c326243b1c04d37e037199ddbeb5506caba110ed574cb5de93bbb86212e7bee` | int8 重排权重（本轮不变） |
@@ -17,7 +17,7 @@
 | `qwen14b-zh-hans.gram` | 11,935,788 B | `386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d` | rime-qwen-freq v0.4.1 octagram（MIT） |
 | `msime-bigram.bin` / `msime-trigram.bin` | 各 6,000,016 B | 见 manifest | 中文维基词序列统计（CC BY-SA 4.0） |
 
-`msime-english.db` 与 `msime-scowl_Copyright.txt` 已于 v0.9.219 移除，引擎改为可选英文库；`DICT_VERSION` 2.4.28 因 `msime-contextlm.bin` 移除 WFQ1 尾段而 bump（2.4.28 触发旧安装重装新上下文资产），词条与权重零变化（diff/regression gate 均 PASS）。
+`msime-english.db` 与 `msime-scowl_Copyright.txt` 已于 v0.9.219 移除，引擎改为可选英文库；`DICT_VERSION` 2.4.29 补入 4 条日常口语 3 字短语（你人呢 / 我人呢 / 他们呢 / 她们呢），词条 414,745→414,749，既有词条权重与 Top1 零变化（diff/regression gate 均 PASS）。
 
 ## 文件清单
 
@@ -60,6 +60,7 @@ python3 tools/update_upstream_lexicon.py --check-only   # 0=已最新；2=有上
 
 | 版本 / DATA_VERSION | 关键变化 |
 | --- | --- |
+| v0.9.223 / 2.4.29 | 日常口语补词：新增「你人呢 / 我人呢 / 他们呢 / 她们呢」，修复 `ni'r'n` 打不出「你人呢」；词条 414,745→414,749，既有词条权重/Top1 零变化 |
 | v0.9.222 / 2.4.28 | 取消 WFQ1 维基词频先验：`msime-contextlm.bin` 只保留纯 CLM1 字符 bigram（2,069,664→921,440 B），运行时移除 `word_alpha`/`MILANIME_CONTEXT_WORD_ALPHA`/`word_log_prob`；词条零变化 |
 | v0.9.219 / 2.4.27 | 移除 `msime-english.db` 与 SCOWL 许可资产，引擎可选英文库；版本 bump 触发重装清理；词条 414,745 零变化 |
 | v0.9.217 / 2.4.26 | 基线内嵌 Qwen 多源信号，热词共识权重；414,745 条；`.qj` 19,214,684 B（现版本号字符串已更新） |
