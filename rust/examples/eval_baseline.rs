@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 use msime_engine::{
     Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions,
-    fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask,
+    fuzzy_rule, prepare_runtime_paths_without_english, request_autocorrect_mask,
 };
 
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH | fuzzy_rule::N_L
@@ -35,7 +35,7 @@ fn main() {
     }
     let work = std::env::temp_dir().join("milanime_eval_baseline");
     let _ = std::fs::remove_dir_all(&work);
-    let paths = prepare_runtime_paths(Path::new(dict_dir), &work.join("user"), &work.join("cache"), "eval_baseline").unwrap();
+    let paths = prepare_runtime_paths_without_english(Path::new(dict_dir), &work.join("user"), &work.join("cache"), "eval_baseline").unwrap();
     let _access = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries).unwrap().unwrap();
     let mut options = SessionOptions::new(paths);
     options.learning = false;

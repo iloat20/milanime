@@ -206,15 +206,15 @@ fn promote_by_charlm(
         user_bonuses[pos] + lm.score(context, word) + word_alpha * lm.word_log_prob(word)
     };
     let leader_score = score_of(0, &candidates[0]);
-    let leader_observed = lm.has_observed_transition(context, &candidates[0]);
     let mut best: Option<(f64, usize)> = None;
     for pos in 1..limit {
         if layer_of(sources[pos]) != leader_layer || !is_pure_han(&candidates[pos]) {
             continue;
         }
-        // 上下文门控：首选已有语料直接观察到的字符 bigram 时，不允许被没有任何
-        // 观察到字符搭配的候选仅凭词频先验压过（如 今天天气很好 + jiyao 保留 既要）。
-        if leader_observed && !lm.has_observed_transition(context, &candidates[pos]) {
+        // 上下文门控：被提升的候选必须含语料直接观察到的字符 bigram。
+        // WFQ1 只是校准先验，不能单独凭语料词频把未观察到搭配的候选提首，
+        // 否则在虚词结尾上下文（如「你自己 + ma」）会让「马」凭维基词频压过词库高频的「吗」。
+        if !lm.has_observed_transition(context, &candidates[pos]) {
             continue;
         }
         let score = score_of(pos, &candidates[pos]);

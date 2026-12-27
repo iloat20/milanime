@@ -82,3 +82,21 @@ fn previous_committed_word_promotes_its_following_word() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn pronoun_context_keeps_lexicon_leader_for_single_char_homophones() {
+    let (work, dict) = setup_dict("ma-after-pronoun");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    // 上下文末字「己」在字符模型里没有观察到到「马/吗」的 bigram；
+    // 二级 charLM 不得仅凭 WFQ1 维基词频把低频「马」提到高频「吗」前。
+    milanime::engine::set_rescoring_context("");
+    let base = type_snapshot("ma");
+    assert_eq!(base.candidates.first().map(String::as_str), Some("吗"), "无上下文 ma 首选应为吗: {:?}", base.candidates.iter().take(8).collect::<Vec<_>>());
+    milanime::engine::set_rescoring_context("你自己");
+    let snap = type_snapshot("ma");
+    assert_eq!(snap.candidates.first().map(String::as_str), Some("吗"), "你自己 + ma 首选应为吗: {:?}", snap.candidates.iter().take(8).collect::<Vec<_>>());
+    assert_eq!(snap.candidates, base.candidates, "无观察到字符 bigram 时上下文不得改写单字候选顺序");
+    milanime::engine::reset();
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}

@@ -1,6 +1,6 @@
 use msime_engine::{
     Command, DictionaryAccess, FrequencyAdjustmentMode, FrequencyAdjustmentOptions,
-    FuzzyPinyinOptions, RuntimePaths, Session, SessionOptions, prepare_runtime_paths,
+    FuzzyPinyinOptions, RuntimePaths, Session, SessionOptions, prepare_runtime_paths_without_english,
     request_autocorrect_mask,
 };
 use std::path::Path;
@@ -12,7 +12,7 @@ fn main() {
     let user = work.join("user");
     let cache = work.join("cache");
     let paths: RuntimePaths =
-        prepare_runtime_paths(resources, &user, &cache, "dict-v2_4_3-probe").unwrap();
+        prepare_runtime_paths_without_english(resources, &user, &cache, "dict-v2_4_3-probe").unwrap();
     let _access = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries).unwrap();
     let mut options = SessionOptions::new(paths.clone());
     options.learning = true;

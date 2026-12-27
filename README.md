@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.219` / `versionCode 260`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.220` / `versionCode 261`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -124,6 +124,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.220 | 上下文重排修复：二级 charLM 仅允许含语料直接观察到字符 bigram 的候选提首，禁止 WFQ1 维基词频先验在无观察到搭配时改写词库顺序（修复「你自己 + ma」把低频「马」提到高频「吗」前）；`run-eval.sh` 5 个 example 改用无英文库初始化入口；`docs/AUDIT_v0.9.220.md` |
 | v0.9.219 | ① 零主线程 JNI：删除 `NativeBridge.cuoyinHint` 与 `source_digits`，错音提示随快照第 4 槽返回，JNI 快照去掉 `sources` 字段；② 彻底去掉 `msime-english.db` 与 SCOWL 许可文本资产及引擎强制初始化依赖（vendor 增加可选英文库路径 `prepare_runtime_paths_without_english` / `replay_without_english` / `reset_learned_data_without_english`，`DictInstaller` 升级清理旧文件）；③ Qwen 管线 stage lock 移入工作目录并显式 `--root`；`update_upstream_lexicon.py --check-only` 有更新返回 2；④ 删除 6 个遗留脚本（`merge-common-lexicon.py`、`merge-rime-ice.py`、`build-english-tail-index.py`、`audit-dict-coverage.py`、`gen_english_common.py`、`build_english_shell_db.py`）；⑤ 压缩历史日志与旧审计文档为归档指针；⑥ DATA_VERSION 2.4.27（仅 bump 触发重装/清理），词条 414,745 不变。验证与产物见 `docs/AUDIT_v0.9.219.md` |
 | v0.9.218 | 全仓库工程审计与清理（versionCode 259）：删除个人短语表/退役 JNI、主线程外移 native 调用、脚本去硬编码路径、文档同步；见 `docs/AUDIT_v0.9.218.md` |
 | v0.9.217 | 白霜热词接入 Qwen 多源共识（2.4.26，414,745 条）；基线内嵌 `hotword_qwen_signals`；详见 `docs/AUDIT_ARCHIVE_v0.9.209-217.md` |

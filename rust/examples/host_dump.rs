@@ -4,7 +4,7 @@
 use std::path::Path;
 use msime_engine::{
     Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions,
-    fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask,
+    fuzzy_rule, prepare_runtime_paths_without_english, request_autocorrect_mask,
 };
 
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
@@ -33,7 +33,7 @@ fn main() {
     let _ = std::fs::remove_dir_all(&work);
     let user = work.join("user");
     let cache = work.join("cache");
-    let paths = prepare_runtime_paths(Path::new(&dict_dir), &user, &cache, "eval_dump").unwrap();
+    let paths = prepare_runtime_paths_without_english(Path::new(&dict_dir), &user, &cache, "eval_dump").unwrap();
     let _access = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries).unwrap().unwrap();
     let mut options = SessionOptions::new(paths);
     options.learning = true;
