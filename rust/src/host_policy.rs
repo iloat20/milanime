@@ -91,6 +91,21 @@ pub(crate) fn should_defer_fuzzy_weighted(
         && (top_strong_weight > top_fuzzy_weight || !complete)
 }
 
+/// 单音节精确候选的置信保护倍数（自然对数域差值 `ln(10)`）。
+/// 模糊候选只有在频率至少高出精确首选一个数量级时才允许压过它；
+/// 否则保留精确音节首选（如 ne → 呢），同时保留低置信精确字被高频模糊字接管
+/// 的既有行为（si → 是，四 22625 vs 是 1799848，约 80 倍）。
+pub(crate) const FUZZY_SINGLE_TAKEOVER_FACTOR: f64 = 10.0;
+
+/// 单音节同一主层内，是否保留精确首选而非让模糊候选领先。
+pub(crate) fn prefer_exact_single_over_fuzzy(exact_weight: i64, fuzzy_weight: i64) -> bool {
+    if exact_weight <= 0 {
+        return false;
+    }
+    fuzzy_weight.saturating_sub(exact_weight)
+        < msime_engine::weight_codec::log_factor(FUZZY_SINGLE_TAKEOVER_FACTOR)
+}
+
 /// 纠错探针候选的稳定排序：只把非模糊候选轻微前置，同组内严格保持引擎原有顺序。
 /// `slice::sort_by_key` 是稳定排序，因此不会打乱上游 `display_snapshot` 的同权重顺序。
 pub(crate) fn sort_probe_nonfuzzy_first<T>(items: &mut [T], is_fuzzy: impl Fn(&T) -> bool) {
@@ -153,6 +168,18 @@ mod tests {
         assert!(!should_defer_fuzzy_weighted(
             false, true, i64::MIN, 100, false
         ));
+    }
+
+    #[test]
+    fn exact_single_is_protected_unless_fuzzy_is_an_order_of_magnitude_more_frequent() {
+        use msime_engine::weight_codec::threshold;
+        // ne: 呢 262461 vs 了 1758342（约 6.7 倍）→ 保留精确「呢」
+        assert!(prefer_exact_single_over_fuzzy(threshold(262_461), threshold(1_758_342)));
+        // si: 四 22625 vs 是 1799848（约 80 倍）→ 允许高频模糊「是」接管
+        assert!(!prefer_exact_single_over_fuzzy(threshold(22_625), threshold(1_799_848)));
+        // 无精确权重或模糊并未显著更高时仍保留精确
+        assert!(!prefer_exact_single_over_fuzzy(0, threshold(100)));
+        assert!(prefer_exact_single_over_fuzzy(threshold(50_000), threshold(10_000)));
     }
 
     #[test]

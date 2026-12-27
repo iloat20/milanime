@@ -2602,6 +2602,49 @@ pub fn poll_rescoring() -> i32 {
     })
 }
 
+/// v0.9.221：完整单音节下保护高置信精确首选，避免不同音节的模糊高频单字（n/l → le「了」）
+/// 压过精确同音首选（ne →「呢」）。只在主候选为模糊单字、存在精确单字且模糊权重未达到
+/// 精确一个数量级时把首个精确单字稳定移到首位；保留 si → 是 等低置信精确字的既有模糊接管。
+fn promote_confident_exact_single_syllable(
+    preedit: &str,
+    words: &mut Vec<String>,
+    sources: &mut Vec<u8>,
+    weights: &[(u64, i64)],
+) {
+    if words.len() < 2 || sources.len() != words.len() {
+        return;
+    }
+    if sources[0] != CAND_SOURCE_FUZZY {
+        return;
+    }
+    let raw: String = preedit
+        .bytes()
+        .filter(|b| b.is_ascii_lowercase())
+        .map(char::from)
+        .collect();
+    if raw.is_empty() || crate::candidate_ranker::segment_count(&raw) != 1 {
+        return;
+    }
+    let is_single_han = |w: &str| crate::candidate_ranker::is_pure_han(w) && w.chars().count() == 1;
+    if !is_single_han(&words[0]) {
+        return;
+    }
+    let Some(pos) = (1..words.len()).find(|&i| {
+        sources[i] == CAND_SOURCE_EXACT && is_single_han(&words[i])
+    }) else {
+        return;
+    };
+    let exact_weight = lookup_snapshot_weight(weights, &words[pos]);
+    let fuzzy_weight = lookup_snapshot_weight(weights, &words[0]);
+    if !crate::host_policy::prefer_exact_single_over_fuzzy(exact_weight, fuzzy_weight) {
+        return;
+    }
+    let word = words.remove(pos);
+    words.insert(0, word);
+    let source = sources.remove(pos);
+    sources.insert(0, source);
+}
+
 /// pushKeySnapshot(key)：推入按键并一次性返回组成状态 + 预编辑串 + 是否联想 + 候选列表。
 /// 生产路径（JNI）使用 with 版本直接借用 engine 内部复用的快照缓冲，避免每键分配/克隆。
 /// v0.9.148：Rust 引擎侧候选卫生过滤（原 Kotlin CandidateFilter 迁入）。
@@ -2643,6 +2686,12 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                     &predicted,
                 );
             });
+            promote_confident_exact_single_syllable(
+                preedit.as_str(),
+                &mut snap.candidates,
+                &mut snap.sources,
+                snapshot_weights,
+            );
         }
         // Ranker 已在精确/模糊同层按权重排序：只有精确/补全/纠错确实领先时才把模糊后置，
         // 避免低权精确词（zongguo→纵谷）压掉高权模糊整词（中国）。
