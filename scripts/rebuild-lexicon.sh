@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 从不可变基线源与可审计 TSV 词表幂等重建米兰键盘离线词典：
-#   sources/base-rime-frost-e69c8d9.db.gz（白霜拼音） + 项目 TSV → 清洗/词频校准 → msime-pinyin.full.db.gz
+#   sources/base-rime-frost-bd804bd.db.gz（白霜拼音） + 项目 TSV → 清洗/词频校准 → msime-pinyin.full.db.gz
 #     → tools/lexicon/msime-pinyin.full.db.gz（完整 SQLite 源）
 #     → app/src/main/assets/dict/msime-pinyin.qj（青简 .qj Dictionary v1 只读 mmap 词典）
 #     → app/src/main/assets/dict/msime-pinyin.db（最小 schema 壳）
@@ -27,11 +27,11 @@ python3 tools/build_clean_lexicon.py \
   --syllables tools/lexicon/syllables_413.txt \
   --overrides tools/lexicon/polyphone_overrides.tsv \
   --out-db "$FULL" \
-  --revision 2.4.22
+  --revision 2.4.23
 gzip -9 -n -c "$FULL" > "$SRC_GZ.tmp"
 mv "$SRC_GZ.tmp" "$SRC_GZ"
 python3 tools/build_pinyin_index.py "$FULL" "$TMP/msime-pinyin.idx" --verify-sample 2000
-python3 tools/build_qj_index.py "$TMP/msime-pinyin.idx" "$QJ" --version 2.4.22
+python3 tools/build_qj_index.py "$TMP/msime-pinyin.idx" "$QJ" --version 2.4.23
 python3 tools/build_runtime_shell_db.py "$FULL" "$SHELL_DB"
 python3 tools/build_nextword_index.py "$FULL" "$NEXT_WORD" --collocations tools/lexicon/nextword_collocations.tsv \
   --contexts tools/lexicon/context_homophones_v11.tsv \

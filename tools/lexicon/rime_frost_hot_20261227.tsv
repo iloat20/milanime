@@ -1,0 +1,43 @@
+# 白霜词库 2026-12-22~12-27 新增热词校准表（工具生成，勿手改）
+# 来源：gaboolic/rime-frost commit bd804bd6bc95c02b3b3dcc6e2018725841f13992（GPL-3.0）；上游 cn_dicts/others.dict.yaml 新增的 weight=0 热词
+# 列：词<TAB>全拼(空格分隔)<TAB>校准权重<TAB>来源标签；权重由 wordfreq zh 经统一参考尺度映射，仅补入项目清洗层
+# 上游 weight=0 词条本会被清洗管线 weight<10 低置信过滤丢弃，此表让最新白霜热词真正进入运行时词库。
+化骨水	hua gu shui	2	rime-frost-hot
+敌氟灵	di fu ling	1	rime-frost-hot
+桃农	tao nong	17	rime-frost-hot
+误饮	wu yin	43	rime-frost-hot
+讲戏	jiang xi	889	rime-frost-hot
+厮战	si zhan	1	rime-frost-hot
+玩赖	wan lai	252	rime-frost-hot
+机窗	ji chuang	108	rime-frost-hot
+验牌	yan pai	33	rime-frost-hot
+追觅	zhui mi	28	rime-frost-hot
+巡林	xun lin	45	rime-frost-hot
+土卫一	tu wei yi	2	rime-frost-hot
+吻部	wen bu	755	rime-frost-hot
+老倌	lao guan	1	rime-frost-hot
+停暖	ting nuan	235	rime-frost-hot
+尸臭	shi chou	47	rime-frost-hot
+热表	re biao	1145	rime-frost-hot
+腐胺	fu an	3	rime-frost-hot
+劝婚	quan hun	83	rime-frost-hot
+尸液	shi ye	20	rime-frost-hot
+全卡	quan ka	12650	rime-frost-hot
+美奸	mei jian	26	rime-frost-hot
+落袋	luo dai	87	rime-frost-hot
+送样	song yang	735	rime-frost-hot
+通倭	tong wo	4	rime-frost-hot
+短会	duan hui	17030	rime-frost-hot
+马血	ma xue	1318	rime-frost-hot
+押错	ya cuo	87	rime-frost-hot
+认亏	ren kui	174	rime-frost-hot
+小活	xiao huo	20000	rime-frost-hot
+增粉	zeng fen	181	rime-frost-hot
+推研	tui yan	80	rime-frost-hot
+分缝	fen feng	95	rime-frost-hot
+调分	tiao fen	3582	rime-frost-hot
+剪卡	jian ka	210	rime-frost-hot
+双穿	shuang chuan	5137	rime-frost-hot
+最夯	zui hang	3	rime-frost-hot
+美古	mei gu	1113	rime-frost-hot
+黄梗	huang geng	21	rime-frost-hot

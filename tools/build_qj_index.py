@@ -196,7 +196,7 @@ def main() -> int:
     ap.add_argument("output_qj")
     ap.add_argument("--name", default="milanime-pinyin (rime-frost)")
     ap.add_argument("--license", default="GPL-3.0-or-later")
-    ap.add_argument("--attribution", default="白霜拼音 rime-frost (gaboolic/rime-frost, commit e69c8d9)")
+    ap.add_argument("--attribution", default="白霜拼音 rime-frost (gaboolic/rime-frost, commit bd804bd)")
     ap.add_argument("--source", default="tools/lexicon/msime-pinyin.full.db.gz")
     ap.add_argument("--version", default="2.3.0")
     args = ap.parse_args()

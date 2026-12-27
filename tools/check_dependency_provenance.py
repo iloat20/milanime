@@ -109,7 +109,7 @@ def main() -> int:
     if base_path.exists():
         base_sha = sha256_of(base_path)
         check(base_sha == base.get("sha256"), f"rime-frost 基线 SHA-256 漂移: {base_sha}")
-        check("e69c8d9994ddc378d63a3f6e60e9122e9f29da9b" in base.get("license", ""),
+        check("bd804bd6bc95c02b3b3dcc6e2018725841f13992" in base.get("license", ""),
               "sources.lock.json 缺少 rime-frost 完整提交号")
         NOTES.append("rime-frost 基线 db.gz 哈希已锁定")
 

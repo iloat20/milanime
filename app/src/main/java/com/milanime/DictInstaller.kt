@@ -29,7 +29,7 @@ object DictInstaller {
     private const val TAG = "milanime"
 
     /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.4.22"
+    const val DATA_VERSION = "2.4.23"
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
@@ -46,7 +46,7 @@ object DictInstaller {
     private const val MARKER_NAME = ".ready"
 
     /**
-     * 拼音词典（msime-pinyin.qj）的格式与体积指纹：青简 `.qj` Dictionary v1（19,208,188 B，零拷贝 mmap；slot 为定点对数概率）。
+     * 拼音词典（msime-pinyin.qj）的格式与体积指纹：青简 `.qj` Dictionary v1（19,209,256 B，零拷贝 mmap；slot 为定点对数概率）。
      * 安装/重装与完整校验会核对精确长度、魔数与 SHA-256，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
      * 旧代次索引副本或实验格式索引）时跳过重装——旧 Rust 读端与新索引不匹配会导致单键候选为空；启动轻量校验只核对长度/魔数。
      * 换索引资产时必须同步更新 [DATA_VERSION] 与本常量。
@@ -64,8 +64,8 @@ object DictInstaller {
      * 清单同时是大小与 SHA-256 的唯一可信来源。
      */
     internal val RUNTIME_FINGERPRINTS = listOf(
-        AssetFingerprint("msime-pinyin.db", 2_338_816L, "5f524123800e5cf81d90faa7ba919f038329b4cb8229cdf5bcb17034aadc50e9"),
-        AssetFingerprint("msime-pinyin.qj", 19_208_188L, "e4ec3176a1e96e287eb9671db73083c07b6bfde5e38a18e2f00144317b527b78"),
+        AssetFingerprint("msime-pinyin.db", 2_338_816L, "260e63f81a0b57a3baddd10c02356ec8e0c492c635bf1c25d26f47b8c82881f7"),
+        AssetFingerprint("msime-pinyin.qj", 19_209_256L, "f4368df0f6d6e2fd059a8a01a45005f8ac9b31f69f9355c3c96666bb5c47224f"),
         AssetFingerprint("msime-english.db", 28_672L, "925037df91ebf9f027ad25f9dd68501eb3135d64b053de27fd931d2e9f4b7e6b"),
         AssetFingerprint("msime-scowl_Copyright.txt", 4_028L, "586063cc4345559d5347c6cdb73fbb4d1261118bb009a03530754df004419193"),
         AssetFingerprint("msime-bigram.bin", 6_000_016L, "66dc9b78392fbc0bc9724ba43424b30d69eea8ec667875adf719d2adddcc9504"),

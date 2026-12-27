@@ -1,7 +1,7 @@
 # 白霜拼音（gaboolic/rime-frost）词库来源与许可说明
 
 - 上游仓库：https://github.com/gaboolic/rime-frost
-- 固定提交：`e69c8d9994ddc378d63a3f6e60e9122e9f29da9b`（2026-12-22，`master`，Merge PR #503 dict-2026-12-22）
+- 固定提交：`bd804bd6bc95c02b3b3dcc6e2018725841f13992`（2026-12-27，`master`，dict: 2026-12-27 知乎热榜缺词）
 - 上游许可：GNU General Public License v3.0（全文见同目录 `GPL-3.0.txt`；米兰键盘仓库本身亦为 GPL-3.0）
 - 上游 README 说明：白霜拼音基于雾凇拼音（iDvel/rime-ice，提交 `af2480b`）配置与词库改写，并使用约 7.45 亿字高质量语料重新统计字频/词频；`cn_dicts/base.dict.yaml` 文件头还列有华宇野风系统词库、清华大学开源词库（THUOCL）、现代汉语常用词表、腾讯词向量等来源及《现代汉语词典》《同义词词林》《新华成语大词典》参考。
 
@@ -22,3 +22,6 @@
 转换仅做格式适配：跳过表头直到 `...`；带调拼音去声调、空格分隔改为单引号、`ü` 转 `v`；仅保留基本区汉字词条；同一 `(拼音编码, 词语)` 按 import 顺序先出现者生效；写入与既有基线一致的 SQLite `tbl_*` 表，并附带项目 `quick_parases.tsv` 快捷短语。随后 `tools/build_clean_lexicon.py` 再用 OpenCC 过滤繁体、用一级字表过滤单字、裁剪多字 `weight<10` 低频长尾、按 rime-frost 权重尺度校准并并入项目 TSV 词表（`common_lexicon.tsv`、`finance_stock_lexicon.tsv`、`supplement_common_v2.tsv`）。
 
 上述相对路径均指上游仓库；数据内容未修改词条文本，仅做格式转换、筛选与权重尺度校准。再分发时请保留本说明及 `GPL-3.0.txt`。
+## v0.9.214 热词补入说明
+
+上游 `cn_dicts/others.dict.yaml` 2026-12-22 至 2026-12-27 新增 39 条 `weight=0` 热词；项目清洗层会过滤 `weight<10` 的低置信条目，因此由 `tools/extract_rime_frost_hotwords.py` 按 wordfreq 统一尺度映射权重，生成 `tools/lexicon/rime_frost_hot_20261227.tsv` 补入运行时词库（其中 2 条已由其他来源收录，净增 37 条）。词条文本与拼音均来自上游，未改动上游源文件。

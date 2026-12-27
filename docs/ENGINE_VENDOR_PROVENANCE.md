@@ -57,10 +57,13 @@
   SHA-256 `386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d`，
   与 rime-qwen-freq v0.4.1 Release 的 gz 解压结果逐字节一致；已确认 61 条单字句尾 `$`
   标记被移除。
-- **rime-frost 基线**：commit `e69c8d9994ddc378d63a3f6e60e9122e9f29da9b` 可达；
-  `tools/lexicon/sources/base-rime-frost-e69c8d9.db.gz` 23,052,825 B /
-  SHA-256 `769e86097aea71b8260270e6babf5c33740b525790bef364cd8c8a595b5185ae`，
-  与 `tools/lexicon/sources.lock.json` 一致。
+- **rime-frost 基线**：2026-12-27 刷新到 commit `bd804bd6bc95c02b3b3dcc6e2018725841f13992`；
+  `tools/lexicon/sources/base-rime-frost-bd804bd.db.gz` 23,052,650 B /
+  SHA-256 `343558830e2f0c8b73206d8c049a1e47a0e78c60d8dae692b467cde9f412aeca`，
+  与 `tools/lexicon/sources.lock.json` 一致；
+- **rime-qwen-freq**：最新 Release 仍为 v0.4.1（2026-12-27 复核 Release 资产 SHA-256 全部通过）；
+  `.gram` 11,935,788 B / SHA-256 `386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d` 不变；
+  `qwen_calibration_v12.tsv` 以最新白霜基线重跑为 67 条。
 
 ## 复核记录
 
