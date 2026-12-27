@@ -23,7 +23,7 @@ use crate::rerank::Reranker;
 use crate::context_charlm::CharLm as ContextCharLm;
 use msime_engine::{
     CandidateSource, Command, DictionaryAccess, FrequencyAdjustmentMode, NgramTable,
-    FrequencyAdjustmentOptions, FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session,
+    FrequencyAdjustmentOptions, FuzzyPinyinOptions, RuntimePaths, Session,
     SessionOptions, fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask_with_missing_extra,
     reset_learned_data,
 };
@@ -92,8 +92,7 @@ use self::usage_store::{
 pub use self::usage_store::{learned_usage_count, note_backspace};
 pub use crate::engine_policy::{RESCORE_DEBOUNCE_MS, RESCORE_MAX_WAIT_MS, RESCORE_POLL_INTERVAL_MS};
 
-/// 全拼音节表（无声调，用于把用户短语的「完整拼音编码」推导出声母简拼，例如 woshiceshi → wscs）。
-/// 贪心最长匹配：zhangsan → zhang+san → zs；xian 会按单音节 xian → x（不虚构额外切分）。
+/// 全拼音节表（无声调，已排序）：供 `is_complete_pinyin_syllable` 判断混合缩写/补全片段是否为合法完整音节。
 pub(crate) const PINYIN_SYLLABLES: &[&str] = &[
     "a", "ai", "an", "ang", "ao", "ba",
     "bai", "ban", "bang", "bao", "bei", "ben",
@@ -169,53 +168,6 @@ pub(crate) const PINYIN_SYLLABLES: &[&str] = &[
 /// 是否是完整拼音音节（供混合缩写词组组合层做形状判断；`PINYIN_SYLLABLES` 已排序）。
 pub(crate) fn is_complete_pinyin_syllable(seg: &str) -> bool {
     PINYIN_SYLLABLES.binary_search(&seg).is_ok()
-}
-
-/// 把完整拼音编码推导为声母简拼；无法完整切分或结果不足 2 个字母时返回 None（宁缺勿错）。
-fn initials_of_key(key: &str) -> Option<String> {
-    let bytes = key.as_bytes();
-    let mut i = 0usize;
-    let mut out = String::with_capacity(bytes.len());
-    while i < bytes.len() {
-        let mut matched = 0usize;
-        let max_len = (bytes.len() - i).min(6);
-        for len in (1..=max_len).rev() {
-            let seg = &key[i..i + len];
-            if PINYIN_SYLLABLES.binary_search(&seg).is_ok() {
-                matched = len;
-                break;
-            }
-        }
-        if matched == 0 {
-            return None;
-        }
-        out.push(bytes[i] as char);
-        i += matched;
-    }
-    if (2..=32).contains(&out.len()) {
-        Some(out)
-    } else {
-        None
-    }
-}
-
-/// 把宿主短语表展开成引擎可用的快捷短语条目：完整编码 + 推导出的声母简拼编码（同编码同文本去重）。
-fn build_phrase_entries(pairs: &[(String, String)]) -> Vec<QuickPhraseEntry> {
-    let mut out = Vec::with_capacity(pairs.len() * 2);
-    let mut seen = std::collections::HashSet::with_capacity(pairs.len() * 2);
-    for (key, text) in pairs {
-        if seen.insert((key.clone(), text.clone())) {
-            out.push(QuickPhraseEntry { key: key.clone(), text: text.clone(), position: None });
-        }
-    }
-    for (key, text) in pairs {
-        if let Some(jp) = initials_of_key(key) {
-            if jp != *key && seen.insert((jp.clone(), text.clone())) {
-                out.push(QuickPhraseEntry { key: jp, text: text.clone(), position: None });
-            }
-        }
-    }
-    out
 }
 
 /// 一个已初始化的引擎实例：持有词典租约 + 组字会话
@@ -387,8 +339,6 @@ struct Engine {
     /// （写完学习日志、落 settled 记录），租约随后才释放，与引擎 `Session` Drop
     /// “结束时仍持有词典租约”的约定一致；若把租约放在前面，它会先于会话被释放。
     _access: DictionaryAccess,
-    /// 最近一次写入的宿主短语表：重置学习会重建会话，这里保留一份以便自动恢复
-    phrases: Vec<(String, String)>,
     /// 当前会话是否允许学习（敏感输入框会临时关闭，需重建会话）
     learning: bool,
     /// 离线因果 Transformer 重排层（权重缺失时 None，完全回退引擎原排序）
@@ -799,7 +749,7 @@ pub fn init(dict_dir: &str) -> bool {
     };
 
     // 第三步：建会话。SessionOptions::new 的引擎库默认值就是：全拼、小鹤双拼、学习开；
-    // 这里在默认值之上打开全拼模糊音、个人语境与用户自建词条并入候选，其余保持引擎默认
+    // 这里在默认值之上打开全拼模糊音、个人语境与内置快捷短语并入候选，其余保持引擎默认
     let learning = LEARNING_ENABLED.with(|c| c.get());
     // 诊断用隔离开关（环境变量，默认全关即与生产一致）：置 1 可分别关闭模糊音 / 扩展模糊音 /
     // 快捷短语 / 中英混输 / 自动纠错 / 个人语境 / 内置键盘模型，用于主机基准 A/B 与失败归因，
@@ -830,7 +780,7 @@ pub fn init(dict_dir: &str) -> bool {
     options.english.mixed_candidates = false;
     options.english.minimum_prefix = 3;
     options.english.first_page_count = 1;
-    // 个人词库：用户在设置里添加的「编码 → 词语/短语」按完整编码并入候选。
+    // 内置快捷短语（词典 quick_parases 表，随基线/壳库更新）按编码并入普通候选；宿主不再维护个人短语表。
     // 首页行数设为 4：短语默认落在第 4 个候选位置，4 槽 / 5 槽候选栏都能直接看到（引擎默认 6 会排到第 6 位被挡住）。
     options.quick_phrase_candidates = true;
     options.first_page_rows = 4;
@@ -881,7 +831,7 @@ pub fn init(dict_dir: &str) -> bool {
         let _ = msime_engine::preload_sentence_model(&model_path);
     }
     // 自动造词边界（P1 D11）：只学习用户明确点选的词与搭配；回车原样上屏的临时英文/拼不成音节的
-    // 字母串不自动写入英文词库，避免误触/输入中间态污染个人词库。
+    // 字母串不自动写入英文词库，避免误触/输入中间态污染自动学习词库。
     options.learn_typed_spellings_on_enter = false;
     // 阶段 11：打开引擎自带的下一词预测（联想）。
     // 上屏后引擎用个人 ngram 召回最多 8 行，快照的 prediction=true、preedit 为空；
@@ -957,7 +907,6 @@ pub fn init(dict_dir: &str) -> bool {
             paths,
             session,
             _access: access,
-            phrases: Vec::new(),
             learning,
             reranker,
             sentence_reranker,
@@ -2859,33 +2808,6 @@ pub fn push_key_snapshot(key: &str) -> UiSnapshot {
     push_key_snapshot_with(key, |snap| snap.clone())
 }
 
-/// 滑行输入批量推入小写字母并只取一次展示快照：避免每字母都做一次完整 display_snapshot。
-pub fn push_sequence_snapshot_with<R>(keys: &str, f: impl FnOnce(&UiSnapshot) -> R) -> R {
-    ENGINE.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        let Some(engine) = borrow.as_mut() else {
-            let empty = UiSnapshot::default();
-            return f(&empty);
-        };
-        engine.expanded_initial = None;
-        engine.snapshot_valid = false;
-        engine.sentence_pending = false;
-        for b in keys.bytes() {
-            if b.is_ascii_alphabetic() {
-                engine.session.character(b.to_ascii_lowercase(), false);
-            }
-        }
-        engine.last_key_at = Some(std::time::Instant::now());
-        engine.rescore_started_at = None;
-        refresh_snapshot(engine, true);
-        f(&engine.snapshot_buf)
-    })
-}
-
-pub fn push_sequence_snapshot(keys: &str) -> UiSnapshot {
-    push_sequence_snapshot_with(keys, |snap| snap.clone())
-}
-
 /// snapshot()：只读当前展示快照（select / reset 之后刷新候选栏用）
 pub fn snapshot_with<R>(f: impl FnOnce(&UiSnapshot) -> R) -> R {
     ENGINE.with(|cell| {
@@ -3080,32 +3002,6 @@ pub fn select_snapshot_with<R>(index: usize, f: impl FnOnce(&str, &UiSnapshot) -
 
 pub fn select_snapshot(index: usize) -> (String, UiSnapshot) {
     select_snapshot_with(index, |text, snap| (text.to_owned(), snap.clone()))
-}
-
-/// removeCandidateSnapshot(index)：从个人词库删除该候选并返回最新快照（单字/联想词引擎可能不处理）。
-pub fn remove_candidate_snapshot_with<R>(index: usize, f: impl FnOnce(bool, &UiSnapshot) -> R) -> R {
-    ENGINE.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        let Some(engine) = borrow.as_mut() else {
-            let empty = UiSnapshot::default();
-            return f(false, &empty);
-        };
-        if cuoyin_phrase_at(engine, index).is_some() {
-            // 错音提示词是快照收尾合成的，不在引擎原始候选表中，直接忽略删除并回传当前快照。
-            refresh_snapshot(engine, true);
-            return f(false, &engine.snapshot_buf);
-        }
-        let raw_index = resolve_display_index(engine, index);
-        engine.snapshot_valid = false;
-        engine.sentence_pending = false;
-        let handled = engine.session.remove(raw_index).handled;
-        refresh_snapshot(engine, true);
-        f(handled, &engine.snapshot_buf)
-    })
-}
-
-pub fn remove_candidate_snapshot(index: usize) -> (bool, UiSnapshot) {
-    remove_candidate_snapshot_with(index, |handled, snap| (handled, snap.clone()))
 }
 
 /// 相邻字母颠倒（如 nihoa→nihao、zhonggou→zhongguo）：长度相同且仅有一对相邻字符互换。
@@ -3694,7 +3590,7 @@ pub fn set_learning_enabled(enabled: bool) -> bool {
     })
 }
 
-/// setNeuralRerankEnabled(enabled)：开关本地神经整句重排（默认开启；需重建会话，保留个人短语表）。
+/// setNeuralRerankEnabled(enabled)：开关本地神经整句重排（默认开启；需重建会话）。
 /// 返回最终是否已处于目标状态；引擎尚未 init 时只记录偏好，下次 init 生效。
 pub fn set_neural_rerank_enabled(enabled: bool) -> bool {
     let current = ENGINE.with(|cell| cell.borrow().as_ref().map(|_| NEURAL_ENABLED.with(|c| c.get())));
@@ -3706,26 +3602,16 @@ pub fn set_neural_rerank_enabled(enabled: bool) -> bool {
         return true;
     }
     let taken = ENGINE.with(|cell| cell.borrow_mut().take());
-    let Some(mut engine) = taken else {
+    let Some(engine) = taken else {
         return false;
     };
     let dict_dir = engine.dict_dir.clone();
-    let phrases = std::mem::take(&mut engine.phrases);
     drop(engine);
     NEURAL_ENABLED.with(|c| c.set(enabled));
-    let ok = init(&dict_dir);
-    if ok {
-        restore_phrases(&phrases);
-        ENGINE.with(|cell| {
-            if let Some(engine) = cell.borrow_mut().as_mut() {
-                engine.phrases = phrases;
-            }
-        });
-    }
-    ok
+    init(&dict_dir)
 }
 
-/// setFuzzyEnabled(enabled)：开关全拼模糊音（需重建会话，保留个人短语表，并沿用当前学习开关）。
+/// setFuzzyEnabled(enabled)：开关全拼模糊音（需重建会话，并沿用当前学习开关）。
 /// set_autocorrect_enabled(enabled)：开关拼音自动纠错（引擎纠错选项 + Rust 纠错探测门控）。
 /// 返回最终是否已处于目标状态；引擎尚未 init 时只记录偏好，下次 init 生效。
 pub fn set_autocorrect_enabled(enabled: bool) -> bool {
@@ -3735,22 +3621,12 @@ pub fn set_autocorrect_enabled(enabled: bool) -> bool {
         return true;
     }
     let taken = ENGINE.with(|cell| cell.borrow_mut().take());
-    let Some(mut engine) = taken else {
+    let Some(engine) = taken else {
         return false;
     };
     let dict_dir = engine.dict_dir.clone();
-    let phrases = std::mem::take(&mut engine.phrases);
     drop(engine);
-    let ok = init(&dict_dir);
-    if ok {
-        restore_phrases(&phrases);
-        ENGINE.with(|cell| {
-            if let Some(engine) = cell.borrow_mut().as_mut() {
-                engine.phrases = phrases;
-            }
-        });
-    }
-    ok
+    init(&dict_dir)
 }
 
 /// 返回最终是否已处于目标状态；引擎尚未 init 时只记录偏好，下次 init 生效。
@@ -3761,22 +3637,12 @@ pub fn set_fuzzy_enabled(enabled: bool) -> bool {
         return true;
     }
     let taken = ENGINE.with(|cell| cell.borrow_mut().take());
-    let Some(mut engine) = taken else {
+    let Some(engine) = taken else {
         return false;
     };
     let dict_dir = engine.dict_dir.clone();
-    let phrases = std::mem::take(&mut engine.phrases);
     drop(engine);
-    let ok = init(&dict_dir);
-    if ok {
-        restore_phrases(&phrases);
-        ENGINE.with(|cell| {
-            if let Some(engine) = cell.borrow_mut().as_mut() {
-                engine.phrases = phrases;
-            }
-        });
-    }
-    ok
+    init(&dict_dir)
 }
 
 /// setRescoringContext(context)：把最近上屏的文字交给引擎，作为整句联想（神经重排）的上下文。
@@ -3833,83 +3699,32 @@ pub fn rerank_diagnostics() -> (bool, bool, u64, u64, u64, u64, f32, f32, f32, f
     })
 }
 
-/// setUserPhrases(keys, texts)：把「拼音编码 → 词语/短语」写入引擎的宿主短语表。
-/// 只接受 1..=32 个小写 ASCII 字母的编码与非空文本，其余条目由引擎自行过滤。
-pub fn set_user_phrases(keys: &[String], texts: &[String]) -> bool {
-    let mut pairs = Vec::with_capacity(keys.len().min(texts.len()));
-    for (key, text) in keys.iter().zip(texts.iter()) {
-        let k = key.trim();
-        let t = text.trim();
-        if k.is_empty() || t.is_empty() {
-            continue;
-        }
-        if k.len() > 32 || !k.bytes().all(|b| b.is_ascii_lowercase()) {
-            continue;
-        }
-        pairs.push((k.to_owned(), t.to_owned()));
-    }
-    // 完整编码外再生成声母简拼条目，输入简拼也能命中用户短语
-    let entries = build_phrase_entries(&pairs);
-    ENGINE.with(|cell| match cell.borrow_mut().as_mut() {
-        Some(engine) => {
-            engine.phrases = pairs;
-            engine.session.set_quick_phrase_table(&entries);
-            true
-        }
-        None => false,
-    })
-}
-
-/// 把保存下来的宿主短语表重新写入当前会话（重置学习重建会话后调用）
-fn restore_phrases(pairs: &[(String, String)]) {
-    if pairs.is_empty() {
-        return;
-    }
-    let entries = build_phrase_entries(pairs);
-    ENGINE.with(|cell| {
-        if let Some(engine) = cell.borrow_mut().as_mut() {
-            engine.session.set_quick_phrase_table(&entries);
-        }
-    });
-}
-
 /// resetLearning()：清空学习数据（个人词频、联想 ngram、已学习惯）并重建会话。
 /// 先丢弃当前会话与租约（重置需要独占维护租约），重置后再按原词典目录重新 init。
 pub fn reset_learning() -> bool {
     let taken = ENGINE.with(|cell| cell.borrow_mut().take());
-    let Some(mut engine) = taken else {
+    let Some(engine) = taken else {
         return false;
     };
     let dict_dir = engine.dict_dir.clone();
     let paths = engine.paths.clone();
-    // 自定义词库不随学习数据重置：先取出短语表，重建会话后自动写回
-    let phrases = std::mem::take(&mut engine.phrases);
     // 显式 drop 会话与共享租约，释放 sqlite 连接并交还租约
     drop(engine);
     let reset_ok = reset_learned_data(&paths).is_ok();
     let reinit_ok = init(&dict_dir);
-    if reinit_ok {
-        restore_phrases(&phrases);
-        ENGINE.with(|cell| {
-            if let Some(engine) = cell.borrow_mut().as_mut() {
-                engine.phrases = phrases;
-            }
-        });
-    }
     reset_ok && reinit_ok
 }
 
 /// pruneLearning()：学习库超过 20 万条或 20MB 时清理低价值旧记录，并重建会话。
 /// 返回删除行数：0 表示未超限或无需清理，-1 表示清理后重建会话失败。
-/// 只在主线程、键盘隐藏时调用（引擎 thread_local 在调用线程，重建会话需与 init 同线程）。
+/// 只在引擎线程调用（引擎 thread_local 在调用线程，重建会话需与 init 同线程）。
 pub fn prune_learning_store() -> i64 {
     let taken = ENGINE.with(|cell| cell.borrow_mut().take());
-    let Some(mut engine) = taken else {
+    let Some(engine) = taken else {
         return 0;
     };
     let dict_dir = engine.dict_dir.clone();
     let paths = engine.paths.clone();
-    let phrases = std::mem::take(&mut engine.phrases);
     drop(engine);
     msime_engine::flush_personal_learning();
     msime_engine::close_cached_databases();
@@ -3917,12 +3732,6 @@ pub fn prune_learning_store() -> i64 {
     if !init(&dict_dir) {
         return -1;
     }
-    restore_phrases(&phrases);
-    ENGINE.with(|cell| {
-        if let Some(engine) = cell.borrow_mut().as_mut() {
-            engine.phrases = phrases;
-        }
-    });
     removed
 }
 
@@ -4037,45 +3846,6 @@ mod tests {
         assert!(PINYIN_SYLLABLES.binary_search(&"shuang").is_ok());
     }
 
-    #[test]
-    fn initials_of_key_derives_valid_abbreviations() {
-        assert_eq!(initials_of_key("woshiceshi").as_deref(), Some("wscs"));
-        assert_eq!(initials_of_key("zhangsan").as_deref(), Some("zs"));
-        // xian 按单音节 xian 切分，简拼只有 1 个字母，不生成
-        assert_eq!(initials_of_key("xian"), None);
-        // 单个声母/无法完整切分的编码不生成简拼，宁缺勿错
-        assert_eq!(initials_of_key("a"), None);
-        assert_eq!(initials_of_key("woshixyz"), None);
-        assert_eq!(initials_of_key(""), None);
-    }
-
-    #[test]
-    fn build_phrase_entries_expands_and_deduplicates() {
-        let pairs = vec![
-            ("woshiceshi".to_string(), "我是测试短语".to_string()),
-            ("woshiceshi".to_string(), "我是测试短语".to_string()),
-            ("zhangsan".to_string(), "张三".to_string()),
-        ];
-        let entries = build_phrase_entries(&pairs);
-        let has = |key: &str, text: &str| {
-            entries.iter().any(|e| e.key == key && e.text == text)
-        };
-        assert!(has("woshiceshi", "我是测试短语"));
-        assert!(has("wscs", "我是测试短语"));
-        assert!(has("zhangsan", "张三"));
-        assert!(has("zs", "张三"));
-        // 同一编码多条短语时去重后不重复展开；去重只针对 (key, text)
-        assert_eq!(
-            entries.iter().filter(|e| e.key == "woshiceshi" && e.text == "我是测试短语").count(),
-            1
-        );
-        let second = vec![
-            ("woshiceshi".to_string(), "我是测试短语".to_string()),
-            ("woshiceshi".to_string(), "我是测试短语".to_string()),
-        ];
-        let entries2 = build_phrase_entries(&second);
-        assert_eq!(entries2.len(), 2);
-    }
     #[test]
     fn snapshot_layer_reordering_is_stable_and_length_preserving() {
         let mut snap = UiSnapshot {

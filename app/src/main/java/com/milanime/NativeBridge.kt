@@ -49,11 +49,6 @@ object NativeBridge {
      */
     external fun pushKeySnapshot(key: String): Array<String>
 
-    /**
-     * 滑行输入批量推入多个小写字母（整串只取一次显示快照），返回格式同 pushKeySnapshot。
-     */
-    external fun pushSequenceSnapshot(keys: String): Array<String>
-
     /** 只读当前快照，格式同 pushKeySnapshot 的返回值（select / reset 后刷新候选栏用） */
     external fun snapshot(): Array<String>
 
@@ -63,12 +58,6 @@ object NativeBridge {
      * 替代 select + snapshot 两次往返，点击候选上屏更跟手。
      */
     external fun selectSnapshot(index: Int): Array<String>
-
-    /**
-     * 上下文感知拼音纠错探测：传入空格分隔的小写纠错候选串，返回 [胜出纠错串, 候选词...]。
-     * 引擎会在当前会话临时试算各纠错串（含上下文/学习排序）并恢复原组字；无可用纠错返回空数组。
-     */
-    external fun probeCorrections(variants: String): Array<String>
 
     /**
      * v0.9.151：纠错变体生成与加权编辑代价模型迁入 Rust 后的一体化探测入口。
@@ -135,13 +124,13 @@ object NativeBridge {
 
     /**
      * 全拼模糊音开关（zh/z、ch/c、sh/s、n/l、f/h、r/l、前后鼻音等）。
-     * 引擎会重建会话并保留个人短语；返回最终是否成功处于目标状态。
+     * 引擎会重建会话；返回最终是否成功处于目标状态。
      */
     external fun setFuzzyEnabled(enabled: Boolean): Boolean
 
     /**
      * 自动纠正拼音笔误开关；关闭后引擎不再给出纠错候选，Rust 纠错探测也直接短路。
-     * 引擎会重建会话并保留个人短语；返回最终是否成功处于目标状态。
+     * 引擎会重建会话；返回最终是否成功处于目标状态。
      */
     external fun setAutocorrectEnabled(enabled: Boolean): Boolean
 

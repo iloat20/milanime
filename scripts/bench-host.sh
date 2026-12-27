@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$ROOT/rust/target/release/examples/host_bench"
-export PATH="/home/user/.cargo/bin:${PATH}"
+export PATH="${HOME}/.cargo/bin:${PATH}"
 if [[ ! -x "$BIN" ]]; then
   echo "未找到 $BIN，自动离线构建 release example host_bench..." >&2
   (cd "$ROOT/rust" && CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" cargo build --release --offline --example host_bench >&2)

@@ -3,16 +3,20 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-export JAVA_HOME="${JAVA_HOME:-/home/user/.andtools/jdk-17.0.21.1+2}"
-export PATH="$JAVA_HOME/bin:$PATH"
+if [ -z "${JAVA_HOME:-}" ] && [ -d "${HOME}/.andtools/jdk-17.0.21.1+2" ]; then
+  export JAVA_HOME="${HOME}/.andtools/jdk-17.0.21.1+2"
+fi
+[ -n "${JAVA_HOME:-}" ] && export PATH="$JAVA_HOME/bin:$PATH"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/milanime-verify-XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
 fail=0
 ok(){ printf '[ OK ] %s\n' "$1"; }
 bad(){ printf '[FAIL] %s\n' "$1"; fail=1; }
 
 # 1) 零网络/遥测/广告静态门禁
 if grep -RInE 'https?://|okhttp|retrofit|firebase|analytics|telemetry|umeng|admob|crashlytics|android\.permission\.INTERNET' \
-    app/src/main/java app/src/main/res/values/strings.xml | grep -vE 'github\.com|feishu\.cn' >/tmp/milanime_net_gate.txt; then
-  bad "发现网络/遥测/广告线索：$(head -3 /tmp/milanime_net_gate.txt | tr '\n' ' ')"
+    app/src/main/java app/src/main/res/values/strings.xml | grep -vE 'github\.com|feishu\.cn' >"$TMP/net_gate.txt"; then
+  bad "发现网络/遥测/广告线索：$(head -3 "$TMP/net_gate.txt" | tr '\n' ' ')"
 else
   ok "零网络/遥测/广告源码门禁"
 fi
@@ -85,13 +89,13 @@ if python3 tools/check_dependency_provenance.py; then ok "依赖来源与外部�
 if python3 tools/lexicon/check_qwen_calibration.py; then ok "Qwen 词频管线一致性"; else bad "Qwen 词频管线一致性"; fi
 
 # 3.45) 词库发布回归门禁（热词生存集 + 同音保护集 + 词库质量指标）
-if python3 tools/lexicon/lexicon_regression_gate.py --db tools/lexicon/msime-pinyin.full.db.gz >/tmp/milanime_lex_reg_gate.txt; then ok "词库回归门禁（热词/同音保护/质量指标）"; else bad "词库回归门禁：$(tail -3 /tmp/milanime_lex_reg_gate.txt | tr '\n' ' ')"; fi
+if python3 tools/lexicon/lexicon_regression_gate.py --db tools/lexicon/msime-pinyin.full.db.gz >"$TMP/lex_reg_gate.txt"; then ok "词库回归门禁（热词/同音保护/质量指标）"; else bad "词库回归门禁：$(tail -3 "$TMP/lex_reg_gate.txt" | tr '\n' ' ')"; fi
 
 # 3.5) 入库预编译 libmilanime.so 必须与当前 Rust 源码指纹一致
 if bash scripts/verify-rust-lib.sh; then ok "Rust 原生库源码指纹"; else bad "Rust 原生库源码指纹"; fi
 
 # 4) Rust 单测
-if (cd rust && PATH=/home/user/.cargo/bin:$PATH cargo test --offline --quiet); then ok "Rust 单元测试"; else bad "Rust 单元测试"; fi
+if (cd rust && PATH="${HOME}/.cargo/bin:${PATH}" cargo test --offline --quiet); then ok "Rust 单元测试"; else bad "Rust 单元测试"; fi
 
 # 5) JVM 自测（需先完成 release Kotlin 编译）
 if [ -d app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes ]; then

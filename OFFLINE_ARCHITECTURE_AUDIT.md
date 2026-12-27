@@ -1,5 +1,7 @@
 # 米兰键盘（milanime）离线架构评估（对照「顶级本地离线输入法」蓝图）
 
+> **历史归档说明（v0.9.218 标注）**：本文记录的是当时版本（v0.9.40）的实测与设计状态，其中提到的 ONNX Runtime、英文校对/英文滑行、`pushSequenceSnapshot`、个人短语表等均已在后续版本移除或替换；当前性能门禁请以 `scripts/bench-host.sh`、`scripts/perf-regression.sh`、`scripts/verify-all.sh` 与最新 `README.md` 为准。
+
 版本基准：v0.9.40 / versionCode 82（工程打磨版：修复候选 6 档位与重复尾字母纠错、词典原子安装、预测缓存失效；后台预热滑行/校对；有界编辑距离与零分配滑行解码；文档与自动化测试补齐，见 `V0.9.36_ENGINEERING_POLISH_REPORT.md`）。本报告只记录可由源码、构建产物或实测脚本复核的事实。
 
 ## 结论速览

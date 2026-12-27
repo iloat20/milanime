@@ -66,39 +66,17 @@ fn main() {
     milanime::engine::reset();
     println!("reset 后 is_composing = {}", milanime::engine::is_composing());
 
-    // 5) 个人词库 + 重置学习后短语表自动恢复（阶段 14i 验证）
-    let keys = vec!["woshiceshi".to_owned()];
-    let texts = vec!["我是测试短语".to_owned()];
-    let set_ok = milanime::engine::set_user_phrases(&keys, &texts);
+    // 5) 重置学习 + 内置快捷短语（quick_parases 随词典发布，不再有宿主个人短语表）
     let reset_ok = milanime::engine::reset_learning();
-    let mut found_after_reset = String::new();
-    for ch in "woshiceshi".chars() {
+    for ch in "yyds".chars() {
         milanime::engine::push_key(&ch.to_string());
     }
-    let after_reset = milanime::engine::candidates();
-    if let Some(pos) = after_reset.iter().position(|s| s == "我是测试短语") {
-        found_after_reset = format!("pos={pos}");
-    }
+    let quick_hit = milanime::engine::candidates().iter().any(|s| s == "永远滴神");
     milanime::engine::reset();
-    // 阶段 14r：声母简拼命中用户短语（woshiceshi → wscs）
-    for ch in "wscs".chars() {
-        milanime::engine::push_key(&ch.to_string());
-    }
-    let jianpin_hit = milanime::engine::candidates().iter().any(|s| s == "我是测试短语");
-    milanime::engine::reset();
-    println!("setUserPhrases={set_ok} resetLearning={reset_ok} 短语恢复={found_after_reset:?} 简拼命中={jianpin_hit}");
-    assert!(set_ok && reset_ok && !found_after_reset.is_empty(), "重置学习后短语表未恢复");
-    assert!(jianpin_hit, "声母简拼未命中用户短语");
-    // 单字候选删除应被引擎拒绝（unhandled）
-    for ch in "ni".chars() {
-        milanime::engine::push_key(&ch.to_string());
-    }
-    let (removed, _) = milanime::engine::remove_candidate_snapshot(0);
-    println!("单字删除 handled={removed}");
-    assert!(!removed, "单字候选不应被删除");
-    milanime::engine::reset();
+    println!("resetLearning={reset_ok} 内置快捷短语命中={quick_hit}");
+    assert!(reset_ok, "resetLearning 失败");
 
-    // 6) 敏感输入框学习开关：关闭/恢复都要重建会话并保留短语表
+    // 6) 敏感输入框学习开关：关闭/恢复只静音/恢复学习写入，不重建会话
     let t_off = std::time::Instant::now();
     let off_ok = milanime::engine::set_learning_enabled(false);
     let off_ms = t_off.elapsed().as_millis();
@@ -110,15 +88,10 @@ fn main() {
     let t_on = std::time::Instant::now();
     let on_ok = milanime::engine::set_learning_enabled(true);
     let on_ms = t_on.elapsed().as_millis();
-    for ch in "woshiceshi".chars() {
-        milanime::engine::push_key(&ch.to_string());
-    }
-    let restored = milanime::engine::candidates().iter().any(|s| s == "我是测试短语");
-    milanime::engine::reset();
-    println!("学习开关 off={off_ok}({off_ms}ms) commit={off_commit:?} on={on_ok}({on_ms}ms) 短语保留={restored}");
-    assert!(off_ok && on_ok && !off_commit.is_empty() && restored, "学习开关切换失败");
+    println!("学习开关 off={off_ok}({off_ms}ms) commit={off_commit:?} on={on_ok}({on_ms}ms)");
+    assert!(off_ok && on_ok && !off_commit.is_empty(), "学习开关切换失败");
 
-    // 6.5) 神经整句重排开关：关闭/恢复都要重建会话并保留短语表
+    // 6.5) 神经整句重排开关：关闭/恢复都要重建会话
     let t_n_off = std::time::Instant::now();
     let n_off = milanime::engine::set_neural_rerank_enabled(false);
     let n_off_ms = t_n_off.elapsed().as_millis();
@@ -135,13 +108,8 @@ fn main() {
     }
     let neural_first = milanime::engine::candidates().first().cloned();
     milanime::engine::reset();
-    for ch in "woshiceshi".chars() {
-        milanime::engine::push_key(&ch.to_string());
-    }
-    let neural_phrase = milanime::engine::candidates().iter().any(|s| s == "我是测试短语");
-    milanime::engine::reset();
-    println!("神经重排 off={n_off}({n_off_ms}ms) first={plain_first:?} on={n_on}({n_on_ms}ms) first={neural_first:?} 短语保留={neural_phrase}");
-    assert!(n_off && n_on && neural_phrase, "神经重排开关切换失败");
+    println!("神经重排 off={n_off}({n_off_ms}ms) first={plain_first:?} on={n_on}({n_on_ms}ms) first={neural_first:?}");
+    assert!(n_off && n_on && neural_first.is_some(), "神经重排开关切换失败");
 
     // 7) 释放引擎
     milanime::engine::shutdown();

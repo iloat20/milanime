@@ -1,5 +1,7 @@
 # 米兰键盘（milanime）端侧性能测试记录（2026-12-17）
 
+> **历史归档说明（v0.9.218 标注）**：本文记录的是当时版本（2026-12-17 / 约 v0.9.37 之前）的实测与设计状态，其中提到的 ONNX Runtime、英文校对/英文滑行、`pushSequenceSnapshot`、个人短语表等均已在后续版本移除或替换；当前性能门禁请以 `scripts/bench-host.sh`、`scripts/perf-regression.sh`、`scripts/verify-all.sh` 与最新 `README.md` 为准。
+
 环境：Linux x86_64 云主机，Rust release 构建（`opt-level="z"`, LTO），Python ONNX Runtime CPU；用于验证算法与资源量级，真机 arm64 仍需抽样复测。
 
 ## 1. 整句拼音逐键延迟与常驻内存

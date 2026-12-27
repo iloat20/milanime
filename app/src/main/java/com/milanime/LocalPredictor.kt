@@ -121,8 +121,10 @@ class LocalPredictor(context: Context) {
         // 单个上下文最多保留 12 个后继，全局最多 600 对
         if (inner.size > 12) {
             val keep = inner.entries.sortedByDescending { it.value }.take(12)
+            val removed = inner.size - keep.size
             inner.clear()
             for (e in keep) inner[e.key] = e.value
+            pairCount -= removed
         }
         if (pairCount > 600) pruneTo(600)
         cachePrev = null

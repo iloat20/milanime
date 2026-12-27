@@ -3,10 +3,10 @@
 //! 所有 JNI 函数都只做“类型转换 + 转发”，真正的逻辑在 engine.rs（msime-engine 适配层）。
 //! 边界约定：只传 UTF-8 字符串和字符串数组（Java String / String[]），不传复杂对象。
 //!
-//! 导出的 5 个最小接口：init / pushKey / select / reset / isComposing。
-//! 另有补充接口（仍只用字符串/字符串数组/布尔/整数，不破坏边界约定）：
-//! - shutdown：对应 msime_engine::shutdown()，在 ImeService.onDestroy 时调用；
-//! - candidates / preedit：阶段 6 新增的只读快照接口，用于 select 后刷新候选栏与显示正在输入的拼音。
+//! 导出接口全部沿用字符串/字符串数组/布尔/整数边界约定：init / prepare / reset / shutdown、
+//! 按键与选词快照（pushKeySnapshot / selectSnapshot / snapshot）、候选展示快照、
+//! 学习与模式开关、纠错探测（probeAutoCorrection）、错音提示（cuoyinHint）、整句重排轮询等；
+//! 旧的滑行批量接口（pushSequenceSnapshot）与独立 probeCorrections 已随对应宿主路径移除。
 
 pub mod abbrev_phrase;
 pub(crate) mod candidate_hygiene;
@@ -232,7 +232,7 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setLearningEnabled<'local>
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// setAutocorrectEnabled(enabled: Boolean) -> Boolean：开关拼音自动纠错（重建会话，保留个人短语）
+/// setAutocorrectEnabled(enabled: Boolean) -> Boolean：开关拼音自动纠错（重建会话）
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_setAutocorrectEnabled<'local>(
     mut unowned_env: EnvUnowned<'local>,
@@ -247,7 +247,7 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setAutocorrectEnabled<'loc
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// setFuzzyEnabled(enabled: Boolean) -> Boolean：开关全拼模糊音（重建会话，保留个人短语）
+/// setFuzzyEnabled(enabled: Boolean) -> Boolean：开关全拼模糊音（重建会话）
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_setFuzzyEnabled<'local>(
     mut unowned_env: EnvUnowned<'local>,
@@ -317,13 +317,15 @@ pub extern "system" fn Java_com_milanime_NativeBridge_trimMemory<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// v0.9.101 候选传输协议：把来源标签合并为一个与候选等长的数字串（'0'..'6'），
+/// v0.9.101 候选传输协议：把来源标签合并为一个与候选等长的单字符数字串（'0'..'9'），
 /// 候选数组直接传干净词面；Kotlin 不再对每个候选 `substring(2)` 解析，Rust 也不再维护每候选编码串。
+/// 10（FUZZY_DEFERRED，内部后置模糊层）在对外传输时归入 '2' 模糊层，避免被钳成前缀层。
 /// 打包格式：[composing("1"/"0"), preedit, prediction("1"/"0"), sources("012..."), 候选...]
 fn source_digits(snap: &engine::UiSnapshot) -> String {
     let mut sources = String::with_capacity(snap.candidates.len());
     for i in 0..snap.candidates.len() {
-        let src = snap.sources.get(i).copied().unwrap_or(0).min(9);
+        let raw = snap.sources.get(i).copied().unwrap_or(0);
+        let src = if raw == engine::CAND_SOURCE_FUZZY_DEFERRED { 2 } else { raw.min(9) };
         sources.push(char::from(b'0' + src));
     }
     sources
@@ -382,7 +384,7 @@ fn select_result_to_array(env: &mut Env, text: &str, snap: &engine::UiSnapshot) 
     Ok(arr.as_raw() as jobjectArray)
 }
 
-/// selectSnapshot(index: Int) -> Array<String>：选中候选并一次取回 [上屏文本, composing, preedit, prediction, 候选...]
+/// selectSnapshot(index: Int) -> Array<String>：选中候选并一次取回 [上屏文本, composing, preedit, prediction, sources, 候选...]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_selectSnapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
@@ -417,21 +419,6 @@ pub extern "system" fn Java_com_milanime_NativeBridge_pushKeySnapshot<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// pushSequenceSnapshot(keys: String) -> Array<String>：滑行批量推入字母并取一次快照
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milanime_NativeBridge_pushSequenceSnapshot<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    keys: JString<'local>,
-) -> jobjectArray {
-    unowned_env
-        .with_env(|env| -> JniResult<jobjectArray> {
-            let k = keys.try_to_string(env)?;
-            engine::push_sequence_snapshot_with(&k, |snap| snapshot_to_array(env, snap))
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
 /// snapshot() -> Array<String>：只读当前展示快照
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_snapshot<'local>(
@@ -445,23 +432,6 @@ pub extern "system" fn Java_com_milanime_NativeBridge_snapshot<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-
-/// probeCorrections(variants: String) -> Array<String>：上下文感知纠错探测。
-/// variants 为空格分隔的小写纠错候选串；返回 [胜出纠错串, 候选词...]，无可用纠错时返回空数组。
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milanime_NativeBridge_probeCorrections<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    variants: JString<'local>,
-) -> jobjectArray {
-    unowned_env
-        .with_env(|env| -> JniResult<jobjectArray> {
-            let v = variants.try_to_string(env)?;
-            let result = engine::probe_corrections(&v);
-            to_string_array(env, &result)
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
 
 /// probeAutoCorrection(modelHint) -> Array<String>：Rust 侧生成纠错变体并探测。
 #[unsafe(no_mangle)]

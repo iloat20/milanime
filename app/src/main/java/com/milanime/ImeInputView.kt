@@ -20,7 +20,6 @@ abstract class ImeInputView(context: Context) : FrameLayout(context) {
     var onLongPressListener: (() -> Unit)? = null
     var onCursorMoveListener: ((Int) -> Unit)? = null
     var onSelectListener: ((Int) -> Unit)? = null
-    var onToolbarListener: ((Int) -> Unit)? = null
     var onSettingsClick: (() -> Unit)? = null
     var onClipboardClick: (() -> Unit)? = null
     var onHideClick: (() -> Unit)? = null

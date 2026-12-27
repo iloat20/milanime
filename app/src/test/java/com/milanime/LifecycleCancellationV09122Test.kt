@@ -17,7 +17,7 @@ class LifecycleCancellationV09122Test {
         assertTrue("onFinishInput 取消联想回填", finish.contains("cancelPredictionRefill()"))
         val hidden = src.substringAfter("override fun onWindowHidden").substringBefore("super.onWindowHidden()")
         assertTrue("onWindowHidden 取消联想回填", hidden.contains("cancelPredictionRefill()"))
-        val schedule = src.substringAfter("private fun schedulePredictionRefill").substringBefore("private fun promoteRemembered")
+        val schedule = src.substringAfter("private fun schedulePredictionRefill").substringBefore("/** 解析 native 打包快照")
         assertTrue("重新调度前先移除旧任务", schedule.contains("cancelPredictionRefill()"))
     }
 }

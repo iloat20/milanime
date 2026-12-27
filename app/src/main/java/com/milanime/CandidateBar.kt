@@ -24,11 +24,12 @@ import android.view.accessibility.AccessibilityNodeProvider
  * 微信输入法「深色」一比一复刻候选栏：
  *  - 上一行：正在输入的拼音（如 ni'hao），左对齐，15dp 浅色字，末尾一根细光标；
  *  - 下一行：候选词。首次色板取 iOS 27 实测值（深/浅色候选文字、分隔线、动作蓝见 [KeyboardPalette]）；
- *    右侧一根 1dp 竖线分隔，再右侧一个「∨」，点它把全部候选（最多 30 个）展开成 5 列网格；「收起」固定在展开箭头同一位置。
+ *    右侧一根 1dp 竖线分隔，再右侧一个「∨」，点它把全部候选（最多 40 个）展开为动态列数网格
+ *    （首行沿用折叠态槽位，后续行同列排布，最多 8 列）；「收起」固定在展开箭头同一位置。
  *
  * 尺寸与配色全部取自参考图像素（1256px 宽截图，按 411dp 屏宽折算）。
- * 没有拼音也没有候选时自动隐藏（View.GONE），键盘整体上移。
- * 点击候选通过 OnSelectListener.onSelect(index) 回调，index 与引擎候选列表下标一致。
+ * 没有拼音也没有候选时展示空闲态工具栏，候选栏高度恒定，键盘不随之跳动。
+ * 点击候选通过 OnSelectListener.onSelect(index) 回调，index 为当前展示列表下标。
  */
 class CandidateBar(context: Context) : View(context) {
 
@@ -39,8 +40,6 @@ class CandidateBar(context: Context) : View(context) {
 
     var onSelectListener: OnSelectListener? = null
 
-    /** 空闲态候选栏里的工具栏图标点击回调：0=设置 1=剪贴板 2=隐藏键盘 */
-    var onToolbarListener: ((Int) -> Unit)? = null
     /** 三个工具栏按钮各自独立回调（不共享索引/switch，彻底消除常量撞车）。 */
     var onSettingsClick: (() -> Unit)? = null
     var onClipboardClick: (() -> Unit)? = null
@@ -307,11 +306,6 @@ class CandidateBar(context: Context) : View(context) {
     private val bottomPad = CandidateSpacing.BOTTOM_PAD_DP
 
 
-    /** 首选高亮块尺寸（参考图 113×106px） */
-    private val chipW = 37f
-    private val chipH = 34f
-    private val chipRadius = 4f
-
     /** 左右留白（v0.9.92 折叠态较原 20dp 左移 5dp 至 15dp；展开网格列坐标独立计算） */
     private val sidePad = CandidateSpacing.SIDE_PAD_DP
 
@@ -320,8 +314,6 @@ class CandidateBar(context: Context) : View(context) {
 
     // 右侧竖线/箭头锚点常量统一在 CandidateSpacing（DIVIDER_RIGHT_DP / CHEVRON_RIGHT_DP）
 
-    private val gridRowH = 32f
-    private val gridGap = 6f
     private val gridRadius = 6f
 
     // ---------- 配色（取自参考图像素） ----------
@@ -340,7 +332,6 @@ class CandidateBar(context: Context) : View(context) {
     private val colorSubGlass = KeyboardPalette.LIGHT_CANDIDATE_TEXT
     private val colorAccentGlass = KeyboardPalette.SYSTEM_ACTION_BLUE
     private val colorChevronGlass = ToolbarIconTone.GLASS_CHEVRON_ARGB
-    private val colorGlassShadow = 0x00000000
     private var glassMode = false
     /** 原生 Backdrop 模糊半径（px）与当前是否已生效 */
     private var backdropRadiusPx = 0f
@@ -388,11 +379,6 @@ class CandidateBar(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         color = colorChevron
-    }
-    private val collapsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = colorAccent
-        textAlign = Paint.Align.CENTER
-        typeface = typefaceRegular
     }
 
     // 空闲态工具栏图标：与键盘同一套线稿风格，画在候选栏里，打字时自动隐藏
@@ -512,7 +498,6 @@ class CandidateBar(context: Context) : View(context) {
         setBackgroundColor(bg)
         // 浅色玻璃：深色文字 + 深蓝强调色，按压态用更亮的白色底
         firstPaint.color = if (on) colorAccentGlass else colorAccent
-        collapsePaint.color = if (on) colorAccentGlass else colorAccent
         candPaint.color = if (on) colorTextGlass else colorText
         preeditPaint.color = if (on) colorSubGlass else colorPreedit
         hintPaint.color = if (on) colorAccentGlass else colorAccent
@@ -521,7 +506,6 @@ class CandidateBar(context: Context) : View(context) {
         firstPaint.setShadowLayer(0f, 0f, 0f, 0)
         preeditPaint.setShadowLayer(0f, 0f, 0f, 0)
         hintPaint.setShadowLayer(0f, 0f, 0f, 0)
-        collapsePaint.setShadowLayer(0f, 0f, 0f, 0)
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
         dividerPaint.color = if (on) KeyboardPalette.LIGHT_DIVIDER else colorDivider
         pressPaint.color = if (on) 0x18000000 else 0x1FFFFFFF
@@ -666,8 +650,9 @@ class CandidateBar(context: Context) : View(context) {
     private fun isIdle(): Boolean = preedit.isEmpty() && candidates.isEmpty()
 
     /**
-     * 折叠态一屏槽位数：单字默认 8、两字词语最多 6、三/四字最多 5；
-     * 固定字号下按「实际文字宽度 + 统一最小间距」递减槽位，绝不压缩字号或缩小字距硬塞。
+     * 折叠态一屏槽位数：上限为设置项 maxVisible（默认 8，可选 4~8）；
+     * 固定字号下按「实际文字宽度 + 统一最小间距」递减槽位，长词自然少显示几个，
+     * 绝不压缩字号或缩小字距硬塞，其余候选通过横滑查看。
      */
     private fun effectiveSlotCount(): Int {
         val first = candidates.firstOrNull()
@@ -834,12 +819,6 @@ class CandidateBar(context: Context) : View(context) {
         return maxW
     }
 
-    /**
-     * 展开网格列数：优先 5 列；若最长候选在固定字号下放不进格子，则降到 4/3 列，
-     * 保证候选字号始终不缩小、不压缩；超长短语最低回退到 2 列，避免格子文字互相重叠。
-     */
-    private fun gridColumns(): Int = ExpandedGridPolicy.COLS
-
     private fun gridAnchor(): CandidateSpacing.AnchorGeom =
         CandidateSpacing.foldedBarChevronAnchor(width.toFloat(), density)
 
@@ -848,7 +827,7 @@ class CandidateBar(context: Context) : View(context) {
 
     /**
      * 展开态首行槽位：直接复用折叠态候选行几何，保留折叠行全部可见候选（单字 8 个或实际可容纳数量），
-     * 同一批/同一顺序/同一 x/top/centerY，展开不重排首行；第 2 行起列数也与首行一致（8 列），铺满可用宽度。
+     * 同一批/同一顺序/同一 x/top/centerY，展开不重排首行；第 2 行起列数与首行一致（最多 8 列），铺满可用宽度。
      */
     private fun foldedFirstRowCells(): List<ExpandedGridPolicy.Cell> {
         val widths = ensureCandidateWidths()
@@ -986,7 +965,7 @@ class CandidateBar(context: Context) : View(context) {
         }
         return out
     }
-    /** 展开态：顶部预编辑行右侧放向上收起箭头；下方 5 列 × 5 可见行网格铺满可用高度，箭头不占候选格 */
+    /** 展开态：顶部预编辑行右侧放向上收起箭头；下方首行沿用折叠槽位、后续行动态列数网格铺满可用高度，箭头不占候选格 */
     private fun gridSlots(): List<Slot> {
         val n = candidates.size
         val first = foldedFirstRowCells()
@@ -1575,7 +1554,6 @@ class CandidateBar(context: Context) : View(context) {
                         downX = event.x; downY = event.y
                         lastTouchX = event.x; lastTouchY = event.y
                         movedBeyondSlop = false
-                        Log.d("MilanimeBar", "toolbar DOWN tool=$tool x=${event.x} y=${event.y} w=$width d=$density")
                         return true
                     }
                 }
@@ -1695,7 +1673,6 @@ class CandidateBar(context: Context) : View(context) {
                     val downTool = toolbarDownTool
                     toolbarDownTool = -1
                     val upTool = CandidateSpacing.toolbarToolNearest(event.x, event.y, width.toFloat(), density)
-                    Log.d("MilanimeBar", "toolbar UP downTool=$downTool upTool=$upTool x=${event.x} y=${event.y} w=$width d=$density")
                     if (upTool == downTool) {
                         performClick()
                         dispatchTool(downTool)
@@ -1971,9 +1948,6 @@ class CandidateBar(context: Context) : View(context) {
     companion object {
         /** 一次最多展示并可选中的候选数（与 Rust 侧 MAX_CANDIDATES 对齐） */
         const val MAX_CANDIDATES = CandidateUi.MAX_CANDIDATES // v0.9.101：40（与 Rust 对齐；每键最多 40 个候选）
-
-        /** 展开网格的列数（固定，不随候选长度切换） */
-        private const val GRID_COLS = 5
 
         /** 折叠态候选栏总高度（dp）：顶部发丝线下方固定占位，展开覆盖时不推动键盘 */
         const val FOLDED_HEIGHT_DP = CandidateSpacing.TOP_PAD_DP + CandidateSpacing.PREEDIT_ROW_DP +

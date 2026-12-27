@@ -6,12 +6,14 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="${ROOT}/perf/host-frame-baseline.json"
-CUR="/tmp/milanime-host-frame-current.json"
-EVAL="/tmp/milanime-rerank-eval-current.txt"
-BENCH_DIR="/tmp/milanime-bench/files/dict"
-rm -rf /tmp/milanime-bench && mkdir -p /tmp/milanime-bench/files
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/milanime-perf-XXXXXX")"
+trap 'rm -rf "${TMP}"' EXIT
+CUR="${TMP}/host-frame-current.json"
+EVAL="${TMP}/rerank-eval-current.txt"
+BENCH_DIR="${TMP}/files/dict"
+mkdir -p "${TMP}/files"
 cp -r "${ROOT}/app/src/main/assets/dict" "${BENCH_DIR}"
-export PATH="/home/user/.cargo/bin:${PATH}"
+export PATH="${HOME}/.cargo/bin:${PATH}"
 cd "${ROOT}/rust"
 cargo run --release --offline --example frame_timeline_bench -- "${BENCH_DIR}" 120 > "${CUR}"
 # 600 条 rerank 数据集缓存：按 Rust 源码指纹 + 词典资产内容指纹命名（键表从词典 .qj 高词频键抽取），
@@ -24,7 +26,7 @@ DATA="${CACHE_DIR}/rerank-data-${CACHE_KEY}.tsv"
 mkdir -p "${CACHE_DIR}"
 if [ ! -s "${DATA}" ]; then
   TMP_DATA="$(mktemp "${DATA}.tmp.XXXXXX")"
-  trap 'rm -f "${TMP_DATA}"' EXIT
+  trap 'rm -rf "${TMP}" "${TMP_DATA}"' EXIT
   cargo run --release --offline --example dump_rerank_data -- "${BENCH_DIR}" "${TMP_DATA}" 600 >/dev/null
   # 防御：数据集必须非空，避免空文件被当作有效缓存复用
   if [ ! -s "${TMP_DATA}" ]; then
@@ -32,7 +34,7 @@ if [ ! -s "${DATA}" ]; then
     exit 1
   fi
   mv -f "${TMP_DATA}" "${DATA}"
-  trap - EXIT
+  trap 'rm -rf "${TMP}"' EXIT
 fi
 cargo run --release --offline --example eval_rerank -- "${BENCH_DIR}" "${DATA}" "${BENCH_DIR}/msime-rerank.bin" > "${EVAL}"
 python3 - "${ROOT}" "${BASE}" "${CUR}" "${EVAL}" <<'PY'

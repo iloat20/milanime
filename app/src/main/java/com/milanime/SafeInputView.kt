@@ -19,7 +19,7 @@ import android.widget.TextView
  * 用途：当完整的原生自绘键盘（NativeInputView）在本机测量/初始化异常时，仍能弹出一个可打字的最小键盘，
  * 并在顶部状态条上直接显示诊断信息（引擎是否就绪、最近一次启动阶段、最近异常摘要）。
  *
- * 交互仍然复用 ImeService 的既有回调（onKey / onSelect / onToolbar），
+ * 交互仍然复用 ImeService 的既有回调（onKey / onSelect / onSettingsClick / onClipboardClick / onHideClick），
  * 所以分词、候选、学习、联想的行为与完整键盘完全一致，只是外观简单。
  */
 class SafeInputView(context: Context) : ImeInputView(context) {

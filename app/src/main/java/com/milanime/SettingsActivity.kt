@@ -236,13 +236,13 @@ class SettingsActivity : Activity() {
         root.addView(sectionTitle("键盘高度"))
         heightRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(heightRow)
-        root.addView(hintText("默认标准档较上一版再降低约 9%（1.10→1.00），可调 0.92~1.40；返回键盘后生效。"))
+        root.addView(hintText("默认标准档较上一版再降低约 9%（1.10→1.00），提供紧凑/标准/大/超大四档（0.92~1.28）；返回键盘后生效。"))
 
         // ---- 候选个数 ----
         root.addView(sectionTitle("候选固定显示个数"))
         candRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(candRow)
-        root.addView(hintText("单字候选显示所选个数（默认 8 个），词语候选显示 6 个（与参考截图一致）；按候选实际文字宽度分配槽位并等距排布，字多时自然右移、不压缩字号；三/四字词固定 5 槽。"))
+        root.addView(hintText("折叠候选栏最多显示所选个数（默认 8 个，可选 4~8 个）；按候选实际文字宽度分配槽位并等距排布，字多时自然右移、不压缩字号，放不下时自动减少本行可见槽位。"))
 
         // ---- 按键预览 ----
         val sw = Switch(this).apply {
@@ -328,11 +328,11 @@ class SettingsActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(8) })
         root.addView(hintText("默认关闭，避免每次弹键盘都有气泡。只有键盘真的起不来时才会无条件提示一次失败原因。"))
-        root.addView(actionButton("恢复默认设置") {
+        root.addView(actionButton("恢复默认外观设置") {
             Prefs.resetAppearance(this)
             // 已弹出的键盘立即收到广播刷新，无需等下次呼出
             notifyGlassChanged()
-            Toast.makeText(this, "已恢复默认通透设置", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "已恢复默认外观设置", Toast.LENGTH_SHORT).show()
             recreate()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)

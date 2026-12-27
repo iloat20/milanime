@@ -1,8 +1,6 @@
-# 词典覆盖审计基准数据 — 来源与许可说明
+# 词典来源、许可说明与覆盖审计基准
 
-本目录下的基准清单仅用于**覆盖核对（审计）**；写入运行时词典 `msime-pinyin.db`
-的词条以 `supplement_common.tsv`（人工核对）为准，脚本为
-`scripts/audit-dict-coverage.py`。不引入有版权争议的商业词库。
+现行运行时词典由 `scripts/rebuild-lexicon.sh` 从不可变白霜基线（`sources.lock.json` 登记，当前 `sources/base-rime-frost-bd804bd.db.gz`，上游 `bd804bd`）经 `tools/build_clean_lexicon.py` 统一清洗/校准生成，输入包括基线与 `sources.lock.json` 登记的原创 TSV、Qwen v7/v8~v12 统一管线产物；`scripts/audit-dict-coverage.py` 与 `supplement_common.tsv` 是 v0.9.147 切换白霜词库之前的旧审计/补全流程，仅作历史参考，不参与当前构建。不引入有版权争议的商业词库（搜狗仅用于缺失词发现，不导入原始权重）。
 
 ## 文件清单
 
@@ -15,7 +13,7 @@
 | `modern_common_v8.tsv` | 现代热词（AI/科技、App/社交/电商、办公、金融、教育、出行/新能源、智能家居、医疗、游戏数码、内容创作、运动文旅、消费品牌等） | 1066 条 | 本项目原创整理；剔除与既有词库重复与含「手机」前缀的 12 条长复合词（避免挤占 `shouji` 常用续接位） |
 | `idioms_common_v1.tsv` | 常用成语 | 486 条 | 由 `idioms_benchmark.tsv` 清洗派生（词频 >0、规范简体、一级字表、读音一致、与现有词库不重词，排除变体/错形/敏感/生僻条；`扭转干坤` 等排除、`颠倒干坤`→规范形 `颠倒乾坤`） |
 | `supplement_common.tsv` | 实际补入词典的人工核对词条 | 48 条 | 本项目整理：从上述基准缺失项中排除繁体/异体/同义词变体、音译人名碎片、数量短语碎片后保留的真实常见词与成语 |
-| `msime-pinyin.full.db.gz` | 完整 SQLite 词库构建源（不进 APK；运行时由 `msime-pinyin.qj` + 最小 schema 壳承载） | 13,474,974 B（414,745 条，v0.9.217 由白霜拼音 `base-rime-frost-bd804bd.db.gz` 基线（含 `hotword_batches` 275 条热词与 `hotword_qwen_signals` 275 条 Qwen 多源信号）+ 项目 TSV（含 `modern_common_v8.tsv` 1066 条、`idioms_common_v1.tsv` 486 条）+ Qwen v7/v8~v12 统一管线补充/校准表 + 同音桶权重下限表 v1–v4 + 搜狗派生补词表 v1/v2/v3 经 `build_clean_lexicon.py` 清洗重建） | 基线来自 `gaboolic/rime-frost`（GPL-3.0，提交 `e69c8d9`），项目 TSV 为原创；见 `app/src/main/assets/dict/licenses/rime-frost-NOTICE.md` 与 `GPL-3.0.txt`；用 `gunzip -c tools/lexicon/msime-pinyin.full.db.gz > /tmp/msime-pinyin.full.db` 解出后可运行 `scripts/rebuild-lexicon.sh` 重建 `.qj` 与壳库，或运行 `tools/build_qj_index.py` 将 IDXM 中间产物转成 `.qj` |
+| `msime-pinyin.full.db.gz` | 完整 SQLite 词库构建源（不进 APK；运行时由 `msime-pinyin.qj` + 最小 schema 壳承载） | 13,474,974 B（414,745 条，v0.9.217 由白霜拼音 `base-rime-frost-bd804bd.db.gz` 基线（含 `hotword_batches` 275 条热词与 `hotword_qwen_signals` 275 条 Qwen 多源信号）+ 项目 TSV（含 `modern_common_v8.tsv` 1066 条、`idioms_common_v1.tsv` 486 条）+ Qwen v7/v8~v12 统一管线补充/校准表 + 同音桶权重下限表 v1–v4 + 搜狗派生补词表 v1/v2/v3 经 `build_clean_lexicon.py` 清洗重建） | 基线来自 `gaboolic/rime-frost`（GPL-3.0，提交 `bd804bd`），项目 TSV 为原创；见 `app/src/main/assets/dict/licenses/rime-frost-NOTICE.md` 与 `GPL-3.0.txt`；用 `gunzip -c tools/lexicon/msime-pinyin.full.db.gz > /tmp/msime-pinyin.full.db` 解出后可运行 `scripts/rebuild-lexicon.sh` 重建 `.qj` 与壳库，或运行 `tools/build_qj_index.py` 将 IDXM 中间产物转成 `.qj` |
 | `raw/` | 原始下载件（HTML / tgz / json），供复现核对 | — | 见各子文件；`raw/togscc/package/` 为 togscc 解压件 |
 
 ## 复现方式

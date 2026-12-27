@@ -1,5 +1,7 @@
 # 米兰键盘（milanime）流畅性落地与基线（v0.9.70 / versionCode 112）
 
+> **历史归档说明（v0.9.218 标注）**：本文记录的是当时版本（v0.9.70）的实测与设计状态，其中提到的 ONNX Runtime、英文校对/英文滑行、`pushSequenceSnapshot`、个人短语表等均已在后续版本移除或替换；当前性能门禁请以 `scripts/bench-host.sh`、`scripts/perf-regression.sh`、`scripts/verify-all.sh` 与最新 `README.md` 为准。
+
 APK 与构建验证结果见文末；Rust 7/7、`scripts/perf-regression.sh` 全部 PASS。
 
 ## 按优先级的真实状态

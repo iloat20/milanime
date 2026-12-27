@@ -23,7 +23,7 @@ import android.widget.TextView
  * 基底自绘不透明面板底（浅色 #F7F7F5 / 深色 #1B1B1F），覆盖整块键盘区，不复用也不透出
  * NativeInputView 的键盘 panelDrawable；深浅色跟随键盘。
  * 内容结构：
- * 第一行：返回箭头 + 居中标题「剪贴板」 + 右侧列表/批量管理图标、设置齿轮（无「常用语」分段）；
+ * 第一行：返回箭头 + 居中标题「剪贴板」 + 右侧列表/批量管理图标（无「常用语」分段）；
  * 第二行：居中 `N/99999` 条数计数（管理态右侧出现「清空全部」）；
  * 列表：圆角卡片（浅色白卡 / 深色半透明玻璃卡 + 细描边），2 行截断预览 + 右侧展开箭头，
  *       首屏最多 5 张（槽位高度按可用高度均分），超出上下滑动，底部提示「↓ 还有 N 条，下滑查看」；
@@ -55,7 +55,7 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
     private val cardTag = Any()
     private val expandedTag = Any()
 
-    // ---- 内容配色（卡片/文字/图标）；面板底色来自键盘 panelDrawable，不在此自绘 ----
+    // ---- 内容配色（卡片/文字/图标）；面板底色由本类 onDraw 自绘不透明底 ----
     private val colors: ClipPanelTheme.Colors get() = ClipPanelTheme.forDark(dark)
     private val textPrimary: Int get() = colors.textPrimary
     private val textSecondary: Int get() = colors.textSecondary

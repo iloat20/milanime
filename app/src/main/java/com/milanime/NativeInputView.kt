@@ -29,13 +29,6 @@ class NativeInputView(context: Context) : ImeInputView(context) {
         candidateBar.onSettingsClick = { onSettingsClick?.invoke() }
         candidateBar.onClipboardClick = { onClipboardClick?.invoke() }
         candidateBar.onHideClick = { onHideClick?.invoke() }
-        candidateBar.onToolbarListener = { tool ->
-            when (tool) {
-                CandidateBar.TOOL_SETTINGS -> onSettingsClick?.invoke()
-                CandidateBar.TOOL_CLIPBOARD -> onClipboardClick?.invoke()
-                CandidateBar.TOOL_HIDE -> onHideClick?.invoke()
-            }
-        }
     }
 
     private val keyboard = KeyboardView(context).also { kb ->

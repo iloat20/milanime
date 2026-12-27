@@ -29,8 +29,8 @@ import android.view.accessibility.AccessibilityNodeProvider
  *  - 第 1 行：Q W E R T Y U I O P（键顶居中灰色小字 1~0）
  *  - 第 2 行：A S D F G H J K L（键顶居中灰色符号 - / : ; ( ) ~ " '）
  *  - 第 3 行：Shift + Z X C V B N M + 退格（两侧功能键 1.41 单位宽，左右留 12dp 间距）
- *  - 第 4 行：123(2.02) + ，(1.21) + 空格(4.43) + 拼/英(1.21) + 动作键(2.02)
- * 另有第二页符号键盘：数字 + 常用符号 + 中文标点。
+ *  - 第 4 行：123(2.02) + ，(1.21) + 空格(4.09) + 拼/英(1.55) + 动作键(2.02)
+ * 另有九宫格数字页（输入框为纯数字/电话时自动进入，也可由 123 进入）与符号页。
  *
  * 视觉：底板/键帽/按下态/候选文字/分隔线/动作蓝统一取 iOS 27 实测色板（见 [KeyboardPalette]）；
  * 圆角 7.5dp、无渐变无描边无投影；字母 #E9E9E9、角标 #7F7F7F；键高 = 键宽的 1.41 倍。
@@ -292,6 +292,7 @@ class KeyboardView(context: Context) : View(context) {
     private var baseSigCaps = false
     private var baseSigAction = false
     private var baseSigChinese = false
+    private var baseSigAuto = false
     // 玻璃层缓存签名（用基础字段比较，避免 onDraw 每帧拼接字符串产生分配）
     private var glassSigW = -1
     private var glassSigH = -1
@@ -334,7 +335,7 @@ class KeyboardView(context: Context) : View(context) {
     private val layerSrcRect = Rect()
     private val layerDstRect = Rect()
 
-    /** 当前按键是否应显示按下放大气泡：字母键正常显示，九宫格数字页与表情页不显示。 */
+    /** 当前按键是否应显示按下放大气泡：非数字九宫格页的字母样式键显示。 */
     private fun shouldShowPreview(key: Key): Boolean =
         KeyPreviewPolicy.shouldShow(previewEnabled, key.style == KeyStyle.LETTER, key.label.isNotEmpty(), page)
 
@@ -781,7 +782,7 @@ class KeyboardView(context: Context) : View(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         syncOrientationMetrics()
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        // 按当前页实际行数算高（表情页是 4 行表情 + 1 行底部功能行 = 5 行，不能再写死 4 行，否则末行被裁）
+        // 按当前页实际行数算高（字母 4 行、数字/符号 4 行），不能写死行高否则末行被裁
         val n = rows.size.coerceAtLeast(4)
         val desired = currentKeyboardHeightPx(width.toFloat(), n).toInt()
         setMeasuredDimension(width, resolveSize(desired, heightMeasureSpec))
@@ -920,7 +921,8 @@ class KeyboardView(context: Context) : View(context) {
             baseSigW == width && baseSigH == height && baseSigPage == page &&
             baseSigBg == bgPaint.color && baseSigShift == effectiveShift &&
             baseSigCaps == capsLocked && baseSigAction == actionEnabled &&
-            baseSigChinese == chineseMode && baseSigOpacity == glassOpacity
+            baseSigChinese == chineseMode && baseSigAuto == autoCaps &&
+            baseSigOpacity == glassOpacity
         if (same) return cached
         val bmp = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -942,6 +944,7 @@ class KeyboardView(context: Context) : View(context) {
         baseSigCaps = capsLocked
         baseSigAction = actionEnabled
         baseSigChinese = chineseMode
+        baseSigAuto = autoCaps
         baseSigOpacity = glassOpacity
         return bmp
     }
@@ -1054,7 +1057,7 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawRoundRect(glassTmp, radius, radius, glassShadowPaint)
         glassShadowPaint.setMaskFilter(null)
 
-        // 2) 普通键的静态半透明玻璃底；Shift / 动作键随状态变色，改为每次绘制时动态填色
+        // 2) 普通键的静态浅色玻璃底；Shift / 动作键随状态变色，改为每次绘制时动态填色
         if (key.value == KEY_SHIFT || key.style == KeyStyle.ACTION) return
         glassDetailPaint.style = Paint.Style.FILL
         glassDetailPaint.shader = null
@@ -1560,7 +1563,7 @@ class KeyboardView(context: Context) : View(context) {
             KEY_BACKSPACE -> "删除"
             KEY_SHIFT -> if (capsLocked) "大写锁定已开启" else "大写"
             KEY_LANG -> if (chineseMode) "切换英文" else "切换中文"
-            KEY_ACTION -> "完成"
+            KEY_ACTION -> key.label.ifEmpty { "完成" }
             KEY_SYM -> "数字和符号"
             KEY_NUM -> "数字键盘"
             KEY_SYMBOL -> "符号键盘"

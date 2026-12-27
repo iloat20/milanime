@@ -45,7 +45,8 @@ import java.util.concurrent.TimeUnit
  * 初始化流程：
  * 1. 后台 initWorker 校验/解压 assets/dict，并执行 NativeBridge.prepare 准备运行目录；
  * 2. 回到主线程后把 NativeBridge.init 投递到专用 milanime-engine 线程（适配层用 thread_local
- *    保存引擎，全部 native 调用严格串行在该线程，主线程永不直接调用引擎）。
+ *    保存引擎，所有有状态 native 调用严格串行在该线程，主线程永不直接调用引擎；唯一例外是
+ *    纯静态查表的 NativeBridge.cuoyinHint，用于首屏同步取提示，不触碰会话/线程状态）。
  *
  * 按键语义：
  * - 中文模式（默认，全拼 + 常见模糊音）：
@@ -69,6 +70,7 @@ class ImeService : InputMethodService() {
      */
     private val engineWorker: java.util.concurrent.ThreadPoolExecutor = EngineExecutor.newEngineExecutor()
     /** 预计先解码的按键序号：异步快照只应用最新一代，避免慢任务覆盖新输入 */
+    @Volatile
     private var engineInputGeneration = 0L
     /** v0.9.98：上一次已应用的快照摘要；同一状态重复 applySnapshot 直接跳过候选管线与候选栏刷新。 */
     private var lastAppliedSnapshotDigest = 0L
@@ -117,8 +119,8 @@ class ImeService : InputMethodService() {
     /** 当前输入框是否敏感（密码等）：关闭学习、联想与上下文提交 */
     private var privateInput = false
 
-    /** 当前引擎会话的学习开关状态（与 privateInput 相反，只在变化时重建会话） */
-    private var learningOn = true
+    /** 当前引擎会话的学习开关状态（与 learningAllowed() 同步，只在变化时重建会话） */
+    @Volatile private var learningOn = true
     /** 当前引擎会话的神经整句重排开关（null 表示尚未与引擎同步） */
     private var neuralRerankOn: Boolean? = null
     /** 当前引擎会话的模糊音开关（与设置页 Prefs.fuzzyPinyinEnabled 同步） */
@@ -562,6 +564,8 @@ class ImeService : InputMethodService() {
         if (!NativeBridge.isLoaded || !engineReady) return
         val want = learningAllowed()
         val predictionWant = predictionAllowed()
+        val typedAllowed = !privateInput && cachedLearning
+        val clearCorrection = privateInput
         enginePost {
             if (learningOn != want) {
                 val ok = try { NativeBridge.setLearningEnabled(want) } catch (t: Throwable) {
@@ -572,17 +576,17 @@ class ImeService : InputMethodService() {
             try { NativeBridge.setPredictionAllowed(predictionWant) } catch (t: Throwable) {
                 Log.w(TAG, "切换联想开关失败", t)
             }
-            try { NativeBridge.setTypedHistoryAllowed(!privateInput && cachedLearning) } catch (t: Throwable) {
+            try { NativeBridge.setTypedHistoryAllowed(typedAllowed) } catch (t: Throwable) {
                 Log.w(TAG, "切换已上屏记忆开关失败", t)
             }
-            if (privateInput) {
+            if (clearCorrection) {
                 // 私有输入不应用任何纠错合并（探测路径本身也不运行）；清掉上一输入框的纠错状态
                 try { NativeBridge.setCorrectionWords("", emptyArray()) } catch (_: Throwable) {}
             }
         }
     }
 
-    /** 同步设置页的全拼模糊音开关；变化时重建会话（保留个人短语与当前学习状态） */
+    /** 同步设置页的全拼模糊音开关；变化时重建会话（保留当前学习状态） */
     private fun applyFuzzyMode() {
         if (!NativeBridge.isLoaded || !engineReady) return
         val want = Prefs.fuzzyPinyinEnabled(this)
@@ -595,7 +599,7 @@ class ImeService : InputMethodService() {
         }) { NativeBridge.setFuzzyEnabled(want) }
     }
 
-    /** 同步设置页的自动纠错开关；变化时重建会话（保留个人短语），关闭后清空当前纠错缓存 */
+    /** 同步设置页的自动纠错开关；变化时重建会话，关闭后清空当前纠错缓存 */
     private fun applyAutocorrectMode() {
         if (!NativeBridge.isLoaded || !engineReady) return
         val want = Prefs.autocorrectEnabled(this)
@@ -610,16 +614,21 @@ class ImeService : InputMethodService() {
                 if (!want) {
                     correctionPreedit = ""
                     correctionWords = emptyList()
-                    try { NativeBridge.setCorrectionWords("", emptyArray()) } catch (_: Throwable) {}
                 }
                 refreshCandidateBar()
             } else {
                 Log.w(TAG, "切换自动纠错未生效 want=$want")
             }
-        }) { NativeBridge.setAutocorrectEnabled(want) }
+        }) {
+            val ok = NativeBridge.setAutocorrectEnabled(want)
+            if (ok && !want) {
+                try { NativeBridge.setCorrectionWords("", emptyArray()) } catch (_: Throwable) {}
+            }
+            ok
+        }
     }
 
-    /** 同步设置页的神经整句重排开关；变化时重建会话（保留个人短语），模型缺失时引擎自动回退 */
+    /** 同步设置页的神经整句重排开关；变化时重建会话，模型缺失时引擎自动回退 */
     private fun applyNeuralRerankMode() {
         if (!NativeBridge.isLoaded || !engineReady) return
         val want = Prefs.neuralRerankEnabled(this)
@@ -684,10 +693,6 @@ class ImeService : InputMethodService() {
         privateInput = isSensitiveInput(attribute)
         refreshCachedPrefs()
 
-        if (engineReady) {
-            applyFuzzyMode()
-            applyAutocorrectMode()
-        }
         // 新输入框：按 hintLocales 预切换语言（手动切换后同输入框 restart 不会被覆盖）
         applyHintedLanguage(attribute, restarting)
         // 切换输入框时丢弃上一次的未完成组字与联想上下文，避免拼音串/上下文带到新输入框
@@ -719,6 +724,9 @@ class ImeService : InputMethodService() {
             }
             syncTypedHistoryToEngine()
             applyLearningMode()
+            // inputSessionToken 已递增后再同步模式开关，避免刚发出的回包被旧会话校验丢弃
+            applyFuzzyMode()
+            applyAutocorrectMode()
         }
         // 根据输入框的 imeOptions 决定右下角动作键的文字与动作
         applyEditorAction(attribute)
@@ -1099,14 +1107,6 @@ class ImeService : InputMethodService() {
         input.onSettingsClick = { guarded("input.onSettingsClick") { openSettings() } }
         input.onClipboardClick = { guarded("input.onClipboardClick") { toggleClipboard() } }
         input.onHideClick = { guarded("input.onHideClick") { hideKeyboard() } }
-        input.onToolbarListener = { tool ->
-            guarded("input.onToolbar") {
-                Log.d(TAG, "onToolbar legacy tool=$tool")
-                if (tool == CandidateUi.TOOL_SETTINGS) openSettings()
-                else if (tool == CandidateUi.TOOL_CLIPBOARD) toggleClipboard()
-                else if (tool == CandidateUi.TOOL_HIDE) hideKeyboard()
-            }
-        }
         input.setChineseMode(chineseMode)
         input.setActionLabel(resolveActionLabel(actionId))
         input.applyPrefs()
@@ -1598,7 +1598,7 @@ class ImeService : InputMethodService() {
                     lastSpaceAt = now
                     commitText(" ")
                 }
-                    }
+            }
             return
         }
         // 退格：中文且组字中 = 交给引擎删拼音；否则删光标前一个字符
@@ -2144,22 +2144,6 @@ class ImeService : InputMethodService() {
         mainHandler.postDelayed(r3, 240L)
     }
 
-    /** 同拼音再次输入时取上次上屏文本并提到候选最前；无记录/已隐藏/敏感输入时返回 null */
-    private fun promoteRemembered(
-        preedit: String,
-        words: List<String>,
-        map: IntArray?,
-        sources: IntArray? = null
-    ): TypedHistory.Promoted? {
-        if (preedit.isEmpty() || !typedHistoryAllowed()) return null
-        // 精确键未命中时再按去掉音节撇号的键兜底（同一拼音串不同分段/是否带 ' 都能命中）
-        val remembered = typedHistoryStore.lookup(preedit)
-            ?: preedit.takeIf { it.indexOf('\'') >= 0 }?.let { typedHistoryStore.lookup(it.replace("'", "")) }
-            ?: return null
-        if (!TypedHistory.isPromotable(preedit, remembered)) return null
-        return TypedHistory.promote(remembered, words, map, sources)
-    }
-
     /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, 候选...]）并推给候选栏 */
     private fun applySnapshot(s: Array<String>, offset: Int = 0) {
         val bar = inputView ?: return
@@ -2177,6 +2161,8 @@ class ImeService : InputMethodService() {
             updateActionEnabled()
             return
         }
+        val composing = s[offset] == "1"
+        if (!composing) clearRecentTouches()
         val preeditForDigest = s[offset + 1]
         if (chineseMode) {
             var extra = if (predictionAllowed()) 1L else 0L
@@ -2190,9 +2176,7 @@ class ImeService : InputMethodService() {
             lastAppliedSnapshotDigest = digest
             lastAppliedSnapshotDigestValid = true
         }
-        val composing = s[offset] == "1"
         composingNow = composing
-        if (!composing) clearRecentTouches()
         val preedit = s[offset + 1]
         currentPreedit = if (composing) preedit else ""
         val predicting = s[offset + 2] == "1" && predictionAllowed()
@@ -2565,6 +2549,8 @@ class ImeService : InputMethodService() {
             if (clip.itemCount <= 0) return
             val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
             if (text.isEmpty() || text.length > 20000) return
+            // 已在首条：每次弹键盘都重复写入同一条只会徒增 SharedPreferences 写盘与 generation 变更
+            if (clipHistory.firstOrNull()?.text == text) return
             if (ClipboardStore.add(clipHistory, text, System.currentTimeMillis())) {
                 ClipboardStore.save(this, clipHistory)
                 clipGen = ClipboardStore.generation

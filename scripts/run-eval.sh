@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DICT="${DICT_DIR:-$ROOT/app/src/main/assets/dict}"
-export PATH="/home/user/.cargo/bin:${PATH}"
+export PATH="${HOME}/.cargo/bin:${PATH}"
 TMPROOT="$(mktemp -d /tmp/milanime-eval-XXXXXX)"
 trap 'rm -rf "$TMPROOT"' EXIT
 mkdir -p "$TMPROOT/base/dict" "$TMPROOT/snap/dict"

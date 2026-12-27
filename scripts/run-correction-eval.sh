@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-/tmp/milanime-correction-report.md}"
-export PATH="/home/user/.cargo/bin:$PATH"
+export PATH="${HOME}/.cargo/bin:$PATH"
 TMP="$(mktemp -d /tmp/milanime-corr-eval.XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/dict"

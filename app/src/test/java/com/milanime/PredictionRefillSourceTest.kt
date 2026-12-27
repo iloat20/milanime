@@ -15,7 +15,7 @@ class PredictionRefillSourceTest {
         assertTrue(ime.contains("mainHandler.postDelayed(r3, 240L)"))
         val cancel = ime.substringAfter("private fun cancelPredictionRefill()").substringBefore("private fun schedulePredictionRefill()")
         assertTrue("取消回填必须移除第三个轮询", cancel.contains("predictionRefill3"))
-        val schedule = ime.substringAfter("private fun schedulePredictionRefill()").substringBefore("private fun promoteRemembered")
+        val schedule = ime.substringAfter("private fun schedulePredictionRefill()").substringBefore("/** 解析 native 打包快照")
         assertTrue("第三次轮询仍校验会话 token", schedule.substringAfter("val r3 = Runnable").contains("token == inputSessionToken"))
     }
 }
