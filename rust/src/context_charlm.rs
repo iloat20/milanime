@@ -1,9 +1,8 @@
-//! v0.9.192–v0.9.193：轻量字符 bigram + 词频先验上下文语言模型（CLM1+WFQ1 资产，只读加载）。
+//! v0.9.192–v0.9.222：轻量字符 bigram 上下文语言模型（纯 CLM1 资产，只读加载）。
 //!
 //! 数据来自文章级 train 划分的中文维基语料，仅作为上下文重排器的二级回退特征：
 //! 不生成候选、不改拼音召回；运行时不引入神经网络或在线服务。
-//! 词频尾段（WFQ1）是语料内词库候选词的 FNV-1a 64 位 hash 词频表，用于给候选叠加
-//! 静态词频先验，降低字符 bigram 在虚词结尾上下文上的噪声翻转。
+//! v0.9.222 起移除 WFQ1 词频尾段：不再加载或叠加维基语料词频先验，只保留字符 bigram 与 unigram。
 //! 资产格式与构建器见 `tools/lexicon/build_context_charlm.py`。
 
 use std::path::Path;
@@ -14,10 +13,6 @@ const HEADER_SIZE: usize = 48;
 const CTX_RECORD: usize = 16;
 const ENTRY_RECORD: usize = 8;
 const UNI_RECORD: usize = 8;
-const WFQ_MAGIC: &[u8; 4] = b"WFQ1";
-const WFQ_VERSION: u32 = 1;
-const WFQ_HEADER_SIZE: usize = 16;
-const WFQ_RECORD: usize = 12;
 /// 上下文尾部最多保留 4 个汉字（与离线评估口径一致）。
 pub const CONTEXT_TAIL_CHARS: usize = 4;
 const MAX_ASSET_BYTES: u64 = 16 * 1024 * 1024;
@@ -36,9 +31,6 @@ pub struct CharLm {
     entry_off: usize,
     uni_off: usize,
     unigram_total: f64,
-    word_count: usize,
-    word_off: usize,
-    word_total: f64,
 }
 
 impl CharLm {
@@ -82,43 +74,10 @@ impl CharLm {
             return None;
         }
         let uni_end = uni_off.checked_add(uni_size)?;
-        if uni_end > data.len() {
+        // v0.9.222：纯 CLM1 资产必须恰好结束于 unigram 段；旧 WFQ1 词频尾段不再接受。
+        if uni_end != data.len() {
             return None;
         }
-        // v0.9.193：可选 WFQ1 词频尾段；旧 CLM1 资产没有该段时自动退化为纯字符特征。
-        let (word_count, word_off, word_total) = if uni_end == data.len() {
-            (0usize, uni_end, 0.0)
-        } else {
-            if data.len() - uni_end < WFQ_HEADER_SIZE || &data[uni_end..uni_end + 4] != WFQ_MAGIC {
-                return None;
-            }
-            let wu32 = |off: usize| -> Option<u32> {
-                Some(u32::from_le_bytes(data.get(off..off + 4)?.try_into().ok()?))
-            };
-            if wu32(uni_end + 4)? != WFQ_VERSION {
-                return None;
-            }
-            let wc = wu32(uni_end + 8)? as usize;
-            let wt = wu32(uni_end + 12)? as f64;
-            let wo = uni_end + WFQ_HEADER_SIZE;
-            if wc == 0
-                || wt <= 0.0
-                || wc.checked_mul(WFQ_RECORD)?.checked_add(wo)? != data.len()
-            {
-                return None;
-            }
-            for i in 0..wc {
-                let p = wo + i * WFQ_RECORD;
-                let h = u64::from_le_bytes(data.get(p..p + 8)?.try_into().ok()?);
-                if i > 0 {
-                    let prev = u64::from_le_bytes(data.get(p - WFQ_RECORD..p - WFQ_RECORD + 8)?.try_into().ok()?);
-                    if prev >= h {
-                        return None;
-                    }
-                }
-            }
-            (wc, wo, wt)
-        };
         let cps = |base: usize, n: usize, stride: usize| -> Option<Vec<u32>> {
             let mut out = Vec::with_capacity(n);
             for i in 0..n {
@@ -153,9 +112,6 @@ impl CharLm {
             entry_off,
             uni_off,
             unigram_total,
-            word_count,
-            word_off,
-            word_total,
         })
     }
 
@@ -253,34 +209,8 @@ impl CharLm {
         false
     }
 
-    /// 词频先验的自然对数概率；资产未包含 WFQ1 词频段时返回 0（不改变排序）。
-    pub fn word_log_prob(&self, word: &str) -> f64 {
-        if self.word_count == 0 || self.word_total <= 0.0 {
-            return 0.0;
-        }
-        let target = fnv1a64(word.as_bytes());
-        let (mut lo, mut hi) = (0usize, self.word_count);
-        let mut count = 0u32;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let p = self.word_off + mid * WFQ_RECORD;
-            let h = u64::from_le_bytes(self.data[p..p + 8].try_into().unwrap());
-            if h == target {
-                count = u32::from_le_bytes(self.data[p + 8..p + 12].try_into().unwrap());
-                break;
-            } else if h < target {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        let vocab = self.word_count.max(1) as f64;
-        ((count as f64 + 0.5) / (self.word_total + 0.5 * vocab)).ln()
-    }
-
     /// 候选词在给定上下文尾部是否至少有一段字符 bigram 被语料 top-K 直接观察到。
-    /// 用于门控：只有含真实观察到字符搭配的候选才允许被二级模型提升，避免纯词频先验
-    /// 在没有上下文证据时改写首选（如 今天天气很好 + jiyao 保留 既要）。
+    /// 用于门控：只有含真实观察到字符搭配的候选才允许被二级模型提升，避免在没有上下文证据时改写首选。
     pub fn has_observed_transition(&self, context: &str, word: &str) -> bool {
         let mut tail: [char; CONTEXT_TAIL_CHARS] = ['\0'; CONTEXT_TAIL_CHARS];
         let mut n = 0usize;
@@ -345,16 +275,6 @@ impl CharLm {
         }
         sum
     }
-}
-
-#[inline]
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for &b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
 }
 
 #[inline]
@@ -436,29 +356,16 @@ mod tests {
     }
 
     #[test]
-    fn charlm_parses_optional_wordfreq_trailer() {
-        let mut a = tiny_asset();
-        a.extend_from_slice(WFQ_MAGIC);
-        a.extend_from_slice(&WFQ_VERSION.to_le_bytes());
-        a.extend_from_slice(&2u32.to_le_bytes());
-        a.extend_from_slice(&100u32.to_le_bytes());
-        let mut recs = [(fnv1a64("你好".as_bytes()), 30u32), (fnv1a64("好吗".as_bytes()), 2u32)];
-        recs.sort_by_key(|x| x.0);
-        for (h, c) in recs {
-            a.extend_from_slice(&h.to_le_bytes());
-            a.extend_from_slice(&c.to_le_bytes());
-        }
-        let lm = CharLm::from_bytes(a).expect("parse CLM1+WFQ1");
-        assert!(lm.word_log_prob("你好") > lm.word_log_prob("好吗"));
-        assert!(lm.word_log_prob("好吗") > lm.word_log_prob("未登录词"));
+    fn charlm_keeps_observed_transitions_and_rejects_legacy_wfq_trailer() {
+        let lm = CharLm::from_bytes(tiny_asset()).expect("parse pure CLM1");
         // 你好→好 是观察到的高频 bigram；未登录词没有任何观察到的字符搭配。
         assert!(lm.has_observed_transition("你好", "好的"));
         assert!(!lm.has_observed_transition("你好", "未登录词"));
-        // 截断的词频段必须拒绝，避免损坏资产进入运行时。
-        let mut bad = tiny_asset();
-        bad.extend_from_slice(WFQ_MAGIC);
-        bad.extend_from_slice(&WFQ_VERSION.to_le_bytes());
-        assert!(CharLm::from_bytes(bad).is_none());
+        // v0.9.222：旧 CLM1+WFQ1 尾段不再接受，避免运行时继续依赖维基词频先验。
+        let mut legacy = tiny_asset();
+        legacy.extend_from_slice(b"WFQ1");
+        legacy.extend_from_slice(&1u32.to_le_bytes());
+        assert!(CharLm::from_bytes(legacy).is_none());
     }
 
     #[test]

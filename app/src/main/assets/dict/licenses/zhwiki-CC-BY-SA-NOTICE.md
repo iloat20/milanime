@@ -3,7 +3,7 @@
 `tools/lexicon/context_homophones_v11.tsv`（并合入 `msime-nextword.bin` 的上下文搭配段）中的
 前词→同音词关系统计自中文维基百科 dump 的前 200 MB 文本（`zhwiki`，中文维基百科项目）。
 `tools/lexicon/context_homophones_long_v12.tsv`、`tools/lexicon/context_bigram_v12.tsv` 与
-`app/src/main/assets/dict/msime-contextlm.bin`（CLM1 字符 bigram 计数 + WFQ1 词库候选词频先验）统计自同一中文维基 dump
+`app/src/main/assets/dict/msime-contextlm.bin`（纯 CLM1 字符 bigram 计数；v0.9.222 起已移除 WFQ1 词库候选词频先验）统计自同一中文维基 dump
 按文章级 train 划分（11,985 篇）的清洗文本；均只保留离散统计计数，不含正文。
 维基百科文本采用 **Creative Commons Attribution-ShareAlike 4.0 International（CC BY-SA 4.0）**
 许可：<https://creativecommons.org/licenses/by-sa/4.0/>。

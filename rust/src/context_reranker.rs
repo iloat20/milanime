@@ -1,4 +1,4 @@
-//! v0.9.192–v0.9.194：可插拔、可开关的上下文重排器（Context Reranker）。
+//! v0.9.192–v0.9.222：可插拔、可开关的上下文重排器（Context Reranker）。
 //!
 //! 设计约束：
 //! - 只重排召回后的候选池（前 `MAX_RERANK_CANDIDATES` 个），不新增候选、不改拼音切分；
@@ -8,7 +8,7 @@
 //!   v0.9.194：若命中项已是当前硬分层桶首，也立即认定一级证据已裁决，
 //!   不再回落二级字符模型把首选改走（修复「需要 + chengshou」被词频改走）；
 //!   NWX1 每前词容量与单次访问上限同步扩大，以纳入高竞争前词的长尾搭配；
-//! - 二级证据：轻量字符 bigram 模型（`.clm`）+ 语料词频先验（WFQ1，权重 `word_alpha`），
+//! - 二级证据：纯轻量字符 bigram 模型（`.clm`，v0.9.222 起移除 WFQ1 维基词频先验），
 //!   仅在一级证据完全无命中时启用，且相对当前首选必须有足够置信优势（`lm_margin`）才提升；
 //! - 无已上屏上下文时不运行，保证“无上下文首选翻转率”为 0；
 //! - 每次运行受微秒级预算约束（目标 ≤1ms），由 `HOT_CONTEXT_RERANK_US` 观测。
@@ -20,8 +20,6 @@ use msime_engine::NextWordIndex;
 pub const MAX_RERANK_CANDIDATES: usize = 40;
 /// 二级字符模型默认置信优势阈值（自然对数域；v0.9.194 在 v1/v2 held-out 上重新扫描校准）。
 pub const DEFAULT_LM_MARGIN: f64 = 0.4;
-/// 词频先验默认权重（自然对数域）；用于抑制字符 bigram 对低频同音词的过度提升。
-pub const DEFAULT_WORD_ALPHA: f64 = 2.0;
 const MAX_SUFFIX_HAN: usize = 8;
 const NWX1_VISIT_LIMIT: usize = 224;
 
@@ -170,7 +168,7 @@ fn promote_by_next_word(
     None
 }
 
-/// 二级证据：字符 bigram + 词频先验 + 用户证据在硬分层内统一打分，仅当置信优势足够时提升。
+/// 二级证据：纯字符 bigram + 用户证据在硬分层内统一打分，仅当置信优势足够时提升。
 fn promote_by_charlm(
     lm: &CharLm,
     context: &str,
@@ -179,7 +177,6 @@ fn promote_by_charlm(
     user_bonuses: &[f64; MAX_RERANK_CANDIDATES],
     max_candidates: usize,
     margin: f64,
-    word_alpha: f64,
 ) -> Option<usize> {
     let limit = candidates.len().min(max_candidates).min(sources.len()).min(MAX_RERANK_CANDIDATES);
     if limit < 2 || context.is_empty() || margin <= 0.0 {
@@ -201,9 +198,9 @@ fn promote_by_charlm(
     if lm.observes(last_ctx, leader_first) {
         return None;
     }
-    // 字符上下文分 + WFQ1 语料词频先验 + 用户证据，全部为自然对数域可加项。
+    // 字符 bigram 上下文分 + 用户证据，全部为自然对数域可加项。
     let score_of = |pos: usize, word: &str| -> f64 {
-        user_bonuses[pos] + lm.score(context, word) + word_alpha * lm.word_log_prob(word)
+        user_bonuses[pos] + lm.score(context, word)
     };
     let leader_score = score_of(0, &candidates[0]);
     let mut best: Option<(f64, usize)> = None;
@@ -211,9 +208,8 @@ fn promote_by_charlm(
         if layer_of(sources[pos]) != leader_layer || !is_pure_han(&candidates[pos]) {
             continue;
         }
-        // 上下文门控：被提升的候选必须含语料直接观察到的字符 bigram。
-        // WFQ1 只是校准先验，不能单独凭语料词频把未观察到搭配的候选提首，
-        // 否则在虚词结尾上下文（如「你自己 + ma」）会让「马」凭维基词频压过词库高频的「吗」。
+        // 上下文门控：被提升的候选必须含语料直接观察到的字符 bigram；
+        // 不再有任何维基词频先验可以单独把未观察到搭配的候选提首。
         if !lm.has_observed_transition(context, &candidates[pos]) {
             continue;
         }
@@ -240,7 +236,6 @@ pub fn rerank(
     next_word_index: Option<&NextWordIndex>,
     char_lm: Option<&CharLm>,
     lm_margin: f64,
-    word_alpha: f64,
     max_candidates: usize,
 ) -> RerankOutcome {
     rerank_weighted(
@@ -252,7 +247,6 @@ pub fn rerank(
         next_word_index,
         char_lm,
         lm_margin,
-        word_alpha,
         max_candidates,
     )
 }
@@ -268,7 +262,6 @@ pub fn rerank_weighted(
     next_word_index: Option<&NextWordIndex>,
     char_lm: Option<&CharLm>,
     lm_margin: f64,
-    word_alpha: f64,
     max_candidates: usize,
 ) -> RerankOutcome {
     if context.is_empty() || candidates.len() < 2 {
@@ -327,7 +320,6 @@ pub fn rerank_weighted(
             &user_bonuses,
             limit,
             lm_margin,
-            word_alpha,
         ) {
             return RerankOutcome { changed: true, source: RerankSource::CharLm, moved_from: Some(pos) };
         }
@@ -385,14 +377,14 @@ mod tests {
         let lm = lm_asset();
         let mut c = vec!["们好".to_string(), "好的".to_string(), "好们".to_string()];
         let mut s = vec![0u8, 0, 0];
-        let out = rerank("你好", &mut c, &mut s, None, Some(&lm), 0.5, DEFAULT_WORD_ALPHA, 40);
+        let out = rerank("你好", &mut c, &mut s, None, Some(&lm), 0.5, 40);
         assert!(out.changed);
         assert_eq!(out.source, RerankSource::CharLm);
         assert_eq!(c[0], "好的");
         // 不同硬分层不得被字符模型越过：completion(1) 不得压过 exact(0)
         let mut c2 = vec!["们好".to_string(), "好的".to_string()];
         let mut s2 = vec![0u8, 7];
-        let out2 = rerank("你好", &mut c2, &mut s2, None, Some(&lm), 0.5, DEFAULT_WORD_ALPHA, 40);
+        let out2 = rerank("你好", &mut c2, &mut s2, None, Some(&lm), 0.5, 40);
         assert!(!out2.changed);
         assert_eq!(c2, ["们好", "好的"]);
     }
@@ -403,7 +395,7 @@ mod tests {
         let mut c = vec!["们好".to_string(), "好的".to_string(), "好们".to_string()];
         let mut s = vec![0u8, 0, 0];
         let before = c.clone();
-        let out = rerank("你好", &mut c, &mut s, None, Some(&lm), 0.5, DEFAULT_WORD_ALPHA, 40);
+        let out = rerank("你好", &mut c, &mut s, None, Some(&lm), 0.5, 40);
         assert!(out.changed);
         let mut a = before; let mut b = c.clone();
         a.sort(); b.sort();
@@ -417,7 +409,7 @@ mod tests {
         let mut c = vec!["们好".to_string(), "好的".to_string()];
         let mut s = vec![0u8, 0];
         // 没有用户证据时，字符模型会在 margin 0.5 以上把「好的」提首。
-        let baseline = rerank("你好", &mut c.clone(), &mut s.clone(), None, Some(&lm), 0.5, DEFAULT_WORD_ALPHA, 40);
+        let baseline = rerank("你好", &mut c.clone(), &mut s.clone(), None, Some(&lm), 0.5, 40);
         assert_eq!(baseline.source, RerankSource::CharLm);
         // 用户对「们好」有足够多次选择，同一量纲的先验 + 用户证据应阻止弱上下文覆盖。
         let out = rerank_weighted(
@@ -429,7 +421,6 @@ mod tests {
             None,
             Some(&lm),
             0.5,
-            DEFAULT_WORD_ALPHA,
             40,
         );
         assert_eq!(c[0], "们好", "用户证据必须参与上下文重排的统一打分: {out:?}");
@@ -440,7 +431,7 @@ mod tests {
         let lm = lm_asset();
         let mut c = vec!["们好".to_string(), "好的".to_string()];
         let mut s = vec![0u8, 0];
-        let out = rerank("", &mut c, &mut s, None, Some(&lm), 0.1, DEFAULT_WORD_ALPHA, 40);
+        let out = rerank("", &mut c, &mut s, None, Some(&lm), 0.1, 40);
         assert!(!out.changed);
         assert_eq!(c, ["们好", "好的"]);
     }

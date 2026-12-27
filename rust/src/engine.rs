@@ -374,8 +374,6 @@ struct Engine {
     context_rerank_enabled: bool,
     /// 字符模型相对首选的最小置信优势（自然对数域）。
     context_lm_margin: f64,
-    /// v0.9.193：二级字符模型的语料词频先验权重（0 表示关闭词频项）。
-    context_word_alpha: f64,
     /// 当前快照中最强精确/补全/纠错词库候选的权重（无则为 0），供错音提示判断是否允许置顶。
     snapshot_leader_weight: i64,
     /// 当前快照命中错音目标词时，目标词词库权重最大值（目标不在候选池则为 0）。
@@ -897,11 +895,6 @@ pub fn init(dict_dir: &str) -> bool {
             .and_then(|v| v.parse::<f64>().ok())
             .filter(|v| *v > 0.0)
             .unwrap_or(crate::context_reranker::DEFAULT_LM_MARGIN);
-        let context_word_alpha = std::env::var("MILANIME_CONTEXT_WORD_ALPHA")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v >= 0.0)
-            .unwrap_or(crate::context_reranker::DEFAULT_WORD_ALPHA);
         *cell.borrow_mut() = Some(Engine {
             dict_dir: dict_dir.to_owned(),
             paths,
@@ -923,7 +916,6 @@ pub fn init(dict_dir: &str) -> bool {
             context_charlm,
             context_rerank_enabled,
             context_lm_margin,
-            context_word_alpha,
             snapshot_leader_weight: 0,
             snapshot_cuoyin_target_weight: 0,
             snapshot_weights: Vec::with_capacity(MAX_CANDIDATES),
@@ -2659,7 +2651,6 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
         context_charlm,
         context_rerank_enabled,
         context_lm_margin,
-        context_word_alpha,
         snapshot_leader_weight,
         snapshot_cuoyin_target_weight,
         snapshot_weights,
@@ -2776,7 +2767,6 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                     next_word_index.as_ref(),
                     context_charlm.as_ref(),
                     *context_lm_margin,
-                    *context_word_alpha,
                     crate::context_reranker::MAX_RERANK_CANDIDATES,
                 );
                 HOT_CONTEXT_RERANK_US.with(|c| c.set(t_ctx.elapsed().as_micros() as u64));

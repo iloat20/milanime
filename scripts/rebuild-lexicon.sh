@@ -5,7 +5,7 @@
 #     → app/src/main/assets/dict/msime-pinyin.qj（青简 .qj Dictionary v1 只读 mmap 词典）
 #     → app/src/main/assets/dict/msime-pinyin.db（最小 schema 壳）
 #     → app/src/main/assets/dict/msime-nextword.bin（NWX1 下一词索引，含 v11 短上下文 + v12 长后缀/词级 bigram + v13 低阈值词级 bigram）
-#     → app/src/main/assets/dict/msime-contextlm.bin（CLM1+WFQ1 字符 bigram + 词频先验，仅当 CONTEXT_CHARLM_CORPUS=文章级 train_articles.jsonl 时重建）
+#     → app/src/main/assets/dict/msime-contextlm.bin（纯 CLM1 字符 bigram，v0.9.222 起无 WFQ1 词频先验，仅当 CONTEXT_CHARLM_CORPUS=文章级 train_articles.jsonl 时重建）
 # 不再生成 msime-english.db：v0.9.219 起引擎把英文库改为可选资源。
 # 用法：bash scripts/rebuild-lexicon.sh
 set -euo pipefail
@@ -52,7 +52,6 @@ python3 tools/build_nextword_index.py "$FULL" "$NEXT_WORD" --collocations tools/
   --contexts tools/lexicon/context_bigram_v14.tsv
 if [ -n "${CONTEXT_CHARLM_CORPUS:-}" ]; then
   python3 tools/lexicon/build_context_charlm.py --corpus-jsonl "$CONTEXT_CHARLM_CORPUS" \
-    --lexicon-db "$FULL" \
     --out app/src/main/assets/dict/msime-contextlm.bin \
     --audit tools/lexicon/CONTEXT_CHARLM_V13.md
 fi
