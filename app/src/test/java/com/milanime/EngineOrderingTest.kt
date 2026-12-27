@@ -1,5 +1,6 @@
 package com.milanime
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,28 +41,30 @@ class EngineOrderingTest {
     }
 
     @Test fun runtimeAssetsRestoreSentenceModelAndKeepPrivacy() {
-        val installer = File("src/main/java/com/milanime/DictInstaller.kt").readText()
-        assertTrue("v0.9.96 恢复 4.5 MiB 键盘句模型", installer.contains("SENTENCE_MODEL_FILE = \"sentence-model.safetensors\""))
-        assertTrue("资产指纹清单必须包含句模型与下一词索引以首次安装复制", installer.contains("AssetFingerprint(SENTENCE_MODEL_FILE, SENTENCE_MODEL_BYTES") && installer.contains("AssetFingerprint(\"msime-nextword.bin\""))
+        val names = DictInstaller.RUNTIME_FINGERPRINTS.map { it.name }
+        assertEquals("sentence-model.safetensors", DictInstaller.SENTENCE_MODEL_FILE)
+        assertTrue("v0.9.96 恢复 4.5 MiB 键盘句模型", "sentence-model.safetensors" in names)
+        assertTrue("资产清单必须包含下一词索引以首次安装复制", "msime-nextword.bin" in names)
         val model = File("src/main/assets/dict/sentence-model.safetensors")
         assertTrue("sentence-model.safetensors 随包存在", model.isFile)
-        assertTrue("句模型大小 4,486,280 B", model.length() == 4_486_280L)
+        assertEquals("句模型大小必须与生成清单一致", DictInstaller.SENTENCE_MODEL_BYTES, model.length())
         val corrector = File("src/main/java/com/milanime/PinyinSeq2SeqCorrector.kt").readText()
         assertTrue("输出缓冲复用", corrector.contains("logitsBuf"))
     }
 
     @Test fun lexiconRebuildVersionAndAssetFingerprintAreSynced() {
-        val installer = File("src/main/java/com/milanime/DictInstaller.kt").readText()
         val engine = File("../rust/src/engine.rs").readText()
         val gradle = File("../app/build.gradle.kts").readText()
         val idx = File("src/main/assets/dict/msime-pinyin.qj")
-        assertTrue(installer.contains("DATA_VERSION = \"2.4.23\""))
-        assertTrue(installer.contains("AssetFingerprint(\"msime-pinyin.qj\", 19_209_256L"))
-        assertTrue(engine.contains("DICT_CONTENT_ID: &str = \"dict-v2_4_23\""))
-        assertTrue(gradle.contains("versionCode = 255"))
-        assertTrue(gradle.contains("versionName = \"0.9.214\""))
-        assertTrue("索引实际字节与常量一致", idx.length() == 19_209_256L)
-        assertTrue("qwen .gram 随包指纹", installer.contains("AssetFingerprint(\"qwen14b-zh-hans.gram\", 11_935_788L"))
+        assertEquals(DictManifestData.DATA_VERSION, DictInstaller.DATA_VERSION)
+        assertEquals("dict-v" + DictInstaller.DATA_VERSION.replace('.', '_'), DictManifestData.CONTENT_ID)
+        val fp = DictInstaller.RUNTIME_FINGERPRINTS.first { it.name == "msime-pinyin.qj" }
+        assertEquals("索引实际字节与生成清单一致", fp.bytes, idx.length())
+        assertFalse("Rust 不再硬编码词典内容 ID", engine.contains("pub const DICT_CONTENT_ID"))
+        assertTrue("Rust 必须从 .qj META 读取版本", engine.contains("QINGJIAN") && engine.contains("strip_prefix(\"version\")"))
+        assertTrue("versionCode 为数字", Regex("versionCode = \\d+").containsMatchIn(gradle))
+        assertTrue("versionName 为数字点分", Regex("versionName = \"[0-9.]+\"").containsMatchIn(gradle))
+        assertTrue("qwen .gram 随包指纹", DictInstaller.RUNTIME_FINGERPRINTS.any { it.name == "qwen14b-zh-hans.gram" })
         assertTrue("引擎默认接入 octagram 搭配模型", engine.contains("qwen14b-zh-hans.gram") && engine.contains("MILANIME_NO_GRAM"))
     }
 }

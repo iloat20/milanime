@@ -75,14 +75,8 @@ else
   bad "缺少离线拼音纠错模型或接入"
 fi
 
-# 3) 词典数据版本 ↔ Rust DICT_CONTENT_ID 一致
-kv=$(grep -oE 'DATA_VERSION = "[^"]+"' app/src/main/java/com/milanime/DictInstaller.kt | cut -d'"' -f2)
-rv=$(grep -oE 'DICT_CONTENT_ID: &str = "dict-v[^"]+"' rust/src/engine.rs | cut -d'"' -f2)
-expect="dict-v${kv//./_}"
-if [ "$rv" = "$expect" ]; then ok "词典数据版本一致 ($kv ↔ $rv)"; else bad "数据版本漂移: Kotlin=$kv Rust=$rv 期望=$expect"; fi
-
-# 3.2) assets/dict 与 DictInstaller 的精确大小 + SHA-256 清单一一对应
-if python3 tools/check_dict_manifest.py; then ok "词典资产 SHA-256 清单"; else bad "词典资产 SHA-256 清单"; fi
+# 3) 词典发布单一真源：DICT_VERSION ↔ dict_manifest.json ↔ 生成 Kotlin ↔ .qj META ↔ assets/dict
+if python3 tools/check_dict_manifest.py; then ok "词典发布单一真源与 SHA-256 清单"; else bad "词典发布单一真源与 SHA-256 清单"; fi
 
 # 3.3) 依赖来源、vendor 引擎基线、JNI 0.22 迁移、NDK API level 与外部词库锁定
 if python3 tools/check_dependency_provenance.py; then ok "依赖来源与外部锁定"; else bad "依赖来源与外部锁定"; fi

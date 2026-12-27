@@ -16,6 +16,7 @@ SRC_GZ="tools/lexicon/msime-pinyin.full.db.gz"
 QJ="app/src/main/assets/dict/msime-pinyin.qj"
 SHELL_DB="app/src/main/assets/dict/msime-pinyin.db"
 NEXT_WORD="app/src/main/assets/dict/msime-nextword.bin"
+VERSION="$(tr -d '[:space:]' < tools/lexicon/DICT_VERSION)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 FULL="$TMP/full.db"
@@ -27,11 +28,11 @@ python3 tools/build_clean_lexicon.py \
   --syllables tools/lexicon/syllables_413.txt \
   --overrides tools/lexicon/polyphone_overrides.tsv \
   --out-db "$FULL" \
-  --revision 2.4.23
+  --revision "$VERSION"
 gzip -9 -n -c "$FULL" > "$SRC_GZ.tmp"
 mv "$SRC_GZ.tmp" "$SRC_GZ"
 python3 tools/build_pinyin_index.py "$FULL" "$TMP/msime-pinyin.idx" --verify-sample 2000
-python3 tools/build_qj_index.py "$TMP/msime-pinyin.idx" "$QJ" --version 2.4.23
+python3 tools/build_qj_index.py "$TMP/msime-pinyin.idx" "$QJ" --version "$VERSION"
 python3 tools/build_runtime_shell_db.py "$FULL" "$SHELL_DB"
 python3 tools/build_nextword_index.py "$FULL" "$NEXT_WORD" --collocations tools/lexicon/nextword_collocations.tsv \
   --contexts tools/lexicon/context_homophones_v11.tsv \
@@ -45,4 +46,6 @@ if [ -n "${CONTEXT_CHARLM_CORPUS:-}" ]; then
     --out app/src/main/assets/dict/msime-contextlm.bin \
     --audit tools/lexicon/CONTEXT_CHARLM_V13.md
 fi
-echo "词典重建完成；如 .qj 体积变化，请同步 DictInstaller.PINYIN_INDEX_BYTES、DATA_VERSION 与 Rust DICT_CONTENT_ID。"
+python3 tools/generate_dict_manifest.py
+python3 tools/check_dict_manifest.py
+echo "词典重建完成（revision $VERSION）：已自动刷新 dict_manifest.json 与 DictManifestData.kt；Rust 从 .qj META 读取代次，无需手改版本/指纹。"

@@ -28,59 +28,31 @@ import java.security.MessageDigest
 object DictInstaller {
     private const val TAG = "milanime"
 
-    /** 数据包版本；换数据包时这里和 Rust 侧的 DICT_CONTENT_ID 必须同步修改 */
-    const val DATA_VERSION = "2.4.23"
+    /** 数据包版本：由 tools/lexicon/DICT_VERSION 生成到 DictManifestData，勿手工修改 */
+    val DATA_VERSION: String = DictManifestData.DATA_VERSION
 
     /** assets 下的子目录名 */
     private const val ASSET_DIR = "dict"
 
-    /** 离线因果重排层权重（约 36 KB，VOCAB=1024；旧版缺失或版本/长度不符时由 ensureRerankModel 单独补齐，不触发整包重装） */
-    private const val RERANK_FILE = "msime-rerank.bin"
-    private const val RERANK_FILE_BYTES = 36_944L
-
-    /** v0.9.96：恢复的 4.5 MiB 键盘句模型（sentence-model.safetensors），真实随包并参与词格重排；首次安装/数据版本升级时复制 */
-    const val SENTENCE_MODEL_FILE = "sentence-model.safetensors"
-    const val SENTENCE_MODEL_BYTES = 4_486_280L
+    val SENTENCE_MODEL_FILE: String = DictManifestData.SENTENCE_MODEL_FILE
+    private const val PINYIN_INDEX_FILE = "msime-pinyin.qj"
+    private const val PINYIN_INDEX_MAGIC = "QINGJIAN"
 
     /** 安装完成标记文件名，内容为 DATA_VERSION */
     private const val MARKER_NAME = ".ready"
 
     /**
-     * 拼音词典（msime-pinyin.qj）的格式与体积指纹：青简 `.qj` Dictionary v1（19,209,256 B，零拷贝 mmap；slot 为定点对数概率）。
-     * 安装/重装与完整校验会核对精确长度、魔数与 SHA-256，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
-     * 旧代次索引副本或实验格式索引）时跳过重装——旧 Rust 读端与新索引不匹配会导致单键候选为空；启动轻量校验只核对长度/魔数。
-     * 换索引资产时必须同步更新 [DATA_VERSION] 与本常量。
+     * 随包资产的精确体积与 SHA-256 唯一来源是 [DictManifestData]（由 tools/generate_dict_manifest.py 从
+     * assets/dict + tools/lexicon/DICT_VERSION + dict_manifest.json 生成）。Rust 引擎在运行时读取
+     * `dict_manifest.json` / `.qj` META 版本，不再在源码里硬编码 DICT_CONTENT_ID。
      */
-    private const val PINYIN_INDEX_FILE = "msime-pinyin.qj"
-    private const val PINYIN_INDEX_MAGIC = "QINGJIAN"
+    internal val RUNTIME_FINGERPRINTS: List<AssetFingerprint> = DictManifestData.RUNTIME_FINGERPRINTS
+    internal val RERANK_FINGERPRINT: AssetFingerprint = DictManifestData.RERANK_FINGERPRINT
+    internal val MANIFEST_FINGERPRINT: AssetFingerprint = DictManifestData.MANIFEST_FINGERPRINT
+    val SENTENCE_MODEL_BYTES: Long = RUNTIME_FINGERPRINTS.first { it.name == SENTENCE_MODEL_FILE }.bytes
 
-    /** 随包资产的精确体积与 SHA-256；任何一项不符都视为损坏并触发重装/重拷。 */
-    internal data class AssetFingerprint(val name: String, val bytes: Long, val sha256: String)
-
-    /**
-     * 运行时必须的资产（引擎要求 msime-pinyin.db 与 msime-english.db 必须在场）。
-     * msime-pinyin.db 只是最小 schema 壳（约 2.3 MB），内置词条全部由 msime-pinyin.qj（青简 .qj Dictionary v1 只读 mmap 词典）提供；
-     * msime-bigram.bin / msime-trigram.bin 是整句词格打分的本地语言模型（各约 6 MB）。
-     * 清单同时是大小与 SHA-256 的唯一可信来源。
-     */
-    internal val RUNTIME_FINGERPRINTS = listOf(
-        AssetFingerprint("msime-pinyin.db", 2_338_816L, "260e63f81a0b57a3baddd10c02356ec8e0c492c635bf1c25d26f47b8c82881f7"),
-        AssetFingerprint("msime-pinyin.qj", 19_209_256L, "f4368df0f6d6e2fd059a8a01a45005f8ac9b31f69f9355c3c96666bb5c47224f"),
-        AssetFingerprint("msime-english.db", 28_672L, "925037df91ebf9f027ad25f9dd68501eb3135d64b053de27fd931d2e9f4b7e6b"),
-        AssetFingerprint("msime-scowl_Copyright.txt", 4_028L, "586063cc4345559d5347c6cdb73fbb4d1261118bb009a03530754df004419193"),
-        AssetFingerprint("msime-bigram.bin", 6_000_016L, "66dc9b78392fbc0bc9724ba43424b30d69eea8ec667875adf719d2adddcc9504"),
-        AssetFingerprint("msime-trigram.bin", 6_000_016L, "8e5a6df381dd1f33721ff77bd488132b19655c4a91a39d0966241b34803c3511"),
-        AssetFingerprint(SENTENCE_MODEL_FILE, SENTENCE_MODEL_BYTES, "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"),
-        // v0.9.202：NWX1 增加「现代热词 / 常用成语」后 405,767 条 / 93,498 前词
-        AssetFingerprint("msime-nextword.bin", 11_413_826L, "1f94b30ad5603b99bceb32131062c6a1113c3314dbd34184e704ee0d0dd6f029"),
-        // v0.9.193：CLM1+WFQ1 轻量字符 bigram + 词库候选词频先验（离线训练，仅作上下文重排二级回退，损坏自动禁用）
-        AssetFingerprint("msime-contextlm.bin", 2_069_664L, "85990a1732acc1e7db1f3c2a41a08e6ba3cea7caf5ab6031e158a7e9dd0fcf84"),
-        // v0.9.186：rime-qwen-freq 蒸馏的 Rime octagram 语法模型（MIT；Darts 只读 mmap，11.4 MiB），参与整句词格搭配打分
-        AssetFingerprint("qwen14b-zh-hans.gram", 11_935_788L, "386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d"),
-    )
-    internal val RERANK_FINGERPRINT = AssetFingerprint(
-        RERANK_FILE, RERANK_FILE_BYTES, "4c326243b1c04d37e037199ddbeb5506caba110ed574cb5de93bbb86212e7bee"
-    )
+    /** 安装/校验涉及的完整资产集合（含清单文件本身，确保 Rust 运行时可读取版本）。 */
+    internal val ALL_FINGERPRINTS: List<AssetFingerprint> = RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT + MANIFEST_FINGERPRINT
 
     private val PINYIN_INDEX_EXPECTATION = RUNTIME_FINGERPRINTS.first { it.name == PINYIN_INDEX_FILE }
 
@@ -94,9 +66,9 @@ object DictInstaller {
     fun verifyInstalled(context: Context): Boolean {
         val dir = targetDir(context)
         if (!isMarkerCurrent(dir)) return false
-        if (!hasExpectedSizes(dir, RUNTIME_FINGERPRINTS)) return false
+        if (!hasExpectedSizes(dir, RUNTIME_FINGERPRINTS + MANIFEST_FINGERPRINT)) return false
         if (!isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE), PINYIN_INDEX_EXPECTATION.bytes)) return false
-        if (!verifyFingerprints(dir, RUNTIME_FINGERPRINTS)) {
+        if (!verifyFingerprints(dir, RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT + MANIFEST_FINGERPRINT)) {
             Log.w(TAG, "运行时资产 SHA-256 校验失败，将重新安装")
             return false
         }
@@ -110,7 +82,7 @@ object DictInstaller {
     fun isInstalledFast(context: Context): Boolean {
         val dir = targetDir(context)
         if (!isMarkerCurrent(dir)) return false
-        if (!hasExpectedSizes(dir, RUNTIME_FINGERPRINTS)) return false
+        if (!hasExpectedSizes(dir, RUNTIME_FINGERPRINTS + MANIFEST_FINGERPRINT)) return false
         return isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE), PINYIN_INDEX_EXPECTATION.bytes)
     }
 
@@ -185,11 +157,11 @@ object DictInstaller {
     /** 旧版已安装目录没有重排权重时，单独补齐这一小文件（不改变 .ready，不重装大词典）。后台线程调用。 */
     fun ensureRerankModel(context: Context): Boolean {
         val dir = targetDir(context)
-        val target = File(dir, RERANK_FILE)
+        val target = File(dir, RERANK_FINGERPRINT.name)
         if (verifyFile(target, RERANK_FINGERPRINT)) return true
         if (!dir.exists() && !dir.mkdirs()) return false
         return try {
-            val tmp = File(dir, "$RERANK_FILE.tmp")
+            val tmp = File(dir, "${RERANK_FINGERPRINT.name}.tmp")
             val copied = copyAssetToTmp(context.assets, RERANK_FINGERPRINT, tmp)
             if (copied == null || !replaceAtomically(tmp, target)) {
                 tmp.delete()
@@ -221,7 +193,7 @@ object DictInstaller {
         val totalStart = SystemClock.elapsedRealtime()
         var totalBytes = 0L
         try {
-            for (fp in RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT) {
+            for (fp in ALL_FINGERPRINTS) {
                 val start = SystemClock.elapsedRealtime()
                 val target = File(dir, fp.name)
                 val tmp = File(dir, "${fp.name}.tmp")
@@ -243,7 +215,7 @@ object DictInstaller {
         }
 
         // 落地后再全量复核大小/魔数/SHA-256；不符则不写 .ready，下次启动强制重装
-        if (!verifyFingerprints(dir, RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT)) {
+        if (!verifyFingerprints(dir, ALL_FINGERPRINTS)) {
             Log.e(TAG, "词典安装后资产完整性校验失败: $dir")
             return false
         }

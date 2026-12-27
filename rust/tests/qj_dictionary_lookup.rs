@@ -243,8 +243,11 @@ fn qj_pattern_alt_supports_fuzzy_multi_spelling_parallel_lookup() {
 fn real_qj_asset_loads_and_serves_core_queries() {
     let dir = real_dict_dir();
     let qj = QjIndex::load(&dir.join("msime-pinyin.qj")).expect("load shipped .qj asset");
-    assert_eq!(qj.key_count(), 346_211);
-    assert_eq!(qj.slot_count(), 414_544);
+    // 不硬编码具体计数：随包资产由 scripts/update_upstream_lexicon.py 与清单校验门禁守护，
+    // 这里只守住真实词库的规模下界与结构不变量，避免每次换词库都手工改测试。
+    assert!(qj.key_count() > 300_000, "keys={}", qj.key_count());
+    assert!(qj.slot_count() > 400_000, "slots={}", qj.slot_count());
+    assert!(qj.slot_count() >= qj.key_count());
 
     let zh = qj.exact("zhong'guo");
     assert!(!zh.is_empty());

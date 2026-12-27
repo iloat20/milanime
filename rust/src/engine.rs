@@ -28,9 +28,54 @@ use msime_engine::{
     reset_learned_data,
 };
 
-/// 词典数据版本号，同时作为 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
-/// 换了词典数据文件后必须改这里，引擎才会重建工作词库副本。
-pub const DICT_CONTENT_ID: &str = "dict-v2_4_23";
+/// 从随包 `msime-pinyin.qj` 的 META 段读取版本号（由 tools/lexicon/DICT_VERSION 驱动构建），
+/// 再派生 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
+/// 单一真源：换词库只需重生成词典与清单，不再改 Rust 常量或重编 `.so`。
+fn runtime_dict_content_id(resources: &Path) -> Option<String> {
+    const QJ_FILE: &str = "msime-pinyin.qj";
+    const HEADER_SIZE: usize = 32;
+    const SECTION_ENTRY_SIZE: usize = 24;
+    let data = std::fs::read(resources.join(QJ_FILE)).ok()?;
+    if data.len() < HEADER_SIZE || &data[0..8] != b"QINGJIAN" {
+        return None;
+    }
+    let section_count = u32::from_le_bytes(data[12..16].try_into().ok()?) as usize;
+    for i in 0..section_count {
+        let base = HEADER_SIZE + i.checked_mul(SECTION_ENTRY_SIZE)?;
+        let end = base.checked_add(SECTION_ENTRY_SIZE)?;
+        if end > data.len() {
+            return None;
+        }
+        if &data[base..base + 4] != b"META" {
+            continue;
+        }
+        let offset = u64::from_le_bytes(data[base + 8..base + 16].try_into().ok()?) as usize;
+        let length = u64::from_le_bytes(data[base + 16..base + 24].try_into().ok()?) as usize;
+        let meta_end = offset.checked_add(length)?;
+        let text = std::str::from_utf8(data.get(offset..meta_end)?).ok()?;
+        for line in text.lines() {
+            let Some(rest) = line.trim().strip_prefix("version") else {
+                continue;
+            };
+            let Some(value) = rest.trim_start().strip_prefix('=') else {
+                continue;
+            };
+            let version = value.trim().trim_matches('"');
+            if version.is_empty()
+                || !version.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+            {
+                return None;
+            }
+            let content_id = format!("dict-v{}", version.replace('.', "_"));
+            if content_id.len() > 128 {
+                return None;
+            }
+            return Some(content_id);
+        }
+        return None;
+    }
+    None
+}
 
 /// 供 correction 模块做音节计数：全拼音节表（已排序，支持二分）。
 pub(crate) fn pinyin_syllables() -> &'static [&'static str] {
@@ -667,10 +712,13 @@ pub fn prepare(dict_dir: &str) -> bool {
     let Some(base) = resources.parent() else {
         return false;
     };
+    let Some(content_id) = runtime_dict_content_id(resources) else {
+        return false;
+    };
     let work = base.join("msime");
     let user_data = work.join("user");
     let cache = work.join("cache");
-    prepare_runtime_paths(resources, &user_data, &cache, DICT_CONTENT_ID).is_ok()
+    prepare_runtime_paths(resources, &user_data, &cache, &content_id).is_ok()
 }
 
 /// 当前线程配置的模糊音规则位：init 与宿主纠错变体生成器共用同一口径。
@@ -741,7 +789,10 @@ pub fn init(dict_dir: &str) -> bool {
     let cache = work.join("cache");
 
     // 第一步：校验路径、建好 user_data/cache，并准备词库“代次”目录（首次会复制词库并回放学习日志）
-    let Ok(paths) = prepare_runtime_paths(resources, &user_data, &cache, DICT_CONTENT_ID) else {
+    let Some(content_id) = runtime_dict_content_id(resources) else {
+        return false;
+    };
+    let Ok(paths) = prepare_runtime_paths(resources, &user_data, &cache, &content_id) else {
         return false;
     };
 

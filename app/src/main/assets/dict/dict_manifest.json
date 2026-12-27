@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "data_version": "2.4.24",
+  "content_id": "dict-v2_4_24",
+  "files": [
+    {
+      "name": "msime-bigram.bin",
+      "bytes": 6000016,
+      "sha256": "66dc9b78392fbc0bc9724ba43424b30d69eea8ec667875adf719d2adddcc9504"
+    },
+    {
+      "name": "msime-contextlm.bin",
+      "bytes": 2069664,
+      "sha256": "85990a1732acc1e7db1f3c2a41a08e6ba3cea7caf5ab6031e158a7e9dd0fcf84"
+    },
+    {
+      "name": "msime-english.db",
+      "bytes": 28672,
+      "sha256": "925037df91ebf9f027ad25f9dd68501eb3135d64b053de27fd931d2e9f4b7e6b"
+    },
+    {
+      "name": "msime-nextword.bin",
+      "bytes": 11414040,
+      "sha256": "3005dd18a11ea2516047dd43978617969e86eff247c65653ec864c53279a7370"
+    },
+    {
+      "name": "msime-pinyin.db",
+      "bytes": 2338816,
+      "sha256": "3fde469833d4d5b619ab7e7f4168f120a77ca1516392f2738c4476ee06d2914b"
+    },
+    {
+      "name": "msime-pinyin.qj",
+      "bytes": 19216000,
+      "sha256": "8d41e85db6b70d9fcfb4fb94359772a5fdf79ac0f658bd53b2c7dea743920814"
+    },
+    {
+      "name": "msime-rerank.bin",
+      "bytes": 36944,
+      "sha256": "4c326243b1c04d37e037199ddbeb5506caba110ed574cb5de93bbb86212e7bee"
+    },
+    {
+      "name": "msime-scowl_Copyright.txt",
+      "bytes": 4028,
+      "sha256": "586063cc4345559d5347c6cdb73fbb4d1261118bb009a03530754df004419193"
+    },
+    {
+      "name": "msime-trigram.bin",
+      "bytes": 6000016,
+      "sha256": "8e5a6df381dd1f33721ff77bd488132b19655c4a91a39d0966241b34803c3511"
+    },
+    {
+      "name": "qwen14b-zh-hans.gram",
+      "bytes": 11935788,
+      "sha256": "386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d"
+    },
+    {
+      "name": "sentence-model.safetensors",
+      "bytes": 4486280,
+      "sha256": "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"
+    }
+  ]
+}

@@ -94,24 +94,35 @@ def main() -> int:
     else:
         ERRORS.append("缺少 libmilanime.so")
 
+    lock_json = json.loads((ROOT / "tools/lexicon/sources.lock.json").read_text(encoding="utf-8"))
+    upstream = lock_json.get("upstream", {})
+    qwen_meta = upstream.get("rime_qwen_freq", {})
     gram = ROOT / "app/src/main/assets/dict/qwen14b-zh-hans.gram"
     gram_sha = sha256_of(gram)
     gram_size = gram.stat().st_size
-    check(gram_size == 11_935_788, f"qwen gram 大小异常: {gram_size}")
-    check(gram_sha == "386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d",
-          f"qwen gram SHA-256 异常: {gram_sha}")
-    NOTES.append("qwen14b-zh-hans.gram == rime-qwen-freq v0.4.1 解压产物")
+    expected_gram_size = qwen_meta.get("gram_bytes", 11_935_788)
+    expected_gram_sha = qwen_meta.get("gram_sha256", "386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d")
+    check(gram_size == expected_gram_size, f"qwen gram 大小异常: {gram_size} != {expected_gram_size}")
+    check(gram_sha == expected_gram_sha, f"qwen gram SHA-256 异常: {gram_sha} != {expected_gram_sha}")
+    NOTES.append(f"qwen14b-zh-hans.gram == rime-qwen-freq {qwen_meta.get('tag', 'v0.4.1')} 解压产物")
 
-    lock_json = json.loads((ROOT / "tools/lexicon/sources.lock.json").read_text(encoding="utf-8"))
     base = lock_json.get("base", {})
     base_path = ROOT / base.get("path", "")
+    frost_meta = upstream.get("rime_frost", {})
+    frost_commit = frost_meta.get("commit") or ""
+    if not frost_commit:
+        m = re.search(r"commit ([0-9a-f]{40})", base.get("license", ""))
+        frost_commit = m.group(1) if m else ""
     check(base_path.exists(), f"rime-frost 基线缺失: {base_path}")
     if base_path.exists():
         base_sha = sha256_of(base_path)
         check(base_sha == base.get("sha256"), f"rime-frost 基线 SHA-256 漂移: {base_sha}")
-        check("bd804bd6bc95c02b3b3dcc6e2018725841f13992" in base.get("license", ""),
+        check(bool(frost_commit) and frost_commit in base.get("license", ""),
               "sources.lock.json 缺少 rime-frost 完整提交号")
-        NOTES.append("rime-frost 基线 db.gz 哈希已锁定")
+        if frost_meta.get("commit"):
+            check(base_path.name == f"base-rime-frost-{frost_commit[:7]}.db.gz",
+                  f"rime-frost 基线文件名与 upstream commit 不一致: {base_path.name}")
+        NOTES.append(f"rime-frost 基线 db.gz 哈希已锁定（{frost_commit[:7]}）")
 
     if ERRORS:
         print("依赖来源校验失败：\n- " + "\n- ".join(ERRORS))
