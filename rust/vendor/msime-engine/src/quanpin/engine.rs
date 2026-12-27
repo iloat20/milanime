@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use crate::dictionary::DictRow;
 use crate::error::Result;
 use crate::helpcode::{
-    filter_candidates_with_double_helpcodes, filter_candidates_with_single_helpcode,
-    reorder_candidates_with_single_helpcode, HelpcodeKeymap,
+    filter_candidates_with_single_helpcode, filter_double_helpcode_candidates,
+    reorder_single_helpcode_candidates, HelpcodeKeymap,
 };
 use crate::lattice::decode::PinnedSpan;
+use crate::local::chaizi::component_filter;
 use crate::paths::RuntimePaths;
 use crate::pinyin::active_helpcode::{detect_active_helpcode_length, strip_active_helpcodes};
 use crate::pinyin::segment::{cut_pinyin_by_mode, join_segments, split_segments, CutMode};
@@ -20,6 +21,10 @@ pub struct QuanpinEngine {
     dictionary: QuanpinDictionary,
 }
 
+#[cfg(test)]
+#[path = "engine/initial_helpcode_tests.rs"]
+mod initial_helpcode_tests;
+
 impl QuanpinEngine {
     pub fn new(paths: &RuntimePaths) -> Self {
         Self {
@@ -27,7 +32,12 @@ impl QuanpinEngine {
         }
     }
 
-    /// Double helpcode: query the base and keep matches; single: query the base and reorder; otherwise query the raw input with its segmentation, mask and fuzzy options (QE:39-81). Empty for an invalid request.
+    /// 全拼词库的粗俗词表，见 `QuanpinDictionary::offensive_words`。
+    pub(crate) fn offensive_words(&self) -> &crate::lattice::offensive::OffensiveWords {
+        self.dictionary.offensive_words()
+    }
+
+    /// Double helpcode: query the base and keep matches; single: query the base and reorder; otherwise query the raw input with its segmentation, mask and fuzzy options (QE:39-81). Empty for an invalid request. 带部件辅助段（`QueryRequest::component_filter_parts`）时，再只留末字的部件对得上的行。
     ///
     /// Without a keymap every helpcode matches nothing: a double helpcode leaves no rows and a single one leaves the order alone. The reference fell back to a process-wide default table here, which the port does not keep; the session always passes the keymap it loaded.
     pub fn query(
@@ -41,12 +51,39 @@ impl QuanpinEngine {
         // Each setter is a no-op when the value is unchanged, so this costs nothing per keystroke. The association options and the context select the series slot rather than clearing it; only a change of the sentence-alternatives answer clears the cached lists.
         self.dictionary
             .set_sentence_alternatives(request.sentence_alternatives);
+        self.dictionary.set_sentence_pool(request.sentence_pool);
+        self.dictionary
+            .set_sentence_scorer(&request.sentence_scorer);
         self.dictionary
             .set_sentence_association(request.sentence_association.clone());
         self.dictionary.set_first_page_rows(request.first_page_rows);
         self.dictionary
             .set_rescoring_context(&request.rescoring_context);
 
+        let rows = self.query_rows(request, keymap);
+        if request.component_filter_parts.is_empty() {
+            return rows;
+        }
+        // 部件辅助段只筛选，不改顺序（#11804）；反引号前的拼音已经由 `query_rows` 查完。
+        let mut rows = rows;
+        if request.raw_input.len() == 1 {
+            // 单字母音节（`a`、`e`）的首屏只有 24 行，筛之前补全，要找的生僻字往往在后面。
+            self.dictionary.complete_initial_candidates(
+                &request.raw_input,
+                &request.segmentation,
+                crate::types::request_autocorrect_mask_for(request),
+                &mut rows,
+            );
+        }
+        component_filter(rows, &request.component_filter_parts)
+    }
+
+    /// `query` 在部件辅助段筛选之前的那一步：辅助码筛选或重排，没有辅助码时按原文查。
+    fn query_rows(
+        &mut self,
+        request: &QueryRequest,
+        keymap: Option<&HelpcodeKeymap>,
+    ) -> Vec<WordItem> {
         let types = crate::types::request_autocorrect_mask_for(request);
         let helpcode_length = if request.enable_quanpin_helpcode {
             detect_active_helpcode_length(&request.raw_input, &request.raw_input_with_cases)
@@ -64,23 +101,33 @@ impl QuanpinEngine {
         }
 
         let base = strip_active_helpcodes(&request.raw_input, &request.raw_input_with_cases);
-        // An active helpcode follows complete pinyin, so the base always has a cut.
-        let base_segmentation = cut_pinyin_by_mode(&base, CutMode::Correction)
+        // 基础拼音与其候选查询使用同一个纠错掩码。
+        let base_segmentation = cut_pinyin_by_mode(&base, CutMode::for_autocorrect_types(types))
             .first()
             .map(|segments| join_segments(segments))
             .unwrap_or_default();
         let codes = &request.raw_input[request.raw_input.len() - helpcode_length..];
-        let rows = self
-            .dictionary
-            .query(&base, &base_segmentation, types, request.fuzzy_pinyin);
+        let mut rows =
+            self.dictionary
+                .query(&base, &base_segmentation, types, request.fuzzy_pinyin);
+        // 有效辅助码已保证基础读音完整；单字母不能沿用首屏的 24 行截断。
+        if base.len() == 1 {
+            self.dictionary.complete_initial_candidates(
+                &base,
+                &base_segmentation,
+                types,
+                &mut rows,
+            );
+        }
         let empty = HelpcodeKeymap::default();
         let keymap = keymap.unwrap_or(&empty);
+        let demote_first = request.helpcode_demote_first;
         if helpcode_length == 2 {
-            filter_candidates_with_double_helpcodes(rows, codes, keymap)
+            filter_double_helpcode_candidates(rows, codes, keymap, demote_first)
         } else if request.strict_quanpin_helpcode {
             filter_candidates_with_single_helpcode(rows, codes, keymap)
         } else {
-            reorder_candidates_with_single_helpcode(rows, codes, keymap)
+            reorder_single_helpcode_candidates(rows, codes, keymap, demote_first)
         }
     }
 
@@ -98,49 +145,31 @@ impl QuanpinEngine {
         }
         self.dictionary
             .set_sentence_alternatives(request.sentence_alternatives);
+        self.dictionary.set_sentence_pool(request.sentence_pool);
+        self.dictionary
+            .set_sentence_scorer(&request.sentence_scorer);
         self.dictionary
             .set_sentence_association(request.sentence_association.clone());
         self.dictionary.set_first_page_rows(request.first_page_rows);
         self.dictionary
             .set_rescoring_context(&request.rescoring_context);
 
-        let types = crate::types::request_autocorrect_mask_for(request);
-        let helpcode_length = if request.enable_quanpin_helpcode {
-            detect_active_helpcode_length(&request.raw_input, &request.raw_input_with_cases)
-        } else {
-            0
-        };
-        if helpcode_length == 0 {
-            let _scope = crate::hot::Scope::new(crate::hot::DICT);
-            self.dictionary.query_into(
-                &request.raw_input,
-                &request.segmentation,
-                types,
-                request.fuzzy_pinyin,
-                out,
-            );
+        let mut rows = self.query_rows(request, keymap);
+        if request.component_filter_parts.is_empty() {
+            out.extend(rows);
             return;
         }
-
-        let base = strip_active_helpcodes(&request.raw_input, &request.raw_input_with_cases);
-        let base_segmentation = cut_pinyin_by_mode(&base, CutMode::Correction)
-            .first()
-            .map(|segments| join_segments(segments))
-            .unwrap_or_default();
-        let codes = &request.raw_input[request.raw_input.len() - helpcode_length..];
-        let rows = self
-            .dictionary
-            .query(&base, &base_segmentation, types, request.fuzzy_pinyin);
-        let empty = HelpcodeKeymap::default();
-        let keymap = keymap.unwrap_or(&empty);
-        let rows = if helpcode_length == 2 {
-            filter_candidates_with_double_helpcodes(rows, codes, keymap)
-        } else if request.strict_quanpin_helpcode {
-            filter_candidates_with_single_helpcode(rows, codes, keymap)
-        } else {
-            reorder_candidates_with_single_helpcode(rows, codes, keymap)
-        };
-        out.extend(rows);
+        // 部件辅助段只筛选，不改顺序（#11804）；反引号前的拼音已经由 `query_rows` 查完。
+        if request.raw_input.len() == 1 {
+            // 单字母音节（`a`、`e`）的首屏只有 24 行，筛之前补全，要找的生僻字往往在后面。
+            self.dictionary.complete_initial_candidates(
+                &request.raw_input,
+                &request.segmentation,
+                crate::types::request_autocorrect_mask_for(request),
+                &mut rows,
+            );
+        }
+        out.extend(component_filter(rows, &request.component_filter_parts));
     }
 
     /// Only for a quanpin request with no active helpcode whose first segment is one letter (QE:83-98).
@@ -161,6 +190,7 @@ impl QuanpinEngine {
         row_limit: usize,
     ) -> bool {
         if request.scheme != SchemeType::Quanpin
+            || !request.component_filter_parts.is_empty()
             || (request.enable_quanpin_helpcode
                 && detect_active_helpcode_length(&request.raw_input, &request.raw_input_with_cases)
                     > 0)
@@ -224,6 +254,34 @@ impl QuanpinEngine {
 
     pub fn convert_pinned(&mut self, syllables: &[String], pins: &[PinnedSpan]) -> Vec<PinnedSpan> {
         self.dictionary.convert_pinned(syllables, pins)
+    }
+
+    /// 带神经重排的钉住转换，供中英混输里的中文段复用整句的键盘句子模型。
+    pub fn convert_pinned_reranked(
+        &mut self,
+        syllables: &[String],
+        pins: &[PinnedSpan],
+    ) -> Vec<PinnedSpan> {
+        self.dictionary.convert_pinned_reranked(syllables, pins)
+    }
+
+    /// 打开键盘句子模型重排（`SentenceAssociationOptions::neural_keyboard`）时加载模型。
+    /// 给的是引用：选项没变时不再复制一份。混输每次候选查询都会同步一次，这条路径按分配次数计预算。
+    pub fn set_sentence_association_ref(
+        &mut self,
+        options: &crate::types::SentenceAssociationOptions,
+    ) {
+        self.dictionary.set_sentence_association_ref(options);
+    }
+
+    /// 神经重排依赖的上文语境。
+    pub fn set_rescoring_context(&mut self, context: &str) {
+        self.dictionary.set_rescoring_context(context);
+    }
+
+    /// 拼整句时给前缀打分的模型，混输中文段与 26 键全拼共用。
+    pub fn set_sentence_scorer(&mut self, scorer: &crate::ordering::SentenceScorerHandle) {
+        self.dictionary.set_sentence_scorer(scorer);
     }
 
     pub fn reset_cache(&mut self) {
@@ -414,6 +472,44 @@ mod tests {
         assert!(!engine.expand_initial_candidates(&request("ni"), &mut rows));
         assert!(engine.expand_initial_candidates(&single, &mut rows));
         assert_eq!(rows.len(), 30);
+    }
+
+    #[test]
+    fn single_helpcode_keeps_the_original_first_match_for_quanpin() {
+        let fixture = Fixture::new();
+        fixture.insert("ni", "你", 8000).insert("ni", "拟", 7000);
+        let keymap = HelpcodeKeymap::from_codes(HashMap::from([
+            ("你".to_string(), "sr".to_string()),
+            ("拟".to_string(), "sx".to_string()),
+        ]));
+        let mut engine = QuanpinEngine::new(&fixture.paths);
+        let rows = engine.query(&request("niS"), Some(&keymap));
+        assert_eq!(words(&rows), ["你", "拟"]);
+        // 打开原首选退避后，命中的原首选退到其他命中行之后。
+        let mut demoting = request("niS");
+        demoting.helpcode_demote_first = true;
+        let rows = engine.query(&demoting, Some(&keymap));
+        assert_eq!(words(&rows), ["拟", "你"]);
+    }
+
+    #[test]
+    fn double_helpcode_keeps_the_base_order_for_quanpin() {
+        let fixture = Fixture::new();
+        fixture
+            .insert("ni'hao", "你好", 10_000)
+            .insert("ni'hao", "拟好", 30);
+        let keymap = HelpcodeKeymap::from_codes(HashMap::from([
+            ("你".to_string(), "rx".to_string()),
+            ("拟".to_string(), "ry".to_string()),
+            ("好".to_string(), "nz".to_string()),
+        ]));
+        let mut engine = QuanpinEngine::new(&fixture.paths);
+        let rows = engine.query(&request("nihaoRN"), Some(&keymap));
+        assert_eq!(words(&rows), ["你好", "拟好"]);
+        let mut demoting = request("nihaoRN");
+        demoting.helpcode_demote_first = true;
+        let rows = engine.query(&demoting, Some(&keymap));
+        assert_eq!(words(&rows), ["拟好", "你好"]);
     }
 
     /// With the keyboard model loaded the trimmed context is part of the series slot: an online row is read back only under the context it was stored with, and a store lands in the slot of the last query's context. Fails if `query` stops passing the request's context to the dictionary. Needs the keyboard model in `MSIME_EVAL_RESOURCES`.

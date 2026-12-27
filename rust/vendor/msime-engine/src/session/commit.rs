@@ -1,5 +1,6 @@
 //! Selection and commit (core-session.md §5.7).
 
+use super::cantonese_learning::{is_cantonese_row, CantonesePick};
 use super::chain::Pick;
 use super::input::InputSession;
 use crate::diagnostics;
@@ -8,6 +9,7 @@ use crate::pinyin::segment::{join_segments, split_segments};
 use crate::pinyin::syllables::normalize_umlaut_aliases;
 use crate::quanpin::QuanpinEngine;
 use crate::text::count_utf8_chars;
+use crate::text::is_all_han;
 use crate::types::{
     CandidateEdge, CandidateSource, KeyResult, LocalInputMode, PersonalDictionaryKind, SchemeType,
     WordItem,
@@ -81,6 +83,10 @@ impl InputSession {
         let Some(candidate) = self.candidates().get(index) else {
             return KeyResult::unhandled();
         };
+        // 剪贴板预览行末尾可能带省略号，不参与以词定字取首尾字。
+        if self.clipboard_commit_text(index).is_some() {
+            return KeyResult::handled();
+        }
         let mut character = edge.character(&candidate.word).to_owned();
         if character.is_empty() {
             return KeyResult::unhandled();
@@ -114,6 +120,9 @@ impl InputSession {
 
     /// Commit segment by segment until nothing is composing. An open Korean Hanja list is closed first, so finishing (punctuation, leaving the client, a host's finish key) commits the Hangul: only an explicit choice commits a Hanja.
     pub(super) fn finish_composition(&mut self, first_index: usize) -> KeyResult {
+        if self.glide_selection_pending && self.has_composition() {
+            return KeyResult::handled();
+        }
         // 上屏/结束组字同样结束大写串：宿主结束键（`Action::Finish`、失焦、macOS 的 Cmd+A）与字面标点路由都从这里过，不经过 `handle_command`（#7616）。
         self.end_uppercase_run();
         self.close_korean_hanja();
@@ -167,13 +176,33 @@ impl InputSession {
                 result.diagnostic = part.diagnostic;
             }
         }
-        // Hosts flush a composition when focus moves or they insert text themselves, so what follows is rarely the next word of the same phrase.
+        // 宿主在焦点移动或自行插入文本前 flush 组字，后面很少是同一词组的下一个字：先关闭打开的
+        // 五笔累积段（凑满阈值即落库），拼音 pick 的 `last_pick` 照旧丢弃。
+        self.close_open_wubi_run();
         self.chain.last_pick = None;
         result
     }
 
     /// 选中第 `index` 条并上屏或推进组字。光标后编辑生效时先交给它（`commit_caret_edit`）。
     pub(super) fn commit(&mut self, index: usize) -> KeyResult {
+        if let Some((_, rows)) = &self.glide_candidates {
+            let Some(row) = rows.get(index) else {
+                // 结束组字允许无效索引回落原文，不能让 finish 的循环停在同一笔上。
+                let text = self.raw_with_cases().to_owned();
+                self.reset_composition();
+                self.chain.reset();
+                return KeyResult::committed(text);
+            };
+            let mut text = row.word.clone();
+            let english = text.as_bytes().last().is_some_and(u8::is_ascii_alphabetic);
+            self.glide_prefers_english = Some(english);
+            if english {
+                text.push(' ');
+            }
+            self.reset_composition();
+            self.chain.reset();
+            return KeyResult::committed(text);
+        }
         if self.caret_edit.active && self.conversion.is_none() && self.date_time_menu_page.is_none()
         {
             if let Some(result) = self.commit_caret_edit(index) {
@@ -213,9 +242,13 @@ impl InputSession {
         };
         if self.local_mode != LocalInputMode::None {
             let text = self
-                .candidates()
-                .get(index)
-                .map(|item| item.word.to_string());
+                .clipboard_commit_text(index)
+                .map(str::to_owned)
+                .or_else(|| {
+                    self.candidates()
+                        .get(index)
+                        .map(|item| item.word.to_string())
+                });
             let diagnostic = self
                 .ranking_index(index)
                 .and_then(|learn_index| self.learn_candidate(learn_index));
@@ -240,14 +273,35 @@ impl InputSession {
                 return KeyResult::committed(text);
             };
             let text = candidate.word.clone();
+            let key = candidate.canonical_pinyin.clone();
+            let dictionary_word = self.engine.cantonese_dictionary_word(&key, &text);
+            let cantonese_row = is_cantonese_row(candidate);
             let end = candidate.pinyin.len();
-            if self.engine.select_cantonese_end(end) {
+            // 组句标记和调频都在拿走这一段之前取：拿走后候选换成剩下那段的。
+            let pick = CantonesePick {
+                key: &key,
+                word: &dictionary_word,
+                cantonese_row,
+                composed: cantonese_row && self.engine.cantonese_row_is_composed(&key, &text),
+            };
+            let mut diagnostic = self.learn_cantonese_frequency(index, &pick);
+            let composing = self.engine.select_cantonese_end(end);
+            if let Some(phrase_diagnostic) = self.note_cantonese_piece(&pick, composing) {
+                diagnostic.get_or_insert(phrase_diagnostic);
+            }
+            if composing {
                 self.update_mixed_candidates();
             } else {
                 self.reset_composition();
             }
-            self.chain.reset();
-            return KeyResult::committed(text);
+            if cantonese_row {
+                if let Some(context_diagnostic) = self.record_prediction_word(&text, composing) {
+                    diagnostic.get_or_insert(context_diagnostic);
+                }
+            } else {
+                self.chain.reset();
+            }
+            return committed(Some(text.to_string()), diagnostic);
         }
         if self.korean_rules_apply() || self.vietnamese_rules_apply() || self.tibetan_rules_apply()
         {
@@ -304,6 +358,8 @@ impl InputSession {
         };
         let Some(selected) = selected else {
             self.record_context_into(&mut diagnostic, None, false, false);
+            // 无选中上屏（回车交原文等）收尾打开的五笔累积段，再照旧丢弃。
+            self.close_open_wubi_run();
             self.chain.last_pick = None;
             self.reset_composition();
             return committed(text, diagnostic);
@@ -314,13 +370,35 @@ impl InputSession {
             selected.source.is_generated_or_fallback() && !selected.canonical_pinyin.is_empty();
         let follows_pinyin =
             self.candidates_follow_pinyin() || selected.scheme == SchemeType::Quanpin;
-        if !((has_dictionary_reading || has_generated_reading)
+        // 混输拆出来的英文段行（`AI`、`docker`）只回答当前串开头那一段：它不是整句混合行，
+        // 选中后按 `pinyin` 的长度继续组字，剩余输入重新查询。整句混合行的 `pinyin` 是整段，
+        // 长度相等，不走这里，仍旧整段上屏。
+        let has_mixed_segment = selected.source == CandidateSource::Multilingual
+            && selected.canonical_pinyin.is_empty()
+            && !selected.pinyin.is_empty()
+            && self.engine.request().raw_input.len() > selected.pinyin.len();
+        if !((has_dictionary_reading || has_generated_reading || has_mixed_segment)
             && self.local_mode == LocalInputMode::None
             && !self.dedicated_english
             && follows_pinyin)
         {
+            // 先拿走五笔累积段，避免记词序时清链丢掉它；下方把它放回，再续段或收尾。
+            let open_wubi_run = self.chain.last_pick.take();
             self.record_context_into(&mut diagnostic, Some(&selected), false, false);
-            self.chain.last_pick = None;
+            let wubi_run_word = self
+                .wubi_run_material(&selected)
+                .then(|| selected.word.clone());
+            if let Some(word) = wubi_run_word {
+                self.chain.last_pick = open_wubi_run;
+                if let Some(run_diagnostic) = self.note_wubi_pick(&word, self.steady_now()) {
+                    diagnostic.get_or_insert(run_diagnostic);
+                }
+            } else {
+                // 上屏的不构成五笔片段（非汉字的五笔行、表情、快捷短语等）：把上面取走的累积段放回去收尾计数再清，直接清会让整段无声丢掉。
+                self.chain.last_pick = open_wubi_run;
+                self.close_open_wubi_run();
+                self.chain.last_pick = None;
+            }
             self.reset_composition();
             return committed(text, diagnostic);
         }
@@ -360,6 +438,8 @@ impl InputSession {
                 canonical_pinyin: transition.selected_canonical_pinyin.clone(),
                 word: selected.word.to_string(),
                 committed_at: self.steady_now(),
+                pieces: Vec::new(),
+                overflowed: false,
             });
         // Recording the context has already ended the chain for a commit that does not follow the previous one.
         if opens_composition {
@@ -405,6 +485,19 @@ impl InputSession {
         self.reset_commit_context();
     }
 
+    /// 五笔原生上屏能否作为累积造词的片段：五笔方案的原生候选、本地模式关、学习与个人上下文开、
+    /// 全汉字且 1..=12 字（`MAX_WUBI_RUN_CHARS`）。混输里拼音来的候选由拼音路径处理，不进这里。
+    pub(super) fn wubi_run_material(&self, item: &WordItem) -> bool {
+        self.is_wubi()
+            && Self::is_wubi_native_candidate(item)
+            && self.local_mode == LocalInputMode::None
+            && !self.dedicated_english
+            && self.learning_enabled
+            && self.personal_context_enabled
+            && is_all_han(&item.word)
+            && (1..=super::learning::MAX_WUBI_RUN_CHARS).contains(&count_utf8_chars(&item.word))
+    }
+
     /// Store a phrase under a complete quanpin key. Quanpin and shuangpin share the canonical dictionary, so the key never goes back through a shuangpin profile (input_session_composition.cpp:522-536).
     pub(super) fn store_user_phrase_from_canonical_pinyin(
         &mut self,
@@ -413,7 +506,13 @@ impl InputSession {
     ) -> Result<()> {
         self.canonical_phrase_engine()
             .create_word_from_canonical_pinyin(pinyin, word)?;
-        if crate::user_dictionary::wubi_learning::learn(&self.paths, word)? {
+        let wubi = self.engine.wubi_input_options();
+        if crate::user_dictionary::wubi_learning::learn(
+            &self.paths,
+            word,
+            wubi.profile,
+            wubi.wubi_phrase_placement,
+        )? {
             self.engine.reset_cache();
         }
         Ok(())

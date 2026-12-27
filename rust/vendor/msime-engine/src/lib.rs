@@ -31,6 +31,8 @@ pub mod hot;
 #[doc(hidden)]
 pub mod host;
 mod ime;
+#[cfg(test)]
+mod isolated_test;
 mod japanese;
 mod korean;
 pub use korean::KoreanLayout;
@@ -41,6 +43,7 @@ pub mod logging;
 pub mod multilingual;
 mod nine_key;
 mod nine_key_shuangpin;
+mod offensive_placement;
 #[doc(hidden)]
 pub mod ordering;
 mod paths;
@@ -84,27 +87,38 @@ pub use chinese_ime_lm::Reranker as SentenceReranker;
 pub fn ensure_user_journal(path: &std::path::Path) -> bool {
     user_dictionary::journal::ensure_user_database(path).is_ok()
 }
-pub use nine_key::KeyGrid;
+// 不拿来拼整句的粗俗词表：dict-builder 用同一个解析器读 msime-dictionary 的 `curation/offensive-words.txt`，用同一套查法出清洗报告。
+pub use lattice::offensive::{
+    parse_offensive_words, OffensiveEntry, OffensiveWords, EMBEDDED_OFFENSIVE_WORDS,
+};
+pub use local::command::{
+    format_clipboard_preview, CLIPBOARD_PREVIEW_MAX_UTF16, RESULT_LIMIT as COMMAND_RESULT_LIMIT,
+};
+pub use nine_key::{GridHelpcodeOp, KeyGrid};
 pub use paths::RuntimePaths;
 pub use pinyin::glide::{GlideKeyboard, GlidePoint};
 /// 宿主诊断/纠错分层用：整串输入是否能完整切分为合法全拼音节。
 pub use pinyin::segment::is_complete_pinyin_input;
-pub use punctuation::{BracketMarks, PunctuationMarks, QuoteMarks};
-pub use session::{Clock, Session, SessionOptions, SessionSnapshot};
+pub use punctuation::{
+    BracketMarks, PreservedEnglish, PunctuationMarks, QuoteMarks, PRESERVABLE_ENGLISH,
+};
+pub use session::{Clock, HelpcodeTrigger, Session, SessionOptions, SessionSnapshot};
 pub use types::{
     autocorrect_type, fuzzy_rule, request_autocorrect_mask, request_autocorrect_mask_for,
-    CandidateEdge, CandidateSource,
-    Command, CommandTableEntry, CommandTranslationQuery, EnglishInputOptions, FirstPageRows,
-    FrequencyAdjustmentMode, FrequencyAdjustmentOptions, FuzzyPinyinOptions, KeyResult,
-    LocalInputMode, LocalModeOptions, MentionEntry, MixedExpressiveOptions, NineKeyShuangpinKind,
-    NineKeyShuangpinTable, OnlineInputMode, OnlineQuery, PersonalDictionaryEntry,
-    PersonalDictionaryKind, PluginCommand, PluginCommandQuery, QueryRequest, QuickPhraseEntry, SchemeSet,
-    SchemeType, SentenceAssociationOptions, ShuangpinCustomTable, ShuangpinHelpcodeModes,
-    ShuangpinProfileKind, SyllableHelpcode, WordItem, WubiInputOptions, WubiProfileKind,
+    request_autocorrect_mask_with_missing_extra, CandidateEdge, CandidateSource,
+    ClipboardCommandQuery, ClipboardCommandRow, Command, CommandTableEntry,
+    CommandTranslationQuery, EnglishInputOptions, FirstPageRows, FrequencyAdjustmentMode,
+    FrequencyAdjustmentOptions, FuzzyPinyinOptions, KeyResult, LocalInputMode, LocalModeOptions,
+    MentionEntry, MixedExpressiveOptions, NineKeyShuangpinKind, NineKeyShuangpinTable,
+    OnlineInputMode, OnlineQuery, PersonalDictionaryEntry, PersonalDictionaryKind, PluginCommand,
+    PluginCommandQuery, QueryRequest, QuickPhraseEntry, SchemeSet, SchemeType,
+    SentenceAssociationOptions, ShuangpinCustomTable, ShuangpinHelpcodeModes,
+    ShuangpinProfileKind, SyllableHelpcode, TextConversion, WordItem, WubiInputOptions,
+    WubiPhrasePlacement, WubiProfileKind,
     DEFAULT_FIRST_PAGE_ROWS,
 };
 // 辅助码表：`SessionOptions::helpcode_table` 与 `Session::set_helpcode_table` 收的就是它，宿主自己读表（辅助码表插件、没有文件系统的网页）时用这几项。
-pub use helpcode::{load_helpcode_keymap, HelpcodeKeymap, SharedKeymap};
+pub use helpcode::{load_helpcode_keymap, load_helpcode_keymap_in, HelpcodeKeymap, SharedKeymap};
 // 用户自定义的 26 键双拼表（`SessionOptions::shuangpin_custom_profile`）的校验：宿主在把表交给会话之前先校验，不合法就不要传。设置页编辑表用的辅助函数（内置表作起点、不留存的校验）是产品胶水，在 `host` 里。
 pub use shuangpin::custom::{
     validate_custom_profile as validate_shuangpin_custom_profile,
@@ -122,6 +136,13 @@ pub use user_dictionary::bundled::{
 };
 pub use user_dictionary::generation::{prepare_runtime_paths, prepare_runtime_paths_for};
 pub use user_dictionary::journal::quarantine_corrupt_journal;
+pub use user_dictionary::learning_sync::{
+    advance_learning_sync_clock, carry_learning_sync_clock, carry_learning_sync_state,
+    merge_learning_sync_state, read_learning_sync, stream_learning_sync_state, write_learning_sync,
+    write_selected_learning_sync, LearningSyncExport, LearningSyncMerge, LearningSyncRead,
+    LearningSyncReadError, LearningSyncRecord, LearningSyncState, MAX_LEARNING_SYNC_RECORDS,
+    MAX_LEARNING_SYNC_TIMESTAMP, MAX_LEARNING_SYNC_WEIGHT,
+};
 pub use user_dictionary::personal::{
     edit_personal_dictionary, personal_dictionary_entries, validate_personal_dictionary_entry,
     PersonalDictionaryPage,
@@ -136,6 +157,7 @@ pub use wubi::code::phrase_code as wubi_phrase_code;
 
 pub use local::command::{valid_plugin_argument, EXTENDED_ARGUMENT_SYMBOLS};
 pub use local::date_time::LocalDateTime;
+pub use local::quick_phrase::{expand_quick_phrase, QuickPhraseExpansion};
 pub use local::url;
 
 /// Create or migrate an `msime-english.db` to the schema the engine reads. Fixtures without one need it; `prepare_runtime_paths` copies both dictionaries.

@@ -9,9 +9,13 @@ use super::LocalQueryResult;
 use crate::diagnostics;
 use crate::types::{CandidateSource, QuickPhraseEntry, WordItem};
 
+mod expansion;
+pub use expansion::{expand_quick_phrase, QuickPhraseExpansion};
+
 pub const RESULT_LIMIT: usize = 100;
 /// 宿主短语表最多保留的行数，多出的按启用顺序丢弃。
-pub const TABLE_LIMIT: usize = 8192;
+// 覆盖宿主允许同时启用的 16 个包，每包至多 2,000 行。
+pub const TABLE_LIMIT: usize = 32_000;
 /// 宿主短语的编码长度上限。
 pub const KEY_LIMIT: usize = 32;
 /// 宿主短语文本的 UTF-16 长度上限，与 Windows 候选管道的文本字段一致（`CandidateTextMaxLength`）。
@@ -158,6 +162,9 @@ fn usable_entry(entry: &QuickPhraseEntry) -> bool {
         && !entry.text.trim().is_empty()
         && entry.text.encode_utf16().count() <= TEXT_UTF16_LIMIT
         && !entry.text.chars().any(char::is_control)
+        && entry
+            .position
+            .is_none_or(|position| (1..=RESULT_LIMIT).contains(&usize::from(position)))
 }
 
 /// K 模式的结果：先是数据库行（内置与用户自己的，顺序不变），再接上编码以 `prefix` 开头的宿主短语行；文本已经出现过的跳过，总数不超过 `RESULT_LIMIT`。数据库不可用时照样给出宿主短语行，并保留原来的诊断。`table` 必须先经过 [`usable_quick_phrase_table`]。
@@ -309,6 +316,7 @@ mod tests {
         QuickPhraseEntry {
             key: key.into(),
             text: text.into(),
+            position: None,
         }
     }
 

@@ -44,6 +44,8 @@ pub enum Command {
     ConversionLeft = 13,
     /// 整句改字的光标右移一个字（`crate::types::Command::ConversionRight`）。
     ConversionRight = 14,
+    /// 无组字时按独立入口打开快捷短语，不依赖 Shift 入口总开关。
+    EnterQuickPhrase = 15,
 }
 
 /// 当前唯一混合候选的输入身份及语言分段，不随候选下标建立平行向量。
@@ -73,6 +75,12 @@ pub struct EngineSnapshot {
     pub nine_key_single_character: bool,
     /// `SessionSnapshot::nine_key_strokes`.
     pub nine_key_strokes: String,
+    /// `SessionSnapshot::grid_helpcode_available`.
+    pub grid_helpcode_available: bool,
+    /// `SessionSnapshot::grid_helpcode_display`.
+    pub grid_helpcode_display: String,
+    /// `SessionSnapshot::grid_helpcode_constrained`：候选是网格辅助码筛过的，runtime 不再跨行重排。
+    pub grid_helpcode_constrained: bool,
     /// 这次组字是在九宫格（九键或 14 键）里打的，见 [`crate::Session::grid_composing`]。`key_grid` 开着时硬件键盘的字母照样走全拼 26 键，这一项分得清两者。
     pub grid_composing: bool,
     /// 当前方案是双拼，且韵母或零声母编码用 `;` 作第二键：宿主把 `;` 当作字母键送给 Engine。字段名沿用微软双拼，是宿主已经在读的契约。
@@ -86,6 +94,10 @@ pub struct EngineSnapshot {
     pub display_reading: String,
     pub editing_text: String,
     pub caret_position: usize,
+    /// 辅助码前导键在等辅助码时它在 `editing_text` 里的位置（`SessionSnapshot::helpcode_trigger`），`preedit` 已经带着它；宿主画 `editing_text` 时把 `key` 插在 `position` 处，光标随之后移。
+    pub helpcode_trigger: Option<crate::HelpcodeTrigger>,
+    /// 组字光标在 `preedit` 里的位置，按 Unicode 标量计：`caret_position` 是 `editing_text` 里的偏移，而 `preedit` 可能是分词或展开过的拼写（全拼 `ni'hao`、双拼「拼音分词」的 `shi'shi`），宿主画 `preedit` 时用这一项放光标，不要拿 `caret_position` 去数 `preedit` 的字母。两者没有可靠对应时在 `preedit` 末尾（见 `preedit_caret.rs`）。
+    pub preedit_caret: usize,
     pub segment_raw_boundaries: Vec<u64>,
     pub candidates: Vec<String>,
     pub candidate_codes: Vec<String>,
@@ -101,6 +113,8 @@ pub struct EngineSnapshot {
     pub candidate_answers_key: Vec<bool>,
     /// 与候选同步排列的词网格逐字评分证据；非词网格行为空，证据缺失或长度不符时沿用原模型决策。
     pub candidate_static_evidence: Vec<Option<crate::ordering::StaticEvidence>>,
+    /// 与候选同步排列：九宫格标出的窄裁决点（`ordering::CONTEST_*`，见 `SessionSnapshot::candidate_contest`）。一行都没有标记时为空。
+    pub candidate_contest: Vec<u8>,
     /// 与候选同步排列：这一行是 26 键双拼按触点计过价、落点支持留在引擎座位上的纠错整句（`WordItem::touch_supported`），runtime 不把它当作次选读法挪到表尾（`ordering::runner_up_order_with`）。一行都没有时为空，没有触点的请求（桌面、实体键盘）永远为空；按行而不是按整张表，因为同一张表里别的纠错行（模糊音替代读法按平面表查出的）没过落点的闸。
     pub candidate_touch_supported: Vec<bool>,
     /// 与候选同步排列：这一行是按首选规则坐上第一位的双拼触点纠错（`WordItem::confident_correction`），视图据此给它标 `Candidate::confident_correction`，宿主画强调色、读屏念「已纠正」。一行都没有时为空，没有触点的请求永远为空；本地模式和专用英文下也为空。
@@ -173,9 +187,41 @@ impl Session {
 }
 
 impl Session {
+    /// 选中联想词后是否停止续词，见 [`crate::Session::set_prediction_once`]。
+    pub fn set_prediction_once(&mut self, once: bool) {
+        self.inner.set_prediction_once(once);
+    }
+
     /// 隐私输入立即关闭联想，不等待会话按偏好重建。
     pub fn set_prediction_allowed(&mut self, allowed: bool) {
         self.inner.set_prediction_allowed(allowed);
+    }
+
+    /// 联想的词库续写多取一池留给模型排序，同 [`crate::Session::set_prediction_pool`]。
+    pub fn set_prediction_pool(&mut self, enabled: bool) {
+        self.inner.set_prediction_pool(enabled);
+    }
+
+    /// 拼整句时给前缀打分的模型，同 [`crate::Session::set_sentence_scorer`]。
+    pub fn set_sentence_scorer(
+        &mut self,
+        scorer: Option<std::sync::Arc<dyn crate::ordering::SentenceScorer>>,
+    ) {
+        self.inner.set_sentence_scorer(scorer);
+    }
+
+    /// 整句读法条数下限，同 [`crate::Session::set_sentence_pool`]。
+    pub fn set_sentence_pool(&mut self, paths: usize) {
+        self.inner.set_sentence_pool(paths);
+    }
+
+    /// 按模型给刚上屏之后的联想排序，同 [`crate::Session::order_prediction`]。
+    pub fn order_prediction(
+        &mut self,
+        scorer: &mut dyn crate::ordering::CandidateScorer,
+        before: &str,
+    ) -> bool {
+        self.inner.order_prediction(scorer, before)
     }
 
     /// 换掉会话读的单调时钟和本地墙钟，同 [`crate::Session::set_clock`]。只给评测和测试用，宿主不调：`typing_sim` 按模拟的打字节奏推进时钟，个人学习的 3 s / 8 s / 10 s 窗口和行内日期时间行才不随机器快慢、负载高低和运行的日子变化。
@@ -184,8 +230,19 @@ impl Session {
     }
 
     pub fn new(options: &EngineOptions) -> Result<Session> {
-        // The C++ ran `options_for` a second time only to read the profile name back (bridge.cpp:430); that rerun recopied the same sidecar, so one mapping is enough. The bridge also loaded a second copy of the helpcode table only to annotate (bridge.cpp:431-435); the annotation now reads the table the core session filters with.
-        let inner = crate::session::Session::new(session_options(options)?)?;
+        Self::new_with_quanpin_autocorrect_types(options, None)
+    }
+
+    /// 创建会话时传入全拼的独立纠错位；缺省保留原有的两个开关读法。
+    pub fn new_with_quanpin_autocorrect_types(
+        options: &EngineOptions,
+        quanpin_autocorrect_types: Option<u32>,
+    ) -> Result<Session> {
+        // 只转换一次选项和辅助码表，候选注释读取核心会话实际用于筛选的同一份表。
+        let inner = crate::session::Session::new_with_quanpin_autocorrect_types(
+            &session_options(options)?,
+            quanpin_autocorrect_types,
+        )?;
         Ok(Session {
             inner,
             options: options.clone(),
@@ -237,6 +294,13 @@ impl Session {
                     conversion,
                 })
         });
+        let segment_raw_boundaries = self.inner.segment_raw_boundaries();
+        let preedit_caret = preedit_caret::preedit_caret(
+            &value.editing_text,
+            &value.preedit,
+            value.caret_position,
+            &segment_raw_boundaries,
+        );
         let mut output = EngineSnapshot {
             prediction: value.prediction,
             local_mode: value.local_mode.name().to_owned(),
@@ -248,6 +312,9 @@ impl Session {
             nine_key_reading: value.nine_key_reading,
             nine_key_single_character: value.nine_key_single_character,
             nine_key_strokes: value.nine_key_strokes,
+            grid_helpcode_available: value.grid_helpcode_available,
+            grid_helpcode_display: value.grid_helpcode_display,
+            grid_helpcode_constrained: value.grid_helpcode_constrained,
             grid_composing: self.inner.grid_composing(),
             microsoft_shuangpin: self.microsoft_shuangpin(),
             shuangpin_profile: self.inner.shuangpin_layout().kind.name().to_owned(),
@@ -260,9 +327,9 @@ impl Session {
             },
             editing_text: value.editing_text,
             caret_position: value.caret_position,
-            segment_raw_boundaries: self
-                .inner
-                .segment_raw_boundaries()
+            helpcode_trigger: value.helpcode_trigger,
+            preedit_caret,
+            segment_raw_boundaries: segment_raw_boundaries
                 .into_iter()
                 .map(|boundary| boundary as u64)
                 .collect(),
@@ -278,6 +345,11 @@ impl Session {
             candidate_corrected: Vec::with_capacity(count),
             candidate_answers_key: Vec::with_capacity(count),
             candidate_static_evidence: Vec::with_capacity(count),
+            candidate_contest: if value.candidate_contest.len() == count {
+                value.candidate_contest
+            } else {
+                Vec::new()
+            },
             candidate_touch_supported: if touch_supported {
                 Vec::with_capacity(count)
             } else {
@@ -295,6 +367,11 @@ impl Session {
             caret_edit_suffix: value.caret_edit_suffix,
             caret_edit_prefix: value.caret_edit_prefix,
         };
+        // 五笔反查只服务五笔方案：混输拼音的候选虽然来自全拼，也一样附上五笔码；全拼和双拼方案本身不显示，那里的注释位留给辅助码和纠错提示。
+        let wubi_reverse_codes = value.local_mode == LocalInputMode::None
+            && !value.dedicated_english
+            && value.scheme == SchemeType::Wubi;
+        let wildcard_query = wubi_reverse_codes && self.inner.wubi_wildcard_query_active();
         let mut annotations = value.candidate_annotations.into_iter();
         for (index, candidate) in value.candidates.into_iter().enumerate() {
             let mut annotation = annotations
@@ -309,15 +386,13 @@ impl Session {
                     annotation = compute_helpcodes(&candidate.word, uppercase_all, keymap);
                 }
             }
-            // 五笔反查只服务五笔方案：混输拼音的候选虽然来自全拼，也一样附上五笔码；全拼和双拼方案本身不显示，那里的注释位留给辅助码和纠错提示。
-            if value.local_mode == LocalInputMode::None
-                && !value.dedicated_english
-                && value.scheme == SchemeType::Wubi
-                && matches!(
-                    candidate.scheme,
-                    SchemeType::Quanpin | SchemeType::Shuangpin | SchemeType::Wubi
-                )
-            {
+            // 用户关掉「候选显示剩余编码」（`wubi_reverse_code` 为 false）时，五笔原生候选不附：宿主在没有剩余编码时退回显示这条注释，附了就成了关掉开关后剩余编码换成完整编码（#10790）。拼音来的候选（混输拼音和 `z` 临时拼音反查）照旧附：那是用拼音查五笔码的反查，不是剩余编码，开关打开时宿主也从来不给它们算剩余编码，而混输打开时没有 `z` 反查，打字时只剩这一条查码路径。`z` 通配查出的五笔候选也照旧附：用户正是不知道 `z` 那一位是什么才用通配，完整码就是答案；键入的码不是它的前缀，开关打开时宿主同样算不出剩余编码；通配打开时 `z` 反查也停用了。
+            let reverse_code = match candidate.scheme {
+                SchemeType::Wubi => self.options.wubi_reverse_code || wildcard_query,
+                SchemeType::Quanpin | SchemeType::Shuangpin => true,
+                _ => false,
+            };
+            if wubi_reverse_codes && reverse_code {
                 let code = self.candidate_wubi_code_for_display_item(index, &candidate);
                 if let Some(code) = code {
                     if !annotation.contains(code) {
@@ -327,6 +402,20 @@ impl Session {
                         annotation.push_str(code);
                     }
                 }
+            }
+            // 候选自己的词典键已补全末音节，也保留粤语双拼展开后的音节边界。
+            // 原始按键仍留在 code，避免把显示用读音写进上屏或学习路径。
+            if self.options.cantonese_reading
+                && value.scheme == SchemeType::Cantonese
+                && value.local_mode == LocalInputMode::None
+                && !value.dedicated_english
+                && candidate.scheme == SchemeType::Cantonese
+                && !candidate.canonical_pinyin.is_empty()
+            {
+                if !annotation.is_empty() {
+                    annotation.push(' ');
+                }
+                annotation.push_str(&candidate.canonical_pinyin);
             }
             output.candidate_annotations.push(annotation);
             output.candidate_sources.push(candidate.source as u8);
@@ -385,6 +474,26 @@ impl Session {
 
     pub fn reset_cache(&mut self) {
         self.inner.reset_cache();
+    }
+
+    /// 按现在的整句池和整句打分器重解当前组字，同 [`crate::Session::recompute_candidates`]。
+    pub fn recompute_candidates(&mut self) {
+        self.inner.recompute_candidates();
+    }
+
+    /// 把在线行（宿主来源码 2 = 云候选、3 = AI 候选，同 `EngineSnapshot::candidate_sources`）照原样放回当前组字的候选，不再核对查询；别的来源忽略。runtime 的停顿重解换整句打分器时，引擎清掉了缓存里的在线行，而宿主不会为同一个查询再取一次，重解前从视图里记下、重解后用它放回。
+    pub fn restore_online_rows(&mut self, rows: &[(String, u8)]) {
+        let rows: Vec<(String, CandidateSource)> = rows
+            .iter()
+            .filter_map(|(word, source)| {
+                CandidateSource::from_u8(*source)
+                    .filter(|source| source.is_online())
+                    .map(|source| (word.clone(), source))
+            })
+            .collect();
+        if !rows.is_empty() {
+            self.inner.restore_online_rows(&rows);
+        }
     }
 
     /// Remove cached rows for one online provider (host source 0 = cloud, 1 = AI).
@@ -466,6 +575,7 @@ impl Session {
                         .helpcode_fallback_resources
                         .as_deref()
                         .map(Path::new),
+                    self.options.custom_helpcode_root.as_deref().map(Path::new),
                 )
                 .unwrap_or_else(|error| {
                     crate::logging::warn(format_args!(
@@ -548,6 +658,25 @@ impl Session {
         self.inner.apply_plugin_command_rows(query, rows)
     }
 
+    /// 内置剪贴板指令需要宿主查询历史的那一次。
+    pub fn clipboard_command_query(&self) -> Option<crate::ClipboardCommandQuery> {
+        self.inner.clipboard_command_query()
+    }
+
+    /// 将宿主筛选好的剪贴板行放到 `/` 列表前面；过期的查询返回 false。
+    pub fn apply_clipboard_command_rows(
+        &mut self,
+        query: &crate::ClipboardCommandQuery,
+        rows: &[crate::ClipboardCommandRow],
+    ) -> bool {
+        self.inner.apply_clipboard_command_rows(query, rows)
+    }
+
+    /// 第 `index` 条候选对应的剪贴板完整原文。
+    pub fn clipboard_commit_text(&self, index: usize) -> Option<&str> {
+        self.inner.clipboard_commit_text(index)
+    }
+
     /// False for an unavailable query or a source other than 0 (cloud) and 1 (AI).
     pub fn apply_online_candidate(
         &mut self,
@@ -585,6 +714,11 @@ impl Session {
     /// 由引擎判断第五码是否继续混输拼音，宿主不复制读音规则。
     pub fn wubi_pinyin_continues(&self, value: u8, shift: bool) -> bool {
         self.inner.wubi_pinyin_continues(value, shift)
+    }
+
+    /// 第五码顶字关掉、混输开着时，让下一个字母并进混输串；见 `Session::allow_wubi_mixed_extension`。
+    pub fn allow_wubi_mixed_extension(&mut self) -> bool {
+        self.inner.allow_wubi_mixed_extension()
     }
 
     /// 五笔拼音混输开着时，顶字关掉才有地方容纳第五个字母。
@@ -627,7 +761,7 @@ impl Session {
         Ok(())
     }
 
-    /// 14 键的一键，见 [`crate::Session::grid_key`]；不是当前网格的字母时不处理，状态不变。
+    /// 网格字母键，见 [`crate::Session::grid_key`]；全拼九键只接受大写精确字母。
     pub fn grid_key(&mut self, letter: u8) -> Result<EngineResult> {
         Ok(result_for(self.inner.grid_key(letter)))
     }
@@ -641,9 +775,40 @@ impl Session {
         Ok(result_for(self.inner.glide(keyboard, points)))
     }
 
+    /// 见 [`crate::Session::glide_with_final_key`]。
+    pub fn glide_with_final_key(
+        &mut self,
+        keyboard: &GlideKeyboard,
+        semicolon: (f32, f32),
+        points: &[GlidePoint],
+    ) -> Result<EngineResult> {
+        Ok(result_for(
+            self.inner.glide_with_final_key(keyboard, semicolon, points),
+        ))
+    }
+
+    /// 可选的中英混合滑行；共享内核持有候选与选词状态。
+    pub fn bilingual_glide(
+        &mut self,
+        keyboard: &GlideKeyboard,
+        points: &[GlidePoint],
+    ) -> Result<EngineResult> {
+        Ok(result_for(self.inner.bilingual_glide(keyboard, points)))
+    }
+
+    /// 宿主编排不能替混合滑行选择默认候选。
+    pub fn requires_candidate_selection(&self) -> bool {
+        self.inner.requires_candidate_selection()
+    }
+
     /// Out of range is unhandled.
     pub fn choose_nine_key_spelling(&mut self, index: usize) -> Result<EngineResult> {
         Ok(result_for(self.inner.choose_nine_key_spelling(index)))
+    }
+
+    /// 见 [`crate::Session::grid_helpcode`]。
+    pub fn grid_helpcode(&mut self, op: crate::GridHelpcodeOp) -> Result<EngineResult> {
+        Ok(result_for(self.inner.grid_helpcode(op)))
     }
 
     /// 见 [`crate::Session::set_nine_key_filter`]。
@@ -660,6 +825,7 @@ impl Session {
     /// `CommitRaw` 与 `CommitRawWithoutLearning` 交给核心同名的命令：回车学英文词的策略在核心里（`SessionOptions::learn_typed_spellings_on_enter`，产品打开），门面只换编号。
     pub fn command(&mut self, command: Command) -> Result<EngineResult> {
         match command {
+            Command::EnterQuickPhrase => Ok(result_for(self.inner.enter_quick_phrase())),
             Command::CommitRawWithoutLearning => Ok(result_for(
                 self.inner
                     .command(crate::types::Command::CommitRawWithoutLearning),
@@ -806,6 +972,13 @@ fn online_request(
     Some((request, source))
 }
 
+#[path = "session/preedit_caret.rs"]
+mod preedit_caret;
+
 #[cfg(test)]
 #[path = "session/annotation_move_tests.rs"]
 mod annotation_move_tests;
+
+#[cfg(test)]
+#[path = "session/grid_annotation_tests.rs"]
+mod grid_annotation_tests;

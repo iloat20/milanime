@@ -29,7 +29,9 @@ class AutocorrectToggleV09161Test {
         val engine = rustSource("src/engine.rs")
         assertTrue(engine.contains("AUTOCORRECT_ENABLED: Cell<bool> = const { Cell::new(true) }"))
         assertTrue(engine.contains("pub fn set_autocorrect_enabled"))
-        assertTrue(engine.contains("if !AUTOCORRECT_ENABLED.with(|c| c.get())"))
+        assertTrue(engine.contains("if AUTOCORRECT_ENABLED.with(|c| c.get())"))
+        assertTrue(engine.contains("request_autocorrect_mask_with_missing_extra(true, true, true, true)"))
+        assertTrue(engine.contains("rules_from_engine_mask(engine_mask)"))
         val lib = rustSource("src/lib.rs")
         assertTrue(lib.contains("Java_com_milanime_NativeBridge_setAutocorrectEnabled"))
     }

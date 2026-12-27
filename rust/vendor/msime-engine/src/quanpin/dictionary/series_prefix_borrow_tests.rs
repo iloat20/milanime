@@ -1,5 +1,6 @@
 use super::*;
 use crate::ime::personal_rerank::allocations::count;
+use crate::isolated_test as isolation;
 use crate::quanpin::fixture::Fixture;
 
 // 冻结旧查询逐次复制主标记；预热后已有容量的测量另计一次节省。
@@ -38,7 +39,7 @@ impl QuanpinDictionary {
                 types,
                 || {
                     let segments = segments.get_or_insert_with(|| {
-                        resolve_cached_segments(segmentation_cache, raw, segmentation)
+                        resolve_cached_segments(segmentation_cache, raw, segmentation, types)
                     });
                     resolve_series_query(raw, segments, types)
                 },
@@ -68,7 +69,7 @@ impl QuanpinDictionary {
         self.drop_personal_scored_results();
         if self.series_cache.contains(&slot) {
             if self.database.database_changed() {
-                segments.get_or_insert_with(|| self.resolve_segments(raw, segmentation));
+                segments.get_or_insert_with(|| self.resolve_segments(raw, segmentation, types));
                 self.reset_cache();
             }
             if let Some(cached) = self.series_cache.get(&slot) {
@@ -76,7 +77,7 @@ impl QuanpinDictionary {
             }
         }
 
-        let segments = segments.unwrap_or_else(|| self.resolve_segments(raw, segmentation));
+        let segments = segments.unwrap_or_else(|| self.resolve_segments(raw, segmentation, types));
 
         let resolution = resolution.unwrap_or_else(|| {
             self.resolution_cache
@@ -273,7 +274,7 @@ fn exact_saving(
     if raw.is_empty() {
         return 0;
     }
-    let segments = dictionary.resolve_segments(raw, segmentation);
+    let segments = dictionary.resolve_segments(raw, segmentation, types);
     let resolution = &dictionary
         .resolution_cache
         .get_ref(&resolution_cache_hash(types, raw, segmentation))
@@ -298,6 +299,17 @@ fn exact_saving(
 
 #[test]
 fn full_series_preserves_prefix_bytes_and_saves_only_matching_nonempty_keys() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::full_series_preserves_prefix_bytes_and_saves_only_matching_nonempty_keys"
+        ),
+        assert_full_series_preserves_prefix_bytes_and_saves_only_matching_nonempty_keys,
+    )
+    .unwrap();
+}
+
+fn assert_full_series_preserves_prefix_bytes_and_saves_only_matching_nonempty_keys() {
     let fixture = fixture();
     for (raw, segmentation, pieces) in [
         ("ni", "ni", vec!["ni"]),
@@ -372,6 +384,17 @@ fn full_series_preserves_prefix_bytes_and_saves_only_matching_nonempty_keys() {
 
 #[test]
 fn full_exact_dispatch_counts_primary_literal_and_costlier_calls() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::full_exact_dispatch_counts_primary_literal_and_costlier_calls"
+        ),
+        assert_full_exact_dispatch_counts_primary_literal_and_costlier_calls,
+    )
+    .unwrap();
+}
+
+fn assert_full_exact_dispatch_counts_primary_literal_and_costlier_calls() {
     let fixture = fixture();
     let mut multiple_calls = false;
     let mut costlier_calls = false;
@@ -483,6 +506,17 @@ fn full_exact_dispatch_counts_primary_literal_and_costlier_calls() {
 
 #[test]
 fn invalidated_hot_series_rebuilds_and_keeps_longer_candidate_order() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::invalidated_hot_series_rebuilds_and_keeps_longer_candidate_order"
+        ),
+        assert_invalidated_hot_series_rebuilds_and_keeps_longer_candidate_order,
+    )
+    .unwrap();
+}
+
+fn assert_invalidated_hot_series_rebuilds_and_keeps_longer_candidate_order() {
     let fixture = fixture();
     fixture.insert("ni'hao", "合成次重", 1);
     fixture.insert("ni'hao'ma", "合成更重补全", 1000);

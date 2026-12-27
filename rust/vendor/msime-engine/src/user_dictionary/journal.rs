@@ -39,6 +39,7 @@ display TEXT NOT NULL DEFAULT '',\
 user_inserted INTEGER NOT NULL DEFAULT 0,\
 updated_at INTEGER NOT NULL DEFAULT(unixepoch()),\
 PRIMARY KEY(dictionary,key,value));\
+CREATE INDEX IF NOT EXISTS pinned_candidate_deleted_words ON user_dictionary_operations(value) WHERE dictionary='pinyin' AND operation='delete';\
 CREATE TABLE IF NOT EXISTS personal_dictionary_receipts( request_id TEXT PRIMARY KEY, payload TEXT NOT NULL);\
 CREATE TABLE IF NOT EXISTS candidate_selection_state(\
 context_key TEXT NOT NULL,entry_key TEXT NOT NULL,value TEXT NOT NULL,\
@@ -90,15 +91,15 @@ CREATE INDEX IF NOT EXISTS personal_trigram_word ON personal_trigram(word);\
 CREATE TABLE IF NOT EXISTS quick_phrase_slots(\
 code TEXT PRIMARY KEY,slot INTEGER NOT NULL CHECK(slot>=0));";
 
-/// J:96-102. A ranking change on a user word keeps `user_inserted = 1`, so the conflict branch leaves that column alone.
-pub(crate) const UPSERT_JOURNAL_SQL: &str = "INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,display) VALUES(?1,?2,?3,'upsert',?4,?5) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='upsert',weight=excluded.weight, display=excluded.display,updated_at=unixepoch()";
+/// J:96-102。调频保留用户词标记；本机修改在已有逻辑时间后递增，并封顶 2⁴⁰。
+pub(crate) const UPSERT_JOURNAL_SQL: &str = "INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,display,updated_at) VALUES(?1,?2,?3,'upsert',?4,?5,min(max(unixepoch(),COALESCE((SELECT reset_floor FROM main.learning_sync_clock WHERE singleton=1),0)+1),1099511627776)) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='upsert',weight=excluded.weight, display=excluded.display,updated_at=min(max(excluded.updated_at,min(updated_at,1099511627776)+1),1099511627776)";
 
-/// J:547-559.
-const USER_INSERT_SQL: &str = "INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,display,user_inserted) VALUES(?1,?2,?3,'upsert',?4,?5,1) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='upsert',weight=excluded.weight, display=excluded.display,user_inserted=1,updated_at=unixepoch()";
+/// J:547-559。用户词也保留原身份的逻辑时间。
+const USER_INSERT_SQL: &str = "INSERT INTO user_dictionary_operations(dictionary,key,value,operation,weight,display,user_inserted,updated_at) VALUES(?1,?2,?3,'upsert',?4,?5,1,min(max(unixepoch(),COALESCE((SELECT reset_floor FROM main.learning_sync_clock WHERE singleton=1),0)+1),1099511627776)) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='upsert',weight=excluded.weight, display=excluded.display,user_inserted=1,updated_at=min(max(excluded.updated_at,min(updated_at,1099511627776)+1),1099511627776)";
 
-/// J:583-596, run against `schema` (`main` on the journal connection, the attach alias on a dictionary connection). `user_inserted` is preserved on conflict: removing a user's own word still records that it was theirs.
+/// J:583-596。`schema` 为内部固定别名；删词保留用户来源，并推进该身份的逻辑时间。
 pub(crate) fn tombstone_sql(schema: &str) -> String {
-    format!("INSERT INTO {schema}.user_dictionary_operations(dictionary,key,value,operation) VALUES(?1,?2,?3,'delete') ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='delete',weight=0,display='', updated_at=unixepoch()")
+    format!("INSERT INTO {schema}.user_dictionary_operations(dictionary,key,value,operation,updated_at) VALUES(?1,?2,?3,'delete',min(max(unixepoch(),COALESCE((SELECT reset_floor FROM {schema}.learning_sync_clock WHERE singleton=1),0)+1),1099511627776)) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='delete',weight=0,display='', updated_at=min(max(excluded.updated_at,min(updated_at,1099511627776)+1),1099511627776)")
 }
 
 /// Bumped by `close_cached_journals`; a connection opened under an older value closes when its operation ends instead of being kept.
@@ -450,7 +451,7 @@ fn open_uncached(path: &Path) -> Result<JournalConnection> {
     })
 }
 
-/// Every `CREATE ... IF NOT EXISTS` of J:114-154 and NS:156-167, the `user_inserted` column check, then `PRAGMA user_version = 4` (informational only).
+/// 补齐日志表、`user_inserted`、完整候选和学习时间下限，最后写仅供说明的 `user_version = 4`。
 pub fn ensure_schema(connection: &Connection) -> Result<()> {
     connection.execute_batch(SCHEMA_SQL)?;
     let has_user_inserted = {
@@ -470,7 +471,10 @@ pub fn ensure_schema(connection: &Connection) -> Result<()> {
             "ALTER TABLE user_dictionary_operations ADD COLUMN user_inserted INTEGER NOT NULL DEFAULT 0",
         )?;
     }
-    // Informational only: nothing reads it, and every table is created with IF NOT EXISTS, so an older engine that writes its own number back simply ignores the tables it does not know (J:177-178).
+    super::position_state::ensure_schema(connection)?;
+    super::pin_state::ensure_schema(connection)?;
+    super::learning_floor::ensure_schema(connection)?;
+    // 版本号仅供说明，不作为迁移开关；旧引擎改写它时仍忽略不认识的表（J:177-178）。
     connection.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
     Ok(())
 }
@@ -482,11 +486,13 @@ pub fn ensure_user_database(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Drop ranking rows left by the old rebalance staircase so installer replay cannot bury shipped frequencies such as 先/xian under negative weights. The reference ignores this statement's result (J:528-531): replay skips those rows anyway, so a busy journal must not fail the operation that asked for the journal.
+/// Drop ranking rows left by the old rebalance staircase so installer replay cannot bury shipped frequencies such as 先/xian under negative weights. The reference ignores this statement's result (J:528-531): replay skips those rows anyway, so a busy journal must not fail the operation that asked for it.
+///
+/// 每个会话第一次写学习记录时都会走到这里，而几乎总是一行也不用删。没有合适的索引时 SQLite 经主键逐条回表看权重，几十万条的日志要读完整份，用户第一次按空格就卡在这里（#12586）。`stale_pinyin_upserts` 只收要删的那些行，平时是空的；`INDEXED BY` 是因为没有统计信息时规划器仍会选主键。建索引在每份日志上只做一次，按表顺序扫一遍。
 pub(crate) fn drop_stale_pinyin_upserts(connection: &Connection) {
-    let _ = connection.execute(
-        "DELETE FROM user_dictionary_operations WHERE dictionary='pinyin' AND operation='upsert' AND weight < 1",
-        [],
+    let _ = connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS stale_pinyin_upserts ON user_dictionary_operations(weight) WHERE dictionary='pinyin' AND operation='upsert' AND weight < 1;\
+         DELETE FROM user_dictionary_operations INDEXED BY stale_pinyin_upserts WHERE dictionary='pinyin' AND operation='upsert' AND weight < 1;",
     );
 }
 
@@ -674,6 +680,24 @@ pub fn is_user_inserted(
         .is_some_and(|inserted| inserted != 0)
 }
 
+/// 日志里有英文词 `key`（`english_words.word`）的 upsert 行：用户在个人词库里加过它，或者选它时调过它的权重，显示形式不论。中英混输的优先位置据此放行用户自己的词（`english::takes_priority_slot_or_own`）。没有日志或读取失败时答否，不建日志。
+pub(crate) fn has_english_upsert(user_db: &Path, key: &str) -> bool {
+    if key.is_empty() {
+        return false;
+    }
+    let Some(journal) = existing_journal(user_db) else {
+        return false;
+    };
+    journal
+        .prepare_cached(
+            "SELECT 1 FROM user_dictionary_operations WHERE dictionary=?1 AND key=?2 AND operation='upsert' LIMIT 1",
+        )
+        .and_then(|mut statement| {
+            statement.exists(params![PersonalDictionaryKind::English.journal_name(), key])
+        })
+        .unwrap_or(false)
+}
+
 /// 当前候选与有效的用户覆盖权重完全一致；没有日志或读取失败时不保护首选。
 pub(crate) fn has_matching_user_weight(
     user_db: &Path,
@@ -685,17 +709,35 @@ pub(crate) fn has_matching_user_weight(
     if key.is_empty() || value.is_empty() {
         return false;
     }
-    let Some(journal) = existing_journal(user_db) else {
-        return false;
-    };
-    journal
-        .prepare_cached(
-            "SELECT 1 FROM user_dictionary_operations WHERE dictionary=?1 AND key=?2 AND value=?3 AND operation='upsert' AND weight=?4",
-        )
-        .and_then(|mut statement| {
-            statement.exists(params![kind.journal_name(), key, value, weight])
-        })
-        .unwrap_or(false)
+    UserWeights::open(user_db, kind).is_some_and(|weights| weights.matches(key, value, weight))
+}
+
+/// 一次查询里逐行核对用户覆盖权重用的日志连接。整批候选共用它，不必每行重新检查路径、取连接。
+pub(crate) struct UserWeights {
+    journal: JournalConnection,
+    kind: PersonalDictionaryKind,
+}
+
+impl UserWeights {
+    /// 没有日志或打不开时为 `None`，不创建日志。
+    pub(crate) fn open(user_db: &Path, kind: PersonalDictionaryKind) -> Option<UserWeights> {
+        existing_journal(user_db).map(|journal| UserWeights { journal, kind })
+    }
+
+    /// 日志里有这个词条的 upsert 行，而且权重与候选当前的权重相同；读取失败时答否。
+    pub(crate) fn matches(&self, key: &str, value: &str, weight: i64) -> bool {
+        if key.is_empty() || value.is_empty() {
+            return false;
+        }
+        self.journal
+            .prepare_cached(
+                "SELECT 1 FROM user_dictionary_operations WHERE dictionary=?1 AND key=?2 AND value=?3 AND operation='upsert' AND weight=?4",
+            )
+            .and_then(|mut statement| {
+                statement.exists(params![self.kind.journal_name(), key, value, weight])
+            })
+            .unwrap_or(false)
+    }
 }
 
 /// A delete tombstone exists (J:611-621).
@@ -860,6 +902,41 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn user_weights_answer_a_batch_like_the_single_lookup() {
+        let dir = Dir::new();
+        let user_db = dir.journal();
+        let kind = PersonalDictionaryKind::Pinyin;
+        assert!(UserWeights::open(&user_db, kind).is_none());
+        assert!(!user_db.exists(), "只读的核对不创建日志");
+
+        upsert(&user_db, kind, "xing'qi", "星期", 900, "").unwrap();
+        upsert(&user_db, kind, "xing", "星", 500, "").unwrap();
+        tombstone(&user_db, kind, "xing", "星");
+        let weights = UserWeights::open(&user_db, kind).unwrap();
+        for (key, value, weight, expected) in [
+            ("xing'qi", "星期", 900, true),
+            ("xing'qi", "星期", 899, false),
+            ("xin'qi", "星期", 900, false),
+            ("xing", "星", 500, false),
+            ("", "星期", 900, false),
+            ("xing'qi", "", 900, false),
+        ] {
+            assert_eq!(
+                weights.matches(key, value, weight),
+                expected,
+                "{key} {value}"
+            );
+            assert_eq!(
+                has_matching_user_weight(&user_db, kind, key, value, weight),
+                expected
+            );
+        }
+        drop(weights);
+        let english = UserWeights::open(&user_db, PersonalDictionaryKind::English).unwrap();
+        assert!(!english.matches("xing'qi", "星期", 900));
+    }
+
     #[cfg(unix)]
     #[test]
     fn opening_a_journal_rejects_a_symlinked_path() {
@@ -1018,6 +1095,51 @@ mod tests {
             ),
             1
         );
+    }
+
+    /// #12586：清理旧行只查那几行，不随日志变大而读完整份。
+    #[test]
+    fn stale_row_cleanup_looks_up_only_the_stale_rows() {
+        let dir = Dir::new();
+        let journal = dir.journal();
+        ensure_user_database(&journal).unwrap();
+        let connection = Connection::open(&journal).unwrap();
+        let plan: String = connection
+            .query_row(
+                "EXPLAIN QUERY PLAN DELETE FROM user_dictionary_operations INDEXED BY stale_pinyin_upserts WHERE dictionary='pinyin' AND operation='upsert' AND weight < 1",
+                [],
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("stale_pinyin_upserts"), "{plan}");
+        // 只收要删的行：普通的调频行和别的词库种类都不进这个索引。
+        upsert(
+            &journal,
+            PersonalDictionaryKind::Pinyin,
+            "ni'hao",
+            "你好",
+            9,
+            "",
+        )
+        .unwrap();
+        upsert(&journal, PersonalDictionaryKind::Wubi, "a", "工", 0, "").unwrap();
+        upsert(
+            &journal,
+            PersonalDictionaryKind::Pinyin,
+            "xian",
+            "先",
+            -3,
+            "",
+        )
+        .unwrap();
+        let indexed: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM user_dictionary_operations INDEXED BY stale_pinyin_upserts WHERE dictionary='pinyin' AND operation='upsert' AND weight < 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexed, 1);
     }
 
     #[test]

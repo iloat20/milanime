@@ -376,7 +376,13 @@ pub(crate) fn build_abbrev_phrases(
     if let Some((_pred, cands)) = session.display_candidates_borrowed() {
         if !pure_initial {
             if let Some(first) = cands.first() {
-                if !first.word.is_empty()
+                // 只有词库真实整词才受保护；`你好比较` 这类由整句拼接出来的同音节候选
+                // 仍应允许合成层用 bigram/地名证据选出更合适的「你好北京」。
+                if matches!(first.source, CandidateSource::Database)
+                    && !first.sentence_association
+                    && !first.fuzzy
+                    && first.corrected_from.is_empty()
+                    && !first.word.is_empty()
                     && !first.canonical_pinyin.is_empty()
                     && canonical_matches_segments(first.canonical_pinyin.as_str(), &segs)
                 {

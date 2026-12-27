@@ -212,7 +212,7 @@ pub fn dictionary_validate(entry: &DictionaryEntry) -> Result<DictionaryEntry> {
     personal::validate_personal_dictionary_entry(entry)
 }
 
-/// `dictionary_validate` for the row an edit or removal starts from: a listed row keeps whatever weight learning gave it, so only the floor applies to its weight.
+/// `dictionary_validate` for the row an edit or removal starts from: a listed row keeps whatever weight learning gave it, from 0 for a derived wubi word to past the ceiling for a learned English word, so its weight is only held to what the store can hold.
 pub fn dictionary_validate_previous(entry: &DictionaryEntry) -> Result<DictionaryEntry> {
     personal::validate_existing_entry(entry)
 }
@@ -234,7 +234,8 @@ pub fn dictionary_edit(
 
 /// 有界批量编辑的参数；维护租约由 host-api 持有。
 pub use personal::{
-    PersonalDictionaryApplied as DictionaryApplied, PersonalDictionaryEdit as DictionaryEdit,
+    DictionaryInsertPolicy, PersonalDictionaryApplied as DictionaryApplied,
+    PersonalDictionaryEdit as DictionaryEdit,
 };
 
 /// 一次事务提交一批编辑，逐项结果只在外层提交成功后返回。
@@ -246,6 +247,14 @@ pub fn dictionary_edit_batch(
         &runtime_paths(options),
         main_dictionary(options),
         edits,
+    ))
+}
+
+/// 一次事务删除所有用户快捷短语；维护租约由 host-api 持有。
+pub fn dictionary_clear_quick_phrases(options: &EngineOptions) -> Result<usize> {
+    released(personal::clear_quick_phrases_with(
+        &runtime_paths(options),
+        main_dictionary(options),
     ))
 }
 
@@ -353,6 +362,28 @@ pub fn merge_dictionary_state(
         &mut records,
         maximum_records,
     ))
+}
+
+/// 整份换上云端快照前，把 `active` 那一代日志里 `kinds` 这几种词库（云同步还不收的）的行并进 `staged` 那一代，规则见 `state::carry_dictionary_rows`。调用方必须持有独占维护权。
+pub fn carry_dictionary_rows(
+    active: &EngineOptions,
+    staged: &EngineOptions,
+    kinds: &[DictionaryKind],
+) -> Result<usize> {
+    released(state::carry_dictionary_rows(
+        &runtime_paths(active),
+        &runtime_paths(staged),
+        main_dictionary(staged),
+        kinds,
+    ))
+}
+
+/// 把粤语行（用户加的和打字造的词、调频学到的权重）写进一代的日志，已有同一个词的保留已有的，返回写进去的条数（规则见 `state::add_cantonese_words`）。激活整份快照前把旧的一代里的粤语行带进新的一代用它：快照装不下粤语。调用方必须持有独占维护权。
+pub fn add_cantonese_words(
+    options: &EngineOptions,
+    words: &[DictionaryStateRecord],
+) -> Result<usize> {
+    released(state::add_cantonese_words(&runtime_paths(options), words))
 }
 
 /// 在一个只读事务里依次读出日志里的六张输入习惯表（整句联想、选词对、拼写纠错、自动纠错抑制、置顶），交给 `emit`；`emit` 返回假时停下并报 `INVALID_DICTIONARY_STATE`。本地备份导出输入习惯用它，规则见 `habits::stream_learning_habits`。

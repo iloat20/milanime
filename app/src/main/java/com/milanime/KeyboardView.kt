@@ -727,6 +727,7 @@ class KeyboardView(context: Context) : View(context) {
 
     /** 动作键状态/文字变化只刷新动作键所在小矩形；玻璃层里它不参与烘焙，无需整键盘重绘 */
     private fun invalidateActionKeys() {
+        if (!KeyboardPagePolicy.showsActionKey(page)) return
         var any = false
         for (k in actionKeys) {
             if (k.rect.width() > 0f) {
@@ -868,9 +869,12 @@ class KeyboardView(context: Context) : View(context) {
             // 静态玻璃层已烘焙字母/Shift/中英等稳定键；动作键（发送/换行）的文字与可用态会随
             // 组字开始/结束变化，不参与烘焙，按当前脏区动态补画，避免每次组字切换整键盘重烘焙。
             ensureGlassLayer()?.let { drawLayerClipped(canvas, it, clip) }
-            for (i in actionKeys.indices) {
-                val key = actionKeys[i]
-                if (key.rect.width() > 0f && intersectsClip(key.rect, clip)) drawKey(canvas, key, staticBake = true)
+            // 动作键只属于字母主键盘底行；数字/符号页没有它的槽位，不能把残留矩形叠画在退格键上。
+            if (KeyboardPagePolicy.showsActionKey(page)) {
+                for (i in actionKeys.indices) {
+                    val key = actionKeys[i]
+                    if (key.rect.width() > 0f && intersectsClip(key.rect, clip)) drawKey(canvas, key, staticBake = true)
+                }
             }
             // 按键按下不改键帽颜色（无灰色按下态），只保留可选的按键放大预览。
         } else {
@@ -1733,9 +1737,9 @@ class KeyboardView(context: Context) : View(context) {
         private const val KEY_LETTERS = "letters"
         private const val KEY_NUM = "num"
         private const val KEY_SYMBOL = "symbolpage"
-        const val PAGE_LETTERS = 0
-        const val PAGE_NUM = 1
-        const val PAGE_SYMBOL = 2
+        const val PAGE_LETTERS = KeyboardPagePolicy.PAGE_LETTERS
+        const val PAGE_NUM = KeyboardPagePolicy.PAGE_NUM
+        const val PAGE_SYMBOL = KeyboardPagePolicy.PAGE_SYMBOL
 
         // v0.9.93 键盘纵向几何（纯常量 + 纯函数，方便 JVM 单测锁定；键宽/键高比例不变）
         const val SIDE_PAD_DP = 7.8f

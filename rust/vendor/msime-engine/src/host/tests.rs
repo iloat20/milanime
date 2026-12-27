@@ -29,7 +29,10 @@ fn options(root: &Path) -> EngineOptions {
         shuangpin_profile: 0,
         shuangpin_custom_profile: None,
         shuangpin_preedit_uses_raw: true,
+        shuangpin_preedit_separated: false,
         force_cantonese_shuangpin: false,
+        cantonese_output_conversion: None,
+        cantonese_reading: false,
         single_character_only: false,
         caret_edit_suffix: false,
         learning: false,
@@ -40,11 +43,17 @@ fn options(root: &Path) -> EngineOptions {
         fuzzy_pinyin_rules: 0,
         wubi_mixed_pinyin: false,
         wubi_z_wildcard: false,
+        wubi_reverse_code: true,
+        wubi_phrase_placement: 0,
         wubi_profile: 0,
         helpcode: false,
         strict_quanpin_helpcode: false,
+        helpcode_demote_first: false,
+        component_filter_backtick: false,
         show_helpcode: true,
         shuangpin_helpcode_modes: crate::types::ShuangpinHelpcodeModes::default(),
+        grid_helpcode: false,
+        precise_nine_key: false,
         helpcode_schema: "ziranma".into(),
         helpcode_trigger_key: None,
         chinese_punctuation: true,
@@ -54,6 +63,7 @@ fn options(root: &Path) -> EngineOptions {
         hollow_brackets: false,
         enumeration_comma_backslash: true,
         enumeration_comma_slash: false,
+        preserve_english_punctuation: crate::punctuation::PreservedEnglish::NONE,
         frequency_mode: "promote".into(),
         frequency_trigger_count: 1,
         frequency_linear_step: 1,
@@ -74,6 +84,7 @@ fn options(root: &Path) -> EngineOptions {
         local_emoji: true,
         local_kaomoji: true,
         local_super_jianpin: true,
+        local_super_jianpin_slash: true,
         local_temporary_english: true,
         local_temporary_japanese: true,
         local_expression: false,
@@ -89,8 +100,10 @@ fn options(root: &Path) -> EngineOptions {
         quick_phrase_table: Vec::new(),
         quick_phrase_candidates: false,
         quick_phrase_frequency: true,
+        quick_phrase_first: false,
         helpcode_table: None,
         helpcode_fallback_resources: None,
+        custom_helpcode_root: None,
         sentence_association: SentenceAssociationOptions {
             word_lattice: true,
             neural_keyboard: false,
@@ -744,6 +757,39 @@ fn english_phonetics_refuse_another_kind_version_or_a_missing_file() {
     );
 }
 
+#[test]
+fn target_phonetics_read_their_own_language_table_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let french = directory.path().join("fr-phonetic.db");
+    Connection::open(&french)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE fr_phonetics(word TEXT PRIMARY KEY, phonetic TEXT NOT NULL) WITHOUT ROWID;
+             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+             INSERT INTO meta VALUES('kind', 'fr_phonetic');
+             INSERT INTO fr_phonetics VALUES('chat', '/ʃa/');
+             INSERT INTO fr_phonetics VALUES('pomme de terre', '/pɔm də tɛʁ/');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    let path = french.to_str().unwrap();
+    let words = vec![
+        "pomme de terre".to_owned(),
+        "chien".to_owned(),
+        "chat".to_owned(),
+    ];
+    assert_eq!(
+        phonetics(path, "fr", &words).unwrap(),
+        vec!["/pɔm də tɛʁ/", "", "/ʃa/"]
+    );
+    // 法语表被当成西语或英文表来查时拒绝，而不是照读。
+    assert!(phonetics(path, "es", &words).is_err());
+    assert!(english_phonetics(path, &words).is_err());
+    // 表名由语言拼出，所以只接受已知的语言代码。
+    assert!(phonetics(path, "fr_phonetics; --", &words).is_err());
+    assert!(phonetics(path, "", &words).is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn english_phonetics_rejects_a_linked_database() {
@@ -989,6 +1035,41 @@ fn helpcode_settings_reach_the_real_engine() {
     assert!(Session::new(&value).is_err());
 }
 
+// #10731：宿主快照带着前导键，`preedit` 里已经插好，光标落在 `preedit` 末尾；`editing_text` 和 `caret_position` 仍是按键原文。
+#[test]
+fn helpcode_trigger_reaches_the_host_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut value = options(dir.path());
+    value.helpcode = true;
+    value.helpcode_trigger_key = Some(b';');
+    let mut session = Session::new(&value).unwrap();
+    type_text(&mut session, b"ni");
+    assert_eq!(session.snapshot().unwrap().helpcode_trigger, None);
+    assert!(session.character(b';', false).unwrap().handled);
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.preedit, "ni;");
+    assert_eq!(snapshot.preedit_caret, 3);
+    assert_eq!(snapshot.editing_text, "ni");
+    assert_eq!(snapshot.caret_position, 2);
+    assert_eq!(
+        snapshot.helpcode_trigger,
+        Some(crate::HelpcodeTrigger {
+            key: ';',
+            position: 2
+        })
+    );
+    type_text(&mut session, b"f");
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.preedit, "ni';F");
+    assert_eq!(snapshot.preedit_caret, 5);
+    assert_eq!(snapshot.editing_text, "niF");
+    type_text(&mut session, b"r");
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.preedit, "ni'FR");
+    assert_eq!(snapshot.preedit_caret, 5);
+    assert_eq!(snapshot.helpcode_trigger, None);
+}
+
 #[test]
 fn custom_helpcode_table_is_loaded_by_the_engine_session() {
     let dir = tempfile::tempdir().unwrap();
@@ -1048,9 +1129,9 @@ fn the_carried_jiajia_table_parses_the_way_the_engine_reads_it() {
     for (character, code) in [("好", "nz"), ("你", "de"), ("中", "ks"), ("国", "ky")] {
         assert_eq!(keymap.code(character), Some(code));
     }
-    // The notice records 7968 entries; one per line, so a line the parser dropped shows as a shortfall.
-    assert_eq!(keymap.len(), 7968);
-    assert_eq!(text.lines().filter(|line| !line.is_empty()).count(), 7968);
+    // 来源声明记录 21327 条，每行一条；解析器漏掉任何一行都会使总数不足。
+    assert_eq!(keymap.len(), 21327);
+    assert_eq!(text.lines().filter(|line| !line.is_empty()).count(), 21327);
 }
 
 #[test]
@@ -1064,7 +1145,7 @@ fn invalid_options_return_errors_instead_of_unwinding_into_rust() {
     value.shuangpin_profile = 255;
     assert_eq!(message(&value), "Unsupported shuangpin profile");
     value.shuangpin_profile = 0;
-    value.wubi_profile = 2;
+    value.wubi_profile = 3;
     assert_eq!(message(&value), "Unsupported wubi profile");
     value.wubi_profile = 1;
     value.frequency_mode = "sometimes".into();
@@ -1159,6 +1240,104 @@ fn custom_table() -> crate::types::ShuangpinCustomTable {
             ("ou", "oz"),
         ]),
     }
+}
+
+/// #10632：双拼选了「拼音分词」时 `preedit` 是展开的全拼，组字光标要按音节落在 `preedit` 里，而不是拿原文的偏移去数 `preedit` 的字母（那样 `uiui` 打完光标落在 `shi's|hi`）。
+#[test]
+fn expanded_shuangpin_preedit_carries_the_caret_by_syllable() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = options(dir.path());
+    options.scheme = SchemeType::Shuangpin as u8;
+    options.shuangpin_preedit_uses_raw = false;
+    let mut session = Session::new(&options).unwrap();
+    type_text(&mut session, b"uiui");
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.preedit, "shi'shi");
+    assert_eq!(snapshot.caret_position, 4);
+    assert_eq!(snapshot.preedit_caret, 7);
+    // 左移一个字母进到第二个单位中间，按单位起点算：第一个音节后面、隔音符前面。
+    session.command(Command::MoveLeft).unwrap();
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.caret_position, 3);
+    assert_eq!(snapshot.preedit_caret, 3);
+    session.command(Command::MoveLeft).unwrap();
+    assert_eq!(session.snapshot().unwrap().preedit_caret, 3);
+    session.command(Command::MoveHome).unwrap();
+    assert_eq!(session.snapshot().unwrap().preedit_caret, 0);
+
+    // 「原始按键」时 `preedit` 就是按键，光标照搬。
+    options.shuangpin_preedit_uses_raw = true;
+    let mut session = Session::new(&options).unwrap();
+    type_text(&mut session, b"uiui");
+    session.command(Command::MoveLeft).unwrap();
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.preedit, "uiui");
+    assert_eq!(snapshot.preedit_caret, snapshot.caret_position);
+}
+
+/// #10717：「双拼分隔」画按音节切开的原始按键（自然码 `nimf` → `ni'mf`），按键原文和提交仍是 `nimf`；光标按字母数越过插入的隔音符，落在音节边界时停在隔音符前面。
+#[test]
+fn separated_shuangpin_preedit_keeps_the_keys_and_carries_the_caret() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = options(dir.path());
+    options.scheme = SchemeType::Shuangpin as u8;
+    options.shuangpin_profile = 1;
+    options.shuangpin_preedit_uses_raw = true;
+    options.shuangpin_preedit_separated = true;
+    let mut session = Session::new(&options).unwrap();
+    type_text(&mut session, b"nimf");
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.preedit, "ni'mf");
+    assert_eq!(snapshot.editing_text, "nimf");
+    assert_eq!(snapshot.caret_position, 4);
+    assert_eq!(snapshot.preedit_caret, 5);
+    // 左移进第二个音节中间：三个字母之后，越过插入的隔音符。
+    session.command(Command::MoveLeft).unwrap();
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.caret_position, 3);
+    assert_eq!(snapshot.preedit_caret, 4);
+    // 音节边界：停在隔音符前面。
+    session.command(Command::MoveLeft).unwrap();
+    let snapshot = session.snapshot().unwrap();
+    assert_eq!(snapshot.caret_position, 2);
+    assert_eq!(snapshot.preedit_caret, 2);
+    session.command(Command::MoveHome).unwrap();
+    assert_eq!(session.snapshot().unwrap().preedit_caret, 0);
+    drop(session);
+
+    // 打到一半的音节和用户自己打的隔音符都照原样留着；字面输入（句中大写）与拼音分词一样画按键原文，不切。
+    for (typed, expected) in [
+        (&b"wom"[..], "wo'm"),
+        (b"woMf", "woMf"),
+        (b"wo'mf", "wo'mf"),
+        (b"womf'", "wo'mf'"),
+    ] {
+        let mut session = Session::new(&options).unwrap();
+        for byte in typed {
+            session.character(*byte, byte.is_ascii_uppercase()).unwrap();
+        }
+        let snapshot = session.snapshot().unwrap();
+        assert_eq!(
+            snapshot.preedit,
+            expected,
+            "{}",
+            String::from_utf8_lossy(typed)
+        );
+        assert_eq!(snapshot.preedit_caret, expected.chars().count());
+    }
+
+    // 拼音分词时不读这一项：仍画展开的全拼。
+    options.shuangpin_preedit_uses_raw = false;
+    let mut session = Session::new(&options).unwrap();
+    type_text(&mut session, b"nimf");
+    assert_eq!(session.snapshot().unwrap().preedit, "ni'men");
+
+    // 缺省（不分隔）仍是原始按键。
+    options.shuangpin_preedit_uses_raw = true;
+    options.shuangpin_preedit_separated = false;
+    let mut session = Session::new(&options).unwrap();
+    type_text(&mut session, b"nimf");
+    assert_eq!(session.snapshot().unwrap().preedit, "nimf");
 }
 
 #[test]
@@ -1312,6 +1491,26 @@ fn shuangpin_key_hints_reject_an_unknown_profile() {
     assert!(shuangpin_key_hints("").is_empty());
     assert!(shuangpin_key_hints("xiaohe-v2").is_empty());
     assert!(shuangpin_key_hints("quanpin").is_empty());
+    assert!(shuangpin_key_hints("Cantonese").is_empty());
+    assert!(shuangpin_key_hints("cantonese_shuangpin").is_empty());
+}
+
+/// 粤语双拼没有普通话双拼的方案名，宿主用保留名取它的键面；这个名字不会被当成普通话方案。
+#[test]
+fn shuangpin_key_hints_answer_for_cantonese_shuangpin_by_its_reserved_name() {
+    let hints: std::collections::HashMap<String, String> =
+        shuangpin_key_hints(super::CANTONESE_SHUANGPIN_HINTS)
+            .into_iter()
+            .map(|entry| (entry.key, entry.hint))
+            .collect();
+    assert_eq!(hints.len(), 27);
+    assert_eq!(hints.get("I").map(String::as_str), Some("gw / i"));
+    assert_eq!(hints.get(";").map(String::as_str), Some("ik ing"));
+    assert!(shuangpin_zero_initials(super::CANTONESE_SHUANGPIN_HINTS).is_empty());
+    assert_eq!(
+        shuangpin_uses_semicolon(super::CANTONESE_SHUANGPIN_HINTS),
+        None
+    );
 }
 
 /// 评测工具靠它把全拼用例编成双拼按键：按名字取内置方案，`custom` 和不认识的名字没有表可编。
@@ -1711,6 +1910,52 @@ fn schemes_without_an_openable_list_never_report_one_open() {
 }
 
 #[test]
+fn cantonese_reading_completes_each_candidate_without_changing_input_or_commit() {
+    use crate::language_dictionary::{FORMAT_VERSION, METADATA_FORMAT_VERSION, SCHEMA};
+    let dir = tempfile::tempdir().unwrap();
+    let mut value = options(dir.path());
+    value.scheme = 5;
+    let path = dir.path().join("msime-cantonese.db");
+    let connection = Connection::open(&path).unwrap();
+    connection.execute_batch(SCHEMA).unwrap();
+    connection
+        .execute(
+            "INSERT INTO metadata VALUES (?1, ?2)",
+            (METADATA_FORMAT_VERSION, FORMAT_VERSION.to_string()),
+        )
+        .unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO syllables VALUES ('nei'),('hou'),('hoi');
+             INSERT INTO entries VALUES ('nei hou','你好',900),('nei hoi','你開',300),('nei','你',500);",
+        )
+        .unwrap();
+    drop(connection);
+    value.cantonese_dictionary = path.to_str().unwrap().to_owned();
+    let mut plain = Session::new(&value).unwrap();
+    type_text(&mut plain, b"neih");
+    let original = plain.snapshot().unwrap();
+    assert!(original.candidate_annotations.iter().all(String::is_empty));
+    drop(plain);
+    value.cantonese_reading = true;
+    let mut session = Session::new(&value).unwrap();
+    type_text(&mut session, b"neih");
+    let shown = session.snapshot().unwrap();
+    assert_eq!(shown.candidates, original.candidates);
+    assert_eq!(shown.candidate_codes, original.candidate_codes);
+    let seat = |word: &str| {
+        shown
+            .candidates
+            .iter()
+            .position(|text| text == word)
+            .unwrap()
+    };
+    assert_eq!(shown.candidate_annotations[seat("你好")], "nei hou");
+    assert_eq!(shown.candidate_annotations[seat("你開")], "nei hoi");
+    assert_eq!(session.select(seat("你好")).unwrap().commit, "你好");
+}
+
+#[test]
 fn cantonese_is_unavailable_without_its_dictionary() {
     let dir = tempfile::tempdir().unwrap();
     let mut value = options(dir.path());
@@ -1938,7 +2183,7 @@ fn commit_raw_applies_windows_english_learning_policy() {
     assert_eq!(learned, "hello");
 }
 
-// 随包的 msime-english.db 按 Google unigram 计数给权重，拼音词库用的是自己的尺度，英文权重说明不了中文权重的高低（#1040、#1063 两次按权重提英文都撤回了）。所以输入能切成完整音节时（这里的 `ni`），混输从不让英文领先拼音的首选：不凭随包权重，不因为上屏过，也不因为置顶过；置顶只在英文词之间调顺序。英文只在拼音拆不开、英文完全匹配整段输入，或者用户把它固定在第一位时才领先，那条规则不比较权重，见 `CandidateQueries::mixed`。
+// 随包的 msime-english.db 按 Google unigram 计数给权重（这里的两个词都常见到能坐首选之后的优先位置，见 `english::takes_priority_slot`），拼音词库用的是自己的尺度，英文权重说明不了中文权重的高低（#1040、#1063 两次按权重提英文都撤回了）。所以输入能切成完整音节时（这里的 `ni`），混输从不让英文领先拼音的首选：不凭随包权重，不因为上屏过，也不因为置顶过；置顶只在英文词之间调顺序。英文只在拼音拆不开、英文完全匹配整段输入，或者用户把它固定在第一位时才领先，那条规则不比较权重，见 `CandidateQueries::mixed`。
 #[test]
 fn mixed_english_never_outranks_chinese_on_complete_pinyin() {
     const ENGLISH: u8 = 4;
@@ -1962,8 +2207,8 @@ fn mixed_english_never_outranks_chinese_on_complete_pinyin() {
             .unwrap()
             .execute_batch(&format!(
                 "{ENGLISH_SCHEMA}
-                 INSERT INTO english_words VALUES('nimbus','Nimbus',50000);
-                 INSERT INTO english_words VALUES('ninja','Ninja',30000);"
+                 INSERT INTO english_words VALUES('nimbus','Nimbus',5000000);
+                 INSERT INTO english_words VALUES('ninja','Ninja',3000000);"
             ))
             .unwrap();
     }
@@ -2897,6 +3142,124 @@ fn wubi_reverse_codes_are_shown_only_in_the_wubi_scheme() {
     assert!(view.candidate_annotations[index].contains("wqvb"));
 }
 
+/// #10790：「候选显示剩余编码」关掉后，宿主在没有剩余编码时退回显示引擎注释，引擎不能再给五笔原生候选附完整五笔码；候选的 `code` 字段不受影响。混输拼音的候选照旧附码，那是用拼音查五笔码。
+#[test]
+fn wubi_reverse_codes_are_left_out_when_the_code_hint_is_off() {
+    let extra = "INSERT INTO wubi86 VALUES('wqvb','你好',300);";
+
+    let native_root = tempfile::tempdir().unwrap();
+    let mut native = helpcode_fixture(native_root.path(), extra, "");
+    native.scheme = SchemeType::Wubi as u8;
+    native.wubi_reverse_code = false;
+    let mut session = Session::new(&native).unwrap();
+    type_text(&mut session, b"wq");
+    let view = session.snapshot().unwrap();
+    let index = view
+        .candidates
+        .iter()
+        .position(|word| word == "你好")
+        .unwrap();
+    assert!(
+        !view.candidate_annotations[index].contains("wqvb"),
+        "{:?}",
+        view.candidate_annotations
+    );
+    // 宿主打开开关时还要靠它算剩余编码。
+    assert_eq!(view.candidate_codes[index], "wqvb");
+
+    // 混输拼音的候选照旧附：混输打开时没有 `z` 反查，打拼音看编码是打字时唯一的查码路径（#6789）。
+    let mixed_root = tempfile::tempdir().unwrap();
+    let mut mixed = helpcode_fixture(mixed_root.path(), extra, "");
+    mixed.scheme = SchemeType::Wubi as u8;
+    mixed.wubi_mixed_pinyin = true;
+    mixed.wubi_reverse_code = false;
+    let mut session = Session::new(&mixed).unwrap();
+    type_text(&mut session, b"nihao");
+    let view = session.snapshot().unwrap();
+    let index = view
+        .candidates
+        .iter()
+        .position(|word| word == "你好")
+        .unwrap();
+    assert_ne!(view.candidate_codes[index], "wqvb", "应是拼音候选");
+    assert!(
+        view.candidate_annotations[index].contains("wqvb"),
+        "{:?}",
+        view.candidate_annotations
+    );
+}
+
+/// 混输的同一页里既有五笔原生候选也有拼音候选时，开关关掉只去掉前者的编码。
+#[test]
+fn the_code_hint_off_strips_only_native_wubi_codes_on_a_mixed_page() {
+    let root = tempfile::tempdir().unwrap();
+    let extra = format!("{PINYIN_LOOKUP_SQL} INSERT INTO wubi86 VALUES('nigg','恒',100);");
+    let mut options = helpcode_fixture(root.path(), &extra, "");
+    options.scheme = SchemeType::Wubi as u8;
+    options.wubi_mixed_pinyin = true;
+    options.show_helpcode = false;
+    options.wubi_reverse_code = false;
+    let mut session = Session::new(&options).unwrap();
+    type_text(&mut session, b"ni");
+    let view = session.snapshot().unwrap();
+    assert!(!view.answered_by_pinyin_fallback);
+    let native = annotation_of(&view, "恒");
+    assert!(!native.contains("nigg"), "{native}");
+    let pinyin = annotation_of(&view, "你");
+    assert!(pinyin.contains("wqiy"), "{pinyin}");
+
+    // 开关打开时两种候选都附，出厂行为不变。
+    let on_root = tempfile::tempdir().unwrap();
+    let mut on = helpcode_fixture(on_root.path(), &extra, "");
+    on.scheme = SchemeType::Wubi as u8;
+    on.wubi_mixed_pinyin = true;
+    on.show_helpcode = false;
+    let mut session = Session::new(&on).unwrap();
+    type_text(&mut session, b"ni");
+    let view = session.snapshot().unwrap();
+    assert!(annotation_of(&view, "恒").contains("nigg"));
+    assert!(annotation_of(&view, "你").contains("wqiy"));
+}
+
+/// `z` 通配查出的五笔候选照旧附完整码：用户不知道 `z` 那一位才用通配，完整码就是答案；码里没有 `z` 时照常不附。
+#[test]
+fn the_wubi_wildcard_keeps_codes_when_the_code_hint_is_off() {
+    let root = tempfile::tempdir().unwrap();
+    let mut options = pinyin_lookup_options(root.path());
+    options.wubi_z_wildcard = true;
+    options.wubi_reverse_code = false;
+    let mut session = Session::new(&options).unwrap();
+    type_text(&mut session, b"wqzb");
+    let view = session.snapshot().unwrap();
+    assert!(!view.answered_by_pinyin_fallback);
+    let annotation = annotation_of(&view, "你好");
+    assert!(annotation.contains("wqvb"), "{annotation}");
+
+    let plain_root = tempfile::tempdir().unwrap();
+    let mut plain = pinyin_lookup_options(plain_root.path());
+    plain.wubi_z_wildcard = true;
+    plain.wubi_reverse_code = false;
+    let mut session = Session::new(&plain).unwrap();
+    type_text(&mut session, b"wqv");
+    let view = session.snapshot().unwrap();
+    let annotation = annotation_of(&view, "你好");
+    assert!(!annotation.contains("wqvb"), "{annotation}");
+}
+
+/// `z` 临时拼音反查是用户主动要看编码，「候选显示剩余编码」关掉也照旧附上。
+#[test]
+fn the_pinyin_lookup_keeps_wubi_codes_when_the_code_hint_is_off() {
+    let root = tempfile::tempdir().unwrap();
+    let mut options = pinyin_lookup_options(root.path());
+    options.wubi_reverse_code = false;
+    let mut session = Session::new(&options).unwrap();
+    type_text(&mut session, b"znihao");
+    let view = session.snapshot().unwrap();
+    assert!(view.answered_by_pinyin_fallback);
+    let annotation = annotation_of(&view, "你好");
+    assert!(annotation.contains("wqvb"), "{annotation}");
+}
+
 #[test]
 fn wubi_reverse_codes_follow_the_selected_profile() {
     let root = tempfile::tempdir().unwrap();
@@ -3378,6 +3741,7 @@ pub(super) fn generated_mode_options(root: &Path) -> EngineOptions {
     value.quick_phrase_table = vec![QuickPhraseEntry {
         key: "dh".into(),
         text: "电话".into(),
+        position: None,
     }];
     value
 }

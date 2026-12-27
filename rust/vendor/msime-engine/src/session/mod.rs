@@ -2,17 +2,23 @@
 //!
 //! The setters the product only sets at construction (`switch_scheme`, `set_helpcode_schema`, `set_helpcode_enabled`, `set_wubi_mixed_pinyin`, `set_personal_context_enabled`) and `candidate_key` stay public because the golden scenarios drive them. Learning undo (`set_learning_undo_enabled`, `forget_recent_commits`) is dropped.
 
+mod candidate_answers;
 mod candidates;
+mod cantonese_learning;
 mod caret_edit;
 mod chain;
+mod clipboard_commands;
 mod clock;
 mod commit;
+mod component_filter;
 mod composition;
 mod conversion;
 mod editing;
 mod glide;
+mod grid_helpcode;
 mod helpcode_entry;
 mod input;
+mod jianpin_slash;
 mod learning;
 mod literal;
 mod online;
@@ -24,6 +30,7 @@ mod prediction;
 pub fn clear_prediction_prefetch_cache() {
     prediction::clear_prefetch_cache();
 }
+mod quick_phrase_entry;
 mod raw_commit;
 #[cfg(test)]
 mod tests;
@@ -35,12 +42,14 @@ use crate::diagnostics;
 use crate::error::{EngineError, Result};
 use crate::local::database::LocalDatabaseLease;
 use crate::nine_key::{KeyGrid, NineKeySession};
+use crate::ordering::CandidateScorer;
 use crate::pinyin::glide::{GlideKeyboard, GlidePoint};
 use crate::touch::{KeyGeometry, KeyTouch, TouchTuning};
 use crate::types::{
-    CandidateEdge, CandidateSource, Command, CommandTableEntry, CommandTranslationQuery,
-    FrequencyAdjustmentOptions, KeyResult, LocalInputMode, MentionEntry, OnlineQuery,
-    PluginCommand, PluginCommandQuery, QuickPhraseEntry, SchemeType, WordItem,
+    CandidateEdge, CandidateSource, ClipboardCommandQuery, ClipboardCommandRow, Command,
+    CommandTableEntry, CommandTranslationQuery, FrequencyAdjustmentOptions, KeyResult,
+    LocalInputMode, MentionEntry, OnlineQuery, PluginCommand, PluginCommandQuery, QuickPhraseEntry,
+    SchemeType, WordItem,
 };
 use crate::user_dictionary::journal::{release_thread_journal, JournalUse};
 use crate::user_dictionary::ngram_store::{flush_journal, note_settled};
@@ -48,16 +57,22 @@ use crate::user_dictionary::ngram_store::{flush_journal, note_settled};
 use crate::types::FirstPageRows;
 pub use clock::{Clock, LocalClock};
 use input::InputSession;
-pub use options::{SessionOptions, SessionSnapshot};
+pub use options::{HelpcodeTrigger, SessionOptions, SessionSnapshot};
+use prediction::Reading;
 
 pub struct Session {
-    input: InputSession,
+    // 输入会话包含多套提供者和候选状态；嵌套构造时只移动堆指针，保留编辑器的小栈。
+    input: Box<InputSession>,
     nine_key: NineKeySession,
     /// 触屏的组码网格：九键的数字从 `character` 进来，14 键的字母从 `grid_key` 进来；`None` 是不用网格。
     key_grid: Option<KeyGrid>,
     shuangpin_preedit_uses_raw: bool,
+    /// `SessionOptions::shuangpin_preedit_separated`。
+    shuangpin_preedit_separated: bool,
     /// `SessionOptions::learn_typed_spellings_on_enter`。
     learn_typed_spellings_on_enter: bool,
+    /// `SessionOptions::grid_helpcode`。
+    grid_helpcode: bool,
     prediction: prediction::Prediction,
     /// v0.9.98：宿主引擎启用后联想查询走后台预取 + 快照轮询回填；vendor 单测缺省同步。
     async_prediction: bool,
@@ -79,9 +94,16 @@ const _: fn() = || {
 impl Session {
     /// Validates the paths and every option (`INVALID_SESSION_OPTIONS`, `UNKNOWN_HELPCODE_SCHEMA`), loads the helpcode table and applies the options in the reference order (session.cpp:11-30, 57-66).
     pub fn new(options: SessionOptions) -> Result<Session> {
+        Self::new_with_quanpin_autocorrect_types(&options, None)
+    }
+
+    pub(crate) fn new_with_quanpin_autocorrect_types(
+        options: &SessionOptions,
+        quanpin_autocorrect_types: Option<u32>,
+    ) -> Result<Session> {
         options.paths.validate()?;
         crate::user_dictionary::generation::check_read_only_layout(&options.paths)?;
-        let input = InputSession::new(&options)?;
+        let input = InputSession::new(options, quanpin_autocorrect_types)?;
         let mut nine_key = NineKeySession::new(
             &options.paths,
             options.learning,
@@ -92,6 +114,7 @@ impl Session {
             options.single_character_only,
         );
         nine_key.set_stroke_dictionary(options.stroke_dictionary.clone());
+        nine_key.set_precise_nine_key(options.precise_nine_key);
         nine_key.set_mixed_expressive(options.expressive);
         nine_key.set_mixed_candidates_enabled(options.mixed_candidates);
         nine_key.set_inline_date_time(
@@ -115,7 +138,9 @@ impl Session {
             nine_key,
             key_grid: None,
             shuangpin_preedit_uses_raw: options.shuangpin_preedit_uses_raw,
+            shuangpin_preedit_separated: options.shuangpin_preedit_separated,
             learn_typed_spellings_on_enter: options.learn_typed_spellings_on_enter,
+            grid_helpcode: options.grid_helpcode,
             prediction: prediction::Prediction::new(
                 options.next_word_prediction,
                 options.paths.dictionary(crate::assets::MAIN_DICTIONARY),
@@ -172,6 +197,9 @@ impl Session {
         self.candidates_may_change();
         self.prediction.clear();
         let touch = self.input.pending_touch.take();
+        if let Some(result) = self.input.edit_pending_glide(value) {
+            return result;
+        }
         // English is a mode rather than a scheme, so the grid stays available in it: the same digits spell words instead of syllables. A local mode still takes the keys, and the scheme underneath must be quanpin: 拼音九宫格只认得全拼音节，注音九键走注音编辑器。九键双拼没有英文九键，专用英文里数字照常是数字。
         let grid_digit = match self.key_grid {
             Some(KeyGrid::NineKey) => (b'2'..=b'9').contains(&value),
@@ -181,7 +209,8 @@ impl Session {
             _ => false,
         };
         if grid_digit
-            && self.input.scheme() == SchemeType::Quanpin
+            && (self.input.scheme() == SchemeType::Quanpin
+                || (self.input.is_cantonese() && self.input.dedicated_english))
             && self.input.local_mode == LocalInputMode::None
             && self.input.preedit().is_empty()
         {
@@ -189,12 +218,26 @@ impl Session {
             return self.after_nine_key(result);
         }
         if self.nine_key.active() {
+            // 九键底行把 0 并进空格那一格（`NineKeySession::space_takes_the_zero_key`）：还差韵母键 0 时，空格先接这一位，
+            // 音节打满以后再按空格才上屏。和按 0 键走同一条路，编码、候选和上屏都不变。
+            if value == b' ' && self.nine_key.space_takes_the_zero_key() {
+                let result = self.nine_key.character(b'0');
+                return self.after_nine_key(result);
+            }
+            if value == b'/' && self.nine_key.append_grid_direct_slash() {
+                return KeyResult::handled();
+            }
             // `'` splits the grid's syllables where the user is typing; any other key is still the host's to handle.
             if value == b'\'' {
                 let result = self.nine_key.character(value);
                 return self.after_nine_key(result);
             }
-            return KeyResult::unhandled();
+            // 网格辅助码筛空时空格、数字这些会结束组字的键不交还宿主，免得它们先上屏、组字留在后面。
+            return if self.nine_key.grid_helpcode_blocks() {
+                KeyResult::handled()
+            } else {
+                KeyResult::unhandled()
+            };
         }
         self.input.pending_touch = touch;
         let _scope = crate::hot::Scope::new(crate::hot::SESSION_CHAR);
@@ -218,8 +261,11 @@ impl Session {
         self.input.engine.set_touch_tuning(tuning);
     }
 
-    /// 滑过字母键的一笔：它最可能拼出的全拼字母写到光标处，与已有组字之间用 `'` 隔开。不是全拼、在本地模式或专用英文里、九键数字正在组字，以及没有串跟得上这一笔时，不处理。
+    /// 滑过 26 键字母区的一笔：把当前全拼或普通话双拼方案解码的组码写到光标处，与已有组字之间用 `'` 隔开。本地模式、专用英文、字母组网格和九键数字组字不处理。
     pub fn glide(&mut self, keyboard: &GlideKeyboard, points: &[GlidePoint]) -> KeyResult {
+        if self.key_grid.is_some() {
+            return KeyResult::unhandled();
+        }
         self.candidates_may_change();
         self.prediction.clear();
         self.input.pending_touch = None;
@@ -229,14 +275,52 @@ impl Session {
         self.input.glide(keyboard, points)
     }
 
+    /// 带分号韵母键的一笔，按当前双拼方案的码表写入组字。
+    pub fn glide_with_final_key(
+        &mut self,
+        keyboard: &GlideKeyboard,
+        semicolon: (f32, f32),
+        points: &[GlidePoint],
+    ) -> KeyResult {
+        if self.key_grid.is_some() || self.nine_key.active() {
+            return KeyResult::unhandled();
+        }
+        self.candidates_may_change();
+        self.prediction.clear();
+        self.input.pending_touch = None;
+        self.input.glide_with_final_key(keyboard, semicolon, points)
+    }
+
+    /// 一笔同时提供全拼与英文的完整候选；只在全拼字母层使用，不改变会话模式。
+    pub fn bilingual_glide(
+        &mut self,
+        keyboard: &GlideKeyboard,
+        points: &[GlidePoint],
+    ) -> KeyResult {
+        self.candidates_may_change();
+        self.prediction.clear();
+        self.input.pending_touch = None;
+        if self.key_grid.is_some() {
+            return KeyResult::unhandled();
+        }
+        self.input.bilingual_glide(keyboard, points)
+    }
+
+    /// 混合滑行的未确认组字只接受明确选词，不由宿主边界隐式上屏。
+    pub fn requires_candidate_selection(&self) -> bool {
+        self.input.glide_selection_pending && self.input.has_composition()
+    }
+
     /// 上一次 [`Session::set_key_grid`]（或 [`Session::set_nine_key_enabled`]）设下的组码网格，`None` 是不用网格；新会话是 `None`。网格开着时硬件键盘的字母照样走 26 键，要知道这次组字是不是在网格里打的，看 [`Session::grid_composing`]。
     pub fn key_grid(&self) -> Option<KeyGrid> {
         self.key_grid
     }
 
-    /// 字母网格正在组字：九宫格会话（九键、14 键、18 键）在组字，快照、命令和上屏都来自它；或者五笔 14 键在组字，组码不是确定的字母。两种情况下的原样上屏都不是用户逐个打出的字母。
+    /// 九宫格会话、五笔 14 键或粤拼九键正在用组码输入。原始组码可包含数字或代表多个字母。
     pub fn grid_composing(&self) -> bool {
-        self.nine_key.active() || self.input.wubi_grid_composing()
+        self.nine_key.active()
+            || self.input.wubi_grid_composing()
+            || self.input.engine.cantonese_grid_composing()
     }
 
     /// `set_key_grid` 的九键开关：开是九键，关是不用网格。
@@ -259,15 +343,17 @@ impl Session {
         self.nine_key
             .set_english_only(nine_key && self.input.dedicated_english);
         self.input.set_zhuyin_nine_key(nine_key);
+        self.input.set_cantonese_nine_key(nine_key);
     }
 
-    /// 字母网格的一键：小写字母由 `KeyGrid::code_of` 归成整组，十八键双拼另收大写 ASCII 标记精确字母。标记保留在组码里，不复用硬件键盘的 `character`。全拼和双拼分别使用自己的分组表，五笔在 14 键下按组展开码表（`wubi::grid`）；本地模式、专用英文或已有 26 键组字时不处理，状态不变。
+    /// 字母网格的一键：全拼九键只收大写 ASCII 精确字母。十四键和十八键的小写字母由 `KeyGrid::code_of` 归成整组，全拼与双拼的大写标记精确字母（五笔十四键不收）。标记保留在组码里，不复用硬件键盘的 `character`。全拼和双拼分别使用自己的分组表，五笔在 14 键下按组展开码表（`wubi::grid`）；本地模式、专用英文或已有 26 键组字时不处理，状态不变。
     pub fn grid_key(&mut self, letter: u8) -> KeyResult {
         self.candidates_may_change();
         self.prediction.clear();
         self.input.pending_touch = None;
         let Some(
-            grid @ (KeyGrid::FourteenKey
+            grid @ (KeyGrid::NineKey
+            | KeyGrid::FourteenKey
             | KeyGrid::EighteenKey
             | KeyGrid::FourteenKeyShuangpin(_)
             | KeyGrid::EighteenKeyShuangpin(_)),
@@ -275,6 +361,9 @@ impl Session {
         else {
             return KeyResult::unhandled();
         };
+        if grid == KeyGrid::NineKey && !letter.is_ascii_uppercase() {
+            return KeyResult::unhandled();
+        }
         let Some(code) = grid.code_of(letter) else {
             return KeyResult::unhandled();
         };
@@ -286,7 +375,7 @@ impl Session {
             return self.input.handle_wubi_grid_key(representative);
         }
         let supported = match grid {
-            KeyGrid::FourteenKey | KeyGrid::EighteenKey => {
+            KeyGrid::NineKey | KeyGrid::FourteenKey | KeyGrid::EighteenKey => {
                 self.input.scheme() == SchemeType::Quanpin
             }
             KeyGrid::FourteenKeyShuangpin(_) | KeyGrid::EighteenKeyShuangpin(_) => {
@@ -301,11 +390,27 @@ impl Session {
         {
             return KeyResult::unhandled();
         }
+        if !self.nine_key.active() {
+            let modes = self.input.engine.shuangpin_helpcode_modes();
+            let direct = matches!(
+                grid,
+                KeyGrid::FourteenKeyShuangpin(_) | KeyGrid::EighteenKeyShuangpin(_)
+            ) && modes.direct_helpcode
+                && self.input.helpcode_enabled();
+            self.nine_key.set_grid_direct(
+                self.input
+                    .helpcode_keymap
+                    .clone()
+                    .filter(|table| direct && !table.is_empty()),
+                modes.direct_helpcode_uppercase,
+                modes.direct_helpcode_slash,
+            );
+        }
         let result = self.nine_key.character(code);
         self.after_nine_key(result)
     }
 
-    /// 九宫格组码已经到上限时，这一键能不能先选掉首选、再接着打（`NineKeySession::limit_pick_ready`）。`grid_key` 为真时 `value` 是 `grid_key` 收到的归组字母，否则是 `character` 收到的九键或九键双拼数字；两条路由各自只认自己的网格。
+    /// 九宫格组码已经到上限时，这一键能不能先选掉首选、再接着打（`NineKeySession::limit_pick_ready`）。`grid_key` 为真时 `value` 是 `grid_key` 收到的归组字母，否则是 `character` 收到的九键或九键双拼数字；全拼九键同时支持两条路由，前者只认精确大写字母，后者只认组码数字。
     pub fn grid_limit_pick_ready(&self, value: u8, grid_key: bool) -> bool {
         let code = match self.key_grid {
             Some(
@@ -314,7 +419,9 @@ impl Session {
                 | KeyGrid::FourteenKeyShuangpin(_)
                 | KeyGrid::EighteenKeyShuangpin(_)),
             ) if grid_key => grid.code_of(value),
-            Some(KeyGrid::NineKey | KeyGrid::NineKeyShuangpin(_)) if !grid_key => Some(value),
+            Some(KeyGrid::NineKey) if grid_key && value.is_ascii_uppercase() => Some(value),
+            Some(KeyGrid::NineKey) if !grid_key && (b'2'..=b'9').contains(&value) => Some(value),
+            Some(KeyGrid::NineKeyShuangpin(_)) if !grid_key => Some(value),
             _ => None,
         };
         code.is_some_and(|code| self.nine_key.limit_pick_ready(code))
@@ -343,7 +450,19 @@ impl Session {
 
     /// 一条编辑命令。`CommitRaw` 原样上屏，专用英文里打的词学进英文词库（`SessionOptions::learn_english_on_enter`），`learn_typed_spellings_on_enter` 打开时还学临时模式与拼不成音节的拼音；`CommitRawWithoutLearning` 原样上屏、不学英文词。规则见 `session/raw_commit.rs`。
     pub fn command(&mut self, command: Command) -> KeyResult {
+        if self.requires_candidate_selection()
+            && matches!(
+                command,
+                Command::CommitRaw | Command::CommitRawWithoutLearning | Command::CommitReading
+            )
+        {
+            self.input.pending_touch = None;
+            return KeyResult::handled();
+        }
         match command {
+            Command::CommitRawWithoutLearning if self.input.zhuyin_rules_apply() => {
+                self.dispatch_command(command)
+            }
             Command::CommitRawWithoutLearning => self.commit_raw_without_learning(),
             Command::CommitRaw if self.learn_typed_spellings_on_enter => {
                 self.commit_raw_learning_typed_spellings()
@@ -352,7 +471,7 @@ impl Session {
         }
     }
 
-    /// 命令交给九宫格或组字，没有回车学词的策略。`CommitRawWithoutLearning` 不会到这里。
+    /// 命令交给九宫格或组字。注音也在这里接收保留不学习标记的确认命令。
     fn dispatch_command(&mut self, command: Command) -> KeyResult {
         self.candidates_may_change();
         self.input.pending_touch = None;
@@ -367,8 +486,12 @@ impl Session {
                 self.input.handle_command(command)
             };
         }
-        let selected = (self.prediction.enabled && command == Command::CommitCandidate)
-            .then(|| self.snapshot().candidates.first().cloned())
+        let confirms_zhuyin = self.input.zhuyin_rules_apply()
+            && matches!(command, Command::CommitRaw | Command::CommitCandidate);
+        let zhuyin_key = (self.prediction.enabled && confirms_zhuyin)
+            .then(|| self.input.engine.zhuyin_converted_key());
+        let selected = (command == Command::CommitCandidate && !confirms_zhuyin)
+            .then(|| self.prediction_candidate(0))
             .flatten();
         if self.nine_key.active() {
             // 九宫格没有整句改字，改字的光标键就是它的光标键。
@@ -383,7 +506,21 @@ impl Session {
             return result;
         }
         let result = self.input.handle_command(command);
-        self.predict_after_commit(selected, &result);
+        if let Some(key) = zhuyin_key {
+            if let Some(word) = result.commit.as_deref() {
+                let reading = if key.is_empty() {
+                    Reading::None
+                } else {
+                    Reading::Language {
+                        key: key.into(),
+                        word: word.into(),
+                    }
+                };
+                self.show_prediction(word, &reading, word, word);
+            }
+        } else {
+            self.predict_after_commit(selected, &result);
+        }
         result
     }
 
@@ -415,11 +552,25 @@ impl Session {
 
     /// Finishes the composition and appends the Chinese mark; unhandled when Chinese punctuation is off or locked to ASCII, or the key has no mark.
     pub fn punctuation(&mut self, value: u8) -> KeyResult {
+        if self.requires_candidate_selection() {
+            self.input.pending_touch = None;
+            return self
+                .input
+                .edit_pending_glide(value)
+                .unwrap_or_else(KeyResult::handled);
+        }
         self.candidates_may_change();
         self.prediction.clear();
         self.input.pending_touch = None;
         if !self.nine_key.active() {
             return self.input.handle_punctuation(value);
+        }
+        if value == b'/' && self.nine_key.append_grid_direct_slash() {
+            return KeyResult::handled();
+        }
+        // 网格辅助码筛空时标点不上屏，组字留着。
+        if self.nine_key.grid_helpcode_blocks() {
+            return KeyResult::handled();
         }
         let mut result = self.input.handle_punctuation(value);
         if !result.handled {
@@ -486,23 +637,18 @@ impl Session {
         self.candidates_may_change();
         self.input.pending_touch = None;
         if !self.prediction.rows.is_empty() {
-            let Some((row, word, pinyin)) = self.prediction.selected(index) else {
+            let Some((row, word, reading)) = self.prediction.selected(index) else {
                 return KeyResult::unhandled();
             };
             let diagnostic = self.input.record_personal_context(Some(&row), false, false);
-            self.show_prediction(&word, &pinyin, &row.word);
+            if self.prediction.once {
+                self.prediction.clear();
+            } else {
+                self.show_prediction(&word, &reading, &row.word, &row.word);
+            }
             return KeyResult::committed(row.word.to_string()).with_diagnostic(diagnostic);
         }
-        // v0.9.98：只克隆选中的那一条候选并补英文大小写，不再为预测上下文整份 clone SessionSnapshot
-        // （80 候选 + annotations + 多个 Vec/String 的 snapshot() 每次选词约 1ms，是选词卡顿主因）。
-        let selected = if self.prediction.enabled {
-            self.input.candidates().get(index).cloned().map(|mut item| {
-                self.input.apply_english_word_case(item.source, &mut item.word);
-                item
-            })
-        } else {
-            None
-        };
+        let selected = self.prediction_candidate(index);
         if self.nine_key.active() {
             let result = self.nine_key.select(index);
             let result = self.after_nine_key(result);
@@ -648,6 +794,13 @@ impl Session {
             && self.input.engine.wubi_pinyin_continues(value)
     }
 
+    /// 第五码顶字关掉时，让完整四码后的下一个字母并进混输串；见 `ImeSession::allow_wubi_mixed_extension`。本地模式和专用英文里的字母不是五笔码，不放开。
+    pub fn allow_wubi_mixed_extension(&mut self) -> bool {
+        !self.input.dedicated_english
+            && self.input.local_mode == LocalInputMode::None
+            && self.input.engine.allow_wubi_mixed_extension()
+    }
+
     pub fn set_wubi_mixed_pinyin(&mut self, enabled: bool) {
         self.candidates_may_change();
         self.input.set_wubi_mixed_pinyin(enabled);
@@ -656,6 +809,23 @@ impl Session {
     /// 五笔拼音混输是否打开。
     pub fn wubi_mixed_pinyin(&self) -> bool {
         self.input.engine.wubi_input_options().mixed_pinyin
+    }
+
+    /// 当前组字是五笔 `z` 通配查询，见 `ImeSession::wubi_wildcard_query_active`。
+    pub(crate) fn wubi_wildcard_query_active(&self) -> bool {
+        self.input.engine.wubi_wildcard_query_active()
+    }
+
+    /// 把在线行（云候选、AI 候选）照原样放回当前组字的候选，不再核对查询，见 [`crate::host::Session::restore_online_rows`]。
+    pub fn restore_online_rows(&mut self, rows: &[(String, crate::types::CandidateSource)]) {
+        self.candidates_may_change();
+        self.input.restore_online_rows(rows);
+    }
+
+    /// 不改组字、按现在的整句池和整句打分器重新查一遍候选（`SchemeKey::Requery`），词库缓存不动，与 [`Self::reset_cache`] 不同。宿主停顿时才把逐键模型交给引擎、带着它重解一次时用，见 `msime_input_runtime::Runtime::settle_deferred_scorer`。
+    pub fn recompute_candidates(&mut self) {
+        self.candidates_may_change();
+        self.input.recompute_candidates();
     }
 
     /// 宿主的清缓存动作（维护快捷键、iOS 键盘扩展的内存告警）：清掉本会话各方案的候选缓存，并放掉进程级缓存里的日文模型和没有会话在用的个人学习模型，让不再用它们的进程能交还内存；本会话若正持有模型，照常用到会话结束。
@@ -710,10 +880,52 @@ impl Session {
         self.input.reset_commit_context();
     }
 
+    /// 只控制选中联想行后是否继续续词，保留当前候选及个人词序的记录。
+    pub fn set_prediction_once(&mut self, once: bool) {
+        self.prediction.once = once;
+    }
+
     /// 宿主的即时隐私门禁；关闭时清掉建议，用户偏好仍保留。
     pub fn set_prediction_allowed(&mut self, allowed: bool) {
         self.candidates_may_change();
         self.prediction.set_allowed(allowed);
+        let learn_sequence = self.prediction.enabled && allowed;
+        if self.input.non_pinyin_prediction_learning != learn_sequence {
+            self.input.non_pinyin_prediction_learning = learn_sequence;
+            if matches!(
+                self.input.scheme(),
+                SchemeType::Wubi | SchemeType::Cantonese | SchemeType::Zhuyin
+            ) {
+                self.input.chain.reset_words();
+            }
+        }
+    }
+
+    /// 宿主挂了候选打分器时打开：上屏后联想的词库续写多取到 32 条，由 [`Self::order_prediction`] 按模型排过之后仍只给 8 条。关着（默认）时联想与不打分的宿主逐行相同。只影响之后的联想，不改正在显示的行。
+    pub fn set_prediction_pool(&mut self, enabled: bool) {
+        self.prediction.set_pool(enabled);
+    }
+
+    /// 宿主挂了逐键打分器时，26 键全拼每条切分至少解出 `paths` 条整句读法，留给打分器从中挑首选（[`crate::ordering::SENTENCE_POOL`]）；0（默认）照不挂打分器时的条数。九键、双拼和其他方案不受影响。只影响之后的查询，不改正在显示的行。
+    /// 26 键全拼拼整句时给前缀打分的模型（[`crate::ordering::SentenceScorer`]），`None` 是不用模型。挂上的逐键打分器给出它时由 runtime 交过来，见 [`crate::ordering::CandidateScorer::sentence_scorer`]。
+    pub fn set_sentence_scorer(
+        &mut self,
+        scorer: Option<std::sync::Arc<dyn crate::ordering::SentenceScorer>>,
+    ) {
+        self.input.set_sentence_scorer(scorer);
+    }
+
+    pub fn set_sentence_pool(&mut self, paths: usize) {
+        self.input.set_sentence_pool(paths);
+    }
+
+    /// 按模型给刚上屏之后的联想排序：词库续写按「接在上文后面」的总对数概率重排（[`crate::ordering::prediction_order`]），个人习惯行原样留在前面，最后仍只给 8 条。`before` 是这次上屏之前的文字，刚上屏的那一段由会话自己接上。每次上屏只排一次，之后的调用、没有打开候选池（[`Self::set_prediction_pool`]）或没有联想时什么都不做。返回显示的行变了没有。
+    pub fn order_prediction(&mut self, scorer: &mut dyn CandidateScorer, before: &str) -> bool {
+        let changed = self.prediction.order(scorer, before);
+        if changed {
+            self.candidates_may_change();
+        }
+        changed
     }
 
     /// Disabling also ends the current context.
@@ -824,7 +1036,7 @@ impl Session {
         self.snapshot_with_display_options(true, false)
     }
 
-    /// 给宿主画在屏幕上的快照：全拼的 `preedit` 按音节分开（双拼照 `shuangpin_preedit_uses_raw`），辅助码注释照常给出。[`Session::snapshot`] 的 `preedit` 保留全拼的按键原文，参考回放按它比对；其余字段两者相同。C 接口的 `msime_engine_state` 读的是这一份。
+    /// 给宿主画在屏幕上的快照：全拼的 `preedit` 按音节分开（双拼照 `shuangpin_preedit_uses_raw` 与 `shuangpin_preedit_separated`），辅助码注释照常给出。[`Session::snapshot`] 的 `preedit` 保留全拼的按键原文，参考回放按它比对；其余字段两者相同。C 接口的 `msime_engine_state` 读的是这一份。
     pub fn display_snapshot(&self) -> SessionSnapshot {
         self.snapshot_with_display_options(true, true)
     }
@@ -907,12 +1119,22 @@ impl Session {
                 ..SessionSnapshot::default()
             };
         }
-        if self.nine_key.active() {
-            return self.nine_key.snapshot();
-        }
         let hide_helpcode = !show_helpcode
             && self.input.helpcode_enabled()
             && !self.input.local_mode.annotates_rows();
+        if self.nine_key.active() {
+            let mut snapshot = self.nine_key.snapshot();
+            snapshot.candidate_annotations = self.input.candidate_helpcode_annotations(
+                &snapshot.candidates,
+                hide_helpcode,
+                snapshot.scheme,
+            );
+            snapshot.grid_helpcode_available = self.grid_helpcode_available();
+            if self.nine_key.grid_direct_slash_available() {
+                snapshot.spelling_symbols.push('/');
+            }
+            return snapshot;
+        }
         let input = &self.input;
         let mut candidates = input.candidates().to_vec();
         for item in &mut candidates {
@@ -924,16 +1146,42 @@ impl Session {
             .caret_edit_prefix()
             .filter(|_| caret_edit_suffix && !candidates.is_empty())
             .unwrap_or_default();
-        // 宿主显示全拼分词；参考回放的底层快照仍保留原文。
+        // 宿主显示全拼分词；参考回放的底层快照仍保留原文。双拼按「双拼预编辑」：拼音分词画展开的全拼，双拼分隔画按音节切开的原始按键（`raw_segmentation`，`pinyin_segmentation_with_cases` 在原始按键时取它），保留原始按键不切。
         let segmented_preedit = (segmented_quanpin && input.scheme() == SchemeType::Quanpin)
-            || (!self.shuangpin_preedit_uses_raw && input.scheme() == SchemeType::Shuangpin);
-        let preedit = if segmented_preedit
-            && input.local_mode == LocalInputMode::None
-            && !input.dedicated_english
-        {
+            || (input.scheme() == SchemeType::Shuangpin
+                && (!self.shuangpin_preedit_uses_raw || self.shuangpin_preedit_separated));
+        let plain_composition =
+            input.local_mode == LocalInputMode::None && !input.dedicated_english;
+        let preedit = if segmented_preedit && plain_composition {
             input.pinyin_segmentation_with_cases().into_owned()
+        } else if segmented_quanpin
+            && !self.shuangpin_preedit_uses_raw
+            && plain_composition
+            && !caret_edit_suffix
+            && input.scheme() == SchemeType::Cantonese
+        {
+            // 粤语双拼跟随「双拼显示原始按键」：关掉时画展开后的粤拼，读音取首选候选用的那一个。只改显示，编辑文字和回车提交仍是原始按键。
+            let leading = input
+                .candidates()
+                .iter()
+                .find(|item| item.scheme == SchemeType::Cantonese)
+                .map(|item| (item.canonical_pinyin.as_str(), item.pinyin.len()));
+            input
+                .engine
+                .cantonese_jyutping_display(leading)
+                .unwrap_or_else(|| input.preedit())
         } else {
             input.preedit()
+        };
+        let helpcode_trigger = plain_composition
+            .then(|| input.helpcode_trigger_display())
+            .flatten();
+        // 前导键只插进给宿主画的显示快照（#10731）；`snapshot()` 的 `preedit` 是参考回放比对的按键原文，不动。
+        let preedit = match helpcode_trigger {
+            Some(trigger) if segmented_quanpin => {
+                input.preedit_with_helpcode_trigger(preedit, trigger)
+            }
+            _ => preedit,
         };
         SessionSnapshot {
             prediction: false,
@@ -946,15 +1194,30 @@ impl Session {
             dedicated_english: input.dedicated_english,
             editing_text: input.editing_text(),
             caret_position: input.caret_position(),
+            helpcode_trigger,
             nine_key_spellings: input.zhuyin_spellings(),
-            // 五笔 14 键的读音行显示首选的编码（就是预编辑），宿主 14 键的读音行照常读这一项。
-            nine_key_reading: if input.wubi_grid_composing() {
+            // 五笔 14 键显示首选编码，粤拼九键显示首选读音及尚未覆盖的组码。
+            nine_key_reading: if input.engine.cantonese_grid_composing() {
+                let raw = input.preedit();
+                candidates.first().map_or_else(
+                    || raw.clone(),
+                    |candidate| {
+                        let mut reading = candidate.canonical_pinyin.replace(' ', "'");
+                        let suffix = &raw[candidate.pinyin.len().min(raw.len())..];
+                        reading.push_str(suffix);
+                        reading
+                    },
+                )
+            } else if input.wubi_grid_composing() {
                 input.preedit()
             } else {
                 String::new()
             },
             nine_key_single_character: false,
             nine_key_strokes: String::new(),
+            grid_helpcode_available: false,
+            grid_helpcode_display: String::new(),
+            grid_helpcode_constrained: false,
             answered_by_pinyin_fallback: input.answered_by_pinyin_fallback(),
             wubi_unique_four_code: input.wubi_unique_four_code(),
             shuangpin_profile: input.profile.kind.name().to_owned(),
@@ -965,7 +1228,7 @@ impl Session {
                 .then(|| input.multilingual_conversion.clone())
                 .flatten(),
             candidate_annotations: input.candidate_annotations(hide_helpcode),
-            // 纠错候选按原始按键长度消费；普通候选仍按 `pinyin`，两者都由组字推进判断。
+            // 重排只比较回答整段输入的候选；选择后会结束组字的补全词另行排除。
             candidate_answers_key: candidates
                 .iter()
                 .map(|item| {
@@ -976,9 +1239,13 @@ impl Session {
                             | CandidateSource::CloudPending
                             | CandidateSource::Contact
                     ) && !input.is_url_completion(item)
+                        && !crate::local::date_time::is_date_time_menu_item(item)
+                        && !input.is_date_time_value(item)
+                        && !candidate_answers::is_longer_pinyin_completion(item)
                         && input.selection_completes_composition(item)
                 })
                 .collect(),
+            candidate_contest: Vec::new(),
             candidate_list_open: input.candidate_list_open(),
             conversion: input
                 .conversion
@@ -1092,6 +1359,38 @@ impl Session {
         applied
     }
 
+    /// 内置剪贴板 `/` 指令需要宿主查历史的查询；见 `InputSession::clipboard_command_query`。
+    pub fn clipboard_command_query(&self) -> Option<ClipboardCommandQuery> {
+        if self.nine_key.active() {
+            return None;
+        }
+        self.input.clipboard_command_query()
+    }
+
+    /// 将宿主筛选好的剪贴板行写进会话；过期的查询返回 false。
+    pub fn apply_clipboard_command_rows(
+        &mut self,
+        query: &ClipboardCommandQuery,
+        rows: &[ClipboardCommandRow],
+    ) -> bool {
+        if self.nine_key.active() {
+            return false;
+        }
+        let applied = self.input.apply_clipboard_command_rows(query, rows);
+        if applied {
+            self.candidates_may_change();
+        }
+        applied
+    }
+
+    /// 第 `index` 条候选对应的剪贴板完整原文，供上屏及选中核对使用。
+    pub fn clipboard_commit_text(&self, index: usize) -> Option<&str> {
+        if self.nine_key.active() {
+            return None;
+        }
+        self.input.clipboard_commit_text(index)
+    }
+
     /// Whether the rows now show; false (not an error) for a stale query.
     pub fn apply_online_candidates(
         &mut self,
@@ -1139,20 +1438,51 @@ impl Session {
         result
     }
 
-    fn predict_after_commit(&mut self, selected: Option<WordItem>, result: &KeyResult) {
+    fn prediction_candidate(&self, index: usize) -> Option<(WordItem, Reading)> {
+        if !self.prediction.enabled {
+            return None;
+        }
+        // v0.9.98：拼音类方案直接克隆选中的那一条候选，不再为预测上下文整份 clone SessionSnapshot。
+        match self.input.scheme() {
+            SchemeType::Quanpin | SchemeType::Shuangpin | SchemeType::Wubi => {
+                let mut selected = self.input.candidates().get(index)?.clone();
+                self.input.apply_english_word_case(selected.source, &mut selected.word);
+                let reading = if selected.canonical_pinyin.is_empty() {
+                    Reading::None
+                } else {
+                    Reading::Pinyin(selected.canonical_pinyin.clone().into())
+                };
+                Some((selected, reading))
+            }
+            SchemeType::Cantonese => {
+                let selected = self.snapshot().candidates.into_iter().nth(index)?;
+                if !cantonese_learning::is_cantonese_row(&selected) {
+                    return None;
+                }
+                // 选词后提供器会换成剩余组字的候选，须先取得转换前的词面。
+                let key = selected.canonical_pinyin.clone();
+                let word = self
+                    .input
+                    .engine
+                    .cantonese_dictionary_word(&key, &selected.word);
+                Some((selected, Reading::Language { key, word }))
+            }
+            _ => None,
+        }
+    }
+
+    fn predict_after_commit(&mut self, selected: Option<(WordItem, Reading)>, result: &KeyResult) {
         if !self.prediction.enabled
             || self.nine_key.active()
             || self.input.has_composition()
             || self.input.dedicated_english
             || self.input.local_mode != LocalInputMode::None
-            || !matches!(
-                self.input.scheme(),
-                SchemeType::Quanpin | SchemeType::Shuangpin
-            )
         {
             return;
         }
-        let Some(selected) = selected else { return };
+        let Some((selected, reading)) = selected else {
+            return;
+        };
         if result.commit.as_deref() != Some(selected.word.as_str()) {
             return;
         }
@@ -1160,19 +1490,61 @@ impl Session {
             .sentence_words
             .last()
             .map_or(selected.word.as_str(), String::as_str);
-        self.show_prediction(&selected.word, &selected.canonical_pinyin, previous);
+        self.show_prediction(&selected.word, &reading, &selected.word, previous);
     }
 
-    fn show_prediction(&mut self, word: &str, pinyin: &str, previous: &str) {
-        let personal = self
-            .input
-            .personal_context_applies()
-            .then(|| std::sync::Arc::clone(&self.input.personal_context));
-        if self.async_prediction {
-            self.prediction.show_async(word, pinyin, previous, personal);
-            return;
+    fn show_prediction(&mut self, word: &str, reading: &Reading, committed: &str, previous: &str) {
+        let personal_prediction = self.input.personal_prediction_applies();
+        if self.async_prediction
+            && !self.prediction.pool_enabled()
+            && matches!(reading, Reading::Pinyin(_))
+        {
+            let personal = personal_prediction
+                .then(|| std::sync::Arc::clone(&self.input.personal_context));
+            if self
+                .prediction
+                .show_async(word, reading, committed, previous, personal)
+            {
+                return;
+            }
         }
-        self.prediction.show(word, pinyin, previous, personal.as_deref());
+        let personal = personal_prediction.then_some(self.input.personal_context.as_ref());
+        self.prediction.show(
+            word,
+            reading,
+            committed,
+            previous,
+            personal,
+            |limit| match reading {
+                Reading::Language {
+                    key,
+                    word: original,
+                } => self
+                    .input
+                    .engine
+                    .language_next_words(word, key, original, limit)
+                    .into_iter()
+                    .map(|(suffix, row)| {
+                        (
+                            suffix,
+                            row.weight,
+                            Reading::Language {
+                                key: row.key.into(),
+                                word: row.value.into(),
+                            },
+                        )
+                    })
+                    .collect(),
+                Reading::None => self
+                    .input
+                    .engine
+                    .wubi_next_words(word, limit)
+                    .into_iter()
+                    .map(|(suffix, weight)| (suffix, weight, Reading::None))
+                    .collect(),
+                Reading::Pinyin(_) => Vec::new(),
+            },
+        );
     }
 
     /// v0.9.98：宿主引擎启用异步联想（后台预取联想，选词热路径不查 SQLite）。
@@ -1199,6 +1571,9 @@ pub(crate) fn prediction_words_for_test(
 /// The C++ registered `PersonalNgramStore::flush_all` with `atexit` (personal_ngram_store.cpp:255), so context learned in the last ~2 s reached the journal when the host quit. Rust runs no destructors for statics and `atexit` needs unsafe, so the session writes its journal's queue as it ends, which hosts do on deactivation and shutdown. A host that can exit without dropping its sessions (macOS `[NSApp terminate:]` runs `exit()`) calls [`crate::flush_personal_learning`] (host-api's `msime_client_flush_all`) or [`crate::shutdown`] from its will-terminate hook instead.
 impl Drop for Session {
     fn drop(&mut self) {
+        // 会话结束是打开的五笔累积段的最后一个关闭点：先关闭计数（凑满阈值即落库），learn 写进
+        // 队列的记录随下面的刷盘一起持久化。
+        self.input.close_open_wubi_run();
         // Nobody is left to report to: a failed write stays queued and flagged in the store, and the next record reports it and schedules another try.
         let _ = flush_journal(&self.journal);
         // A host thread whose sessions are gone (a quiesced IME, a closed window) holds no journal handle.

@@ -10,7 +10,7 @@ pub const PINYIN_QJ: &str = "msime-pinyin.qj";
 pub const PINYIN_INDEX: &str = "msime-pinyin.idx";
 /// 离线完整下一词搭配索引（NWX1），随代次复制；缺失或损坏时回退旧词典续词。
 pub const NEXT_WORD_INDEX: &str = "msime-nextword.bin";
-/// 单独发布的只读五笔码表（`wubi86`、`wubi98`），从拼音构建产物中拆出。
+/// 单独发布的只读五笔码表（`wubi86`、`wubi98`，以及新的发布带的 `wubixsj`），从拼音构建产物中拆出。
 pub const WUBI_DICTIONARY: &str = "msime-wubi.db";
 /// The English dictionary; a working copy lives in each generation.
 pub const ENGLISH_DICTIONARY: &str = "msime-english.db";

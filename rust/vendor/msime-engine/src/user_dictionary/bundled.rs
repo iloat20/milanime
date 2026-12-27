@@ -49,7 +49,7 @@ pub struct DictionaryTablePage {
 
 /// 只读查询：ASCII 按编码前缀，含非 ASCII 字符时按词条字面包含匹配，空查询列出全部。拼音编码忽略分隔符、空格和大小写。个人行优先，再按精确匹配、权重、编码和词条排序。
 ///
-/// 无效编码或缺少目标词库时返回空页；查询不创建或写入词库和 journal。
+/// 无效编码或缺少目标词库时返回空页；查询不创建或写入词库和 journal。粤语没有可浏览的工作表（发布词在 `msime-cantonese.db`，由 `dictionary_lookup` 浏览；个人粤语词只在日志里，由 `personal_dictionary_entries_for_kind` 列出），总是空页。
 pub fn dictionary_table_entries(
     paths: &RuntimePaths,
     kind: PersonalDictionaryKind,
@@ -73,7 +73,7 @@ pub fn dictionary_table_entries(
         };
         code
     };
-    if code.is_empty() && !query.trim().is_empty() {
+    if (code.is_empty() && !query.trim().is_empty()) || kind == PersonalDictionaryKind::Cantonese {
         return Ok(DictionaryTablePage::default());
     }
     paths.validate().map_err(|_| failed(STORAGE_UNAVAILABLE))?;
@@ -130,7 +130,9 @@ pub fn dictionary_table_entries(
             // 五笔与英文编码按小写存储，前缀范围可以使用主索引。
             PersonalDictionaryKind::Wubi
             | PersonalDictionaryKind::Wubi98
-            | PersonalDictionaryKind::English => (
+            | PersonalDictionaryKind::WubiXsj
+            | PersonalDictionaryKind::English
+            | PersonalDictionaryKind::Cantonese => (
                 format!("{key_column}>=?1 AND {key_column}<?3"),
                 format!("{key_column}=?1"),
             ),
@@ -352,7 +354,7 @@ pub fn edit_bundled_dictionary_entry_with(
     // The same rows `record_upsert` and `record_delete` write, so replay repeats the change on a fresh dictionary.
     let journaled = match weight {
         Some(weight) => transaction.execute(
-            "INSERT INTO personal_journal.user_dictionary_operations(dictionary,key,value,operation,weight,display,user_inserted) VALUES(?1,?2,?3,'upsert',?4,?5,0) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='upsert',weight=excluded.weight,display=excluded.display,user_inserted=0, updated_at=unixepoch()",
+            "INSERT INTO personal_journal.user_dictionary_operations(dictionary,key,value,operation,weight,display,user_inserted,updated_at) VALUES(?1,?2,?3,'upsert',?4,?5,0,min(max(unixepoch(),COALESCE((SELECT reset_floor FROM personal_journal.learning_sync_clock WHERE singleton=1),0)+1),1099511627776)) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='upsert',weight=excluded.weight,display=excluded.display,user_inserted=0, updated_at=min(max(excluded.updated_at,min(updated_at,1099511627776)+1),1099511627776)",
             params![
                 dictionary,
                 previous.key,
@@ -362,7 +364,7 @@ pub fn edit_bundled_dictionary_entry_with(
             ],
         ),
         None => transaction.execute(
-            "INSERT INTO personal_journal.user_dictionary_operations(dictionary,key,value,operation) VALUES(?1,?2,?3,'delete') ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='delete',weight=0,display='',updated_at=unixepoch()",
+            "INSERT INTO personal_journal.user_dictionary_operations(dictionary,key,value,operation,updated_at) VALUES(?1,?2,?3,'delete',min(max(unixepoch(),COALESCE((SELECT reset_floor FROM personal_journal.learning_sync_clock WHERE singleton=1),0)+1),1099511627776)) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation='delete',weight=0,display='',updated_at=min(max(excluded.updated_at,min(updated_at,1099511627776)+1),1099511627776)",
             params![dictionary, previous.key, previous.value],
         ),
     };
@@ -382,11 +384,13 @@ pub fn edit_bundled_dictionary_entry_with(
 fn bundled_table(kind: PersonalDictionaryKind, key: &str) -> Option<String> {
     match kind {
         PersonalDictionaryKind::Pinyin => pinyin_table(key),
-        PersonalDictionaryKind::Wubi | PersonalDictionaryKind::Wubi98 => {
-            kind.wubi_table().map(str::to_owned)
-        }
+        PersonalDictionaryKind::Wubi
+        | PersonalDictionaryKind::Wubi98
+        | PersonalDictionaryKind::WubiXsj => kind.wubi_table().map(str::to_owned),
         PersonalDictionaryKind::QuickPhrase => Some("quick_parases".to_owned()),
         PersonalDictionaryKind::English => Some("english_words".to_owned()),
+        // 粤语的发布词在只读的 `msime-cantonese.db`，不能改权重或删除。
+        PersonalDictionaryKind::Cantonese => None,
     }
 }
 
@@ -401,8 +405,10 @@ fn lookup_tables(kind: PersonalDictionaryKind, code: &str, word_search: bool) ->
         PersonalDictionaryKind::Pinyin => (format::MAXIMUM_NUMBERED_SYLLABLES + 1) * initials.len(),
         PersonalDictionaryKind::Wubi
         | PersonalDictionaryKind::Wubi98
+        | PersonalDictionaryKind::WubiXsj
         | PersonalDictionaryKind::QuickPhrase
         | PersonalDictionaryKind::English => 1,
+        PersonalDictionaryKind::Cantonese => 0,
     };
     let mut tables = Vec::with_capacity(capacity);
     match kind {
@@ -415,11 +421,12 @@ fn lookup_tables(kind: PersonalDictionaryKind, code: &str, word_search: bool) ->
                 }
             }
         }
-        PersonalDictionaryKind::Wubi | PersonalDictionaryKind::Wubi98 => {
-            tables.extend(kind.wubi_table().map(str::to_owned))
-        }
+        PersonalDictionaryKind::Wubi
+        | PersonalDictionaryKind::Wubi98
+        | PersonalDictionaryKind::WubiXsj => tables.extend(kind.wubi_table().map(str::to_owned)),
         PersonalDictionaryKind::QuickPhrase => tables.push("quick_parases".to_owned()),
         PersonalDictionaryKind::English => tables.push("english_words".to_owned()),
+        PersonalDictionaryKind::Cantonese => {}
     }
     tables
 }

@@ -20,9 +20,17 @@ if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "$ANDROID_NDK_HOME" ]; then
 fi
 export ANDROID_NDK_HOME
 
+# 从 Gradle 读取 minSdk，显式传给 cargo-ndk，避免 NDK r30 生成不带 API level 的目标 triple
+# （cargo-ndk 默认 -P 21；本项目 minSdk=26，应让 clang 目标为 aarch64-linux-android26）。
+MIN_SDK="$(sed -nE 's/.*minSdk[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$ROOT/app/build.gradle.kts" | head -1)"
+if [ -z "$MIN_SDK" ]; then
+  echo "错误：无法从 app/build.gradle.kts 解析 minSdk" >&2
+  exit 1
+fi
+
 cd "$ROOT/rust"
-# -t 指定 ABI；-o 指定 jniLibs 输出目录（会生成 arm64-v8a/libmilanime.so）
-cargo ndk -t arm64-v8a -o "$OUT_DIR" build --release
+# -t 指定 ABI；-P 显式 API level；-o 指定 jniLibs 输出目录（会生成 arm64-v8a/libmilanime.so）
+cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$OUT_DIR" build --release
 
 SO="$OUT_DIR/arm64-v8a/libmilanime.so"
 ls -lh "$SO"

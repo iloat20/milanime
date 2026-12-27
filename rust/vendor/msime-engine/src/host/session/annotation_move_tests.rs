@@ -23,6 +23,13 @@ fn frozen_snapshot(session: &Session) -> Result<EngineSnapshot> {
     } else {
         value.normalized_segmentation.clone()
     };
+    let segment_raw_boundaries = session.inner.segment_raw_boundaries();
+    let preedit_caret = super::preedit_caret::preedit_caret(
+        &value.editing_text,
+        &value.preedit,
+        value.caret_position,
+        &segment_raw_boundaries,
+    );
     let mut output = EngineSnapshot {
         prediction: false,
         local_mode: value.local_mode.name().to_owned(),
@@ -34,6 +41,9 @@ fn frozen_snapshot(session: &Session) -> Result<EngineSnapshot> {
         nine_key_reading: value.nine_key_reading,
         nine_key_single_character: value.nine_key_single_character,
         nine_key_strokes: value.nine_key_strokes,
+        grid_helpcode_available: value.grid_helpcode_available,
+        grid_helpcode_display: value.grid_helpcode_display,
+        grid_helpcode_constrained: value.grid_helpcode_constrained,
         grid_composing: session.inner.grid_composing(),
         microsoft_shuangpin: session.microsoft_shuangpin(),
         shuangpin_profile: session.inner.shuangpin_layout().kind.name().to_owned(),
@@ -46,9 +56,9 @@ fn frozen_snapshot(session: &Session) -> Result<EngineSnapshot> {
         },
         editing_text: value.editing_text,
         caret_position: value.caret_position,
-        segment_raw_boundaries: session
-            .inner
-            .segment_raw_boundaries()
+        helpcode_trigger: value.helpcode_trigger,
+        preedit_caret,
+        segment_raw_boundaries: segment_raw_boundaries
             .into_iter()
             .map(|boundary| boundary as u64)
             .collect(),
@@ -64,6 +74,7 @@ fn frozen_snapshot(session: &Session) -> Result<EngineSnapshot> {
         candidate_corrected: Vec::with_capacity(count),
         candidate_answers_key: Vec::with_capacity(count),
         candidate_static_evidence: Vec::with_capacity(count),
+        candidate_contest: Vec::new(),
         candidate_list_open: value.candidate_list_open,
         conversion: value.conversion,
         conversion_focus_start: value.conversion_focus.0,

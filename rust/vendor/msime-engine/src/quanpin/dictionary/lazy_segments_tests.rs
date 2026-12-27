@@ -1,5 +1,6 @@
 use super::*;
 use crate::ime::personal_rerank::allocations::count;
+use crate::isolated_test as isolation;
 use crate::quanpin::fixture::Fixture;
 
 // 冻结旧查询逐次复制主标记；预热后已有容量的测量另计一次节省。
@@ -47,6 +48,14 @@ fn observed_query(measure: bool, query: impl FnOnce() -> Vec<WordItem>) -> (Vec<
 
 #[test]
 fn hot_series_skips_the_unused_segment_list() {
+    isolation::run(
+        concat!(module_path!(), "::hot_series_skips_the_unused_segment_list"),
+        assert_hot_series_skips_the_unused_segment_list,
+    )
+    .unwrap();
+}
+
+fn assert_hot_series_skips_the_unused_segment_list() {
     let fixture = fixture();
     for (raw, segmentation, types) in [
         ("ni", "ni", 0),
@@ -79,7 +88,7 @@ fn hot_series_skips_the_unused_segment_list() {
                     before.segmentation_cache.clear();
                     after.segmentation_cache.clear();
                 }
-                let (_, segment_cost) = count(|| before.resolve_segments(raw, segmentation));
+                let (_, segment_cost) = count(|| before.resolve_segments(raw, segmentation, types));
                 if empty_segments_cache {
                     before.segmentation_cache.clear();
                 }
@@ -116,6 +125,17 @@ fn hot_series_skips_the_unused_segment_list() {
 
 #[test]
 fn misses_resolve_segments_once_and_keep_cold_cost() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::misses_resolve_segments_once_and_keep_cold_cost"
+        ),
+        assert_misses_resolve_segments_once_and_keep_cold_cost,
+    )
+    .unwrap();
+}
+
+fn assert_misses_resolve_segments_once_and_keep_cold_cost() {
     for word_lattice in [false, true] {
         let fixture = fixture();
         for (raw, segmentation, types) in [
@@ -205,6 +225,17 @@ fn misses_resolve_segments_once_and_keep_cold_cost() {
 
 #[test]
 fn database_change_resolves_segments_before_clearing_their_cache() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::database_change_resolves_segments_before_clearing_their_cache"
+        ),
+        assert_database_change_resolves_segments_before_clearing_their_cache,
+    )
+    .unwrap();
+}
+
+fn assert_database_change_resolves_segments_before_clearing_their_cache() {
     for word_lattice in [false, true] {
         let fixture = fixture();
         let mut before = QuanpinDictionary::new(&fixture.paths);
@@ -248,6 +279,17 @@ fn database_change_resolves_segments_before_clearing_their_cache() {
 
 #[test]
 fn personal_change_rebuilds_with_the_original_segments_and_owned_output() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::personal_change_rebuilds_with_the_original_segments_and_owned_output"
+        ),
+        assert_personal_change_rebuilds_with_the_original_segments_and_owned_output,
+    )
+    .unwrap();
+}
+
+fn assert_personal_change_rebuilds_with_the_original_segments_and_owned_output() {
     for word_lattice in [false, true] {
         let fixture = fixture();
         let mut before = QuanpinDictionary::new(&fixture.paths);
@@ -286,6 +328,17 @@ fn personal_change_rebuilds_with_the_original_segments_and_owned_output() {
 
 #[test]
 fn deferred_segment_memo_keeps_total_cost_lower_when_the_series_later_misses() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::deferred_segment_memo_keeps_total_cost_lower_when_the_series_later_misses"
+        ),
+        assert_deferred_segment_memo_keeps_total_cost_lower_when_the_series_later_misses,
+    )
+    .unwrap();
+}
+
+fn assert_deferred_segment_memo_keeps_total_cost_lower_when_the_series_later_misses() {
     for word_lattice in [false, true] {
         for (raw, types, key) in [
             ("nihao", 0, "ni'hao"),
@@ -323,7 +376,7 @@ fn deferred_segment_memo_keeps_total_cost_lower_when_the_series_later_misses() {
             let warm_segments = if word_lattice {
                 0
             } else {
-                count(|| before.resolve_segments(raw, "")).1
+                count(|| before.resolve_segments(raw, "", types)).1
             };
             assert!(after.segmentation_cache.get_ref_by(raw).is_none());
             before.series_cache.clear();
@@ -375,7 +428,7 @@ impl QuanpinDictionary {
                 self.personal_scored_keys.clear();
             }
         }
-        let segments = self.resolve_segments(raw, segmentation);
+        let segments = self.resolve_segments(raw, segmentation, types);
         let association = self.sentence_association.clone();
         let has_rerankers = !self.rerankers.is_empty();
         let context = &self.rescoring_context;

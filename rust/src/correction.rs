@@ -10,13 +10,40 @@ pub const MAX_VARIANTS: usize = 8;
 pub const MIN_LETTERS: usize = 4;
 pub const MAX_LETTERS: usize = 24;
 
-pub const RULE_TRANSPOSITION: u32 = 1;
-pub const RULE_NEIGHBOR: u32 = 2;
-pub const RULE_DELETION: u32 = 4;
-pub const RULE_INSERTION: u32 = 8;
-pub const RULE_FUZZY: u32 = 16;
+/// 宿主纠错规则位与引擎 `SessionOptions::autocorrect_types` 共用同一组位移定义。
+///
+/// 注意“删/插”的命名方向相反：宿主 `RULE_DELETION` 指从用户输入里删掉一个多打的字母
+/// （修复多打），对应引擎 `INSERTION` 位（引擎按“正确音节被多按了一个键”生成错误串）；
+/// 宿主 `RULE_INSERTION` 指给用户输入补进一个漏打的字母（修复漏打），对应引擎 `DELETION` 位
+/// （引擎按“正确音节少了一个字母”生成错误串）。直接复用引擎常量，避免两处规则位漂移。
+pub const RULE_TRANSPOSITION: u32 = msime_engine::autocorrect_type::TRANSPOSITION;
+pub const RULE_NEIGHBOR: u32 = msime_engine::autocorrect_type::NEIGHBOR;
+pub const RULE_DELETION: u32 = msime_engine::autocorrect_type::INSERTION;
+pub const RULE_INSERTION: u32 = msime_engine::autocorrect_type::DELETION;
+/// 模糊音只在宿主变体生成器里单独扩写，引擎没有对应的 autocorrect 位，保留宿主的独立位。
+pub const RULE_FUZZY: u32 = 1 << 4;
 pub const RULE_ALL: u32 =
     RULE_TRANSPOSITION | RULE_NEIGHBOR | RULE_DELETION | RULE_INSERTION | RULE_FUZZY;
+
+/// 把引擎会话的 `autocorrect_types` 掩码映射成宿主纠错规则位（不含模糊位）。
+/// 四个位按语义一一映射，其中删/插位按上文说明互换。
+pub fn rules_from_engine_mask(engine_mask: u32) -> u32 {
+    use msime_engine::autocorrect_type as engine;
+    let mut rules = 0u32;
+    if engine_mask & engine::TRANSPOSITION != 0 {
+        rules |= RULE_TRANSPOSITION;
+    }
+    if engine_mask & engine::NEIGHBOR != 0 {
+        rules |= RULE_NEIGHBOR;
+    }
+    if engine_mask & engine::INSERTION != 0 {
+        rules |= RULE_DELETION;
+    }
+    if engine_mask & engine::DELETION != 0 {
+        rules |= RULE_INSERTION;
+    }
+    rules
+}
 
 const INSERT_LETTERS: &str = "aeiounhg";
 const INITIALS: &str = "bpmfdtnlgkhjqxrzcsyw";
@@ -493,6 +520,22 @@ mod tests {
         assert!(zhongguu.iter().any(|v| v == "zhongguo"), "zhongguu variants: {zhongguu:?}");
         let woaiini = generate_variants("wo'aii'ni", RULE_ALL);
         assert!(woaiini.iter().any(|v| v == "woaini"), "woaiini variants: {woaiini:?}");
+    }
+
+    #[test]
+    fn host_rule_bits_share_engine_autocorrect_mask() {
+        use msime_engine::autocorrect_type as engine;
+        assert_eq!(rules_from_engine_mask(engine::TRANSPOSITION), RULE_TRANSPOSITION);
+        assert_eq!(rules_from_engine_mask(engine::NEIGHBOR), RULE_NEIGHBOR);
+        // 引擎 DELETION（正确音节少一字母）→ 宿主补字母；引擎 INSERTION（错误串多一字母）→ 宿主删字母。
+        assert_eq!(rules_from_engine_mask(engine::DELETION), RULE_INSERTION);
+        assert_eq!(rules_from_engine_mask(engine::INSERTION), RULE_DELETION);
+        assert_eq!(
+            rules_from_engine_mask(engine::TRANSPOSITION | engine::NEIGHBOR | engine::DELETION | engine::INSERTION),
+            RULE_TRANSPOSITION | RULE_NEIGHBOR | RULE_DELETION | RULE_INSERTION
+        );
+        assert!(generate_variants("shng", rules_from_engine_mask(engine::DELETION)).iter().any(|v| v == "shang"));
+        assert!(generate_variants("shangg", rules_from_engine_mask(engine::INSERTION)).iter().any(|v| v == "shang"));
     }
 
     #[test]

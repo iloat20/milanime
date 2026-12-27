@@ -8,15 +8,18 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::dictionary::nextword::NextWordIndex;
 use crate::dictionary::pinyin::PinyinDatabase;
-use crate::dictionary::PinyinIndex;
-use crate::dictionary::DictRow;
-use crate::lattice::offensive::is_offensive;
+use crate::dictionary::{DictRow, PinyinIndex};
+use crate::lattice::offensive::OffensiveWords;
+use crate::ordering::{apply_order, prediction_order, CandidateScorer};
 use crate::text::is_all_han;
-use crate::types::{CandidateSource, WordItem};
+use crate::types::{CandidateSource, SharedString, WordItem};
 use crate::user_dictionary::ngram_store::PersonalNgramStore;
 
 const LIMIT: usize = 48;
-const PREFETCH_CACHE_LIMIT: usize = 96;
+const PREFETCH_CACHE_LIMIT: usize = 64;
+
+/// 打开候选池（[`Prediction::set_pool`]）时词库续写多取到几条，模型排过之后仍只给 [`LIMIT`] 条。与 `PinyinDatabase::query_next_words` 每张表的上限相同。
+pub(super) const POOL: usize = 32;
 
 /// 联想预取缓存键：词库路径 + 个人日志路径 + (上屏词, 读音, 个人上下文前词)。
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -40,16 +43,30 @@ impl PredKey {
     }
 }
 
+#[derive(Clone)]
+pub(super) enum Reading {
+    None,
+    Pinyin(SharedString),
+    /// 语言词库使用自己的音节键与未转换的词面。
+    Language {
+        key: SharedString,
+        word: SharedString,
+    },
+}
+
 #[derive(Default)]
 struct Predicted {
     rows: Vec<WordItem>,
-    seeds: Vec<(String, String)>,
+    seeds: Vec<(String, Reading)>,
+    personal: usize,
 }
 
 struct PendingPrediction {
     key: PredKey,
     word: String,
     pinyin: String,
+    committed: String,
+    previous: String,
     personal: Option<Arc<PersonalNgramStore>>,
 }
 
@@ -132,7 +149,12 @@ fn prefetch_worker(rx: mpsc::Receiver<PrefetchJob>) {
                 Vec::new()
             }
         };
-        let predicted = Arc::new(assemble(&job.word, &job.pinyin, personal_rows, dict_rows));
+        let predicted = Arc::new(assemble_pinyin_prediction(
+            &job.word,
+            &job.pinyin,
+            personal_rows,
+            dict_rows,
+        ));
         let state = prefetch_state();
         {
             let mut cache = state.cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -183,21 +205,34 @@ fn enqueue(job: PrefetchJob) -> bool {
     sent.is_ok()
 }
 
-fn push_row(rows: &mut Vec<WordItem>, seeds: &mut Vec<(String, String)>, word: &str, pinyin: &str, weight: i64, seed_word: String, seed_pinyin: String) {
-    if rows.len() == LIMIT || rows.iter().any(|row| row.word == word) {
+fn push_predicted(
+    out: &mut Predicted,
+    offensive: &OffensiveWords,
+    word: &str,
+    pinyin: &str,
+    weight: i64,
+    seed_word: String,
+    seed_reading: Reading,
+) {
+    if out.rows.len() == LIMIT || out.rows.iter().any(|row| row.word == word) {
         return;
     }
-    // 联想是用户什么都没打时给的词，粗俗词不给，见 `lattice::offensive`。词库联想给的是词的后半截（上屏 巨 联想 乳），所以连同上屏的部分（`seed_word`）一起查。
-    if is_offensive(word) || is_offensive(&seed_word) {
+    if offensive.is_offensive(word) || offensive.is_offensive(&seed_word) {
         return;
     }
     let mut row = WordItem::new("", word, weight, CandidateSource::Generated, pinyin);
     row.sentence_words.push(word.to_owned());
-    rows.push(row);
-    seeds.push((seed_word, seed_pinyin));
+    out.rows.push(row);
+    out.seeds.push((seed_word, seed_reading));
 }
 
-fn assemble(word: &str, pinyin: &str, personal_rows: Vec<(String, u64)>, dict_rows: Vec<DictRow>) -> Predicted {
+fn assemble_pinyin_prediction(
+    word: &str,
+    pinyin: &str,
+    personal_rows: Vec<(String, u64)>,
+    dict_rows: Vec<DictRow>,
+) -> Predicted {
+    let offensive = OffensiveWords::default();
     let mut out = Predicted::default();
     for (next, count) in personal_rows {
         if !is_all_han(&next) {
@@ -206,23 +241,32 @@ fn assemble(word: &str, pinyin: &str, personal_rows: Vec<(String, u64)>, dict_ro
         if next.chars().count() == 1 && count < 2 {
             continue;
         }
-        push_row(
-            &mut out.rows,
-            &mut out.seeds,
+        push_predicted(
+            &mut out,
+            &offensive,
             &next,
             "",
             count.min(i64::MAX as u64) as i64,
             next.clone(),
-            String::new(),
+            Reading::None,
         );
     }
+    out.personal = out.rows.len();
     if pinyin.is_empty() {
         return out;
     }
     for row in dict_rows {
         let seed_word = format!("{word}{}", row.value);
-        let seed_pinyin = format!("{pinyin}'{}", row.key);
-        push_row(&mut out.rows, &mut out.seeds, &row.value, &row.key, row.weight, seed_word, seed_pinyin);
+        let seed_reading = Reading::Pinyin(format!("{pinyin}'{}", row.key).into());
+        push_predicted(
+            &mut out,
+            &offensive,
+            &row.value,
+            &row.key,
+            row.weight,
+            seed_word,
+            seed_reading,
+        );
     }
     out
 }
@@ -234,7 +278,7 @@ pub(super) fn assemble_words_for_test(
     personal_rows: Vec<(String, u64)>,
     dict_rows: Vec<DictRow>,
 ) -> Vec<String> {
-    assemble(word, pinyin, personal_rows, dict_rows)
+    assemble_pinyin_prediction(word, pinyin, personal_rows, dict_rows)
         .rows
         .into_iter()
         .map(|row| row.word.to_string())
@@ -243,12 +287,25 @@ pub(super) fn assemble_words_for_test(
 
 pub(super) struct Prediction {
     pub enabled: bool,
+    /// 仅联想一次时，选中联想行就结束，下一次普通上屏仍会产生联想。
+    pub once: bool,
     allowed: bool,
+    /// 宿主挂了候选打分器：词库续写多取到 [`POOL`] 条，等 [`Self::order`] 按模型排过再截到 [`LIMIT`]。
+    pool: bool,
     pub rows: Vec<WordItem>,
-    seeds: Vec<(String, String)>,
+    seeds: Vec<(String, Reading)>,
+    /// `rows` 开头有几行是个人习惯（`PersonalNgramStore::next_words`），其余是词库续写。
+    personal: usize,
+    /// 候选池里排在 `rows` 之外的词库续写，连同各自的种子；只在打开候选池时有。
+    spare: Vec<(WordItem, (String, Reading))>,
+    /// 这次上屏的文字，等 [`Self::order`] 拿它接在上文后面打分；排过一次、或者没有可排的就是 `None`，所以每次上屏只打一次分。
+    pending: Option<String>,
     path: PathBuf,
     database: Option<PinyinDatabase>,
-    pending: Option<PendingPrediction>,
+    /// 联想不给的粗俗词：词库打开时从它的 `sentence_excluded` 表读，没有就是内嵌表，见 `lattice::offensive`。
+    offensive: OffensiveWords,
+    /// v0.9.98：后台异步联想尚未回填的请求。
+    pending_async: Option<PendingPrediction>,
 }
 
 impl Prediction {
@@ -256,40 +313,135 @@ impl Prediction {
         Self {
             enabled,
             allowed: true,
+            once: false,
+            pool: false,
             rows: Vec::new(),
             seeds: Vec::new(),
+            personal: 0,
+            spare: Vec::new(),
+            pending: None,
             path,
             database: None,
-            pending: None,
+            offensive: OffensiveWords::default(),
+            pending_async: None,
         }
     }
 
     pub fn clear(&mut self) {
         self.rows.clear();
         self.seeds.clear();
-        // 任何输入状态变更/清空都会取消尚未回填的异步联想，避免把旧预测填进新的组字态。
+        self.personal = 0;
+        self.spare.clear();
         self.pending = None;
+        // 任何输入状态变更/清空都会取消尚未回填的异步联想，避免把旧预测填进新的组字态。
+        self.pending_async = None;
     }
 
     pub fn set_allowed(&mut self, allowed: bool) {
         self.allowed = allowed;
         if !allowed {
             self.clear();
+        }
+    }
+
+    /// 只影响之后的联想；关掉时正在显示的行留着（它们已经是按词频的前 [`LIMIT`] 条），只是不再等模型排序。
+    pub fn set_pool(&mut self, enabled: bool) {
+        self.pool = enabled;
+        if !enabled {
+            self.spare.clear();
             self.pending = None;
         }
     }
 
-    pub fn selected(&self, index: usize) -> Option<(WordItem, String, String)> {
+    pub fn pool_enabled(&self) -> bool {
+        self.pool
+    }
+
+    pub fn selected(&self, index: usize) -> Option<(WordItem, String, Reading)> {
         let row = self.rows.get(index)?.clone();
-        let (word, pinyin) = self.seeds.get(index)?.clone();
-        Some((row, word, pinyin))
+        let (word, reading) = self.seeds.get(index)?.clone();
+        Some((row, word, reading))
+    }
+
+    /// `word` 与 `reading` 是查词库续写用的种子（连续选联想时是上一次的种子接上选中的行），`committed` 是这一次真正上屏的文字，打分时接在上文后面。
+    pub fn show(
+        &mut self,
+        word: &str,
+        reading: &Reading,
+        committed: &str,
+        previous: &str,
+        personal: Option<&PersonalNgramStore>,
+        word_continuations: impl FnOnce(usize) -> Vec<(String, i64, Reading)>,
+    ) {
+        self.clear();
+        if !self.enabled || !self.allowed || !is_all_han(word) {
+            return;
+        }
+        // 词库在第一次联想时才打开，个人习惯行也要按词库的粗俗词表过滤，所以先打开它。
+        if self.database.is_none() {
+            let database = PinyinDatabase::open(&self.path);
+            self.offensive = database.offensive_words();
+            self.database = Some(database);
+        }
+        if let Some(personal) = personal {
+            for (next, count) in personal.next_words(previous, LIMIT) {
+                if !is_all_han(&next) || (next.chars().count() == 1 && count < 2) {
+                    continue;
+                }
+                self.push(
+                    &next,
+                    "",
+                    count.min(i64::MAX as u64) as i64,
+                    next.clone(),
+                    Reading::None,
+                );
+            }
+        }
+        self.personal = self.rows.len();
+        let limit = if self.pool { POOL } else { LIMIT };
+        if let (Reading::Pinyin(pinyin), Some(database)) = (reading, &self.database) {
+            let rows = database.query_next_words(word, pinyin, limit);
+            for row in rows {
+                let seed_word = format!("{word}{}", row.value);
+                let seed_reading = Reading::Pinyin(format!("{pinyin}'{}", row.key).into());
+                self.push(&row.value, &row.key, row.weight, seed_word, seed_reading);
+            }
+        } else {
+            for (suffix, weight, seed_reading) in word_continuations(limit) {
+                if is_all_han(&suffix) {
+                    self.push(&suffix, "", weight, format!("{word}{suffix}"), seed_reading);
+                }
+            }
+        }
+        if self.pool
+            && self.personal < LIMIT
+            && self.rows.len() - self.personal + self.spare.len() >= 2
+        {
+            self.pending = Some(committed.to_owned());
+        }
     }
 
     fn fill(&mut self, predicted: &Predicted) {
         self.rows.clear();
         self.seeds.clear();
-        self.rows.extend(predicted.rows.iter().cloned());
-        self.seeds.extend(predicted.seeds.iter().cloned());
+        self.personal = 0;
+        let mut kept_personal = 0usize;
+        for (index, (row, seed)) in predicted
+            .rows
+            .iter()
+            .zip(predicted.seeds.iter())
+            .enumerate()
+        {
+            if self.offensive.is_offensive(&row.word) || self.offensive.is_offensive(&seed.0) {
+                continue;
+            }
+            self.rows.push(row.clone());
+            self.seeds.push(seed.clone());
+            if index < predicted.personal {
+                kept_personal += 1;
+            }
+        }
+        self.personal = kept_personal;
     }
 
     fn cache_lookup(&self, key: &PredKey) -> Option<Arc<Predicted>> {
@@ -301,81 +453,61 @@ impl Prediction {
             .cloned()
     }
 
-    /// 同步联想（缺省语义，vendor 单测与回滚路径：`MILANIME_NO_ASYNC_PREDICTION=1`）。
-    pub fn show(
-        &mut self,
-        word: &str,
-        pinyin: &str,
-        previous: &str,
-        personal: Option<&PersonalNgramStore>,
-    ) {
-        self.clear();
-        self.pending = None;
-        if !self.enabled || !self.allowed || !is_all_han(word) {
-            return;
-        }
-        let personal_rows = personal.map(|store| store.next_words(previous, LIMIT)).unwrap_or_default();
-        if pinyin.is_empty() {
-            let predicted = assemble(word, pinyin, personal_rows, Vec::new());
-            self.fill(&predicted);
-            return;
-        }
-        let database = self
-            .database
-            .get_or_insert_with(|| PinyinDatabase::open(&self.path));
-        let dict_rows = database.query_next_words(word, pinyin, LIMIT);
-        let predicted = assemble(word, pinyin, personal_rows, dict_rows);
-        self.fill(&predicted);
-    }
-
-    /// v0.9.98 异步联想：选词瞬间只查内存缓存/入队后台预取，绝不在选词热路径查 SQLite；
-    /// 后台完成后由 `poll_async` 在后续 snapshot 刷新时无阻塞回填，不改变上屏结果与排序规则。
+    /// v0.9.98 异步联想：选词瞬间只查内存缓存/入队后台预取，绝不在选词热路径查 SQLite。
+    /// 返回 true 表示已接管（命中缓存或已入队），false 时调用方回退到同步 [Self::show]。
     pub fn show_async(
         &mut self,
         word: &str,
-        pinyin: &str,
+        reading: &Reading,
+        committed: &str,
         previous: &str,
         personal: Option<Arc<PersonalNgramStore>>,
-    ) {
+    ) -> bool {
         self.clear();
-        self.pending = None;
         if !self.enabled || !self.allowed || !is_all_han(word) {
-            return;
+            return true;
         }
-        let key = PredKey::new(&self.path, word, pinyin, previous, personal.as_deref());
+        let Reading::Pinyin(pinyin) = reading else {
+            return false;
+        };
+        let key = PredKey::new(&self.path, word, pinyin.as_ref(), previous, personal.as_deref());
         if let Some(hit) = self.cache_lookup(&key) {
             self.fill(&hit);
-            return;
+            return true;
         }
         let job = PrefetchJob {
             key: key.clone(),
             word: word.to_owned(),
-            pinyin: pinyin.to_owned(),
+            pinyin: pinyin.to_string(),
             personal: personal.clone(),
         };
         if !enqueue(job) {
-            self.show(word, pinyin, previous, personal.as_deref());
-            return;
+            return false;
         }
-        self.pending = Some(PendingPrediction {
+        self.pending_async = Some(PendingPrediction {
             key,
             word: word.to_owned(),
-            pinyin: pinyin.to_owned(),
+            pinyin: pinyin.to_string(),
+            committed: committed.to_owned(),
+            previous: previous.to_owned(),
             personal,
         });
+        true
     }
 
     /// 后台预取完成后，把结果无阻塞地回填进当前联想行（下次 snapshot 即可见）。
     pub fn poll_async(&mut self) {
-        if self.rows.len() > 0 {
+        if !self.rows.is_empty() {
             return;
         }
-        let Some(pending) = self.pending.as_ref() else {
+        let Some(pending) = self.pending_async.take() else {
             return;
         };
         if let Some(hit) = self.cache_lookup(&pending.key) {
             self.fill(&hit);
-            self.pending = None;
+            if self.pool && !pending.committed.is_empty() {
+                self.pending = Some(pending.committed.clone());
+            }
             return;
         }
         // 缓存可能因容量控制被清掉：确保该键仍在预取队列中。
@@ -385,11 +517,79 @@ impl Prediction {
             pinyin: pending.pinyin.clone(),
             personal: pending.personal.clone(),
         });
+        let _ = (&pending.previous, &pending.committed);
+        self.pending_async = Some(pending);
     }
 
     #[cfg(test)]
     pub fn prefetch_done_count() -> u64 {
         PREFETCH_DONE.load(Ordering::Relaxed)
     }
-}
 
+    /// 按模型给这次上屏后的词库续写排序（规则见 [`prediction_order`]），个人习惯行原样留在前面；`before` 是这次上屏之前的文字。排过一次就不再排。返回显示的行变了没有。
+    pub fn order(&mut self, scorer: &mut dyn CandidateScorer, before: &str) -> bool {
+        let Some(committed) = self.pending.take() else {
+            return false;
+        };
+        let mut dictionary: Vec<_> = self
+            .rows
+            .drain(self.personal..)
+            .zip(self.seeds.drain(self.personal..))
+            .chain(self.spare.drain(..))
+            .collect();
+        let shown_before: Vec<_> = dictionary
+            .iter()
+            .take(LIMIT - self.personal)
+            .map(|(row, _)| row.word.clone())
+            .collect();
+        let texts: Vec<&str> = dictionary
+            .iter()
+            .map(|(row, _)| row.word.as_str())
+            .collect();
+        let context = format!("{before}{committed}");
+        let order = prediction_order(scorer, &context, &texts);
+        if let Some(order) = &order {
+            apply_order(&mut dictionary, order);
+        }
+        dictionary.truncate(LIMIT - self.personal);
+        let changed = dictionary
+            .iter()
+            .map(|(row, _)| row.word.as_str())
+            .ne(shown_before.iter().map(|word| word.as_str()));
+        for (row, seed) in dictionary {
+            self.rows.push(row);
+            self.seeds.push(seed);
+        }
+        changed
+    }
+
+    fn push(
+        &mut self,
+        word: &str,
+        pinyin: &str,
+        weight: i64,
+        seed_word: String,
+        seed_reading: Reading,
+    ) {
+        let full = self.rows.len() == LIMIT;
+        // 个人习惯行在前、最多 `LIMIT` 条，所以放不下的只会是词库续写；打开候选池时留给模型排序。
+        if (full && !self.pool)
+            || self.rows.iter().any(|row| row.word == word)
+            || self.spare.iter().any(|(row, _)| row.word == word)
+        {
+            return;
+        }
+        // 联想是用户什么都没打时给的词，粗俗词不给，见 `lattice::offensive`。词库联想给的是词的后半截（上屏 巨 联想 乳），所以连同上屏的部分（`seed_word`）一起查。
+        if self.offensive.is_offensive(word) || self.offensive.is_offensive(&seed_word) {
+            return;
+        }
+        let mut row = WordItem::new("", word, weight, CandidateSource::Generated, pinyin);
+        row.sentence_words.push(word.to_owned());
+        if full {
+            self.spare.push((row, (seed_word, seed_reading)));
+            return;
+        }
+        self.rows.push(row);
+        self.seeds.push((seed_word, seed_reading));
+    }
+}

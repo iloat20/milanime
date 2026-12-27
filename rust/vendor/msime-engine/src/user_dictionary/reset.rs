@@ -17,6 +17,7 @@ use crate::user_dictionary::generation::{copy_private_file, merge_split_wubi, we
 use crate::user_dictionary::journal::{
     checkpoint_journal, close_cached_journals, ensure_schema, open_database,
 };
+use crate::wubi::provider::ensure_reverse_indexes;
 
 /// SQLite files that sit beside the journal. A leftover `-wal` would bring the learned data the user just erased back on the next open.
 const JOURNAL_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
@@ -100,6 +101,8 @@ fn reset(
         .map_or(0, |elapsed| elapsed.as_nanos())
         .to_string();
     let journal = paths.user(assets::USER_JOURNAL);
+    // 重置会替换整份日志；时间下限属于本机同步屏障，不能随学习行清掉。
+    let reset_floor = super::learning_floor::read_path(&journal)?;
     // 日志是 WAL 时，最近的学习可能还在 `-wal` 里、没并回主文件。先并回并清空 `-wal`：失败回滚或被杀后放回的备份本身就是完整的日志，新日志发布后、旁路文件删掉之前，原名旁边也只剩一个空 `-wal`，套不到新日志上。
     checkpoint_journal(&journal);
     // 词库在前、日志在最后：`swap` 按顺序把 `sources` 配给前面的词库。
@@ -117,13 +120,15 @@ fn reset(
         .collect();
     let journal_temporary = replacements[names.len()].temporary.clone();
 
-    // The empty journal gets its own connection, closed before it is published: a cached one would keep the renamed file open.
+    // 新日志用独立连接，发布前关闭；只保留本机时间下限，不保留学习行。
     let prepared = (|| -> Result<()> {
         let connection = open_database(
             &journal_temporary,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
         )?;
-        ensure_schema(&connection)
+        ensure_schema(&connection)?;
+        super::learning_floor::advance_in(&connection, "main", reset_floor)?;
+        Ok(())
     })();
     if prepared.is_err() {
         remove_ignoring_errors(&journal_temporary);
@@ -167,6 +172,13 @@ fn swap(
     // 与准备代次相同：单独发布的五笔码表并回新的工作主词库，否则重置之后五笔学习与删词都找不到表。没有工作主词库时 `replacements[0]` 是英文词库或日志，不并。
     if main_dictionary {
         merge_split_wubi(resources, &replacements[0].temporary)
+            .map_err(|_| EngineError::failed(diagnostics::RESET_STAGE_DICTIONARIES_FAILED))?;
+        let connection = open_database(
+            &replacements[0].temporary,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .map_err(|_| EngineError::failed(diagnostics::RESET_STAGE_DICTIONARIES_FAILED))?;
+        ensure_reverse_indexes(&connection)
             .map_err(|_| EngineError::failed(diagnostics::RESET_STAGE_DICTIONARIES_FAILED))?;
     }
     for replacement in replacements.iter_mut() {
@@ -483,6 +495,18 @@ mod tests {
             ),
             Some(0)
         );
+        for index in ["idx_wubi86_value", "idx_wubi98_value"] {
+            assert_eq!(
+                weight(
+                    &paths.dictionary(assets::MAIN_DICTIONARY),
+                    &format!(
+                        "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='{index}'"
+                    ),
+                ),
+                Some(1),
+                "{index}"
+            );
+        }
         assert!(!paths.dictionary(assets::WUBI_DICTIONARY).exists());
     }
 

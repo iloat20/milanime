@@ -7,13 +7,13 @@ use super::dictionary::ShuangpinDictionary;
 use super::query::{
     detect_active_double_helpcode_length, fuzzy_initial_spellings, is_complete_input,
     raw_length_for_effective_prefix, remove_manual_delimiters, segment_input,
-    to_quanpin_segmentation, trim_trailing_letters_preserve_delimiters,
+    standalone_direct_helpcode, to_quanpin_segmentation, trim_trailing_letters_preserve_delimiters,
 };
 use super::utils::{cvt_single_sp_to_pinyin, get_full_help_codes, is_all_complete_pinyin};
 use super::ShuangpinProfile;
 use crate::helpcode::{
-    filter_candidates_with_double_helpcodes, filter_candidates_with_single_helpcode,
-    reorder_candidates_with_single_helpcode, HelpcodeKeymap,
+    filter_candidates_with_single_helpcode, filter_double_helpcode_candidates,
+    reorder_single_helpcode_candidates, HelpcodeKeymap,
 };
 use crate::paths::RuntimePaths;
 use crate::quanpin::QuanpinDictionary;
@@ -40,9 +40,8 @@ struct DirectSpelling {
     end: usize,
 }
 
-/// 万象式直接的逐音节切分（`direct_helpcode`）：`slash` 开着时 `uiab/`、`uia/` 用 `/`
-/// 结束一段辅码，`uppercase` 开着时 `uiaB` 第二位辅码大写结束一段（`spelling_graph.h`
-/// 的 `Aux2Slash`/`Aux2Upper`）。
+/// 万象式直接的逐音节切分（`direct_helpcode`）：独立的四个小写键可查单字；
+/// `slash` 开着时用 `/` 结束一段辅码，`uppercase` 开着时用大写第二位辅码结束一段。
 fn direct_helpcode_paths(
     typed: &str,
     profile: &ShuangpinProfile,
@@ -143,8 +142,10 @@ fn direct_helpcode_paths(
             let first = typed.as_bytes()[position + 2] as char;
             let second = typed.as_bytes()[position + 3] as char;
             if first.is_ascii_lowercase() {
-                // `uiaB`：第二位辅码大写结束这一段（`uppercase_marker`）。
-                if uppercase && second.is_ascii_uppercase() {
+                let standalone = position == 0
+                    && typed.len() == 4
+                    && typed.bytes().all(|byte| byte.is_ascii_lowercase());
+                if standalone || (uppercase && second.is_ascii_uppercase()) {
                     visit_at(
                         DirectSpelling {
                             code,
@@ -297,7 +298,9 @@ fn active_helpcode_query(
     request: &QueryRequest,
     profile: &ShuangpinProfile,
 ) -> Option<HelpcodeQuery> {
-    if !request.enable_shuangpin_helpcode || !request.shuangpin_helpcode_modes.direct {
+    if !request.enable_shuangpin_helpcode
+        || !(request.shuangpin_helpcode_modes.direct || standalone_direct_helpcode(request))
+    {
         return None;
     }
     let raw = &request.raw_input;
@@ -334,6 +337,11 @@ impl ShuangpinEngine {
         }
     }
 
+    /// 双拼词库的粗俗词表，见 `QuanpinDictionary::offensive_words`。
+    pub(crate) fn offensive_words(&self) -> &crate::lattice::offensive::OffensiveWords {
+        self.dictionary.offensive_words()
+    }
+
     /// :122-167.
     pub fn query(
         &mut self,
@@ -342,6 +350,9 @@ impl ShuangpinEngine {
     ) -> Vec<WordItem> {
         // 句中间接（`mid_sentence`）：逐音节约束跟着请求进词典，签名进缓存键；没有辅助码表
         // 时约束没有可对照的码，直接作废而不是把候选全筛没。
+        // 原首选退避跟着请求进词典：缓存的辅助码答案、句中约束和下面的模糊重排都读它。
+        self.dictionary
+            .set_helpcode_demote_first(request.helpcode_demote_first);
         let mid_active = request.scheme == SchemeType::Shuangpin
             && request.shuangpin_helpcode_modes.mid_sentence
             && !request.syllable_helpcodes.is_empty()
@@ -386,6 +397,12 @@ impl ShuangpinEngine {
                     keymap.unwrap_or(&empty),
                 );
             }
+        }
+        if request.raw_input_with_helpcode_marks.is_empty()
+            && active_helpcode_query(request, self.profile).is_none()
+        {
+            self.dictionary
+                .merge_short_touch_words(&mut candidates, request);
         }
         settle_confident_correction(&mut candidates, request.raw_input.len());
         candidates
@@ -458,7 +475,12 @@ impl ShuangpinEngine {
                     keymap,
                 )
             } else {
-                reorder_candidates_with_single_helpcode(candidates, &helpcode, keymap)
+                reorder_single_helpcode_candidates(
+                    candidates,
+                    &helpcode,
+                    keymap,
+                    request.helpcode_demote_first,
+                )
             };
             sort_by_coverage(&mut candidates);
         }
@@ -481,15 +503,22 @@ impl ShuangpinEngine {
         if self.dictionary.syllable_helpcodes.is_empty() {
             return;
         }
-        let mut sentences =
-            self.dictionary
-                .generate_constrained_sentences(segmentation, raw, |start, word| {
-                    self.dictionary
-                        .span_satisfies_syllable_helpcodes(start, word, keymap)
-                });
+        let original = self
+            .dictionary
+            .sole_full_helpcode_match(candidates, raw, keymap);
+        let mut sentences = self.dictionary.generate_constrained_sentences(
+            segmentation,
+            raw,
+            original,
+            |start, word| {
+                self.dictionary
+                    .span_satisfies_syllable_helpcodes(start, word, keymap)
+            },
+        );
         // 整句行与词库行同词时只留词库那一份（`merge_lattice_candidates` 的座位规则）。
         sentences.retain(|sentence| !candidates.iter().any(|item| item.word == sentence.word));
-        candidates.splice(0..0, sentences);
+        let start = usize::from(original.is_some());
+        candidates.splice(start..start, sentences);
         self.dictionary
             .filter_by_syllable_helpcodes(candidates, keymap);
     }
@@ -510,6 +539,7 @@ impl ShuangpinEngine {
             .set_rescoring_context(&request.rescoring_context);
         self.dictionary
             .set_autocorrect_types(request_autocorrect_types(request));
+        self.dictionary.set_fuzzy_pinyin(request.fuzzy_pinyin);
 
         let raw = &request.raw_input;
         if raw.bytes().all(|byte| byte == b'\'') {
@@ -526,10 +556,21 @@ impl ShuangpinEngine {
             let exact =
                 self.dictionary
                     .generate_series(&remove_manual_delimiters(raw), &segmentation, raw);
+            let demote_first = request.helpcode_demote_first;
             let filtered = if request.end_helpcodes.len() == 2 {
-                filter_candidates_with_double_helpcodes(exact, &request.end_helpcodes, keymap)
+                filter_double_helpcode_candidates(
+                    exact,
+                    &request.end_helpcodes,
+                    keymap,
+                    demote_first,
+                )
             } else {
-                reorder_candidates_with_single_helpcode(exact, &request.end_helpcodes, keymap)
+                reorder_single_helpcode_candidates(
+                    exact,
+                    &request.end_helpcodes,
+                    keymap,
+                    demote_first,
+                )
             };
             return self.append_fuzzy(
                 filtered,
@@ -580,6 +621,7 @@ impl ShuangpinEngine {
                     let sentences = self.dictionary.generate_constrained_sentences(
                         &segmentation,
                         raw,
+                        None,
                         |start, word| {
                             let end = start + word.chars().count();
                             path.get(start..end)
@@ -640,8 +682,8 @@ impl ShuangpinEngine {
                     .generate_series(&remove_manual_delimiters(raw), &segmentation, raw);
             self.append_fuzzy(exact, &segmentation, request.fuzzy_pinyin, "", keymap)
         };
-        if let Some(direct) = ambiguous_direct {
-            // 辅助码可以与普通两键音节重叠；完整读法（含模糊音和整句）先于歧义约束。
+        if let Some(mut direct) = ambiguous_direct {
+            // 辅助码可以与普通两键音节重叠，两种解码的候选都保留。
             let complete = |candidate: &WordItem| {
                 candidate.corrected_from.is_empty()
                     && candidate
@@ -658,6 +700,16 @@ impl ShuangpinEngine {
                 .count();
             if whole_count == 0 {
                 return direct;
+            }
+            if raw.len() == 4 {
+                // 独立四键保留普通首选，把能消耗四键的形码单字排在前两席。
+                keep_typo_sentence_off_first_seat(&mut candidates, raw.len());
+                let preferred = direct.remove(0);
+                let seat = usize::from(candidates[0].word != preferred.word);
+                candidates.retain(|candidate| candidate.word != preferred.word);
+                candidates.insert(seat, preferred);
+                append_fuzzy_rows(&mut candidates, direct);
+                return candidates;
             }
             candidates.sort_by_key(|candidate| !complete(candidate));
             let prefixes = candidates.split_off(whole_count);
@@ -689,9 +741,10 @@ impl ShuangpinEngine {
             options,
         );
         relabel_fuzzy_rows(&mut fuzzy, raw_segmentation);
+        let demote_first = self.dictionary.helpcode_demote_first();
         let fuzzy = match help_codes.len() {
-            2 => filter_candidates_with_double_helpcodes(fuzzy, help_codes, keymap),
-            1 => reorder_candidates_with_single_helpcode(fuzzy, help_codes, keymap),
+            2 => filter_double_helpcode_candidates(fuzzy, help_codes, keymap, demote_first),
+            1 => reorder_single_helpcode_candidates(fuzzy, help_codes, keymap, demote_first),
             _ => fuzzy,
         };
         if fuzzy.is_empty() {
@@ -702,7 +755,7 @@ impl ShuangpinEngine {
         sort_by_coverage(&mut exact);
         sort_dictionary_weights(&mut exact);
         if help_codes.len() == 1 {
-            exact = reorder_candidates_with_single_helpcode(exact, help_codes, keymap);
+            exact = reorder_single_helpcode_candidates(exact, help_codes, keymap, demote_first);
             sort_by_coverage(&mut exact);
         }
         exact

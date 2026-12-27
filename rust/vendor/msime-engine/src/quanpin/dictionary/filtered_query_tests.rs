@@ -1,5 +1,6 @@
 use super::*;
 use crate::ime::personal_rerank::allocations::count;
+use crate::isolated_test as isolation;
 use crate::quanpin::fixture::Fixture;
 
 fn old_filtered(
@@ -116,6 +117,17 @@ fn filtered_cold_answers_do_not_clone_rejected_row_fields() {
 
 #[test]
 fn filtered_queries_preserve_cold_fuzzy_marking_and_cache_state() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::filtered_queries_preserve_cold_fuzzy_marking_and_cache_state"
+        ),
+        assert_filtered_queries_preserve_cold_fuzzy_marking_and_cache_state,
+    )
+    .unwrap();
+}
+
+fn assert_filtered_queries_preserve_cold_fuzzy_marking_and_cache_state() {
     let fixture = Fixture::new();
     for (key, word, weight) in [
         ("ni", "合成甲", 500),
@@ -447,7 +459,7 @@ impl QuanpinDictionary {
                 types,
                 || {
                     let segments = segments.get_or_insert_with(|| {
-                        resolve_cached_segments(segmentation_cache, raw, segmentation)
+                        resolve_cached_segments(segmentation_cache, raw, segmentation, types)
                     });
                     resolve_series_query(raw, segments, types)
                 },
@@ -477,7 +489,7 @@ impl QuanpinDictionary {
         self.drop_personal_scored_results();
         if self.series_cache.contains(&slot) {
             if self.database.database_changed() {
-                segments.get_or_insert_with(|| self.resolve_segments(raw, segmentation));
+                segments.get_or_insert_with(|| self.resolve_segments(raw, segmentation, types));
                 self.reset_cache();
             }
             if let Some(cached) = self.series_cache.get_ref(&slot) {
@@ -489,7 +501,7 @@ impl QuanpinDictionary {
             }
         }
 
-        let segments = segments.unwrap_or_else(|| self.resolve_segments(raw, segmentation));
+        let segments = segments.unwrap_or_else(|| self.resolve_segments(raw, segmentation, types));
 
         let resolution = resolution.unwrap_or_else(|| {
             self.resolution_cache

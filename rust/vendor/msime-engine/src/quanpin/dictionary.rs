@@ -17,10 +17,13 @@ use crate::error::{EngineError, Result};
 use crate::ime::online_batch::{
     replace_cached_online_candidate_batch, replace_online_candidate_batch,
 };
-use crate::lattice::decode::{decode_pinned, BigramMemo, PinnedSpan, SentenceNgramTables};
+use crate::lattice::decode::{
+    decode_constrained_sentences, decode_pinned, BeamPrefixCache, BeamResume, BigramMemo,
+    PinnedSpan, SentenceNgramTables, SENTENCE_PATHS,
+};
 use crate::lattice::merge::{
-    decode_lattice, decode_lattice_borrowed, merge_decoded, merge_decoded_borrowed,
-    whole_sentence_insert_position, DecodedSentences,
+    decode_lattice, decode_lattice_borrowed, lattice_accepts_pinyin_segments, merge_decoded,
+    merge_decoded_borrowed, whole_sentence_insert_position, DecodedSentences,
 };
 use crate::lattice::neural::{
     shared_sentence_model, NeuralReranker, CONTEXT_CHARACTERS, MAX_RERANK_PATHS,
@@ -29,7 +32,7 @@ use crate::lattice::personal::{PersonalNgram, PersonalTransition};
 use crate::lattice::{SentencePath, TypoEdgeSource};
 use crate::paths::RuntimePaths;
 use crate::pinyin::fuzzy::{
-    fuzzy_abbreviation_paths, fuzzy_segmentations, FUZZY_SEGMENTATION_LIMIT,
+    fuzzy_abbreviation_paths, fuzzy_segmentations, fuzzy_variant_count, FUZZY_SEGMENTATION_LIMIT,
 };
 use crate::pinyin::graph::{
     build_syllable_graph, enumerate_complete_segmentations, SYLLABLE_GRAPH_PATH_LIMIT,
@@ -39,31 +42,39 @@ use crate::pinyin::segment::{
     cut_pinyin_by_mode, is_complete_pinyin_input, join_segments, split_segments, CutMode,
 };
 use crate::pinyin::syllables::{
-    has_only_complete_pinyin_segments, normalize_umlaut_aliases, sparse_pinyin_fallback_segments,
+    has_only_complete_pinyin_segments, is_intact, normalize_umlaut_aliases,
+    sparse_pinyin_fallback_segments,
 };
+use crate::shared_string::SharedString;
 use crate::text::{count_han_chars, last_characters};
 use crate::time::Instant;
 use crate::types::{
     autocorrect_type, fuzzy_rule, CandidateSource, FirstPageRows, FuzzyPinyinOptions,
-    PersonalDictionaryKind, SentenceAssociationOptions, SharedString, WordItem,
+    PersonalDictionaryKind, SentenceAssociationOptions, WordItem,
 };
-use crate::user_dictionary::journal::record_user_insert;
+use crate::user_dictionary::journal::{record_user_insert, UserWeights};
 use crate::user_dictionary::ngram_store::PersonalNgramStore;
 use crate::user_dictionary::typo_profile::PersonalTypoProfile;
 
+use super::fuzzy_completion_order::{
+    lead_whole_fuzzy_before_completion, mark_fuzzy_tail_completions,
+};
 use super::series::{
-    append_unique_words, fold_reading, has_corrected_cut, lead_literal_abbreviation_phrases,
-    lead_literal_mixed_abbreviation_words, mark_autocorrect_candidates, merge_alternative_rows, merge_alternative_segmentations,
-    merge_series_by_coverage, merge_series_by_coverage_borrowed, resolve_series_query, series_cache_key, SeriesResolution,
+    append_unique_words, defer_pooled_sentences, fold_reading, has_corrected_cut,
+    lead_literal_abbreviation_phrases, lead_literal_mixed_abbreviation_words,
+    mark_autocorrect_candidates, merge_alternative_rows, merge_alternative_segmentations,
+    merge_series_by_coverage, merge_series_by_coverage_borrowed, resolve_series_query,
+    series_cache_key, trailing_er_abbreviation, SeriesResolution,
     ALTERNATIVE_SEGMENTATION_CANDIDATE_LIMIT, AUTOCORRECT_CUT_KBEST, LONGER_PHRASE_EXTRA_SYLLABLES,
     LONGER_PHRASE_LIMIT, MAX_SYLLABLES_FOR_MULTIPLE_SEGMENTATIONS, SPARSE_LONGER_PHRASE_LIMIT,
     SPARSE_PHRASE_WORD_TARGET,
 };
-use super::typo_edges::collect_typo_edges;
+use super::typo_edges::{collect_typo_edges, EditWindowCache, EDIT_WINDOW_CACHE_CAPACITY};
 
 #[cfg(test)]
 mod marking_buffer_tests;
 
+mod middle_initial;
 mod page_copy;
 mod path_page;
 
@@ -114,9 +125,11 @@ pub(crate) const UNLIMITED_ROWS: usize = i32::MAX as usize;
 /// The budget of fuzzy paths one `fuzzy_candidates` call may query, shared by every prefix length (QD:1691).
 const FUZZY_PATH_BUDGET: usize = 128;
 const FUZZY_ROW_LIMIT: usize = 128;
-// k-best 纠错切分去掉主切分后最多 8 条，再加上完整音节图最多 32 条。
+// k-best 纠错切分最多 9 条（合法全拼输入的纠错读法连主读法一起延后，见 `SeriesResolution::deferred_corrected_cuts`），再加上完整音节图最多 32 条。
 const ALTERNATIVE_SEGMENTATION_SEEN_CAPACITY: usize =
-    AUTOCORRECT_CUT_KBEST - 1 + SYLLABLE_GRAPH_PATH_LIMIT;
+    AUTOCORRECT_CUT_KBEST + SYLLABLE_GRAPH_PATH_LIMIT;
+/// 纠错整句扣掉罚分后每处纠错比字面整句高出这么多，就坐第一条整句后面（第二位），不再排到整句块之后。胜过得更多的（`typo_lead_margin`，50）坐首位。整句块有好几条读法，块后的纠错句在手机候选栏上常常看不到：xianziawodayoduanhua 的「现在我打一段话」高出字面整句很多，却排在三条不成句的读法后面。罚分折扣 0.25（`QUANPIN_TYPO_PENALTY_SCALE`）下，10396 条原句里出纠错整句的 702 条、每处高出的中位数 4.4，超过 20 的 38 条，其中字面整句本来就是原句的只有 2 条（坐第二位不动首选，只把第二条字面读法往后挪一格）；1812 条合法拼音打错集里超过 20 的 503 条。
+pub const TYPO_SECOND_SEAT_MARGIN: f64 = 20.0;
 /// The masks whose lists depend on the typo profile and carry typo sentences.
 const TYPO_EDGE_TYPES: u32 = autocorrect_type::TRANSPOSITION
     | autocorrect_type::NEIGHBOR
@@ -126,6 +139,35 @@ const TYPO_EDGE_TYPES: u32 = autocorrect_type::TRANSPOSITION
 struct CachedResolution {
     key: String,
     resolution: SeriesResolution,
+}
+
+/// 同一输入按可用的别名类型复用自动切分，常见的全开和全关路径无需分配额外槽位。
+#[derive(Clone, Default)]
+struct CachedSegments {
+    literal: Option<Vec<String>>,
+    correction: Option<Vec<String>>,
+    partial: Vec<(u32, Vec<String>)>,
+}
+
+impl CachedSegments {
+    fn get(&self, mode: CutMode) -> Option<&Vec<String>> {
+        match mode {
+            CutMode::Greedy => self.literal.as_ref(),
+            CutMode::Correction => self.correction.as_ref(),
+            CutMode::CorrectionTypes(types) => self
+                .partial
+                .iter()
+                .find_map(|(key, segments)| (*key == types).then_some(segments)),
+        }
+    }
+
+    fn remember(&mut self, mode: CutMode, segments: Vec<String>) {
+        match mode {
+            CutMode::Greedy => self.literal = Some(segments),
+            CutMode::Correction => self.correction = Some(segments),
+            CutMode::CorrectionTypes(types) => self.partial.push((types, segments)),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -145,15 +187,39 @@ struct CachedDirectJianpin {
 #[derive(Clone)]
 struct CachedFuzzyRows {
     rules: u32,
+    /// 展开路径用的上限，经 [`fuzzy_row_key_limit`] 归一：路径不受上限截断时记作 `FUZZY_SEGMENTATION_LIMIT`，所以同一段读音在不同的剩余预算下仍是同一项。
     limit: usize,
-    typed: String,
-    rows: Vec<DictRow>,
+    /// 这段读音，也是命中时每个候选的 `pinyin`：各候选与缓存共用这一份。
+    typed: SharedString,
+    /// 这一项查过的模糊路径条数。路径只由规则、上限和这段读音决定，所以命中时直接按它扣预算，不再把路径算一遍。
+    path_count: usize,
+    rows: Vec<FuzzyRow>,
+}
+
+/// 模糊前缀页的一行。文字字段是 `SharedString`，投影成候选时只加引用计数，候选与缓存页共用同一份字符串；任何一边原地改写时按写时复制先复制。
+#[derive(Clone, Debug, PartialEq)]
+struct FuzzyRow {
+    key: SharedString,
+    value: SharedString,
+    weight: i64,
+}
+
+impl From<DictRow> for FuzzyRow {
+    fn from(row: DictRow) -> Self {
+        Self {
+            key: row.key.into(),
+            value: row.value.into(),
+            weight: row.weight,
+        }
+    }
 }
 
 #[derive(Clone)]
 struct CachedDecode {
     /// 解码时个人模型的版本；模型一变，条目作废。
     personal_version: u64,
+    /// 本次解码是否展开了模糊跨度；命中解码缓存时据此决定是否标记模糊整句。
+    fuzzy_expanded: bool,
     decoded: DecodedSentences,
 }
 
@@ -236,16 +302,18 @@ pub struct QuanpinDictionary {
     cache: FifoCache<String, PathPage>,
     /// Whole answers per series key, including online rows.
     series_cache: FifoCache<String, Vec<WordItem>>,
-    segmentation_cache: FifoCache<String, Vec<String>>,
+    segmentation_cache: FifoCache<String, CachedSegments>,
     /// Survives `reset_cache`: a resolution depends only on the input and the static correction tables, never on dictionary rows.
     resolution_cache: FifoCache<u64, CachedResolution>,
     /// Fuzzy rows are dictionary-dependent, but their composite key is indexed by hash so a cache hit does not allocate a formatted string.
     fuzzy_cache: FifoCache<u64, CachedFuzzyCandidates>,
     /// Rows of typo-variant span keys, empty answers included. Dictionary rows only, so it is cleared with the other caches.
     typo_span_cache: FifoCache<String, Vec<DictRow>>,
+    /// 字母级纠错每个窗口的改法；只取决于字面音节和纠错开关，词库换代也不用清。
+    typo_edit_cache: EditWindowCache,
     /// 词网格每个跨度的 `query_lattice_span` 结果，空结果也存。哈希只做索引，命中后再核对上限和原样跨度，避免每次命中都拼接键字符串。
     lattice_span_cache: FifoCache<u64, CachedLatticeSpan>,
-    /// 每条切分的 `query_segments_keyed_flat` 结果，键是切分本身；单字母的 `query_initial` 结果也存在这里，键前加 `\u{1}`。
+    /// 每条切分的 `query_segments_keyed_flat` 结果，键是切分本身；单字母首屏与完整 `query_initial` 行分别以前缀 `\u{1}`、`\u{2}` 区分。
     segment_row_cache: FifoCache<String, Vec<DictRow>>,
     /// 每条切分的 `query_longer_phrases` 结果，键是切分本身。
     longer_row_cache: FifoCache<String, Vec<DictRow>>,
@@ -269,11 +337,24 @@ pub struct QuanpinDictionary {
     bigram_memo: RefCell<BigramMemo>,
     /// 整句解码结果，键见 `sentence_decode_key`。解码只取决于音节、词典行、n 元表、个人模型和整句选项：词典行变了随行缓存清空，个人模型按条目记的版本核对，整句选项和纠错资料变了在各自的 setter 里清空。
     sentence_decode_cache: FifoCache<String, CachedDecode>,
+    /// 最近几张整句图的非末列束状态，没命中 `sentence_decode_cache` 的解码从共用前缀的那张图接着解（`BeamPrefixCache`）。与 `sentence_decode_cache` 一起清空，个人模型版本另在每张存档里核对。
+    beam_prefixes: BeamPrefixCache,
     rerankers: Vec<NeuralReranker>,
+    /// 拼整句时给前缀打分的模型（`QueryRequest::sentence_scorer`），见 `lattice::decode::BeamModel`。换了就清掉整句缓存。
+    sentence_scorer: crate::ordering::SentenceScorerHandle,
+    /// 束搜索里模型分的备忘：文字 → 逐字平均对数概率，只对 `rescoring_context` 这一段上文和 `beam_model_owner` 这个模型成立，上文变了或换成另一个模型就清空。同一句话每次按键都重解一遍，前面几列的假设和上一键一样，备忘里都有，只有新的一列要跑模型。
+    beam_model_memo: RefCell<HashMap<String, f32>>,
+    /// 备忘里的分是哪个模型打的。拿掉打分器（换成 `None`）时备忘留着：跑不进逐键预算的设备上，模型只在停顿时挂上来重解（runtime 的 `settle_deferred_scorer`），一次停顿可能分几片才解完，每一片和下一次停顿都要接着用前面打过的分。只用来认出是不是同一个模型，所以是弱引用：「增强」关掉后模型照样放开，而弱引用还在时那块分配不会被新的模型占用，认不错。
+    beam_model_owner: Option<std::sync::Weak<dyn crate::ordering::SentenceScorer>>,
+    /// 这次查询的主读法的音节。整句打分器只进它的束搜索：同一串拼音的备选切分（`nian'gao` 之外的 `ni'an'ga'o`）每个都要整句解一遍，都让模型打分，一次按键要跑五六遍模型。
+    beam_model_segments: Vec<String>,
     /// octagram `.gram` 语法模型；路径由 `set_sentence_association` 给定、经
     /// `GramDb::shared` 进程内共享，缺失或非法时为 `None` 退回无搭配打分。
     collocation_db: Option<Arc<crate::lattice::octagram::GramDb>>,
+    sentence_fuzzy: FuzzyPinyinOptions,
     sentence_alternatives: bool,
+    /// 每条切分至少解出几条整句读法，0 为默认的 [`SENTENCE_PATHS`]；宿主挂了逐键打分器时由 runtime 经 `QueryRequest::sentence_pool` 给出。
+    sentence_pool: usize,
     sentence_association: SentenceAssociationOptions,
     /// 首页放得下几行，决定全长组的补全词是按权重并进来还是接在整组末尾；来自宿主的每页候选数（`QueryRequest::first_page_rows`）。存成 `FirstPageRows` 是为了让 0 在这里没有入口，全拼和九键的「0 当 1」只在 `FirstPageRows::new` 做一次。
     first_page_rows: FirstPageRows,
@@ -282,16 +363,24 @@ pub struct QuanpinDictionary {
     pinyin_segmentation: String,
     /// Every non-primary correction cut, joined; marking compares against them on every query, cached or not.
     alternative_segmentations: Vec<String>,
+    /// 这次查询的输入是合法全拼、纠错读法整组排在字面读法后面（`SeriesResolution::deferred_corrected_cuts`）；标记之后带纠错标记的行再统一挪到第二页开头，模糊音按字母数重排也挪不回首页。
+    corrected_rows_deferred: bool,
     current_autocorrect_types: u32,
 }
 
 impl QuanpinDictionary {
+    /// 这份词库的粗俗词表（词库带 `sentence_excluded` 时是那张表，否则是内嵌表），拼整句和候选排位读同一张。
+    pub(crate) fn offensive_words(&self) -> &crate::lattice::offensive::OffensiveWords {
+        self.sentence_tables.offensive_words()
+    }
+
     /// Opens the generation's `msime-pinyin.db`, loads the n-gram tables, the personal context store and the typo profile off the keystroke path, and warms the statement cache (QD:231-268).
     pub fn new(paths: &RuntimePaths) -> Self {
         let database = PinyinDatabase::open(&paths.dictionary(MAIN_DICTIONARY));
         database.warm_up();
         // 构造时预热并保留表；共享缓存淘汰不能让按键查询重新映射和检查整张表。
-        let sentence_tables = SentenceNgramTables::load(paths);
+        let mut sentence_tables = SentenceNgramTables::load(paths);
+        sentence_tables.set_offensive_words(database.offensive_words());
         let journal = paths.user(USER_JOURNAL);
         let personal = PersonalNgramStore::for_journal(&journal);
         drop(personal.model());
@@ -313,6 +402,7 @@ impl QuanpinDictionary {
             resolution_cache: FifoCache::new(CACHE_CAPACITY),
             fuzzy_cache: FifoCache::new(CACHE_CAPACITY),
             typo_span_cache: FifoCache::new(TYPO_SPAN_CACHE_CAPACITY),
+            typo_edit_cache: EditWindowCache::new(EDIT_WINDOW_CACHE_CAPACITY),
             lattice_span_cache: FifoCache::new(LATTICE_SPAN_CACHE_CAPACITY),
             segment_row_cache: FifoCache::new(ROW_CACHE_CAPACITY),
             longer_row_cache: FifoCache::new(ROW_CACHE_CAPACITY),
@@ -326,14 +416,22 @@ impl QuanpinDictionary {
             last_row_version_ping: None,
             bigram_memo: RefCell::default(),
             sentence_decode_cache: FifoCache::new(SENTENCE_DECODE_CACHE_CAPACITY),
+            beam_prefixes: BeamPrefixCache::default(),
             rerankers: Vec::new(),
+            sentence_scorer: Default::default(),
+            beam_model_memo: RefCell::default(),
+            beam_model_owner: None,
+            beam_model_segments: Vec::new(),
             collocation_db: None,
+            sentence_fuzzy: FuzzyPinyinOptions::default(),
             sentence_alternatives: false,
+            sentence_pool: 0,
             sentence_association: SentenceAssociationOptions::default(),
             first_page_rows: FirstPageRows::default(),
             rescoring_context: String::new(),
             pinyin_segmentation: String::new(),
             alternative_segmentations: Vec::new(),
+            corrected_rows_deferred: false,
             current_autocorrect_types: 0,
         };
         dictionary.reset_cache_if_database_changed();
@@ -348,28 +446,40 @@ impl QuanpinDictionary {
         autocorrect_types: u32,
         fuzzy: FuzzyPinyinOptions,
     ) -> Vec<WordItem> {
+        self.set_sentence_fuzzy(fuzzy);
         let mut result = self.query_exact(raw, segmentation, autocorrect_types);
         if fuzzy.rules != 0 && !raw.is_empty() {
             // Fuzzy rows are merged here, not in `query_exact`, so the ordinary cache slots stay free of preference-specific rows. The split is of the request's own segmentation, not the normalised one, so a typed `lue` expands under `lue` (quanpin.md §6).
             let normalized_segments = if segmentation.is_empty() {
-                self.resolve_segments(raw, segmentation)
+                self.resolve_segments(raw, segmentation, autocorrect_types)
             } else {
                 Vec::new()
             };
             let typed = fuzzy_segmentation(segmentation, &normalized_segments);
             let rows = {
                 let _scope = crate::hot::Scope::new(crate::hot::FUZZY);
-                self.fuzzy_candidates(typed.as_ref(), fuzzy)
+                let mut rows = self.fuzzy_candidates(typed.as_ref(), fuzzy);
+                mark_fuzzy_tail_completions(&mut result, &rows, raw);
+                if autocorrect_types & autocorrect_type::TRANSPOSITION != 0
+                    && is_single_transposition(raw, &self.pinyin_segmentation)
+                {
+                    self.append_corrected_fuzzy_words(fuzzy, &mut rows);
+                }
+                drop_corrected_sentences_with_fuzzy_words(&mut result, &rows, raw);
+                rows
             };
             // 单音节输入（如 si / kai / dun）的精确单字可能多达上百条，按词频把模糊同音字
             // 与精确候选合并竞争（是/时、该/改、东/动等才不会被 96 条截断或全部挤到精确单字之后）。
             // 多音节仍按覆盖度合并，再由 yield_stand_in 让整词模糊候选压过替补整句。
             if !segmentation.contains('\'') && segmentation.len() >= 2 {
                 merge_single_syllable_fuzzy_by_weight(&mut result, rows);
+                promote_learned_fuzzy_rows(&mut result, &self.paths.user(USER_JOURNAL));
             } else {
                 merge_series_by_coverage(&mut result, rows);
+                promote_learned_fuzzy_rows(&mut result, &self.paths.user(USER_JOURNAL));
                 yield_stand_in_sentence_to_fuzzy_rows(&mut result);
             }
+            lead_whole_fuzzy_before_completion(&mut result, raw);
             let corrected_cut = has_corrected_cut(
                 raw,
                 &self.pinyin_segmentation,
@@ -422,6 +532,9 @@ impl QuanpinDictionary {
             let at = result.len().min(2);
             result.splice(at..at, fresh);
         }
+        if self.corrected_rows_deferred {
+            defer_corrected_rows(&mut result, self.first_page_rows.get());
+        }
         if result.len() > HOT_RESULT_LIMIT { result.truncate(HOT_RESULT_LIMIT); }
         result
     }
@@ -444,7 +557,7 @@ impl QuanpinDictionary {
         let mut tf = t1; let mut tm = t1; let mut ts = t1; let mut tc = t1;
         if fuzzy.rules != 0 && !raw.is_empty() {
             let normalized_segments = if segmentation.is_empty() {
-                self.resolve_segments(raw, segmentation)
+                self.resolve_segments(raw, segmentation, autocorrect_types)
             } else {
                 Vec::new()
             };
@@ -804,6 +917,7 @@ impl QuanpinDictionary {
             rows.retain(|row| keep(row, false));
             return rows;
         }
+        self.set_sentence_fuzzy(fuzzy);
         let mut result =
             self.query_exact_projected(raw, segmentation, 0, ColdRows::Borrow, |rows, cached| {
                 match rows {
@@ -942,13 +1056,66 @@ impl QuanpinDictionary {
             self.expanded_initial_cache.insert(code.to_string(), rows.clone());
             rows
         };
+        self.merge_initial_candidates(raw, segmentation, autocorrect_types, code, candidates, expanded)
+    }
+
+    /// 辅助码使用完整基础候选，不依赖屏幕上恰有 24 行；筛选后的结果不写回普通拼音缓存。
+    pub(super) fn complete_initial_candidates(
+        &mut self,
+        raw: &str,
+        segmentation: &str,
+        autocorrect_types: u32,
+        candidates: &mut Vec<WordItem>,
+    ) {
+        debug_assert_eq!(raw.len(), 1);
+        self.validate_row_caches();
+        let key_bytes = [2, raw.as_bytes()[0]];
+        let key = std::str::from_utf8(&key_bytes).expect("单字母拼音必须是 ASCII");
+        let expanded = if let Some(rows) = self.segment_row_cache.get_ref_by(key) {
+            let present = candidates
+                .iter()
+                .filter(|item| item.source == CandidateSource::Database && item.pinyin == raw)
+                .count();
+            if rows.len() <= present {
+                return;
+            }
+            matched_items(rows.iter().cloned(), raw)
+        } else {
+            let rows = self.database.query_initial(raw, UNLIMITED_ROWS);
+            let expanded = matched_items(rows.iter().cloned(), raw);
+            self.segment_row_cache.insert(key.to_owned(), rows);
+            expanded
+        };
+        self.merge_initial_candidates(
+            raw,
+            segmentation,
+            autocorrect_types,
+            raw,
+            candidates,
+            expanded,
+        );
+    }
+
+    /// 手动展开与辅助码补查共用词典行替换及基础缓存回写，保留其他来源候选的原有站位。
+    fn merge_initial_candidates(
+        &mut self,
+        raw: &str,
+        segmentation: &str,
+        autocorrect_types: u32,
+        code: &str,
+        candidates: &mut Vec<WordItem>,
+        expanded: Vec<WordItem>,
+    ) -> bool {
+        let is_limited_initial =
+            |item: &WordItem| item.source == CandidateSource::Database && item.pinyin == code;
+        let limited_count = candidates
+            .iter()
+            .filter(|item| is_limited_initial(item))
+            .count();
         if expanded.len() <= limited_count {
             return false;
         }
-        let first_limited = candidates
-            .iter()
-            .position(is_limited_initial)
-            .expect("limited_count checked above");
+        let first_limited = candidates.iter().position(is_limited_initial).unwrap_or(0);
         candidates.reserve_exact(expanded.len() - limited_count);
         let mut removed = 0;
         candidates.retain(|item| {
@@ -1009,6 +1176,37 @@ impl QuanpinDictionary {
         rows
     }
 
+    /// #12277：只补查乱序纠正后的主读法整词，不把每条纠错备选和每一级前缀再展开一遍。
+    fn append_corrected_fuzzy_words(
+        &mut self,
+        fuzzy: FuzzyPinyinOptions,
+        rows: &mut Vec<WordItem>,
+    ) {
+        let reading = self.pinyin_segmentation.as_str();
+        if !reading.contains('\'') || !reading.split('\'').all(is_intact) {
+            return;
+        }
+        let limit = FUZZY_SEGMENTATION_LIMIT;
+        if append_cached_fuzzy_rows(&mut self.fuzzy_row_cache, fuzzy.rules, limit, reading, rows)
+            .is_ok()
+        {
+            return;
+        }
+        let segments: Vec<_> = reading.split('\'').collect();
+        let paths = fuzzy_segmentations(&segments, fuzzy, limit);
+        if !paths.is_empty() {
+            append_queried_fuzzy_rows(
+                &self.database,
+                &mut self.fuzzy_row_cache,
+                &paths,
+                fuzzy.rules,
+                limit,
+                reading,
+                rows,
+            );
+        }
+    }
+
     /// 切分的模糊候选按规则与读法缓存（QD:1680-1709），双拼也复用该路径。
     pub fn fuzzy_candidates(
         &mut self,
@@ -1036,12 +1234,16 @@ impl QuanpinDictionary {
             }
         }
         self.validate_row_caches();
-        let segments: Vec<&str> = if segmentation.is_empty() {
+        let segments: Vec<CountedSyllable<'_>> = if segmentation.is_empty() {
             Vec::new()
         } else {
             let count = segmentation.bytes().filter(|&byte| byte == b'\'').count() + 1;
             let mut segments = Vec::with_capacity(count);
-            segments.extend(segmentation.split('\''));
+            let mut combinations = 1usize;
+            segments.extend(segmentation.split('\'').map(|text| {
+                combinations = combinations.saturating_mul(fuzzy_variant_count(text, options));
+                CountedSyllable { text, combinations }
+            }));
             segments
         };
         let mut result = Vec::new();
@@ -1054,21 +1256,39 @@ impl QuanpinDictionary {
             if count < segments.len() {
                 typed = typed.rsplit_once('\'').map_or("", |(prefix, _)| prefix);
             }
+            let combinations = segments[count - 1].combinations;
             let prefix = &segments[..count];
             let limit = FUZZY_SEGMENTATION_LIMIT.min(budget);
-            // 路径照样算出来（纯计算，不查库），预算照旧按路径数扣；只有查库这一步走缓存。
-            let paths = fuzzy_segmentations(prefix, options, limit);
-            if !paths.is_empty() {
-                budget -= paths.len();
-                append_cached_fuzzy_rows(
-                    &self.database,
+            if combinations > 1 {
+                let key_limit = fuzzy_row_key_limit(combinations, limit);
+                // 行缓存的键（规则、归一后的上限、这段读音）已经定下了路径，命中时按记下的路径条数扣预算，不再展开路径；九键开着模糊音时每键要走二三十条切分，展开路径是模糊音多出来的开销里的一大块（#10457）。
+                let uncached = match append_cached_fuzzy_rows(
                     &mut self.fuzzy_row_cache,
-                    &paths,
                     options.rules,
-                    limit,
+                    key_limit,
                     typed,
                     &mut result,
-                );
+                ) {
+                    Ok(path_count) => {
+                        budget -= path_count;
+                        None
+                    }
+                    Err(uncached) => Some(uncached),
+                };
+                if let Some(uncached) = uncached {
+                    let paths = fuzzy_segmentations(prefix, options, limit);
+                    debug_assert_eq!(paths.len(), combinations.min(limit) - 1);
+                    budget -= paths.len();
+                    append_queried_fuzzy_rows(
+                        &self.database,
+                        &mut self.fuzzy_row_cache,
+                        &paths,
+                        options.rules,
+                        key_limit,
+                        uncached,
+                        &mut result,
+                    );
+                }
             }
             let abbreviation_limit = limit.min(budget);
             if abbreviation_limit == 0 {
@@ -1087,12 +1307,6 @@ impl QuanpinDictionary {
                     &mut result,
                 );
             }
-        }
-        if result.len() > HOT_RESULT_LIMIT {
-            result.truncate(HOT_RESULT_LIMIT);
-        }
-        if let Ok(mut map) = HOT_FUZZY_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new())).lock() {
-            if map.len() < HOT_FUZZY_CACHE_CAPACITY { map.insert((options.rules, segmentation.to_string()), result.clone()); }
         }
         self.fuzzy_cache.insert(
             hash,
@@ -1145,6 +1359,13 @@ impl QuanpinDictionary {
         });
     }
 
+    pub(crate) fn grid_tail_completions(&self, segments: &[String], key: &str) -> Vec<WordItem> {
+        matched_items(
+            self.database.query_grid_tail_completions(segments, key),
+            key,
+        )
+    }
+
     pub fn find_candidate(&self, key: &str, value: &str) -> Option<WordItem> {
         self.database
             .find_weight(key, value)
@@ -1170,6 +1391,47 @@ impl QuanpinDictionary {
         cached_lattice_span(&self.database, &mut self.lattice_span_cache, span, limit)
     }
 
+    pub(crate) fn grid_sentence_enabled(&self) -> bool {
+        self.sentence_association.word_lattice
+    }
+
+    /// 组码已限定音节和其中的辅助码时，先筛词边再解码，避免同音高频词提前挤掉匹配字。
+    pub(crate) fn constrained_grid_sentences(
+        &mut self,
+        syllables: &[String],
+        reading: &str,
+        accepts: impl Fn(usize, &str) -> bool,
+    ) -> Vec<WordItem> {
+        self.validate_row_caches();
+        let personal = self.personal.model();
+        let mut options = self.sentence_tables.options(self.sentence_alternatives, syllables.len());
+        options.personal = Some(&*personal);
+        options.bigram_memo = Some(&self.bigram_memo);
+        let database = &self.database;
+        let span_cache = &mut self.lattice_span_cache;
+        let mut lookup =
+            |span: &[String]| cached_lattice_span(database, span_cache, span, UNLIMITED_ROWS);
+        let mut paths = decode_constrained_sentences(syllables, &mut lookup, &options, accepts);
+        if options.emit > 0 {
+            paths.truncate(options.emit);
+        }
+        paths
+            .into_iter()
+            .map(|path| {
+                let mut row = WordItem::new(
+                    reading,
+                    path.sentence,
+                    (path.log_prob * 1000.0) as i64,
+                    CandidateSource::Generated,
+                    path.key,
+                );
+                row.sentence_association = true;
+                row.sentence_words = path.words;
+                row
+            })
+            .collect()
+    }
+
     /// 整句改字的重新转换：与整句候选同一套词网格、n 元表和个人模型，钉住的段原样保留（`decode_pinned`）。
     pub fn convert_pinned(&mut self, syllables: &[String], pins: &[PinnedSpan]) -> Vec<PinnedSpan> {
         self.validate_row_caches();
@@ -1184,6 +1446,43 @@ impl QuanpinDictionary {
         let mut lookup =
             |span: &[String]| cached_lattice_span(database, lattice_spans, span, span_limit);
         decode_pinned(syllables, &mut lookup, &options, pins)
+    }
+
+    /// 与 [`Self::convert_pinned`] 相同的钉住转换，但在选首选之前先让已加载的神经重排器对多条
+    /// 候选整句路径重排：与 26 键全拼整句一致，用键盘句子模型在 `rescoring_context` 语境下挑出
+    /// 更贴近语用的整句。没有重排器时退回原首选（等价于 [`Self::convert_pinned`]）。
+    pub fn convert_pinned_reranked(
+        &mut self,
+        syllables: &[String],
+        pins: &[PinnedSpan],
+    ) -> Vec<PinnedSpan> {
+        if self.rerankers.is_empty() {
+            return self.convert_pinned(syllables, pins);
+        }
+        self.validate_row_caches();
+        let personal = Arc::clone(&self.personal);
+        let model = personal.model();
+        let mut options = self.sentence_tables.options(false, syllables.len());
+        options.personal = Some(&*model);
+        options.bigram_memo = Some(&self.bigram_memo);
+        // 神经重排要对多条候选打分，先让格解码多出几条。
+        options.nbest = MAX_RERANK_PATHS;
+        options.emit = MAX_RERANK_PATHS;
+        let span_limit = options.span_limit;
+        let database = &self.database;
+        let lattice_spans = &mut self.lattice_span_cache;
+        let mut lookup =
+            |span: &[String]| cached_lattice_span(database, lattice_spans, span, span_limit);
+        let mut paths =
+            crate::lattice::decode::decode_pinned_paths(syllables, &mut lookup, &options, pins);
+        let context = self.rescoring_context.clone();
+        for reranker in &mut self.rerankers {
+            reranker.rerank(&mut paths, &context);
+        }
+        let Some(best) = paths.into_iter().next() else {
+            return Vec::new();
+        };
+        crate::lattice::decode::pinned_spans_from_path(best, syllables.len())
     }
 
     /// Umlaut-normalised canonical key, one complete syllable per Han character, no re-cut; an existing row is OK without a journal write (QD:1215-1268).
@@ -1203,6 +1502,15 @@ impl QuanpinDictionary {
         self.insert_new_word(&join_segments(&segments), word)
     }
 
+    fn set_sentence_fuzzy(&mut self, fuzzy: FuzzyPinyinOptions) {
+        if self.sentence_fuzzy != fuzzy {
+            self.sentence_fuzzy = fuzzy;
+            self.series_cache.clear();
+            self.sentence_decode_cache.clear();
+            self.beam_prefixes.clear();
+        }
+    }
+
     /// A change clears the row and series caches.
     pub fn set_sentence_alternatives(&mut self, enabled: bool) {
         if self.sentence_alternatives == enabled {
@@ -1213,6 +1521,18 @@ impl QuanpinDictionary {
         self.cache.clear();
         self.series_cache.clear();
         self.sentence_decode_cache.clear();
+        self.beam_prefixes.clear();
+    }
+
+    /// 整句读法条数下限（[`crate::Session::set_sentence_pool`]）。改了就清掉按旧条数解出、拼好的整句和整条答案，同 `set_sentence_alternatives`；按切分查出的词库行与它无关，留着。
+    pub fn set_sentence_pool(&mut self, paths: usize) {
+        if self.sentence_pool == paths {
+            return;
+        }
+        self.sentence_pool = paths;
+        self.series_cache.clear();
+        self.sentence_decode_cache.clear();
+        self.beam_prefixes.clear();
     }
 
     /// 首页行数只决定补全词是按权重并进来还是接在整组末尾；改了就清掉按旧门槛组装的整条答案（照 `set_sentence_alternatives`）。`cache` 存的是按切分查出来的词库行，补全词是查完它才并进来的，所以这里动不了它，清掉只会白白丢掉 128 行、再查一次 SQLite。
@@ -1252,12 +1572,44 @@ impl QuanpinDictionary {
         self.reset_cache();
     }
 
+    /// 同上，但调用方给的是引用：内容没变时不再复制一份。混输每次候选查询都会同步一次，
+    /// `session::tests` 的 preedit 用例按分配次数盯这条路径。
+    pub fn set_sentence_association_ref(&mut self, options: &SentenceAssociationOptions) {
+        if self.sentence_association == *options {
+            return;
+        }
+        self.set_sentence_association(options.clone());
+    }
+
     /// Keeps the part of the committed text the rerankers read; while they run it is part of every series slot (`series_slot`).
     pub fn set_rescoring_context(&mut self, context: &str) {
         // The models only ever see the last `CONTEXT_CHARACTERS`, so committed text beyond that window changes nothing.
         let trimmed = last_characters(context, CONTEXT_CHARACTERS);
         if self.rescoring_context != trimmed {
             self.rescoring_context = trimmed.to_string();
+            self.beam_model_memo.borrow_mut().clear();
+        }
+    }
+
+    /// 拼整句时给前缀打分的模型，见 [`crate::ordering::SentenceScorer`]。换了（按指针比较）就清掉按旧模型解出的整句；模型分备忘只在换成另一个模型时清掉，拿掉模型时留着，见 `beam_model_owner`。
+    pub fn set_sentence_scorer(&mut self, scorer: &crate::ordering::SentenceScorerHandle) {
+        if self.sentence_scorer == *scorer {
+            return;
+        }
+        self.sentence_scorer = scorer.clone();
+        self.series_cache.clear();
+        self.sentence_decode_cache.clear();
+        self.beam_prefixes.clear();
+        if let Some(model) = &scorer.0 {
+            let model = Arc::downgrade(model);
+            if !self
+                .beam_model_owner
+                .as_ref()
+                .is_some_and(|owner| owner.ptr_eq(&model))
+            {
+                self.beam_model_owner = Some(model);
+                self.beam_model_memo.borrow_mut().clear();
+            }
         }
     }
 
@@ -1266,7 +1618,7 @@ impl QuanpinDictionary {
         series_slot_key(
             cache_key,
             &self.sentence_association,
-            !self.rerankers.is_empty(),
+            !self.rerankers.is_empty() || self.sentence_scorer.0.is_some(),
             &self.rescoring_context,
         )
     }
@@ -1285,6 +1637,7 @@ impl QuanpinDictionary {
     fn clear_row_caches(&mut self) {
         // 整句是从这些行解出来的。
         self.sentence_decode_cache.clear();
+        self.beam_prefixes.clear();
         self.lattice_span_cache.clear();
         self.segment_row_cache.clear();
         self.longer_row_cache.clear();
@@ -1391,16 +1744,17 @@ impl QuanpinDictionary {
                 self.series_cache.clear();
                 // 纠错整句按纠错资料规划。
                 self.sentence_decode_cache.clear();
+                self.beam_prefixes.clear();
                 self.personal_scored_keys.clear();
             }
         }
         let mut segments = None;
         let segmentation_cache = &mut self.segmentation_cache;
         let association = self.sentence_association.clone();
-        let has_rerankers = !self.rerankers.is_empty();
+        let has_rerankers = !self.rerankers.is_empty() || self.sentence_scorer.0.is_some();
         let context = &self.rescoring_context;
         let pinyin_segmentation = &mut self.pinyin_segmentation;
-        let (resolution_hash, (resolution, marking_alternatives, slot)) =
+        let (resolution_hash, (resolution, marking_alternatives, deferred, slot)) =
             project_cached_resolution_with(
                 &mut self.resolution_cache,
                 raw,
@@ -1408,7 +1762,7 @@ impl QuanpinDictionary {
                 types,
                 || {
                     let segments = segments.get_or_insert_with(|| {
-                        resolve_cached_segments(segmentation_cache, raw, segmentation)
+                        resolve_cached_segments(segmentation_cache, raw, segmentation, types)
                     });
                     resolve_series_query(raw, segments, types)
                 },
@@ -1419,8 +1773,10 @@ impl QuanpinDictionary {
                         .alternative_corrected_cuts
                         .iter()
                         .chain(&resolution.costlier_corrected_cuts)
+                        .chain(&resolution.deferred_corrected_cuts)
                         .map(|cut| join_segments(cut))
                         .collect();
+                    let deferred = !resolution.deferred_corrected_cuts.is_empty();
                     let slot = series_slot_key(
                         &resolution.cache_key,
                         &association,
@@ -1431,16 +1787,17 @@ impl QuanpinDictionary {
                         Cow::Borrowed(_) => None,
                         Cow::Owned(resolution) => Some(resolution),
                     };
-                    (owned, alternatives, slot)
+                    (owned, alternatives, deferred, slot)
                 },
             );
         self.alternative_segmentations = marking_alternatives;
+        self.corrected_rows_deferred = deferred;
         self.drop_personal_scored_results();
         if self.series_cache.contains(&slot) {
             let ch = self.database_changed_throttled();
             if ch {
                 // 清空切分备忘前取得重建需要的音节，保留原先的缓存复用与分配成本。
-                segments.get_or_insert_with(|| self.resolve_segments(raw, segmentation));
+                segments.get_or_insert_with(|| self.resolve_segments(raw, segmentation, types));
                 self.reset_cache();
             }
             if let Some(cached) = self.series_cache.get_ref(&slot) {
@@ -1453,7 +1810,7 @@ impl QuanpinDictionary {
             }
         }
 
-        let segments = segments.unwrap_or_else(|| self.resolve_segments(raw, segmentation));
+        let segments = segments.unwrap_or_else(|| self.resolve_segments(raw, segmentation, types));
 
         // 候选槽失效不会改解析备忘；复用已核对的索引，避免重复哈希和完整键校验。
         let resolution = resolution.unwrap_or_else(|| {
@@ -1468,6 +1825,21 @@ impl QuanpinDictionary {
         self.validate_row_caches();
         let alternatives = alternative_segmentations(raw, &segments, &resolution, types);
         let primary_segmentation = resolution.segmentation.as_str();
+        // 不挂整句打分器时不记，冷查询的分配次数与以前相同。
+        if self.sentence_scorer.0.is_some() {
+            let primary = if resolution.corrected_input {
+                &resolution.corrected
+            } else {
+                &segments
+            };
+            let beam_segments = if Self::retains_complete_prefix_sentence(primary) {
+                &primary[..primary.len() - 1]
+            } else {
+                primary.as_slice()
+            };
+            self.beam_model_segments.clear();
+            self.beam_model_segments.extend_from_slice(beam_segments);
+        }
         let mut result;
         if resolution.corrected_input {
             // The corrected reading is the primary key, so selection and weight updates land on the right rows; the literal reading stays behind it as a fallback tail.
@@ -1488,6 +1860,15 @@ impl QuanpinDictionary {
                     &alternatives,
                     result,
                 );
+                if resolution.unreadable_input {
+                    result = self.merge_alternative_tails(
+                        raw,
+                        primary_segmentation,
+                        &resolution.corrected,
+                        &alternatives,
+                        result,
+                    );
+                }
             }
             // Costlier readings go below the whole primary tier, so a frequent dearer correction (gau -> gai, weight 13) never precedes the cheaper one (gau -> gua, weight 10).
             for costlier in &resolution.costlier_corrected_cuts {
@@ -1509,6 +1890,16 @@ impl QuanpinDictionary {
                 );
             }
             self.append_near_pinyin_full_words(raw, primary_segmentation, &segments, &mut result);
+            // 合法全拼输入的纠错读法先接在字面读法的全部候选后面，`query` 标记之后再挪到第二页开头，不抢首选也不上首页（#11772）。
+            for cut in &resolution.deferred_corrected_cuts {
+                let rows = self.query_series(raw, &join_segments(cut), cut);
+                append_unique_words(&mut result, rows);
+            }
+        }
+        if let Some(abbreviation) =
+            trailing_er_abbreviation(&segments).filter(|_| is_literal_segmentation(raw, &segments))
+        {
+            self.merge_tail_abbreviation(&mut result, &abbreviation);
         }
         // 只保留展示上限附近的候选：宿主最多取 80 条，当前/备选/纠错都已合并排序完毕。
         if result.len() > HOT_RESULT_LIMIT {
@@ -1541,6 +1932,10 @@ impl QuanpinDictionary {
         // 单音节主路径也可能沿完整备选切分组句，需要跟随个人模型失效。
         let personal_scored = segments.len() >= 2
             || resolution.corrected.len() >= 2
+            || resolution
+                .deferred_corrected_cuts
+                .iter()
+                .any(|cut| cut.len() >= 2)
             || alternatives
                 .iter()
                 .any(|path| path.len() >= 2 && is_literal_segmentation(raw, path));
@@ -1639,6 +2034,20 @@ impl QuanpinDictionary {
         result.splice(insert_at..insert_at, near_items);
     }
 
+    /// 补查末字的简拼读法，首页仍留给完整字面读法及其原候选。
+    fn merge_tail_abbreviation(&self, result: &mut Vec<WordItem>, segments: &[String]) {
+        let rows = self.database.query_segments_keyed_flat(
+            segments,
+            ALTERNATIVE_SEGMENTATION_CANDIDATE_LIMIT,
+            QuerySource::Quanpin,
+        );
+        let original_count = result.len();
+        append_unique_words(result, matched_items(rows, &join_segments(segments)));
+        let extra_count = result.len() - original_count;
+        let seat = self.first_page_rows.get().min(original_count);
+        result[seat..].rotate_right(extra_count);
+    }
+
     /// 完整词继续按词频合并，字面备选另外补齐前缀和整句，不能叠加一层纠错。
     fn merge_alternatives(
         &mut self,
@@ -1680,6 +2089,9 @@ impl QuanpinDictionary {
         }
         if !supplemental.is_empty() {
             merge_series_by_coverage(&mut result, supplemental);
+            if self.sentence_pool > SENTENCE_PATHS {
+                defer_pooled_sentences(&mut result, raw, SENTENCE_PATHS);
+            }
         }
         result
     }
@@ -1700,6 +2112,63 @@ impl QuanpinDictionary {
         if rows.is_empty() {
             return result;
         }
+        let alternative_full = rows
+            .into_iter()
+            .map(|row| {
+                WordItem::new(
+                    row.key.clone(),
+                    row.value,
+                    row.weight,
+                    CandidateSource::Database,
+                    row.key,
+                )
+            })
+            .collect();
+        self.merge_into_primary_page(
+            raw,
+            primary_segmentation,
+            primary_segments,
+            alternative_full,
+            result,
+        )
+    }
+
+    /// 带简拼尾巴的同成本读法（`dhis` 的 `shi's`）：完整音节的精确查询查不到它们，按简拼级联查出后与主读法按词频合并。只给按字面读不通的输入用，读得通的输入照旧只取主读法。
+    fn merge_alternative_tails(
+        &mut self,
+        raw: &str,
+        primary_segmentation: &str,
+        primary_segments: &[String],
+        alternatives: &[Vec<String>],
+        result: Vec<WordItem>,
+    ) -> Vec<WordItem> {
+        let mut rows = Vec::new();
+        for cut in alternatives {
+            if cut.last().is_some_and(|tail| !is_intact(tail)) {
+                let found = self.database.query_segments_keyed_flat(
+                    cut,
+                    ALTERNATIVE_SEGMENTATION_CANDIDATE_LIMIT,
+                    QuerySource::Quanpin,
+                );
+                rows.extend(matched_items(found, &join_segments(cut)));
+            }
+        }
+        if rows.is_empty() {
+            return result;
+        }
+        rows.sort_by_key(|item| std::cmp::Reverse(item.weight));
+        self.merge_into_primary_page(raw, primary_segmentation, primary_segments, rows, result)
+    }
+
+    /// 备选读法的行与主读法吃完全部按键的行按词频合并，`alternative_full` 须按词频降序。
+    fn merge_into_primary_page(
+        &mut self,
+        raw: &str,
+        primary_segmentation: &str,
+        primary_segments: &[String],
+        alternative_full: Vec<WordItem>,
+        result: Vec<WordItem>,
+    ) -> Vec<WordItem> {
         let cache_key = path_cache_key(raw, primary_segmentation);
         enum PrimaryPage<'a> {
             Cached(&'a PathPage),
@@ -1714,18 +2183,6 @@ impl QuanpinDictionary {
                 primary_segments,
             ))
         };
-        let alternative_full = rows
-            .into_iter()
-            .map(|row| {
-                WordItem::new(
-                    row.key.clone(),
-                    row.value,
-                    row.weight,
-                    CandidateSource::Database,
-                    row.key,
-                )
-            })
-            .collect();
         match primary_full {
             PrimaryPage::Cached(page) => {
                 merge_alternative_rows(result, page.cloned_rows(cache_key), alternative_full)
@@ -1768,6 +2225,7 @@ impl QuanpinDictionary {
         }
         let mut result = Vec::new();
         let mut skipped_prefix_rows = 0usize;
+        let retain_prefix_sentence = Self::retains_complete_prefix_sentence(segments);
         let prefix_key = series_prefix_key(segmentation, segments);
         let mut partial_segmentation = prefix_key.as_ref();
         for count in (1..=segments.len()).rev() {
@@ -1785,8 +2243,25 @@ impl QuanpinDictionary {
                     }
                 }
                 let before = result.len();
-                self.append_single_path(&mut result, raw, partial_segmentation, partial);
-                self.append_initial_split_rows(&mut result, raw, partial);
+                if retain_prefix_sentence && count + 1 == segments.len() {
+                    let mut prefix_rows =
+                        self.query_single_path(raw, partial_segmentation, partial);
+                    self.append_initial_split_rows(&mut prefix_rows, raw, partial);
+                    self.merge_prefix_sentences(
+                        &mut prefix_rows,
+                        raw,
+                        partial_segmentation,
+                        partial,
+                    );
+                    if result.is_empty() {
+                        Self::append_query_rows(&mut result, prefix_rows);
+                    } else {
+                        append_unique_words(&mut result, prefix_rows);
+                    }
+                } else {
+                    self.append_single_path(&mut result, raw, partial_segmentation, partial);
+                    self.append_initial_split_rows(&mut result, raw, partial);
+                }
                 if let Some(prefixes) = queried_prefixes.as_deref_mut() {
                     prefixes.insert(partial_segmentation.to_owned(), result.len() - before);
                 }
@@ -1883,10 +2358,11 @@ impl QuanpinDictionary {
             Self::append_query_rows(&mut result, rows);
         }
 
-        if segments.len() >= 2 && has_only_complete_pinyin_segments(segments) {
+        if segments.len() >= 2 && lattice_accepts_pinyin_segments(segments) {
             let _scope = crate::hot::Scope::new(crate::hot::DECODE);
             if include_typos {
                 self.merge_sentences(&mut result, raw, segmentation, segments);
+                self.retain_matching_tail_sentence(&mut result, raw, segmentation, segments);
             } else {
                 self.merge_sentences_with_typos(&mut result, raw, segmentation, segments, false);
             }
@@ -1904,6 +2380,18 @@ impl QuanpinDictionary {
             }
         }
         result
+    }
+
+    /// 末尾是未完成音节、且整串本身不走词网格时，保留其前面最长完整前缀的整句候选（#11795）。
+    /// 逐键输入长句时刚按下新音节声母或半个音节会形成单个未完成尾音节，词网格跳过整串；
+    /// 保留最长完整前缀的整句可避免候选栏瞬间退回短词并闪烁。
+    fn retains_complete_prefix_sentence(segments: &[String]) -> bool {
+        if segments.len() < 3 || lattice_accepts_pinyin_segments(segments) {
+            return false;
+        }
+        segments.split_last().is_some_and(|(last, leading)| {
+            !is_intact(last) && lattice_accepts_pinyin_segments(leading)
+        })
     }
 
     /// 自动切分里的双字母声母另试单字母读法；手动边界不改，完整音节不拆。
@@ -1945,6 +2433,46 @@ impl QuanpinDictionary {
         segments: &[String],
         include_typos: bool,
     ) {
+        self.merge_sentences_with_options(result, raw, segmentation, segments, include_typos, None);
+    }
+
+    /// 为未完成尾音节前的最长完整前缀合入整句候选。
+    /// 不叠加纠错整句（避免给前缀行打上整串 `corrected_from` 导致选词错扣按键），
+    /// 同时把输出条数收在首页常留名额内（长句最多 3 条、两音节最多 1 条），
+    /// 防止挂着整句池且整串存在词条或延后纠错行时把大量前缀读法铺满候选表。
+    fn merge_prefix_sentences(
+        &mut self,
+        result: &mut Vec<WordItem>,
+        raw: &str,
+        segmentation: &str,
+        segments: &[String],
+    ) {
+        const LONG_PREFIX_SYLLABLES: usize = 3;
+        const LONG_PREFIX_SENTENCE_LIMIT: usize = 3;
+        let emit_limit = if self.sentence_alternatives && segments.len() >= LONG_PREFIX_SYLLABLES {
+            LONG_PREFIX_SENTENCE_LIMIT
+        } else {
+            1
+        };
+        self.merge_sentences_with_options(
+            result,
+            raw,
+            segmentation,
+            segments,
+            false,
+            Some(emit_limit),
+        );
+    }
+
+    fn merge_sentences_with_options(
+        &mut self,
+        result: &mut Vec<WordItem>,
+        raw: &str,
+        segmentation: &str,
+        segments: &[String],
+        include_typos: bool,
+        emit_limit: Option<usize>,
+    ) {
         // v0.9.188：自动切分在等音节数时偏向短首音节（fan'gan），会把更高频的边界读法
         // （fang'an＝方案、dang'an＝档案）挡在整句词格外。整句解码前按相邻两音节的
         // 词库最高词频做一次局部边界校正，只改整句读法，不改普通候选的分组与排序。
@@ -1962,14 +2490,39 @@ impl QuanpinDictionary {
         let personal = Arc::clone(&self.personal);
         let model = personal.model();
         let mut options = self.sentence_tables.options(self.sentence_alternatives, segments.len());
+        if let Some(limit) = emit_limit {
+            options.emit = if options.emit == 0 {
+                limit
+            } else {
+                options.emit.min(limit)
+            };
+        }
         if !self.rerankers.is_empty() {
             options.nbest = MAX_RERANK_PATHS;
         }
+        options.nbest = options.nbest.max(self.sentence_pool);
         options.include_lattice_best = association.word_lattice;
         options.include_collocation_best = include_collocation_best;
         options.show_next_on_duplicate = association.show_next_on_duplicate;
         options.personal = Some(&*model);
         options.bigram_memo = Some(&self.bigram_memo);
+        options.opens_sentence = crate::lattice::decode::opens_sentence(&self.rescoring_context);
+        // 挂着整句打分器时，束搜索里每一列都让模型打分，见 `lattice::decode::BeamModel`。
+        let sentence_scorer = self
+            .sentence_scorer
+            .0
+            .clone()
+            .filter(|_| segments == self.beam_model_segments.as_slice());
+        let model_context = self.rescoring_context.clone();
+        options.beam_model =
+            sentence_scorer
+                .as_deref()
+                .map(|scorer| crate::lattice::decode::BeamModel {
+                    scorer,
+                    context: &model_context,
+                    weight: crate::lattice::decode::BEAM_MODEL_WEIGHT,
+                    memo: &self.beam_model_memo,
+                });
         // 搭配项逐边叠加字级搭配分，与二元/三元在同一 Viterbi 里竞争；
         // query() 是自然对数域，乘 LN_TO_LOG10 换到主分的域。
         let scorer;
@@ -1989,13 +2542,27 @@ impl QuanpinDictionary {
             segmentation
         };
         let types = self.current_autocorrect_types;
-        let typo_eligible = include_typos && types & TYPO_EDGE_TYPES != 0 && !raw.contains('\'');
+        // 纠错整句只在至少三个音节时规划（`lattice::merge::decode_graph_sentences_with_policy`），
+        // 两音节路径始终不带纠错整句，合并进同一缓存键可避免未完成尾音节重复解码。
+        let typo_eligible = include_typos
+            && segments.len() >= 3
+            && types & TYPO_EDGE_TYPES != 0
+            && !raw.contains('\'');
         let span_limit = options.span_limit;
         let database = &self.database;
         let span_cache = &mut self.typo_span_cache;
+        let edit_cache = &mut self.typo_edit_cache;
         let profile = &*self.typo_profile;
         let mut typo_edges = |literal_best: &SentencePath| {
-            collect_typo_edges(database, span_cache, profile, segments, literal_best, types)
+            collect_typo_edges(
+                database,
+                span_cache,
+                edit_cache,
+                profile,
+                segments,
+                literal_best,
+                types,
+            )
         };
         let typo_source: Option<&mut TypoEdgeSource<'_>> = if typo_eligible {
             Some(&mut typo_edges)
@@ -2004,13 +2571,33 @@ impl QuanpinDictionary {
         };
         // 模型已按需重载，此刻的版本就是这次解码用的版本。
         let personal_version = personal.version();
-        let decode_key = sentence_decode_key(segments, types, typo_eligible);
-        let cached = self
-            .sentence_decode_cache
-            .get_ref(&decode_key)
-            .filter(|cached| cached.personal_version == personal_version);
-        let typo = if let Some(cached) = cached {
-            merge_decoded_borrowed(
+        let model_context_key = options.beam_model.map(|model| model.context);
+        let cached = lookup_sentence_decode_cache(
+            &self.sentence_decode_cache,
+            segments,
+            types,
+            typo_eligible,
+            options.opens_sentence,
+            model_context_key,
+            personal_version,
+        )
+        .or_else(|| {
+            (!include_typos && segments.len() >= 3 && types & TYPO_EDGE_TYPES != 0)
+                .then(|| {
+                    lookup_sentence_decode_cache(
+                        &self.sentence_decode_cache,
+                        segments,
+                        types,
+                        true,
+                        options.opens_sentence,
+                        model_context_key,
+                        personal_version,
+                    )
+                })
+                .flatten()
+        });
+        let (typo, fuzzy_expanded) = if let Some(cached) = cached {
+            let typo = merge_decoded_borrowed(
                 result,
                 segments,
                 typed,
@@ -2018,10 +2605,30 @@ impl QuanpinDictionary {
                 &mut self.rerankers,
                 &self.rescoring_context,
                 &cached.decoded,
+            );
+            (
+                if include_typos { typo } else { None },
+                cached.fuzzy_expanded,
             )
         } else {
+            let decode_key = sentence_decode_key(
+                segments,
+                types,
+                typo_eligible,
+                options.opens_sentence,
+                model_context_key,
+            );
             let span_count = lattice_span_count(segments.len(), options.max_phrase_syllables);
-            let decoded = if span_count <= LATTICE_SPAN_CACHE_CAPACITY {
+            let fuzzy = self.sentence_fuzzy;
+            // 只在整句全为完整音节时展开模糊跨度，与双拼一致；含未完成前缀时走字面词格，避免把字面补全句误标为模糊。
+            let expand = fuzzy.rules != 0
+                && has_only_complete_pinyin_segments(segments)
+                && segments
+                    .iter()
+                    .any(|part| fuzzy_variant_count(part, fuzzy) > 1)
+                // 已有覆盖全输入的模糊整词时走字面词格，保留既有的精确词先于替补整句顺序。
+                && !crate::lattice::fuzzy::has_whole_word(database, segments, fuzzy);
+            let decoded = if !expand && span_count <= LATTICE_SPAN_CACHE_CAPACITY {
                 warm_lattice_span_cache(
                     database,
                     &mut self.lattice_span_cache,
@@ -2034,37 +2641,79 @@ impl QuanpinDictionary {
                     cached_lattice_span_ref(lattice_spans, span, span_limit)
                         .expect("warmed lattice span cache entry")
                 };
-                decode_lattice_borrowed(segments, &mut lookup, &options, typo_source)
+                let mut resume = BeamResume {
+                    syllables: segments,
+                    cache: &mut self.beam_prefixes,
+                    personal_version,
+                    fuzzy_expanded: false,
+                };
+                decode_lattice_borrowed(
+                    segments,
+                    &mut lookup,
+                    &options,
+                    typo_source,
+                    Some(&mut resume),
+                )
             } else {
                 let lattice_spans = &mut self.lattice_span_cache;
-                let mut lookup = |span: &[String]| {
+                let mut exact = |span: &[String]| {
                     cached_lattice_span(database, lattice_spans, span, span_limit)
                 };
-                decode_lattice(segments, &mut lookup, &options, typo_source)
+                let mut lookup = |span: &[String]| {
+                    if expand {
+                        crate::lattice::fuzzy::lookup(&mut exact, span, span_limit, fuzzy)
+                    } else {
+                        exact(span)
+                    }
+                };
+                let mut resume = BeamResume {
+                    syllables: segments,
+                    cache: &mut self.beam_prefixes,
+                    personal_version,
+                    fuzzy_expanded: expand,
+                };
+                decode_lattice(
+                    segments,
+                    &mut lookup,
+                    &options,
+                    typo_source,
+                    Some(&mut resume),
+                )
             };
             if let Some(decoded) = &decoded {
                 self.sentence_decode_cache.insert(
                     decode_key,
                     CachedDecode {
                         personal_version,
+                        fuzzy_expanded: expand,
                         decoded: decoded.clone(),
                     },
                 );
             }
-            decoded.and_then(|decoded| {
-                merge_decoded(
-                    result,
-                    segments,
-                    typed,
-                    &options,
-                    &mut self.rerankers,
-                    &self.rescoring_context,
-                    decoded,
-                )
-            })
+            (
+                decoded.and_then(|decoded| {
+                    merge_decoded(
+                        result,
+                        segments,
+                        typed,
+                        &options,
+                        &mut self.rerankers,
+                        &self.rescoring_context,
+                        decoded,
+                    )
+                }),
+                expand,
+            )
         };
 
-        // A sentence that reads one or more syllables as a typo of another. It leads only when it beats the literal sentence by the lead margin per typo; otherwise it follows the whole-sentence rows, so a correction is offered without displacing what was typed.
+        if fuzzy_expanded {
+            for row in result.iter_mut().filter(|row| row.sentence_association) {
+                row.fuzzy =
+                    !crate::lattice::fuzzy::follows_typed_reading(&row.canonical_pinyin, segments);
+            }
+        }
+
+        // A sentence that reads one or more syllables as a typo of another. It leads only when it beats the literal sentence by the lead margin per typo, sits right behind the first sentence row when it beats it by the second-seat margin, and otherwise follows the whole-sentence rows, so a weaker correction is offered without displacing what was typed.
         let Some(typo) = typo else {
             return;
         };
@@ -2073,8 +2722,15 @@ impl QuanpinDictionary {
         }
         let mut at = whole_sentence_insert_position(result, segments);
         if !typo.leads(options.typo_lead_margin) {
-            while at < result.len() && result[at].sentence_association {
+            if typo.leads(TYPO_SECOND_SEAT_MARGIN)
+                && result.get(at).is_some_and(|item| item.sentence_association)
+            {
+                // 明显胜过字面整句的纠错句坐第一条整句后面；runtime 降位时保住这个座位（`ordering::runner_up_order_pinned`）。
                 at += 1;
+            } else {
+                while at < result.len() && result[at].sentence_association {
+                    at += 1;
+                }
             }
         }
         let mut sentence = WordItem::new(
@@ -2218,9 +2874,9 @@ impl QuanpinDictionary {
         matched_items(rows, key)
     }
 
-    /// 显式和自动切分共用一次别名规范化，进入查询管线的音节保持标准拼写（QD:767-775）。
-    fn resolve_segments(&mut self, raw: &str, segmentation: &str) -> Vec<String> {
-        resolve_cached_segments(&mut self.segmentation_cache, raw, segmentation)
+    /// 显式和自动切分共用一次别名规范化，进入查询管线的音节保持标准拼写（QD:767-775）；自动切分按纠错掩码隔离字面与纠错别名缓存。
+    fn resolve_segments(&mut self, raw: &str, segmentation: &str, types: u32) -> Vec<String> {
+        resolve_cached_segments(&mut self.segmentation_cache, raw, segmentation, types)
     }
 
     /// 拥有型解析入口只保留作旧查询的测试对照；产品按已核对的索引延迟取得副本。
@@ -2258,7 +2914,8 @@ impl QuanpinDictionary {
             segmentation,
             types,
             || {
-                let segments = resolve_cached_segments(segmentation_cache, raw, segmentation);
+                let segments =
+                    resolve_cached_segments(segmentation_cache, raw, segmentation, types);
                 resolve_series_query(raw, &segments, types)
             },
             project,
@@ -2328,6 +2985,58 @@ impl QuanpinDictionary {
             self.personal_scored_keys
                 .retain(|key| series_cache.contains(key));
         }
+    }
+}
+
+/// 模糊行默认留在字面候选之后；用户调频过的模糊行要和同覆盖的字典行按新权重比较，否则它永远跨不过字面候选组（#11321）。只在日志确认这条权重由用户写入时启用，保留未学习模糊候选的原有站位。
+fn promote_learned_fuzzy_rows(rows: &mut [WordItem], user_db: &std::path::Path) {
+    let is_candidate = |row: &WordItem| row.fuzzy && row.source.is_dictionary();
+    if !rows.iter().any(is_candidate) {
+        return;
+    }
+    let Some(weights) = UserWeights::open(user_db, PersonalDictionaryKind::Pinyin) else {
+        return;
+    };
+    // 每行只查一次：`xin` 这类首音节会展开几百个模糊行，在排序比较里现查会让每个键多出几十毫秒（#12547）。
+    let mut ranks: Vec<i64> = Vec::with_capacity(rows.len());
+    let mut learned = false;
+    for row in rows.iter() {
+        let matched =
+            is_candidate(row) && weights.matches(&row.canonical_pinyin, &row.word, row.weight);
+        learned |= matched;
+        ranks.push(if matched || !row.fuzzy {
+            row.weight
+        } else {
+            i64::MIN
+        });
+    }
+    if !learned {
+        return;
+    }
+    let mut start = 0;
+    while start < rows.len() {
+        let coverage = rows[start]
+            .pinyin
+            .bytes()
+            .filter(|&byte| byte != b'\'')
+            .count();
+        let end = start
+            + rows[start..]
+                .iter()
+                .take_while(|row| {
+                    row.pinyin.bytes().filter(|&byte| byte != b'\'').count() == coverage
+                })
+                .count();
+        let positions: Vec<usize> = (start..end)
+            .filter(|&index| rows[index].source.is_dictionary())
+            .collect();
+        let mut order = positions.clone();
+        order.sort_by_key(|&index| std::cmp::Reverse(ranks[index]));
+        let dictionary: Vec<WordItem> = order.iter().map(|&index| rows[index].clone()).collect();
+        for (index, row) in positions.into_iter().zip(dictionary) {
+            rows[index] = row;
+        }
+        start = end;
     }
 }
 
@@ -2514,7 +3223,11 @@ fn cached_lattice_span(
             return cached.rows.clone();
         }
     }
-    let rows = database.query_lattice_span(span, span_limit);
+    let rows = if has_only_complete_pinyin_segments(span) {
+        database.query_lattice_span(span, span_limit)
+    } else {
+        database.query_lattice_span_with_incomplete_segments(span, span_limit)
+    };
     let mut key = String::with_capacity(span.iter().map(|syllable| syllable.len() + 1).sum());
     for syllable in span {
         key.push('\'');
@@ -2541,14 +3254,15 @@ fn ensure_cached_lattice_span(
     if let Some(cached) = cache.get_ref(&hash) {
         if lattice_span_cache_key_matches(cached, span_limit, span) {
             // 预热批次可能命中上一轮缓存；把命中项移到队尾，避免后续冷跨度插入时把本轮早先命中的项驱逐，导致借用查询找不到刚预热的行。
-            let cached = cache
-                .remove(&hash)
-                .expect("lattice span cache hit disappeared");
-            cache.insert(hash, cached);
+            cache.promote(&hash);
             return;
         }
     }
-    let rows = database.query_lattice_span(span, span_limit);
+    let rows = if has_only_complete_pinyin_segments(span) {
+        database.query_lattice_span(span, span_limit)
+    } else {
+        database.query_lattice_span_with_incomplete_segments(span, span_limit)
+    };
     let mut key = String::with_capacity(span.iter().map(|syllable| syllable.len() + 1).sum());
     for syllable in span {
         key.push('\'');
@@ -2589,25 +3303,119 @@ fn warm_lattice_span_cache(
     }
 }
 
-/// `sentence_decode_cache` 的键：音节串、这次查询的纠错类型和是否规划纠错整句。纠错整句只在后两者允许时才解，同一串音节在两种情况下的结果不同。
-fn sentence_decode_key(segments: &[String], types: u32, typo_eligible: bool) -> String {
+/// `sentence_decode_cache` 的键：音节串、这次查询的纠错类型、是否规划纠错整句、是不是一句话的开头，以及挂着整句打分器时的上文。纠错整句只在纠错类型和规划允许时才解，句首的语气词要扣分（`LatticeOptions::opens_sentence`），同一串音节在这些情况下的结果不同。
+fn format_sentence_decode_key(
+    out: &mut impl std::fmt::Write,
+    segments: &[String],
+    types: u32,
+    typo_eligible: bool,
+    opens_sentence: bool,
+    model_context: Option<&str>,
+) -> std::fmt::Result {
+    for (index, segment) in segments.iter().enumerate() {
+        if index > 0 {
+            out.write_char('\'')?;
+        }
+        out.write_str(segment)?;
+    }
+    write!(
+        out,
+        "\u{1f}{types}{}{}",
+        if typo_eligible { 't' } else { '-' },
+        if opens_sentence { 's' } else { '-' }
+    )?;
+    // 挂着整句打分器时，解出来的整句随上文而变。
+    if let Some(context) = model_context {
+        out.write_char('\u{1f}')?;
+        out.write_str(context)?;
+    }
+    Ok(())
+}
+
+fn sentence_decode_key(
+    segments: &[String],
+    types: u32,
+    typo_eligible: bool,
+    opens_sentence: bool,
+    model_context: Option<&str>,
+) -> String {
     let mut key = String::with_capacity(
         segments
             .iter()
             .map(|segment| segment.len() + 1)
             .sum::<usize>()
-            + 12,
+            + 12
+            + model_context.map_or(0, |context| context.len() + 1),
     );
-    for (index, segment) in segments.iter().enumerate() {
-        if index > 0 {
-            key.push('\'');
-        }
-        key.push_str(segment);
-    }
-    key.push('\u{1f}');
-    key.push_str(&types.to_string());
-    key.push(if typo_eligible { 't' } else { '-' });
+    let _ = format_sentence_decode_key(
+        &mut key,
+        segments,
+        types,
+        typo_eligible,
+        opens_sentence,
+        model_context,
+    );
     key
+}
+
+/// 常规长度的解码缓存键在栈上拼接查询，热命中时不产生堆分配。
+struct StackDecodeKey {
+    buf: [u8; 160],
+    len: usize,
+}
+
+impl std::fmt::Write for StackDecodeKey {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        let next = self.len.checked_add(bytes.len()).ok_or(std::fmt::Error)?;
+        if next > self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..next].copy_from_slice(bytes);
+        self.len = next;
+        Ok(())
+    }
+}
+
+fn lookup_sentence_decode_cache<'a>(
+    cache: &'a FifoCache<String, CachedDecode>,
+    segments: &[String],
+    types: u32,
+    typo_eligible: bool,
+    opens_sentence: bool,
+    model_context: Option<&str>,
+    personal_version: u64,
+) -> Option<&'a CachedDecode> {
+    let mut stack = StackDecodeKey {
+        buf: [0; 160],
+        len: 0,
+    };
+    if format_sentence_decode_key(
+        &mut stack,
+        segments,
+        types,
+        typo_eligible,
+        opens_sentence,
+        model_context,
+    )
+    .is_ok()
+    {
+        let key = std::str::from_utf8(&stack.buf[..stack.len])
+            .expect("stack decode key only receives valid UTF-8");
+        return cache
+            .get_ref_by(key)
+            .filter(|cached| cached.personal_version == personal_version);
+    }
+    let key = sentence_decode_key(
+        segments,
+        types,
+        typo_eligible,
+        opens_sentence,
+        model_context,
+    );
+    cache
+        .get_ref(&key)
+        .filter(|cached| cached.personal_version == personal_version)
 }
 
 fn lattice_span_count(syllable_count: usize, max_phrase_syllables: usize) -> usize {
@@ -2705,6 +3513,17 @@ fn series_slot_key(
     slot
 }
 
+fn is_single_transposition(raw: &str, reading: &str) -> bool {
+    let mut typed = raw.bytes();
+    let mut corrected = reading.bytes().filter(|&byte| byte != b'\'');
+    while let (Some(a), Some(b)) = (typed.next(), corrected.next()) {
+        if a != b {
+            return typed.next() == Some(b) && corrected.next() == Some(a) && typed.eq(corrected);
+        }
+    }
+    false
+}
+
 fn fuzzy_segmentation<'a>(segmentation: &'a str, normalized_segments: &[String]) -> Cow<'a, str> {
     if segmentation.is_empty() {
         Cow::Owned(join_segments(normalized_segments))
@@ -2724,8 +3543,27 @@ fn fuzzy_cache_key_matches(cached: &CachedFuzzyCandidates, rules: u32, segmentat
     cached.rules == rules && cached.segmentation == segmentation
 }
 
-/// 热页直接投影，冷页保留原缓存副本与 SQLite 页容量策略。
+/// 行缓存命中时把热页直接投影进结果，返回那一项记下的路径条数；没命中时什么也不做，把读音原样交回，给 [`append_queried_fuzzy_rows`] 去查。
 fn append_cached_fuzzy_rows<'a>(
+    cache: &mut FifoCache<u64, CachedFuzzyRows>,
+    rules: u32,
+    limit: usize,
+    typed: impl Into<Cow<'a, str>>,
+    result: &mut Vec<WordItem>,
+) -> std::result::Result<usize, Cow<'a, str>> {
+    let typed = typed.into();
+    let hash = fuzzy_row_cache_hash(rules, limit, &typed);
+    match cache.get_ref(&hash) {
+        Some(cached) if fuzzy_row_cache_key_matches(cached, rules, limit, &typed) => {
+            append_fuzzy_items(&cached.rows, &cached.typed, result);
+            Ok(cached.path_count)
+        }
+        _ => Err(typed),
+    }
+}
+
+/// 行缓存没命中：按展开好的路径查库，整页连同这段读音存进行缓存，再像命中时一样投影进结果，候选与缓存页共用文字字段。
+fn append_queried_fuzzy_rows<'a>(
     database: &PinyinDatabase,
     cache: &mut FifoCache<u64, CachedFuzzyRows>,
     paths: &[Vec<String>],
@@ -2734,25 +3572,24 @@ fn append_cached_fuzzy_rows<'a>(
     typed: impl Into<Cow<'a, str>>,
     result: &mut Vec<WordItem>,
 ) {
-    let typed = typed.into();
+    // 按长度复制一份：缓存页一直留着它，调用方交来的缓冲区可能带着多余的容量。
+    let typed = SharedString::from(typed.into().as_ref());
     let hash = fuzzy_row_cache_hash(rules, limit, &typed);
-    if let Some(cached) = cache.get_ref(&hash) {
-        if fuzzy_row_cache_key_matches(cached, rules, limit, &typed) {
-            append_fuzzy_items(cached.rows.iter().cloned(), typed, result);
-            return;
-        }
-    }
-    let rows = database.query_exact_segmentations_keyed_flat(paths, FUZZY_ROW_LIMIT);
+    let page = database.query_exact_segmentations_keyed_flat(paths, FUZZY_ROW_LIMIT);
+    // 按行数申请：原地收集会沿用 SQLite 页按上限预留的整块缓冲区，缓存页就一直占着它。
+    let mut rows = Vec::with_capacity(page.len());
+    rows.extend(page.into_iter().map(FuzzyRow::from));
+    append_fuzzy_items(&rows, &typed, result);
     cache.insert(
         hash,
         CachedFuzzyRows {
             rules,
             limit,
-            typed: typed.as_ref().to_owned(),
-            rows: rows.clone(),
+            typed,
+            path_count: paths.len(),
+            rows,
         },
     );
-    append_fuzzy_items(rows.into_iter(), typed, result);
 }
 
 /// 简拼/混合简拼模糊结果走完整级联（精确→前缀→混合→纯简拼），只接受改变过段的路径。
@@ -2779,64 +3616,73 @@ fn query_abbreviation_fuzzy_rows(
 }
 
 /// 简拼模糊缓存用带后缀的缓存键，避免与同读法的全拼模糊缓存碰撞。
-fn append_cached_abbreviation_rows<'a>(
+fn append_cached_abbreviation_rows(
     database: &PinyinDatabase,
     cache: &mut FifoCache<u64, CachedFuzzyRows>,
     paths: &[Vec<String>],
     rules: u32,
     limit: usize,
-    typed: &'a str,
+    typed: &str,
     result: &mut Vec<WordItem>,
 ) {
     let cache_tag = format!("{typed}\0abbr");
     let hash = fuzzy_row_cache_hash(rules, limit, &cache_tag);
     if let Some(cached) = cache.get_ref(&hash) {
         if fuzzy_row_cache_key_matches(cached, rules, limit, &cache_tag) {
-            append_fuzzy_items(cached.rows.iter().cloned(), Cow::Borrowed(typed), result);
+            append_fuzzy_items(&cached.rows, &cached.typed, result);
             return;
         }
     }
-    let rows = query_abbreviation_fuzzy_rows(database, paths, limit);
+    let rows: Vec<FuzzyRow> = query_abbreviation_fuzzy_rows(database, paths, limit)
+        .into_iter()
+        .map(FuzzyRow::from)
+        .collect();
+    let cache_typed = SharedString::from(typed);
+    append_fuzzy_items(&rows, &cache_typed, result);
     cache.insert(
         hash,
         CachedFuzzyRows {
             rules,
             limit,
-            typed: cache_tag,
-            rows: rows.clone(),
+            typed: cache_typed,
+            path_count: paths.len(),
+            rows,
         },
     );
-    append_fuzzy_items(rows.into_iter(), Cow::Borrowed(typed), result);
 }
 
-/// 取得首行才拥有匹配码，已有拥有值直接接管；其余行复制同一读法。
-fn append_fuzzy_items(
-    mut rows: impl ExactSizeIterator<Item = DictRow>,
-    typed: Cow<'_, str>,
-    result: &mut Vec<WordItem>,
-) {
+/// 把一页模糊行投影成候选：读音、完整拼音和词面都只加引用计数。
+fn append_fuzzy_items(rows: &[FuzzyRow], typed: &SharedString, result: &mut Vec<WordItem>) {
     result.reserve(rows.len());
-    if let Some(row) = rows.next() {
-        let mut item = WordItem::new(
-            typed.into_owned(),
-            row.value,
-            row.weight,
-            CandidateSource::Database,
-            row.key,
-        );
-        item.fuzzy = true;
-        result.push(item);
+    result.extend(rows.iter().map(|row| WordItem {
+        pinyin: typed.clone(),
+        canonical_pinyin: row.key.clone(),
+        word: row.value.clone(),
+        weight: row.weight,
+        source: CandidateSource::Database,
+        fuzzy: true,
+        ..WordItem::default()
+    }));
+}
+
+/// 模糊合并切开的一个音节，连同到它为止的前缀的读法组合数（各音节读法个数饱和相乘），即这一前缀不受上限截断时能展开的路径条数加一。
+struct CountedSyllable<'a> {
+    text: &'a str,
+    combinations: usize,
+}
+
+impl AsRef<str> for CountedSyllable<'_> {
+    fn as_ref(&self) -> &str {
+        self.text
     }
-    for row in rows {
-        let mut item = WordItem::new(
-            result.last().expect("首个模糊候选已插入").pinyin.clone(),
-            row.value,
-            row.weight,
-            CandidateSource::Database,
-            row.key,
-        );
-        item.fuzzy = true;
-        result.push(item);
+}
+
+/// 行缓存键里的上限。同一组音节展开出的路径只取决于 `limit` 与读法组合数 `combinations` 中较小的那个（见 [`fuzzy_segmentations`]），所以不受上限截断（`combinations <= limit`）时一律记作 `FUZZY_SEGMENTATION_LIMIT`：九键一键的二三十条切分各自剩下的预算不同，同一段读音前缀原来会因为上限不同而反复查库（#10457）。受截断时保留实际上限。键里的数总是「用它展开会得到同样的路径」，所以命中项与重新查库完全相同。
+fn fuzzy_row_key_limit(combinations: usize, limit: usize) -> usize {
+    if combinations <= limit {
+        FUZZY_SEGMENTATION_LIMIT
+    } else {
+        limit
     }
 }
 
@@ -2867,16 +3713,24 @@ fn path_cache_key<'a>(raw: &'a str, segmentation: &'a str) -> &'a str {
 
 /// 自动切分的冷副本先写入备忘，别名规范化只修改返回值，保留原有缓存容量与内容。
 fn resolve_cached_segments(
-    cache: &mut FifoCache<String, Vec<String>>,
+    cache: &mut FifoCache<String, CachedSegments>,
     raw: &str,
     segmentation: &str,
+    types: u32,
 ) -> Vec<String> {
+    let mode = CutMode::for_autocorrect_types(types);
     let mut segments = if segmentation.is_empty() {
-        if let Some(cached) = lookup_cached_segments(cache, raw) {
+        if let Some(cached) = lookup_cached_segments(cache, raw, mode) {
             cached
         } else {
-            let segments = first_correction_cut(raw).unwrap_or_default();
-            cache.insert(raw.to_owned(), segments.clone());
+            let segments = first_cut_by_mode(raw, mode).unwrap_or_default();
+            if let Some(entry) = cache.get_mut_by(raw) {
+                entry.remember(mode, segments.clone());
+            } else {
+                let mut entry = CachedSegments::default();
+                entry.remember(mode, segments.clone());
+                cache.insert(raw.to_owned(), entry);
+            }
             segments
         }
     } else {
@@ -2887,10 +3741,11 @@ fn resolve_cached_segments(
 }
 
 fn lookup_cached_segments(
-    cache: &FifoCache<String, Vec<String>>,
+    cache: &FifoCache<String, CachedSegments>,
     key: &str,
+    mode: CutMode,
 ) -> Option<Vec<String>> {
-    cache.get_ref_by(key).cloned()
+    cache.get_ref_by(key)?.get(mode).cloned()
 }
 
 fn resolution_cache_hash(types: u32, raw: &str, segmentation: &str) -> u64 {
@@ -2967,12 +3822,16 @@ fn alternative_segmentations(
     types: u32,
 ) -> Vec<Vec<String>> {
     let mut alternatives = Vec::new();
-    // Seeding the costlier cuts keeps them out of the frequency-competing tier; they are appended after it.
+    // Seeding the costlier and deferred cuts keeps them out of the frequency-competing tier; they are appended after it.
     let mut seen: [Option<String>; ALTERNATIVE_SEGMENTATION_SEEN_CAPACITY] =
         std::array::from_fn(|_| None);
     let mut seen_length = 0;
     let primary_segmentation = resolution.segmentation.as_str();
-    for cut in &resolution.costlier_corrected_cuts {
+    for cut in resolution
+        .costlier_corrected_cuts
+        .iter()
+        .chain(&resolution.deferred_corrected_cuts)
+    {
         remember_segmentation_key(
             &mut seen,
             &mut seen_length,
@@ -2997,7 +3856,7 @@ fn alternative_segmentations(
         for cut in &resolution.alternative_corrected_cuts {
             append(cut.to_vec());
         }
-        for cut in cut_pinyin_by_mode(raw, CutMode::Correction) {
+        for cut in cut_pinyin_by_mode(raw, CutMode::for_autocorrect_types(types)) {
             append(cut);
         }
     }
@@ -3103,14 +3962,44 @@ fn yield_stand_in_sentence_to_fuzzy_rows(result: &mut [WordItem]) {
     if typed_reading_answers {
         return;
     }
-    // 稳定排序：模糊行整体挪到前面，各自内部的先后不变。
-    result[..bucket].sort_by_key(|item| !item.fuzzy);
+    // 稳定排序：只把覆盖全输入的模糊词库行挪到替补整句前面，不把低分模糊整句提到高分字面整句前面。
+    result[..bucket].sort_by_key(|item| !(item.fuzzy && item.source.is_dictionary()));
 }
 
-fn first_correction_cut(pinyin: &str) -> Option<Vec<String>> {
-    cut_pinyin_by_mode(pinyin, CutMode::Correction)
-        .into_iter()
-        .next()
+/// 同一个词既能由纠错整句拼出（`xinqisan` 当作漏打 g 的 `xingqisan`），又是用户开启的模糊音读得到的词库整词时，留词库整词。合并按词去重、先到先留，纠错整句会顶掉整词，再连同纠错标记一起被 [`defer_corrected_rows`] 推到后面（#12303）。
+fn drop_corrected_sentences_with_fuzzy_words(
+    result: &mut Vec<WordItem>,
+    fuzzy_rows: &[WordItem],
+    raw: &str,
+) {
+    let letters = matched_letters(raw);
+    result.retain(|item| {
+        !(item.sentence_association
+            && !item.corrected_from.is_empty()
+            && fuzzy_rows.iter().any(|row| {
+                row.source.is_dictionary()
+                    && row.word == item.word
+                    && matched_letters(&row.pinyin) == letters
+            }))
+    });
+}
+
+/// 带纠错标记的行整组从第二页开头接上（字面行不够一页时接在全部字面行后面），两组内部先后不变。只在输入是合法全拼、纠错读法被延后时调用（#11772）：首页和首选归字面读法，打错了的用户翻一页仍看得到改正。
+fn defer_corrected_rows(result: &mut [WordItem], first_page_rows: usize) {
+    let corrected = |item: &WordItem| !item.corrected_from.is_empty();
+    if !result.iter().any(corrected) {
+        return;
+    }
+    // Stable sort keeps each group's order; then the corrected block is rotated back to the seat.
+    result.sort_by_key(corrected);
+    let literal = result.iter().take_while(|item| !corrected(item)).count();
+    let seat = first_page_rows.min(literal);
+    let moved = result.len() - literal;
+    result[seat..].rotate_right(moved);
+}
+
+fn first_cut_by_mode(pinyin: &str, mode: CutMode) -> Option<Vec<String>> {
+    cut_pinyin_by_mode(pinyin, mode).into_iter().next()
 }
 
 #[cfg(test)]
@@ -3127,6 +4016,10 @@ mod lattice_span_cache_tests;
 #[cfg(test)]
 #[path = "dictionary/sentence_decode_cache_tests.rs"]
 mod sentence_decode_cache_tests;
+
+#[cfg(test)]
+#[path = "dictionary/incomplete_tail_sentence_tests.rs"]
+mod incomplete_tail_sentence_tests;
 
 #[cfg(test)]
 #[path = "dictionary/row_projection_tests.rs"]
@@ -3194,3 +4087,11 @@ mod evicted_page_tests;
 
 #[cfg(test)]
 mod online_cache_update_tests;
+
+#[cfg(test)]
+#[path = "dictionary/online_beam_context_tests.rs"]
+mod online_beam_context_tests;
+
+#[cfg(test)]
+#[path = "dictionary/fuzzy_sentence_tests.rs"]
+mod fuzzy_sentence_tests;

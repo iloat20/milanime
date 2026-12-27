@@ -24,7 +24,7 @@ use crate::context_charlm::CharLm as ContextCharLm;
 use msime_engine::{
     CandidateSource, Command, DictionaryAccess, FrequencyAdjustmentMode, NgramTable,
     FrequencyAdjustmentOptions, FuzzyPinyinOptions, QuickPhraseEntry, RuntimePaths, Session,
-    SessionOptions, fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask,
+    SessionOptions, fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask_with_missing_extra,
     reset_learned_data,
 };
 
@@ -160,13 +160,13 @@ fn build_phrase_entries(pairs: &[(String, String)]) -> Vec<QuickPhraseEntry> {
     let mut seen = std::collections::HashSet::with_capacity(pairs.len() * 2);
     for (key, text) in pairs {
         if seen.insert((key.clone(), text.clone())) {
-            out.push(QuickPhraseEntry { key: key.clone(), text: text.clone() });
+            out.push(QuickPhraseEntry { key: key.clone(), text: text.clone(), position: None });
         }
     }
     for (key, text) in pairs {
         if let Some(jp) = initials_of_key(key) {
             if jp != *key && seen.insert((jp.clone(), text.clone())) {
-                out.push(QuickPhraseEntry { key: jp, text: text.clone() });
+                out.push(QuickPhraseEntry { key: jp, text: text.clone(), position: None });
             }
         }
     }
@@ -217,13 +217,10 @@ fn defer_fuzzy_when_exact(snap: &mut UiSnapshot, preedit: &str) {
     if syllables < 2 {
         return;
     }
-    // 不完整多音节（如 pengyo）先让补全词（朋友）占主层，模糊同音整体后置。
+    // 不完整多音节（如 pengyo）的模糊后置已在 snapshot_of_into 的权重感知阶段完成：
+    // 只有低权模糊同音会被后置，混输里覆盖全部输入的模糊词库整词（sen'huo'g'f → 神火股份）
+    // 会被保留在主层。这里不再无条件降级，避免二次收尾把已保留的整词又推到纠错之后。
     if !shape.complete {
-        for src in &mut snap.sources {
-            if *src == CAND_SOURCE_FUZZY {
-                *src = CAND_SOURCE_FUZZY_DEFERRED;
-            }
-        }
         return;
     }
     let first_strong = snap.sources.iter().position(|&s| {
@@ -232,7 +229,24 @@ fn defer_fuzzy_when_exact(snap: &mut UiSnapshot, preedit: &str) {
     let first_fuzzy = snap.sources.iter().position(|&s| s == CAND_SOURCE_FUZZY);
     // 只有精确/补全/纠错原本就排在模糊候选之前时才后置模糊；
     // 若高权重模糊整词（zongguo → 中国）已排在低权精确词之前，保留其主层竞争位置。
-    if !matches!((first_strong, first_fuzzy), (Some(s), Some(f)) if s < f) {
+    // 例外：完整整句（≥5 字）的精确读法优先于模糊读法（zhen'hao → 真好 优于 zheng'hao → 正好），
+    // 即使模糊整句因音节合并分数略高，也不让它抢走精确整句首选。
+    let long_exact_sentence = match (first_strong, first_fuzzy) {
+        (Some(s), Some(f)) if f < s => {
+            // 只治理长整句（≥5 字）：4 字完整词库词（如模糊展开的「神火股份」）本身已是词，
+            // 不能因同层有另一个 4 字精确读法就被误当作模糊整句后置。
+            let long = |i: usize| {
+                snap.candidates
+                    .get(i)
+                    .is_some_and(|word| word.chars().count() >= 5)
+            };
+            long(s) && long(f)
+        }
+        _ => false,
+    };
+    if !long_exact_sentence
+        && !matches!((first_strong, first_fuzzy), (Some(s), Some(f)) if s < f)
+    {
         return;
     }
     for src in &mut snap.sources {
@@ -659,6 +673,45 @@ pub fn prepare(dict_dir: &str) -> bool {
     prepare_runtime_paths(resources, &user_data, &cache, DICT_CONTENT_ID).is_ok()
 }
 
+/// 当前线程配置的模糊音规则位：init 与宿主纠错变体生成器共用同一口径。
+fn configured_fuzzy_rules() -> u32 {
+    let diag = |name: &str| std::env::var(name).map(|v| v == "1").unwrap_or(false);
+    let mut fuzzy = if FUZZY_ENABLED.with(|c| c.get()) { FUZZY_RULES } else { 0 };
+    if diag("MILANIME_NO_EXTENDED_FUZZY") {
+        fuzzy &= !(fuzzy_rule::F_H | fuzzy_rule::R_L);
+    }
+    if diag("MILANIME_NO_FUZZY") {
+        fuzzy = 0;
+    }
+    fuzzy
+}
+
+/// 当前线程配置的引擎全拼纠错掩码：引擎选项与宿主纠错规则位生成共用同一口径。
+fn configured_autocorrect_mask() -> u32 {
+    let diag = |name: &str| std::env::var(name).map(|v| v == "1").unwrap_or(false);
+    let mut mask = if AUTOCORRECT_ENABLED.with(|c| c.get()) {
+        request_autocorrect_mask_with_missing_extra(true, true, true, true)
+    } else {
+        0
+    };
+    if diag("MILANIME_NO_TRANSPOSE") {
+        mask &= !msime_engine::autocorrect_type::TRANSPOSITION;
+    }
+    if diag("MILANIME_NO_NEIGHBOR") {
+        mask &= !msime_engine::autocorrect_type::NEIGHBOR;
+    }
+    if diag("MILANIME_NO_DELETION") {
+        mask &= !msime_engine::autocorrect_type::DELETION;
+    }
+    if diag("MILANIME_NO_INSERTION") {
+        mask &= !msime_engine::autocorrect_type::INSERTION;
+    }
+    if diag("MILANIME_NO_AUTOCORRECT") {
+        mask = 0;
+    }
+    mask
+}
+
 /// init(dict_dir)：准备运行目录并创建会话。幂等：同一目录重复调用直接返回 true。
 ///
 /// 对应 msime-engine 的固定调用序：
@@ -709,33 +762,11 @@ pub fn init(dict_dir: &str) -> bool {
     // 学习读取始终开启：排序/个人模型不随输入框类型变化。
     // 学习写入由运行期 set_learning_writes_enabled 单独静音（私有输入只吞写入，不重建会话、不改排序）。
     options.learning = true;
-    let mut fuzzy_rules = if FUZZY_ENABLED.with(|c| c.get()) { FUZZY_RULES } else { 0 };
-    if diag("MILANIME_NO_EXTENDED_FUZZY") {
-        fuzzy_rules &= !(fuzzy_rule::F_H | fuzzy_rule::R_L);
-    }
-    options.fuzzy_pinyin = FuzzyPinyinOptions { rules: fuzzy_rules };
+    options.fuzzy_pinyin = FuzzyPinyinOptions { rules: configured_fuzzy_rules() };
     // 自动纠错（拼音打字容错）：开启「相邻键误触 + 字母颠倒」，并自动附带漏打/多打字母纠错
-    // （引擎的 request_autocorrect_mask：开启任一主项即同时启用 MISSING_OR_EXTRA；
+    // （引擎的独立纠错掩码：四类开关分别映射 TRANSPOSITION/NEIGHBOR/DELETION/INSERTION；
     // 三个及以上完整音节输入时还会给出整句纠错候选；用户按原样上屏时引擎会记住不再纠正该串）
-    let mut autocorrect_types = if AUTOCORRECT_ENABLED.with(|c| c.get()) {
-        request_autocorrect_mask(true, true)
-    } else {
-        0
-    };
-    // 逐类诊断开关（默认全开）：可单独关闭换位/邻键/漏打/多打，用于定位是哪类规则贡献了纠错召回或误改。
-    if diag("MILANIME_NO_TRANSPOSE") {
-        autocorrect_types &= !msime_engine::autocorrect_type::TRANSPOSITION;
-    }
-    if diag("MILANIME_NO_NEIGHBOR") {
-        autocorrect_types &= !msime_engine::autocorrect_type::NEIGHBOR;
-    }
-    if diag("MILANIME_NO_DELETION") {
-        autocorrect_types &= !msime_engine::autocorrect_type::DELETION;
-    }
-    if diag("MILANIME_NO_INSERTION") {
-        autocorrect_types &= !msime_engine::autocorrect_type::INSERTION;
-    }
-    options.autocorrect_types = autocorrect_types;
+    options.autocorrect_types = configured_autocorrect_mask();
     // 个人语境：上屏后把上下文交给引擎，配合个人 ngram 提高下一词联想命中率
     options.personal_context = true;
     // v0.9.101 累计频率学习：关闭 vendor 的「最近一次选中钉首(Pin)」/阶梯调频，避免后选 B
@@ -756,18 +787,12 @@ pub fn init(dict_dir: &str) -> bool {
     // 首页行数设为 4：短语默认落在第 4 个候选位置，4 槽 / 5 槽候选栏都能直接看到（引擎默认 6 会排到第 6 位被挡住）。
     options.quick_phrase_candidates = true;
     options.first_page_rows = 4;
-    if diag("MILANIME_NO_FUZZY") {
-        options.fuzzy_pinyin.rules = 0;
-    }
     if diag("MILANIME_NO_QUICK") {
         options.quick_phrase_candidates = false;
     }
     if diag("MILANIME_NO_MIXED") {
         options.mixed_candidates = false;
         options.english.mixed_candidates = false;
-    }
-    if diag("MILANIME_NO_AUTOCORRECT") {
-        options.autocorrect_types = 0;
     }
     if diag("MILANIME_NO_PERSONAL") {
         options.personal_context = false;
@@ -1169,6 +1194,16 @@ fn classify_candidate(
     if prediction {
         return CAND_SOURCE_PREDICTION;
     }
+    // 末尾重复字母笔误（如 wan'shang'hao'o）的字面句即使被模糊规则标成 fuzzy，
+    // 也不能占主层压过删去重复字母后的纠错词（晚上好）。
+    if item.sentence_association
+        && source != CandidateSource::Database
+        && item.corrected_from.is_empty()
+        && !shape.pure_initial
+        && has_doubled_tail_letter(preedit)
+    {
+        return CAND_SOURCE_DYNAMIC;
+    }
     if item.fuzzy {
         // 单字母展开（如 s）时引擎会把首字母词标为 fuzzy；它们只能留在后层，
         // 否则会挤掉展开出的单字（s 的前 40 应全部是单字）。
@@ -1535,6 +1570,12 @@ fn is_full_dictionary_hit(preedit: &str, item: &msime_engine::WordItem) -> bool 
 }
 
 /// 把完整词库命中稳定前置到同层候选前，保持其余候选相对顺序不变。
+///
+/// 模糊整词（如 sen'huo'gu'fen → 神火股份）不再由宿主额外标记为“完整命中”：
+/// 水杉引擎的 `yield_stand_in_sentence_to_fuzzy_rows` / `lead_whole_fuzzy_before_completion`
+/// 已在原始行顺序中保证覆盖全部输入的模糊词库整词不被同音整句或更长补全压住。
+/// 宿主只在 `snapshot_of_into` 保留权重感知后置（处理补全词/简拼词与模糊候选的跨层竞争），
+/// 不再重复维护一套“模糊整词完整命中”判定。
 fn promote_full_dictionary_hits(
     snap: &mut UiSnapshot,
     flags: &[bool; CANDIDATE_POOL_LIMIT],
@@ -1938,6 +1979,7 @@ fn snapshot_of_into(engine: &mut Engine) {
     let mut out_count = 0usize;
     let mut layer0_count = 0usize;
     let mut top_fuzzy_weight = i64::MIN;
+    let mut top_fuzzy_whole_word = false;
     let mut top_strong_weight = i64::MIN;
     // 错音门控只比较“同码精确词库词”的最高权重；补全/纠错候选（如 liuan 的六安市、
     // nuoda 的挪到）不参与，避免补全词权重虚高压住本来要召回的错音目标。
@@ -2030,7 +2072,11 @@ fn snapshot_of_into(engine: &mut Engine) {
         }
         let src_code = classify_candidate(preedit, &shape, item, src, prediction);
         if src_code == CAND_SOURCE_FUZZY {
-            top_fuzzy_weight = top_fuzzy_weight.max(item.weight);
+            if item.weight > top_fuzzy_weight {
+                top_fuzzy_weight = item.weight;
+                top_fuzzy_whole_word = src == CandidateSource::Database
+                    && !item.sentence_association;
+            }
         } else if matches!(
             src_code,
             CAND_SOURCE_EXACT | CAND_SOURCE_COMPLETION | CAND_SOURCE_CORRECTION
@@ -2114,8 +2160,16 @@ fn snapshot_of_into(engine: &mut Engine) {
     out.exact_dict_leader = dict_leader || synth_added || exact_dict_flags[0];
     // 权重感知的模糊后置：强候选（精确/补全/纠错）实际权重高于模糊候选时才后置，
     // 既让 pengyo→朋友 这类高权补全胜过低权模糊串，也保留 zongguo→中国 这类高权模糊整词。
+    // 混输（全拼+缩写）里的模糊词库整词（sen'huo'g'f → 神火股份）本身已经读完全部输入，
+    // 不能仅因输入含缩写段（shape.complete=false）就后置到纠错整句之后。
+    // 但若已有简拼整词（buff → 不丰富），仍让简拼整词优先，模糊词后置。
+    let has_jianpin_leader = out.sources[..out_count].contains(&CAND_SOURCE_JIANPIN);
+    let fuzzy_whole_word_can_lead = top_fuzzy_whole_word
+        && top_strong_weight <= top_fuzzy_weight
+        && !has_jianpin_leader;
     let defer_fuzzy_weighted = top_fuzzy_weight != i64::MIN
         && !shape.pure_initial
+        && !fuzzy_whole_word_can_lead
         && (top_strong_weight > top_fuzzy_weight || !shape.complete);
     if defer_fuzzy_weighted {
         for src in &mut out.sources {
@@ -3113,25 +3167,15 @@ pub fn probe_corrections(variants: &str) -> Vec<String> {
 /// 诊断用：宿主纠错变体生成器当前启用的规则位（默认全开，与生产一致）。
 /// 环境变量只用于 A/B 归因，不影响正常排序或学习。
 fn host_correction_rules() -> u32 {
-    if !AUTOCORRECT_ENABLED.with(|c| c.get()) {
+    let engine_mask = configured_autocorrect_mask();
+    if engine_mask == 0 {
         return 0;
     }
-    let diag = |name: &str| std::env::var(name).map(|v| v == "1").unwrap_or(false);
-    if diag("MILANIME_NO_AUTOCORRECT") {
-        return 0;
-    }
-    let mut rules = crate::correction::RULE_ALL;
-    if diag("MILANIME_NO_TRANSPOSE") {
-        rules &= !crate::correction::RULE_TRANSPOSITION;
-    }
-    if diag("MILANIME_NO_NEIGHBOR") {
-        rules &= !crate::correction::RULE_NEIGHBOR;
-    }
-    if diag("MILANIME_NO_DELETION") {
-        rules &= !crate::correction::RULE_DELETION;
-    }
-    if diag("MILANIME_NO_INSERTION") {
-        rules &= !crate::correction::RULE_INSERTION;
+    // 直接由引擎纠错掩码推导四类规则位，避免开关/诊断位在两处各写一遍。
+    let mut rules = crate::correction::rules_from_engine_mask(engine_mask);
+    // 模糊纠错变体跟随引擎模糊音总开关与诊断开关；引擎关闭模糊时宿主也不再扩写模糊形近串。
+    if configured_fuzzy_rules() != 0 {
+        rules |= crate::correction::RULE_FUZZY;
     }
     rules
 }
@@ -3286,9 +3330,14 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
             let is_dict_word = |c: &msime_engine::WordItem| {
                 c.source == CandidateSource::Database && !c.sentence_association
             };
-            let top = probe
-                .candidates
+            // 与 UI 快照的模糊后置口径一致：同长整句里非模糊（精确读法）优先于模糊读法，
+            // 例如 jintian...zhenhao 的「真好」不能被模糊成「正好」后凭略高 LM 分抢走。
+            // 排序稳定，只把非模糊候选轻微前置，不改变其余引擎顺序与权重比较。
+            let mut ranked: Vec<&msime_engine::WordItem> = probe.candidates.iter().collect();
+            ranked.sort_by_key(|c| u8::from(c.fuzzy));
+            let top = ranked
                 .iter()
+                .copied()
                 .find(|c| {
                     is_han_word(&c.word)
                         && c.word.chars().count() == target_len
@@ -3296,9 +3345,9 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 })
                 .or_else(|| {
                     if target_len >= 4 {
-                        probe
-                            .candidates
+                        ranked
                             .iter()
+                            .copied()
                             .find(|c| is_han_word(&c.word) && c.word.chars().count() == target_len)
                     } else {
                         None
@@ -3339,8 +3388,7 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 best_variant = variant.to_owned();
                 best_top_is_dictionary = top.source == CandidateSource::Database
                     && !top.sentence_association;
-                best_words = probe
-                    .candidates
+                best_words = ranked
                     .iter()
                     .filter(|c| is_han_word(&c.word))
                     .take(6)
@@ -3945,11 +3993,19 @@ mod tests {
     #[test]
     fn autocorrect_switch_threads_preference_and_gates_probe() {
         assert!(AUTOCORRECT_ENABLED.with(|c| c.get()));
+        assert_eq!(host_correction_rules(), crate::correction::RULE_ALL);
         assert!(set_autocorrect_enabled(false));
         assert!(!AUTOCORRECT_ENABLED.with(|c| c.get()));
+        assert_eq!(host_correction_rules(), 0);
         assert!(probe_auto_correction("").is_empty());
         assert!(set_autocorrect_enabled(true));
         assert!(AUTOCORRECT_ENABLED.with(|c| c.get()));
+        assert_eq!(host_correction_rules(), crate::correction::RULE_ALL);
+        // 模糊音关闭时宿主纠错变体也不应再扩写模糊形近串。
+        assert!(set_fuzzy_enabled(false));
+        assert_eq!(host_correction_rules(), crate::correction::RULE_ALL & !crate::correction::RULE_FUZZY);
+        assert!(set_fuzzy_enabled(true));
+        assert_eq!(host_correction_rules(), crate::correction::RULE_ALL);
     }
 
     #[test]

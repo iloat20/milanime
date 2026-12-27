@@ -12,6 +12,9 @@ use crate::ime::queries::{
 use crate::ime::MixedJapaneseConversion;
 use crate::local::date_time::{inline_date_time_keyword, insert_inline_date_time, LocalDateTime};
 use crate::local::jianpin::jianpin_ranking_context;
+use crate::offensive_placement::{
+    evict_after_positions, keep_off_first_page, spells_whole_input, typed_demotion,
+};
 use crate::pinyin::segment::{cut_pinyin_by_mode, join_segments, CutMode};
 use crate::text::{count_utf8_chars, is_han_phrase};
 use crate::types::{
@@ -100,6 +103,19 @@ impl InputSession {
         let _scope = crate::hot::Scope::new(crate::hot::MIXED);
         let dbg = crate::hot::profile_mixed();
         let stage0 = dbg.then(std::time::Instant::now);
+        if !self.has_composition() {
+            self.glide_selection_pending = false;
+        }
+        if let Some((spelling, _)) = &self.glide_candidates {
+            if self.local_mode == LocalInputMode::None
+                && !self.dedicated_english
+                && self.raw_with_cases() == spelling
+                && self.caret_position() == spelling.len()
+            {
+                return;
+            }
+        }
+        self.glide_candidates = None;
         self.multilingual_conversion = None;
         if self.update_literal_candidates() {
             return;
@@ -165,6 +181,7 @@ impl InputSession {
                     &model,
                     self.chain.earlier.as_deref(),
                     previous,
+                    self.scheme(),
                     &mut |leader: &str| {
                         is_pinned_candidate(journal, &context, leader)
                             || (self.frequency.mode != FrequencyAdjustmentMode::Disabled
@@ -197,12 +214,17 @@ impl InputSession {
                 // 先复制原始行到可复用的显示缓冲，再按索引原地重排，避免重新分配每个字符串。
                 clone_candidate_rows(&decoded, &mut reranked);
                 order.reorder(&mut reranked);
-                self.mixed_candidates = self.mixed_from(reranked, japanese.as_ref());
+                let mixed = self.mixed_from(reranked, japanese.as_ref());
+                self.mixed_candidates = self.apply_component_filter(mixed);
                 // 学习使用字典给出的顺序，因此另存未重排的混排列表。
-                self.ranking_candidates = Some(self.mixed_from(decoded, japanese.as_ref()));
+                let ranking = self.mixed_from(decoded, japanese.as_ref());
+                self.ranking_candidates = Some(self.apply_component_filter(ranking));
                 self.personal_reranked = true;
             }
-            None => self.mixed_candidates = self.mixed_from(decoded, japanese.as_ref()),
+            None => {
+                let mixed = self.mixed_from(decoded, japanese.as_ref());
+                self.mixed_candidates = self.apply_component_filter(mixed);
+            }
         }
         if let Some(t) = stage0 {
             if dbg { eprintln!("mixed_stage literal={}us refresh={}us quick={}us jpn_multi={}us rank={}us total={}us", stage_lit, stage_ref, stage_quick, stage_jpn, stage_rank, t.elapsed().as_micros()); }
@@ -235,9 +257,24 @@ impl InputSession {
             self.engine.candidates(),
         );
         let mut candidates = result.candidates;
+        // 超级简拼查出来的是共享词库的行，和 26 键的简拼一样：粗俗词不进首屏（`offensive_placement`）。简拼不是完整拼写，所以没有「只让出首选」的情形。
+        let jianpin_vulgar = (self.local_mode == LocalInputMode::SuperJianpin)
+            .then(|| self.engine.offensive_words());
+        let page = self.engine.request().first_page_rows.get();
+        if let Some(vulgar) = &jianpin_vulgar {
+            keep_off_first_page(&mut candidates, page, |item| {
+                typed_demotion(item, vulgar, |_| false)
+            });
+        }
         self.apply_candidate_positions(&mut candidates);
+        if let Some(vulgar) = &jianpin_vulgar {
+            evict_after_positions(&mut candidates, page, |item| {
+                typed_demotion(item, vulgar, |_| false)
+            });
+        }
         self.local_candidates = candidates;
         self.insert_cached_plugin_rows();
+        self.insert_cached_clipboard_rows();
         // After the positions, so the synthetic row is never moved.
         self.add_local_fallback_candidate();
         if self.local_mode == LocalInputMode::Url {
@@ -269,11 +306,12 @@ impl InputSession {
     }
 
     pub(super) fn add_local_fallback_candidate(&mut self) {
-        // An incomplete or unmatched special-mode input shows its raw text, prefix letter included, so Space commits it through the ordinary selection path (overlays.md §8.1).
+        // 未完成或未匹配的特殊模式把原文作为候选，让空格仍走普通选词路径（overlays.md §8.1）。手动进入时保留前导字母；组字后按 `/` 转出的超级简拼不带 `J`，因为它不是用户输入的字符（`local_raw_text`）。
         if self.local_candidates.is_empty() && !self.local_preedit.is_empty() {
+            let text = self.local_raw_text().to_owned();
             self.local_candidates.push(WordItem::new(
-                self.local_preedit.clone(),
-                self.local_preedit.clone(),
+                text.clone(),
+                text,
                 1,
                 CandidateSource::Fallback,
                 "",
@@ -603,6 +641,24 @@ impl InputSession {
             return KeyResult::handled()
                 .with_diagnostic(Some(diagnostics::REMOVAL_NOT_PERSISTED.to_owned()));
         }
+        // 学词时几版同时插行，删除也要对称：当前版已在上面删掉，其余版本按各自码表独立推导四码，日志里确有学词行的才删行并写墓碑。
+        if wubi {
+            let profile = self.engine.wubi_input_options().profile;
+            if crate::user_dictionary::wubi_learning::delete_other_learned_kinds(
+                &dictionary,
+                self.journal_path(),
+                kind,
+                profile,
+                &selected.word,
+            )
+            .is_err()
+            {
+                // 当前版已经删掉并提交，照样刷新缓存，不然删掉的词还留在候选里。
+                let _ = self.refresh_after_candidate_change();
+                return KeyResult::handled()
+                    .with_diagnostic(Some(diagnostics::REMOVAL_NOT_PERSISTED.to_owned()));
+            }
+        }
         KeyResult::handled().with_diagnostic(self.refresh_after_candidate_change())
     }
 
@@ -662,10 +718,12 @@ impl InputSession {
         MixedJapaneseRow { item, lead }
     }
 
-    /// 只在全串普通全拼里查询连续多语言；其它编码和局部选择不能借用全串路径。
+    /// 只在全串普通全拼或双拼组字里查询连续多语言；其它编码和局部选择不能借用全串路径。
+    /// 双拼按当前方案逐跨度解析中文段，英文词面按用户实际按键的大小写定价。
     fn query_multilingual(&mut self) -> Option<crate::multilingual::Conversion> {
+        let scheme = self.scheme();
         if !self.mixed_candidates_enabled
-            || self.scheme() != SchemeType::Quanpin
+            || !matches!(scheme, SchemeType::Quanpin | SchemeType::Shuangpin)
             || self.local_mode != LocalInputMode::None
             || self.dedicated_english
             || self.prefix_active
@@ -675,9 +733,23 @@ impl InputSession {
         {
             return None;
         }
-        self.multilingual
-            .as_mut()?
-            .convert(&self.engine.request().raw_input)
+        let shuangpin = matches!(scheme, SchemeType::Shuangpin).then(|| self.shuangpin_profile());
+        // 借用两个字段而不是整个 `self`：`convert_with_cases` 要的可变借用落在 `multilingual` 上，
+        // 输入串直接借 `engine` 里已经准备好的那份，不复制——这几个用例按分配次数盯着这条路径。
+        let engine = &self.engine;
+        let multilingual = self.multilingual.as_mut()?;
+        let request = engine.request();
+        // 中文段重排复用 26 键全拼的键盘句子模型与上文语境。
+        multilingual.set_chinese_rerank(
+            &request.sentence_association,
+            &request.sentence_scorer,
+            &request.rescoring_context,
+        );
+        multilingual.convert_with_cases(
+            &request.raw_input,
+            &request.raw_input_with_cases,
+            shuangpin,
+        )
     }
 
     /// 完整中文解释在前，混合路径作为备选；已有同文行保留自己的来源。
@@ -690,10 +762,14 @@ impl InputSession {
             .iter()
             .map(|segment| segment.text.as_str())
             .collect();
-        if items.iter().any(|row| row.word == text) {
-            return;
-        }
-        let position = if conversion.chinese_complete {
+        // 只有含英文段的混合路径才会因为更便宜而提前：日文边的代价仍是零，
+        // 拿它做这个比较会让中文日文混排整体前移，那是另一件事。
+        let english_leads = conversion.advantage < crate::multilingual::MIXED_LEAD_ADVANTAGE
+            && conversion
+                .segments
+                .iter()
+                .any(|segment| segment.language == crate::multilingual::Language::English);
+        let position = if conversion.chinese_complete && !english_leads {
             items
                 .iter()
                 .position(|row| {
@@ -709,24 +785,95 @@ impl InputSession {
             .iter()
             .rposition(|row| row.fixed_position > 0 || row.source == CandidateSource::Contact)
             .map_or(0, |index| index + 1);
-        items.insert(
-            position.max(reserved),
-            WordItem::new(
-                self.engine.request().raw_input.as_str(),
+        let raw_input = self.engine.request().raw_input.as_str();
+        let mut fresh: Vec<WordItem> = Vec::new();
+        // 开头的英文段单独成行：分段点选后这一段是自己选的，候选里直接给出 `AI`、`GitHub`
+        // 这样的词面，选中只消耗这一段（`pinyin` 是这段原文），不必选整句混合行。
+        // 中文段在左的英文段不行：上屏只能从当前串开头消耗。
+        //
+        // 混合行已经领先时（`english_leads`）也留一行，但排在混合行后面：整句仍是首选、空格上屏不变，
+        // 想只上屏这个词的人往下点一格。以前这里不加，`GitHub的流水线又失败了` 的候选里就只有整句，
+        // 看不到 `GitHub`。
+        let mut leading = conversion
+            .segments
+            .first()
+            .filter(|segment| segment.language == crate::multilingual::Language::English)
+            .and_then(|segment| {
+                let consumed = raw_input.get(segment.input.clone()).unwrap_or_default();
+                (!consumed.is_empty()
+                    && !segment.text.is_empty()
+                    && !items.iter().any(|row| row.word == segment.text))
+                .then(|| {
+                    WordItem::new(
+                        consumed,
+                        segment.text.as_str(),
+                        0,
+                        CandidateSource::Multilingual,
+                        "",
+                    )
+                })
+            });
+        let mixed_index = items.iter().position(|row| row.word == text);
+        let mixed_missing = mixed_index.is_none();
+        if !english_leads {
+            if let Some(row) = leading.take() {
+                fresh.push(row);
+            }
+        }
+        if mixed_missing {
+            fresh.push(WordItem::new(
+                raw_input,
                 text,
                 0,
                 CandidateSource::Multilingual,
                 "",
-            ),
-        );
+            ));
+        }
+        if english_leads {
+            if let Some(row) = leading {
+                fresh.push(row);
+            }
+        }
+        let mut at = position.max(reserved).min(items.len());
+        // 混合行本来就在列表里时，英文行要紧跟在它后面，不能插到列表最前面顶掉首选。
+        if english_leads {
+            if let Some(index) = mixed_index {
+                at = index + 1;
+            }
+        }
+        for (offset, row) in fresh.into_iter().enumerate() {
+            items.insert(at + offset, row);
+        }
+    }
+
+    /// 判断粗俗词是不是打全了拼写时对照的输入：光标前缀解码时是光标前那段，否则是整段组字。
+    fn placement_input(&self) -> &str {
+        if self.prefix_active {
+            self.prefix_query_input.as_str()
+        } else {
+            self.engine.request().raw_input.as_str()
+        }
     }
 
     /// 对一份解码结果混排并应用固定位置。
     fn mixed_from(
         &mut self,
-        decoded: Vec<WordItem>,
+        mut decoded: Vec<WordItem>,
         japanese: Option<&MixedJapaneseConversion>,
     ) -> Vec<WordItem> {
+        // 粗俗词不当首选，前缀、部分候选和简拼查出来的不进首屏（`offensive_placement`）。在混入英文、日文和固定位置之前挪：混入的行坐的是首选之后的位置，挪动不能把它们推上首选；用户固定的位置照旧生效。英文粗俗词由 `CandidateQueries::mixed` 接在末尾。
+        let scheme = self.scheme();
+        let page = self.engine.request().first_page_rows.get();
+        let vulgar = (scheme.is_pinyin() && self.local_mode == LocalInputMode::None)
+            .then(|| self.engine.offensive_words());
+        if let Some(vulgar) = &vulgar {
+            let (input, profile) = (self.placement_input(), self.profile);
+            keep_off_first_page(&mut decoded, page, |item| {
+                typed_demotion(item, vulgar, |item| {
+                    spells_whole_input(item, input, scheme, profile)
+                })
+            });
+        }
         let japanese = japanese.map(|conversion| self.mixed_japanese_row(&decoded, conversion));
         // 拼音拆不开时完全匹配的英文可以占首位，但有两种情况不行：光标前缀解码时选英文会扔掉光标后的输入（`commit_selection` 整段结束组字）；辅助码激活时大写的辅助码被转成小写拼进了查英文的输入，那串字母不是用户要的英文词。
         let english_may_lead = !self.prefix_active && !self.has_active_helpcode();
@@ -739,7 +886,6 @@ impl InputSession {
         } else {
             self.engine.request().raw_input.as_str()
         };
-        let scheme = self.scheme();
         let dbg = crate::hot::profile_mixed();
         let t0 = dbg.then(std::time::Instant::now);
         let mut mixed = self.queries.mixed(
@@ -763,6 +909,14 @@ impl InputSession {
         let t3 = dbg.then(std::time::Instant::now);
         if let (true, Some(t0), Some(t1), Some(t2), Some(t3)) = (dbg, t0, t1, t2, t3) {
             eprintln!("mixed_profile queries={}us inline={}us positions={}us len={}", (t1-t0).as_micros(), (t2-t1).as_micros(), (t3-t2).as_micros(), mixed.len());
+        }
+        if let Some(vulgar) = &vulgar {
+            let (input, profile) = (self.placement_input(), self.profile);
+            evict_after_positions(&mut mixed, page, |item| {
+                typed_demotion(item, vulgar, |item| {
+                    spells_whole_input(item, input, scheme, profile)
+                })
+            });
         }
         // 云候选异步到达；先在它的固定席位放一个云图标，回包时原位替换，避免本地候选整体后移。
         if self.cloud_candidates_enabled
@@ -796,7 +950,7 @@ impl InputSession {
         if self.local_mode == LocalInputMode::None {
             keep_expressive_rows_off_the_lead(&mut mixed);
         }
-        // 放在最后：网址补全不参与固定位置，也不被挪开。光标后编辑里选中网址补全会进入网址模式，同样不加。
+        // 光标后编辑里选中网址补全会进入网址模式，此时不加。
         if !self.caret_edit.active {
             self.insert_url_scheme_completions(&mut mixed);
         }
@@ -821,6 +975,25 @@ impl InputSession {
             }
         }
         self.insert_multilingual_row(&mut mixed);
+        let code = self.engine.request().raw_input.as_str();
+        if self.quick_phrase_first && self.local_mode == LocalInputMode::None {
+            // 最后合并，避免英文首选、固定排位和异步候选的占位拆开快捷短语组。码表写了位置的行不属于这一组，留给下面按名次摆放。
+            let phrases: Vec<_> = mixed
+                .extract_if(.., |item| {
+                    item.source == CandidateSource::QuickPhrase
+                        && self
+                            .queries
+                            .quick_phrase_position(code, &item.word)
+                            .is_none()
+                })
+                .collect();
+            mixed.splice(..0, phrases);
+        }
+        // 放在「快捷短语放最前」之后：名次按最终列表计算，不被整组前移推开。
+        if !self.prefix_active && self.local_mode == LocalInputMode::None {
+            self.queries
+                .apply_quick_phrase_positions(code, &mut mixed, |row| self.is_url_completion(row));
+        }
         mixed
     }
 
@@ -847,6 +1020,21 @@ impl InputSession {
         };
         let menu = self.local_mode_options.date_time_menu.then_some(keyword);
         insert_inline_date_time(items, anchor, kind, raw, || self.local_now(), menu);
+    }
+
+    /// 这一行是 `insert_inline_date_time` 接在关键词后面的日期时间值，不是词网格读法。它和整句读法一样是 `Generated`、没有规范读音，但只是按关键词查出的值；当成读法时整句降位按字数挪它（年月日行与 ISO 行同为十个字的 2026年12月1日，ISO 行被提到「📅日期」入口前面），重排器也会拿它和词库词比较。快照因此标它不回答整段按键。
+    pub(super) fn is_date_time_value(&self, item: &WordItem) -> bool {
+        if item.source != CandidateSource::Generated || !item.canonical_pinyin.is_empty() {
+            return false;
+        }
+        let raw = self.engine.request().raw_input.as_str();
+        item.pinyin.as_str() == raw
+            && inline_date_time_keyword(|keyword| {
+                raw.bytes()
+                    .filter(|&byte| byte != b'\'')
+                    .eq(keyword.bytes())
+            })
+            .is_some()
     }
 }
 

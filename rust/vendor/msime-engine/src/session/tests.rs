@@ -1,5 +1,17 @@
 //! Session-level tests: the caret-prefix rules of upstream bc46f27, wubi mixed routing (overlays.md §3.3, no C++ oracle), the personal-learning windows through `set_clock`, and ports of the `test_input_session.cpp`, `test_temporary_input_session.cpp` and `test_runtime_isolation.cpp` cases the goldens do not pin down. Every fixture is built inline, as the reference ctests did.
 
+mod bilingual_glide;
+mod bilingual_glide_quality;
+mod cantonese_glide;
+mod fuzzy_heaviest;
+mod helpcode_demotion;
+mod invalid_pinyin;
+mod language_prediction;
+mod quick_phrase_positions;
+mod sentence_excluded;
+mod shuangpin_glide;
+mod shuangpin_mixed_initials;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -7,7 +19,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 
 use super::editing::quanpin_raw_boundaries;
-use super::{Clock, Session, SessionOptions};
+use super::{Clock, HelpcodeTrigger, Session, SessionOptions};
 use crate::assets;
 use crate::local::date_time::LocalDateTime;
 use crate::paths::RuntimePaths;
@@ -302,9 +314,77 @@ fn personal_rerank_refresh_reuses_shown_rows_and_preserves_learning_order() {
     }
 }
 
+#[test]
+fn personal_context_keeps_an_exact_reading_ahead_of_a_shorter_reading() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_1_h(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+INSERT INTO tbl_1_h VALUES('hao','h','子',100);
+CREATE TABLE tbl_1_g(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+INSERT INTO tbl_1_g VALUES('gei','g','甲',100);
+INSERT INTO tbl_1_g VALUES('ge','g','乙',1000);",
+    );
+    let journal = crate::user_dictionary::journal::open_journal(&fixture.journal()).unwrap();
+    journal
+        .execute(
+            "INSERT INTO personal_bigram(previous,word,count) VALUES('子','乙',32)",
+            [],
+        )
+        .unwrap();
+    drop(journal);
+    let mut session = fixture.session_with(|options| {
+        options.personal_context = true;
+        options.helpcode = false;
+    });
+    type_text(&mut session, "gei");
+    assert_eq!(words(&session)[0], "甲");
+    assert!(words(&session).iter().any(|word| word == "乙"));
+    session.command(Command::Cancel);
+    type_text(&mut session, "hao");
+    select_word(&mut session, "子");
+    type_text(&mut session, "gei");
+    assert_eq!(words(&session)[0], "甲");
+    assert_eq!(
+        session.command(Command::CommitCandidate).commit.as_deref(),
+        Some("甲")
+    );
+}
+
+#[test]
+fn personal_context_reranks_complete_alternative_segmentations_together() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_1_h(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+INSERT INTO tbl_1_h VALUES('hen','h','很',100);
+CREATE TABLE tbl_2_f(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+INSERT INTO tbl_2_f VALUES('fang''an','fa','方案',1000);
+INSERT INTO tbl_2_f VALUES('fan''gan','fg','反感',100);",
+    );
+    let journal = crate::user_dictionary::journal::open_journal(&fixture.journal()).unwrap();
+    journal
+        .execute(
+            "INSERT INTO personal_bigram(previous,word,count) VALUES('很','反感',32)",
+            [],
+        )
+        .unwrap();
+    drop(journal);
+    let mut session = fixture.session_with(|options| {
+        options.personal_context = true;
+        options.helpcode = false;
+    });
+    type_text(&mut session, "fangan");
+    assert_eq!(words(&session)[0], "方案");
+    assert!(words(&session).iter().any(|word| word == "反感"));
+    session.command(Command::Cancel);
+    type_text(&mut session, "hen");
+    select_word(&mut session, "很");
+    type_text(&mut session, "fangan");
+    assert_eq!(words(&session)[0], "反感");
+}
+
 /// One directory standing in for all four runtime roots, as the reference session tests used.
 struct Fixture {
     directory: tempfile::TempDir,
+    /// 单独放打包词库的资源根；缺省和代次目录相同，只有需要区分打包原值与学习后工作值时才设置。
+    bundle: Option<PathBuf>,
 }
 
 fn prediction_fixture() -> Fixture {
@@ -346,6 +426,40 @@ fn next_word_prediction_is_opt_in_and_has_no_composing_text() {
     assert!(snapshot.candidates.iter().all(|row| row.pinyin.is_empty()));
     assert_eq!(select_word(&mut on, "饭").commit.as_deref(), Some("饭"));
     assert!(on.snapshot().candidates.iter().any(|row| row.word == "菜"));
+}
+
+#[test]
+fn next_word_prediction_once_stops_after_a_pick_and_restarts_on_normal_commit() {
+    let fixture = prediction_fixture();
+    let mut session = fixture.session_with(|options| {
+        options.next_word_prediction = true;
+        options.learning = false;
+    });
+    session.set_prediction_once(true);
+    for _ in 0..2 {
+        type_text(&mut session, "chi");
+        assert_eq!(
+            select_word(&mut session, "吃").commit.as_deref(),
+            Some("吃")
+        );
+        assert!(session.snapshot().prediction);
+        assert_eq!(
+            select_word(&mut session, "饭").commit.as_deref(),
+            Some("饭")
+        );
+        let snapshot = session.snapshot();
+        assert!(!snapshot.prediction && snapshot.candidates.is_empty());
+    }
+
+    type_text(&mut session, "chi");
+    select_word(&mut session, "吃");
+    session.set_prediction_once(false);
+    select_word(&mut session, "饭");
+    assert!(session
+        .snapshot()
+        .candidates
+        .iter()
+        .any(|row| row.word == "菜"));
 }
 
 /// 联想按上屏的词查以它开头的长词，给的是后半截：上屏 巨 不联想出 巨乳 的 乳。
@@ -516,6 +630,41 @@ fn next_word_prediction_uses_learned_transitions_only_when_learning_is_enabled()
 }
 
 #[test]
+fn next_word_prediction_works_after_wubi_selection() {
+    let fixture = Fixture::new(
+        "CREATE TABLE wubi86(key TEXT,value TEXT,weight INTEGER);\
+INSERT INTO wubi86 VALUES('aa','式',100);",
+    );
+    let store =
+        crate::user_dictionary::ngram_store::PersonalNgramStore::for_journal(&fixture.journal());
+    store
+        .record(&[crate::lattice::personal::PersonalTransition {
+            earlier: String::new(),
+            previous: "式".into(),
+            word: "合成词".into(),
+            times: 3,
+        }])
+        .unwrap();
+
+    let mut session = fixture.session_with(|options| {
+        options.scheme = SchemeType::Wubi;
+        options.next_word_prediction = true;
+        options.learning = true;
+    });
+    type_text(&mut session, "aa");
+    assert_eq!(
+        select_word(&mut session, "式").commit.as_deref(),
+        Some("式")
+    );
+    assert!(session.snapshot().prediction);
+    assert!(session
+        .snapshot()
+        .candidates
+        .iter()
+        .any(|row| row.word == "合成词"));
+}
+
+#[test]
 fn next_word_prediction_reset_does_not_learn_across_the_discarded_context() {
     let fixture = prediction_fixture();
     let mut session = fixture.session_with(|options| options.next_word_prediction = true);
@@ -538,7 +687,21 @@ impl Fixture {
         let helpcodes = directory.path().join("helpcodes");
         std::fs::create_dir_all(&helpcodes).expect("helpcode directory");
         std::fs::write(helpcodes.join("helpcode.txt"), "你=ab\n拟=cd\n好=ef\n").expect("helpcodes");
-        Self { directory }
+        Self {
+            directory,
+            bundle: None,
+        }
+    }
+
+    /// 在资源根单独放一份 `msime-wubi.db`，模拟发布包里未被学习改写的打包码表。
+    fn with_wubi_bundle(mut self, sql: &str) -> Self {
+        let resources = self.path().join("bundle");
+        std::fs::create_dir_all(&resources).expect("bundle directory");
+        Connection::open(resources.join(assets::WUBI_DICTIONARY))
+            .and_then(|connection| connection.execute_batch(sql))
+            .expect("fixture msime-wubi.db");
+        self.bundle = Some(resources);
+        self
     }
 
     fn with_english(self, sql: &str) -> Self {
@@ -557,7 +720,7 @@ impl Fixture {
     fn paths(&self) -> RuntimePaths {
         let root = self.path().to_path_buf();
         RuntimePaths {
-            resources: root.clone(),
+            resources: self.bundle.clone().unwrap_or_else(|| root.clone()),
             user_data: root.clone(),
             cache: root.clone(),
             dictionaries: root,
@@ -701,6 +864,77 @@ INSERT INTO tbl_1_n VALUES('ni','n','你',8000);",
         ).unwrap();
         assert!(learned > 0, "模糊两键选择必须按标准读音学习");
     }
+}
+
+#[test]
+fn shuangpin_sentence_lattice_uses_enabled_fuzzy_readings() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_1_w(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_w VALUES('wo','w','我',12000);\
+CREATE TABLE tbl_1_c(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_c VALUES('ci','c','次',2000),('chi','ch','吃',15000);\
+CREATE TABLE tbl_1_f(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_f VALUES('fan','f','饭',9000);\
+CREATE TABLE tbl_2_c(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_2_c VALUES('chi''fan','chf','吃饭',38000);",
+    );
+    // 小鹤双拼的字面读音是 wo'ci'fan，合成词库只收了「吃饭」，没有整句。
+    for (rules, expected) in [(0, "我次饭"), (crate::types::fuzzy_rule::C_CH, "我吃饭")] {
+        let mut session = fixture.session_with(|options| {
+            options.scheme = SchemeType::Shuangpin;
+            options.helpcode = false;
+            options.personal_context = false;
+            options.fuzzy_pinyin.rules = rules;
+        });
+        type_text(&mut session, "wocifj");
+        let snapshot = session.snapshot();
+        let row = &snapshot.candidates[0];
+        assert_eq!(row.word, expected);
+        assert!(row.sentence_association);
+        assert_eq!(row.fuzzy, rules != 0);
+        if rules != 0 {
+            assert_eq!(row.canonical_pinyin, "wo'chi'fan");
+        }
+        assert_eq!(session.select(0).commit.as_deref(), Some(expected));
+        assert!(session.snapshot().editing_text.is_empty());
+    }
+}
+
+#[test]
+fn quanpin_fuzzy_selection_can_cross_the_literal_candidate_group() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_2_z(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_2_z VALUES('zi''qian','zq','自谦',300),('zi''qian','zq','自前',200),('zi''qian','zq','资遣',100);\
+INSERT INTO tbl_2_z VALUES('zhi''qian','zq','之前',50);",
+    );
+    let mut session = Fixture::session_with(&fixture, |options| {
+        options.helpcode = false;
+        options.fuzzy_pinyin.rules = crate::types::fuzzy_rule::Z_ZH;
+        options.frequency.mode = FrequencyAdjustmentMode::Promote;
+    });
+    type_text(&mut session, "ziqian");
+    let initial = words(&session);
+    let initial_index = index_of(&session, "之前");
+    assert!(
+        initial_index >= 3,
+        "模糊候选必须先位于字面候选之后: {initial:?}"
+    );
+    assert_eq!(
+        session.select(initial_index).commit.as_deref(),
+        Some("之前")
+    );
+
+    let mut next = Fixture::session_with(&fixture, |options| {
+        options.helpcode = false;
+        options.fuzzy_pinyin.rules = crate::types::fuzzy_rule::Z_ZH;
+        options.frequency.mode = FrequencyAdjustmentMode::Promote;
+    });
+    type_text(&mut next, "ziqian");
+    let learned = words(&next);
+    assert!(
+        index_of(&next, "之前") < 3,
+        "选择模糊候选后应能进入字面候选组前列: {learned:?}"
+    );
 }
 
 fn select_word(session: &mut Session, word: &str) -> crate::types::KeyResult {
@@ -1388,6 +1622,162 @@ fn selecting_a_touch_correction_records_its_two_key_pair() {
     );
 }
 
+/// 短词纠错消费整串原码；非法两键替换过同文前缀后，也不能留下一个键。
+#[test]
+fn selecting_short_touch_words_consumes_the_raw_code_and_learns_the_pair() {
+    for (typed, position, delta, target, intended) in [
+        ("gf", 1, (-5, -10), "关", "gr"),
+        ("gq", 1, (14, 0), "给", "gw"),
+        ("mwgf", 3, (-5, -10), "美观", "gr"),
+    ] {
+        let fixture = Fixture::new(
+            "CREATE TABLE tbl_1_g(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+            INSERT INTO tbl_1_g VALUES('gen','g','跟',1000),('guan','g','关',2000000),('gei','g','给',1000000);
+            CREATE TABLE tbl_1_m(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+            INSERT INTO tbl_1_m VALUES('mei','m','没',1000);
+            CREATE TABLE tbl_2_m(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+            INSERT INTO tbl_2_m VALUES('mei''guan','mg','美观',1000000);",
+        );
+        let mut session = fixture.session_with(touch_shuangpin);
+        session.set_key_geometry(Some(qwerty_geometry()));
+        for (index, byte) in typed.bytes().enumerate() {
+            let (dx, dy) = if index == position { delta } else { (0, 0) };
+            session.set_key_touch(Some(crate::touch::KeyTouch { dx, dy, copy: 0 }));
+            session.character(byte, false);
+        }
+        let snapshot = session.snapshot();
+        let at = snapshot
+            .candidates
+            .iter()
+            .position(|row| row.word == target && row.touch_supported)
+            .expect("会话提供落点支持的短词纠错");
+        assert!(at > 0);
+        let result = session.select(at);
+        assert_eq!(result.commit.as_deref(), Some(target));
+        assert_eq!(result.diagnostic, None);
+        assert!(session.snapshot().editing_text.is_empty());
+        assert!(session.snapshot().preedit.is_empty());
+        let pressed = &typed[typed.len() - 2..];
+        let accepted: i64 = Connection::open(fixture.journal())
+            .unwrap()
+            .query_row(
+                "SELECT accepted FROM shuangpin_typo_counts WHERE profile='xiaohe' AND typed=?1 AND intended=?2",
+                [pressed, intended],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(accepted, 1);
+    }
+}
+
+/// 个人上下文重排只排字面首组：上一个词之后常接的短词纠错再重，也不能凭原始词频挤掉触点罚分后仍领先的字面首选。
+#[test]
+fn personal_context_keeps_short_touch_words_behind_the_literal_leader() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_1_g(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+        INSERT INTO tbl_1_g VALUES('gen','g','跟',1000),('guan','g','关',2000000),('gei','g','给',1000000);
+        CREATE TABLE tbl_1_m(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+        INSERT INTO tbl_1_m VALUES('mei','m','没',1000);",
+    );
+    let journal = crate::user_dictionary::journal::open_journal(&fixture.journal()).unwrap();
+    journal
+        .execute(
+            "INSERT INTO personal_bigram(previous,word,count) VALUES('没','关',32)",
+            [],
+        )
+        .unwrap();
+    drop(journal);
+    let mut session = fixture.session_with(|options| {
+        touch_shuangpin(options);
+        options.personal_context = true;
+    });
+    session.set_key_geometry(Some(qwerty_geometry()));
+    for byte in b"mw" {
+        session.set_key_touch(Some(crate::touch::KeyTouch {
+            dx: 0,
+            dy: 0,
+            copy: 0,
+        }));
+        session.character(*byte, false);
+    }
+    select_word(&mut session, "没");
+    for (byte, (dx, dy)) in b"gf".iter().zip([(0, 0), (-5, -10)]) {
+        session.set_key_touch(Some(crate::touch::KeyTouch { dx, dy, copy: 0 }));
+        session.character(*byte, false);
+    }
+    assert_eq!(session.input.chain.previous.as_deref(), Some("没"));
+    let snapshot = session.snapshot();
+    assert_eq!(snapshot.candidates[0].word, "跟");
+    assert!(snapshot.candidates[0].corrected_from.is_empty());
+    assert!(snapshot
+        .candidates
+        .iter()
+        .skip(1)
+        .any(|row| row.word == "关" && row.touch_supported));
+    assert_eq!(
+        session.command(Command::CommitCandidate).commit.as_deref(),
+        Some("跟")
+    );
+}
+
+/// 短词纠错行不进个人上下文首组，但也不截断首组：排在它后面的字面同音字照样按上一个词重排，纠错行留在引擎给它的位置。
+#[test]
+fn personal_context_reranks_literal_words_behind_a_short_touch_word() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_1_g(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+        INSERT INTO tbl_1_g VALUES('gen','g','跟',1000),('gen','g','根',10),('guan','g','关',2000000),('gei','g','给',1000000);
+        CREATE TABLE tbl_1_m(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+        INSERT INTO tbl_1_m VALUES('mei','m','没',1000);",
+    );
+    let journal = crate::user_dictionary::journal::open_journal(&fixture.journal()).unwrap();
+    journal
+        .execute(
+            "INSERT INTO personal_bigram(previous,word,count) VALUES('没','根',32)",
+            [],
+        )
+        .unwrap();
+    drop(journal);
+    let mut session = fixture.session_with(|options| {
+        touch_shuangpin(options);
+        options.personal_context = true;
+    });
+    session.set_key_geometry(Some(qwerty_geometry()));
+    for byte in b"mw" {
+        session.set_key_touch(Some(crate::touch::KeyTouch {
+            dx: 0,
+            dy: 0,
+            copy: 0,
+        }));
+        session.character(*byte, false);
+    }
+    select_word(&mut session, "没");
+    for (byte, (dx, dy)) in b"gf".iter().zip([(0, 0), (-5, -10)]) {
+        session.set_key_touch(Some(crate::touch::KeyTouch { dx, dy, copy: 0 }));
+        session.character(*byte, false);
+    }
+    assert_eq!(session.input.chain.previous.as_deref(), Some("没"));
+    // 引擎把纠错行排在字面首选之后、「根」之前，这正是首组需要跳过它的情形。
+    let ranking = session.input.ranking_list();
+    let position = |list: &[crate::types::WordItem], word: &str| {
+        list.iter()
+            .position(|row| row.word == word && row.corrected_from.is_empty() == (word != "关"))
+            .unwrap()
+    };
+    let corrected = position(ranking, "关");
+    assert!(ranking[corrected].touch_supported);
+    assert_eq!(ranking[0].word, "跟");
+    assert!(corrected < position(ranking, "根"));
+    let snapshot = session.snapshot();
+    assert_eq!(snapshot.candidates[0].word, "根");
+    assert!(snapshot.candidates[0].corrected_from.is_empty());
+    assert_eq!(snapshot.candidates[corrected].word, "关");
+    assert!(snapshot.candidates[corrected].touch_supported);
+    assert_eq!(
+        session.command(Command::CommitCandidate).commit.as_deref(),
+        Some("根")
+    );
+}
+
 /// 带触点的输入有落点支持的纠错可选、用户却按 Enter 原样上屏：记一次抑制，之后同一串输入带触点时按字面回答，一行纠错都没有、请求也不再带触点。不带触点（平面表）的会话不受这条记录影响，照旧给纠错整句。落点不支持（沉到表尾）的纠错行不算可选，上屏不记。
 #[test]
 fn committing_raw_over_a_touch_correction_suppresses_it() {
@@ -1772,8 +2162,8 @@ fn caret_prefix_expands_its_own_initial_list() {
     let (grew, allocations) =
         crate::ime::personal_rerank::allocations::count(|| session.expand_initial_candidates());
     assert!(grew);
-    // 候选行字段是 `SharedString`：克隆行只加引用计数，新建行的每个非空字段多一个 `Arc`。
-    assert_eq!(allocations, 207, "光标前缀展开申请次数：{allocations}");
+    // 纠错关闭时直接走字面切分，省去纠错别名动态规划分配。
+    assert_eq!(allocations, 205, "光标前缀展开申请次数：{allocations}");
     let widened = words(&session);
     assert_eq!(widened.len(), 30);
     assert!(widened.contains(&"丝".to_owned()), "{widened:?}");
@@ -1881,8 +2271,10 @@ fn candidate_sources(session: &Session) -> Vec<CandidateSource> {
 
 #[test]
 fn short_exact_mixed_english_keeps_chinese_first_and_commits_without_a_mode_switch() {
-    let fixture = Fixture::new(HELLO_FIXTURE)
-        .with_english("INSERT INTO english_words VALUES('he','HE',100),('hello','Hello',1000);");
+    // 权重取自 dict-v2.0.41 的 Google 计数：两到四个字母的输入能切成完整音节时，只有常见的英文坐首选之后的位置（`english::takes_priority_slot`）。
+    let fixture = Fixture::new(HELLO_FIXTURE).with_english(
+        "INSERT INTO english_words VALUES('he','HE',842847219),('hello','Hello',32960381);",
+    );
     for scheme in [SchemeType::Quanpin, SchemeType::Shuangpin] {
         let mut session = fixture.session_with(|options| {
             options.scheme = scheme;
@@ -1908,12 +2300,69 @@ fn short_exact_mixed_english_keeps_chinese_first_and_commits_without_a_mode_swit
     }
 }
 
+#[test]
+fn selecting_short_mixed_english_can_make_it_the_first_candidate() {
+    let fixture = Fixture::new(&format!(
+        "{HELLO_FIXTURE}\nCREATE TABLE tbl_2_o(key TEXT,jp TEXT,value TEXT,weight INTEGER);\n\
+         INSERT INTO tbl_2_o VALUES('ou''kan','ok','偶看',100);"
+    ))
+    .with_english("INSERT INTO english_words VALUES('ok','OK',1000),('he','HE',842847219);");
+    let configure = |options: &mut SessionOptions| {
+        options.english.mixed_candidates = true;
+        options.english.minimum_prefix = 5;
+        options.helpcode = false;
+        options.frequency.mode = FrequencyAdjustmentMode::Promote;
+        options.frequency.trigger_count = 2;
+        options.learning = true;
+    };
+    let mut without_learning = fixture.session_with(|options| {
+        configure(options);
+        options.learning = false;
+    });
+    for _ in 0..3 {
+        type_text(&mut without_learning, "ok");
+        assert_eq!(&words(&without_learning)[..2], ["偶看", "OK"]);
+        assert_eq!(
+            select_word(&mut without_learning, "OK").commit.as_deref(),
+            Some("OK")
+        );
+    }
+    drop(without_learning);
+
+    let mut session = fixture.session_with(configure);
+    for _ in 0..2 {
+        type_text(&mut session, "ok");
+        assert_eq!(&words(&session)[..2], ["偶看", "OK"]);
+        let selected = select_word(&mut session, "OK");
+        assert_eq!(selected.commit.as_deref(), Some("OK"));
+        assert_eq!(selected.diagnostic, None);
+    }
+    drop(session);
+
+    let mut session = fixture.session_with(configure);
+    type_text(&mut session, "ok");
+    assert_eq!(&words(&session)[..2], ["OK", "偶看"]);
+    assert_eq!(
+        session.command(Command::CommitCandidate).commit.as_deref(),
+        Some("OK")
+    );
+    for _ in 0..3 {
+        type_text(&mut session, "he");
+        assert_eq!(&words(&session)[..2], ["和", "HE"]);
+        assert_eq!(
+            select_word(&mut session, "HE").commit.as_deref(),
+            Some("HE")
+        );
+    }
+}
+
 /// 拼音拆不开、英文完全匹配整段输入时英文占首位，空格上屏英文；结束组字的标点也整段上屏这个英文词。能切成完整音节的 `he` 照旧是中文首选。
 #[test]
 fn an_exact_english_word_leads_input_pinyin_cannot_spell() {
+    // 权重取自 dict-v2.0.41 的 Google 计数，见上一条。
     let fixture = Fixture::new(HELLO_FIXTURE).with_english(
-        "INSERT INTO english_words VALUES('hello','hello',100);\
-INSERT INTO english_words VALUES('he','he',500);",
+        "INSERT INTO english_words VALUES('hello','hello',32960381);\
+INSERT INTO english_words VALUES('he','he',842847219);",
     );
     let mut session = fixture.session_with(|options| options.english.mixed_candidates = true);
     type_text(&mut session, "hello");
@@ -3084,6 +3533,50 @@ fn complete_shuangpin_and_ambiguous_direct_helpcodes_both_commit_the_whole_input
 }
 
 #[test]
+fn xiaohe_standalone_four_keys_keep_the_plain_first_word_and_commit_the_shape_match() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_1_q(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+         INSERT INTO tbl_1_q VALUES('qu','q','区',900),('qu','q','去',100);\
+         CREATE TABLE tbl_2_q(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+         INSERT INTO tbl_2_q VALUES('qu''tong','qt','去痛',900),('qu''tong','qt','趋同',800);",
+    );
+    let codes = Arc::new(
+        crate::helpcode::HelpcodeKeymap::from_table_bytes(include_bytes!(
+            "../../../../resources/helpcodes/xiaohe_helpcode.txt"
+        ))
+        .unwrap(),
+    );
+    for enabled in [false, true] {
+        let mut session = fixture.session_with(|options| {
+            options.scheme = SchemeType::Shuangpin;
+            options.shuangpin_profile = ShuangpinProfileKind::Xiaohe;
+            options.helpcode = true;
+            options.helpcode_table = Some(codes.clone());
+            options.shuangpin_helpcode_modes.direct_helpcode = enabled;
+            options.shuangpin_helpcode_modes.direct_helpcode_uppercase = false;
+            options.shuangpin_helpcode_modes.direct_helpcode_slash = false;
+        });
+        type_text(&mut session, "quts");
+        let candidates = words(&session);
+        assert_eq!(
+            &candidates[..2],
+            &["去痛", if enabled { "去" } else { "趋同" }]
+        );
+        if enabled {
+            assert_eq!(session.select(1).commit.as_deref(), Some("去"));
+            assert!(session.snapshot().editing_text.is_empty());
+            type_text(&mut session, "quts");
+            let alternate = index_of(&session, "趋同");
+            assert_eq!(session.select(alternate).commit.as_deref(), Some("趋同"));
+            assert!(session.snapshot().editing_text.is_empty());
+            type_text(&mut session, "quts");
+        }
+        assert_eq!(session.select(0).commit.as_deref(), Some("去痛"));
+        assert!(session.snapshot().editing_text.is_empty());
+    }
+}
+
+#[test]
 fn ziranma_shouyou_complete_phrases_keep_the_plain_reading_and_commit_once() {
     let fixture = Fixture::new(
         "CREATE TABLE tbl_3_s(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
@@ -3337,6 +3830,62 @@ fn shuangpin_manual_tab_owns_only_complete_normal_composition() {
     assert!(!session.snapshot().spelling_symbols.contains('\t'));
     session.character(b'\t', false);
     assert_eq!(session.snapshot().editing_text, "nihc");
+}
+
+#[test]
+fn shuangpin_indirect_triggers_are_published_only_while_they_mark() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    // 末尾直接开着时 `;` 不开末尾间接段，不能发布，否则宿主会把它当输入而不是标点。
+    for (direct, marks) in [(false, true), (true, false)] {
+        // 这里只看辅助码触发键发不发布；组字末尾的 `/` 出厂归后置超级简拼（#10860），它的发布在 `tests/super_jianpin_slash.rs` 里测，这里关掉它才看得到 `/` 不当辅码触发键发布。
+        let mut session = fixture.session_with(|options| {
+            options.scheme = SchemeType::Shuangpin;
+            options.helpcode = true;
+            options.shuangpin_helpcode_modes.direct = direct;
+            options.local_modes.super_jianpin_slash = false;
+        });
+        assert!(!session.snapshot().spelling_symbols.contains(';'));
+        type_text(&mut session, "nihc");
+        let symbols = session.snapshot().spelling_symbols;
+        assert_eq!(symbols.contains(';'), marks, "direct={direct}");
+        assert!(!symbols.contains(['`', '/']), "direct={direct}");
+        assert_eq!(
+            session.character(b';', false).handled,
+            marks,
+            "direct={direct}"
+        );
+        if marks {
+            assert_eq!(session.snapshot().editing_text, "nihc|");
+            // 一段只认一枚触发键。
+            assert!(!session.snapshot().spelling_symbols.contains(';'));
+        }
+    }
+    let mut session = fixture.session_with(|options| {
+        options.scheme = SchemeType::Shuangpin;
+        options.helpcode = true;
+        options.shuangpin_helpcode_modes.mid_sentence = true;
+    });
+    type_text(&mut session, "ni");
+    assert!(session.snapshot().spelling_symbols.contains('`'));
+    let mut session = fixture.session_with(|options| {
+        options.scheme = SchemeType::Shuangpin;
+        options.helpcode = true;
+        options.shuangpin_helpcode_modes.direct_helpcode = true;
+    });
+    type_text(&mut session, "nihc");
+    assert!(session.snapshot().spelling_symbols.contains('/'));
+    // 全拼没有这几种触发方式。
+    let mut session = fixture.session_with(|options| {
+        options.scheme = SchemeType::Quanpin;
+        options.helpcode = true;
+        options.shuangpin_helpcode_modes.direct = false;
+        options.shuangpin_helpcode_modes.mid_sentence = true;
+    });
+    type_text(&mut session, "nihao");
+    assert!(!session
+        .snapshot()
+        .spelling_symbols
+        .contains([';', '`', '/']));
 }
 
 #[test]
@@ -3712,19 +4261,27 @@ fn shuangpin_direct_helpcode_slash_and_uppercase_endings() {
                 .collect(),
         )))
     };
-    let session_with_modes = |modes| {
+    let session_with = |modes, jianpin_slash| {
         let codes = codes();
         fixture.session_with(move |options| {
             options.scheme = SchemeType::Shuangpin;
             options.shuangpin_profile = ShuangpinProfileKind::Ziranma;
             options.helpcode_table = codes.clone();
             options.shuangpin_helpcode_modes = modes;
+            options.local_modes.super_jianpin_slash = jianpin_slash;
         })
     };
-    // slash 关着：`/` 还是标点键。
-    let mut off = session_with_modes(direct_modes(false, true));
+    let session_with_modes = |modes| session_with(modes, true);
+    // slash 关着：`/` 不是辅码结束键，不落进输入串。后置超级简拼也关着时它还是标点键。
+    let mut off = session_with(direct_modes(false, true), false);
     type_text(&mut off, "uibj");
     assert!(!off.character(b'/', false).handled);
+    // 出厂设置下组字末尾的 `/` 归后置超级简拼（#10860）：整段原文转成 J 模式，同样不当辅码结束键。
+    let mut off = session_with_modes(direct_modes(false, true));
+    type_text(&mut off, "uibj");
+    assert!(off.character(b'/', false).handled);
+    assert_eq!(off.snapshot().local_mode, LocalInputMode::SuperJianpin);
+    assert_eq!(off.snapshot().editing_text, "Juibj");
     // slash 开着：`ui` + `bj` 两码 + `/` 定字。
     let mut on = session_with_modes(direct_modes(true, false));
     type_text(&mut on, "uibj");
@@ -3743,6 +4300,41 @@ fn shuangpin_direct_helpcode_slash_and_uppercase_endings() {
     type_text(&mut upper_off, "uibJ");
     // `J` 不再当第二码：`uibJ` 落到字面输入，不会只剩「实」一个。
     assert_ne!(words(&upper_off), ["实"]);
+}
+
+#[test]
+fn standalone_direct_helpcode_works_without_end_direct_mode() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_1_h(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+         INSERT INTO tbl_1_h VALUES('hao','h','耗',100),('hao','h','好',90);\
+         CREATE TABLE tbl_2_h(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+         INSERT INTO tbl_2_h VALUES('hao''ne','hn','好呢',10000);",
+    );
+    for enabled in [false, true] {
+        let mut session = fixture.session_with(|options| {
+            options.scheme = SchemeType::Shuangpin;
+            options.shuangpin_profile = ShuangpinProfileKind::Xiaohe;
+            options.helpcode = true;
+            options.shuangpin_helpcode_modes = direct_modes(false, false);
+            options.shuangpin_helpcode_modes.direct_helpcode = enabled;
+            options.helpcode_table = Some(Arc::new(crate::helpcode::HelpcodeKeymap::from_codes(
+                [
+                    ("耗".to_owned(), "xj".to_owned()),
+                    ("好".to_owned(), "nz".to_owned()),
+                ]
+                .into_iter()
+                .collect(),
+            )));
+        });
+        type_text(&mut session, "hcn");
+        if enabled {
+            assert_eq!(words(&session)[0], "好");
+            assert_eq!(session.select(0).commit.as_deref(), Some("好"));
+            assert!(session.snapshot().editing_text.is_empty());
+        } else {
+            assert_eq!(words(&session)[0], "好呢");
+        }
+    }
 }
 
 /// `direct_helpcode` 出厂关：万象式逐音节切分不生效，`tartantab` 不再解出三个
@@ -3959,7 +4551,164 @@ fn a_rebuilt_session_corrects_with_its_new_profile() {
     }
 }
 
+#[test]
+fn quanpin_disabling_transposition_keeps_only_the_extra_letter_alias() {
+    use crate::types::autocorrect_type::{NEIGHBOR, TRANSPOSITION};
+
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_1_s(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+         INSERT INTO tbl_1_s VALUES('shang','s','上',200),('sang','s','桑',200);",
+    );
+    let mut session = fixture.session_with(|options| options.autocorrect_types = NEIGHBOR);
+
+    type_text(&mut session, "sahng");
+    assert_eq!(session.snapshot().raw_segmentation, "sang");
+    assert_eq!(session.online_query().unwrap().query_text, "sang");
+    assert!(words(&session).contains(&"桑".to_owned()));
+    assert!(!words(&session).contains(&"上".to_owned()));
+
+    let mut both = fixture.session_with(|options| {
+        options.autocorrect_types = NEIGHBOR | TRANSPOSITION;
+    });
+    type_text(&mut both, "sahng");
+    assert_eq!(both.snapshot().raw_segmentation, "shang");
+    assert_eq!(both.online_query().unwrap().query_text, "shang");
+    assert!(words(&both).contains(&"上".to_owned()));
+}
+
+/// #12067：全拼关闭全部纠错开关后，主切分与线上查询均改走字面切分，不再触发 `on->ong`/`ahng->hang` 别名纠错，
+/// 开启模糊音也不绕过；同时保留出厂默认（纠错开启）对照行为。
+#[test]
+fn quanpin_disabling_all_autocorrect_switches_uses_literal_segmentation_end_to_end() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_2_s(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+         INSERT INTO tbl_2_s VALUES('si''tong','st','斯通',200);\
+         CREATE TABLE tbl_2_x(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+         INSERT INTO tbl_2_x VALUES('xi''tong','xt','系统',200);\
+         CREATE TABLE tbl_2_z(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+         INSERT INTO tbl_2_z VALUES('zhong''guo','zg','中国',200);\
+         CREATE TABLE tbl_1_s(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+         INSERT INTO tbl_1_s VALUES('shang','s','上',200);",
+    );
+
+    // 纠错关闭（无论是否开启模糊音）：siton/xiton 走字面前缀 si'ton/xi'ton 且不标纠错；
+    // sahng/zhonguo 走字面切分、不产出纠错候选，且线上查询不发送纠错后的读音。
+    for fuzzy_rules in [
+        0,
+        crate::types::fuzzy_rule::Z_ZH | crate::types::fuzzy_rule::IN_ING,
+    ] {
+        let mut session = fixture.session_with(|options| {
+            options.autocorrect_types = 0;
+            options.fuzzy_pinyin = crate::types::FuzzyPinyinOptions { rules: fuzzy_rules };
+        });
+
+        for (typed, expected_seg, expected_word) in [
+            ("siton", "si'ton", Some("斯通")),
+            ("xiton", "xi'ton", Some("系统")),
+            ("sahng", "sa'h'n'g", None),
+            ("zhonguo", "zhon'guo", None),
+        ] {
+            type_text(&mut session, typed);
+            let snapshot = session.snapshot();
+            assert_eq!(
+                snapshot.raw_segmentation, expected_seg,
+                "{typed} fuzzy={fuzzy_rules}"
+            );
+            assert_eq!(
+                snapshot.normalized_segmentation, expected_seg,
+                "{typed} fuzzy={fuzzy_rules}"
+            );
+            assert!(
+                snapshot
+                    .candidates
+                    .iter()
+                    .all(|row| row.corrected_from.is_empty()),
+                "{typed} fuzzy={fuzzy_rules}: {:?}",
+                snapshot.candidates
+            );
+            if let Some(word) = expected_word {
+                assert!(
+                    snapshot
+                        .candidates
+                        .iter()
+                        .any(|row| row.word == word && row.pinyin == expected_seg),
+                    "{typed} fuzzy={fuzzy_rules}: {:?}",
+                    snapshot.candidates
+                );
+            } else {
+                assert!(
+                    snapshot.candidates.is_empty(),
+                    "{typed} fuzzy={fuzzy_rules}: {:?}",
+                    snapshot.candidates
+                );
+            }
+            let online = session.online_query().expect("全拼输入应产出在线查询");
+            assert_eq!(
+                online.query_text, expected_seg,
+                "{typed} online_query fuzzy={fuzzy_rules}"
+            );
+            session.command(Command::Cancel);
+        }
+    }
+
+    // 出厂默认（纠错开启）对照：别名纠错继续按预期工作并标记 corrected_from。
+    let default_types = crate::types::request_autocorrect_mask(true, true);
+    let mut enabled_session = fixture.session_with(|options| {
+        options.autocorrect_types = default_types;
+    });
+    for (typed, expected_seg, expected_word) in [
+        ("siton", "si'tong", "斯通"),
+        ("xiton", "xi'tong", "系统"),
+        ("sahng", "shang", "上"),
+        ("zhonguo", "zhong'guo", "中国"),
+    ] {
+        type_text(&mut enabled_session, typed);
+        let snapshot = enabled_session.snapshot();
+        assert_eq!(snapshot.raw_segmentation, expected_seg, "{typed}");
+        assert!(
+            snapshot
+                .candidates
+                .iter()
+                .any(|row| row.word == expected_word && row.corrected_from == typed),
+            "{typed}: {:?}",
+            snapshot.candidates
+        );
+        enabled_session.command(Command::Cancel);
+    }
+}
+
 // ---- wubi mixed routing (overlays.md §3.3) ----
+
+/// 同一词面在简码和全码各有一行：固定后显示行的编码换成全码，取消仍须作用于同一词面。
+const WUBI_DUPLICATE_FIXTURE: &str = "CREATE TABLE wubi86(key TEXT,value TEXT,weight INTEGER);\
+INSERT INTO wubi86 VALUES('aa','式',20),('aad','式',11);";
+
+#[test]
+fn canceling_a_fixed_wubi_row_still_works_when_its_code_changes_after_the_move() {
+    let fixture = Fixture::new(WUBI_DUPLICATE_FIXTURE).with_wubi_bundle(WUBI_DUPLICATE_FIXTURE);
+    let mut session = fixture.session_with(|options| options.scheme = SchemeType::Wubi);
+    type_text(&mut session, "aa");
+    assert_eq!(words(&session), vec!["式".to_owned(), "式".to_owned()]);
+
+    assert!(session.fix_position(index_of(&session, "式"), 2).handled);
+    let fixed = session
+        .snapshot()
+        .candidates
+        .iter()
+        .position(|item| item.fixed_position == 2)
+        .expect("被固定的那一行仍在候选里");
+    assert_eq!(session.snapshot().candidates[fixed].word.as_str(), "式");
+
+    assert!(session.clear_position(fixed).handled);
+    assert_eq!(
+        count(
+            &fixture.journal(),
+            "SELECT count(*) FROM fixed_candidate_positions"
+        ),
+        0,
+        "重排后显示的编码可能从简码变成全码，取消仍须作用于同一词面"
+    );
+}
 
 fn wubi_mixed(fixture: &Fixture) -> Session {
     let mut session = fixture.session_with(|options| {
@@ -4027,8 +4776,8 @@ fn ignored_scheme_key_does_not_clone_preedit_for_change_detection() {
     });
 
     assert!(!result.handled);
-    // 候选行字段是 `SharedString`：克隆行只加引用计数，新建行的每个非空字段多一个 `Arc`。
-    assert_eq!(allocations, 19);
+    // 纠错关闭时直接走字面切分，省去纠错别名动态规划分配。
+    assert_eq!(allocations, 10);
 }
 
 #[test]
@@ -4049,8 +4798,8 @@ fn typing_at_the_end_does_not_build_the_preedit_twice_for_caret_detection() {
         .filter(|row| row.pinyin == "ni'h")
         .count();
     assert_eq!(matched_rows, 5);
-    // SharedString 克隆只增加引用计数，候选行重建的分配预算低于旧实现。
-    assert_eq!(allocations, 98);
+    // 纠错关闭时直接走字面切分，省去纠错别名动态规划分配。
+    assert_eq!(allocations, 96);
 }
 
 #[test]
@@ -4063,8 +4812,8 @@ fn backspacing_at_the_end_does_not_build_the_preedit_twice_for_caret_detection()
         crate::ime::personal_rerank::allocations::count(|| session.command(Command::Backspace));
 
     assert!(result.handled);
-    // 候选行字段是 `SharedString`：克隆行只加引用计数，新建行的每个非空字段多一个 `Arc`。
-    assert_eq!(allocations, 11);
+    // 纠错关闭时直接走字面切分，省去纠错别名动态规划分配。
+    assert_eq!(allocations, 9);
 }
 
 #[test]
@@ -4125,8 +4874,8 @@ fn setting_the_caret_does_not_build_editing_text_to_clamp_it() {
     });
 
     assert_eq!(session.snapshot().caret_position, 2);
-    // 候选行字段是 `SharedString`：克隆行只加引用计数，新建行的每个非空字段多一个 `Arc`。
-    assert_eq!(allocations, 18);
+    // 纠错关闭时直接走字面切分，省去纠错别名动态规划分配。
+    assert_eq!(allocations, 15);
 }
 
 #[test]
@@ -4139,9 +4888,9 @@ fn moving_the_caret_does_not_build_the_preedit_twice() {
         crate::ime::personal_rerank::allocations::count(|| session.command(Command::MoveLeft));
 
     assert!(result.handled);
-    // 候选行字段是 `SharedString`：克隆行只加引用计数，新建行的每个非空字段多一个 `Arc`。
+    // 纠错关闭时直接走字面切分，省去纠错别名动态规划分配。
     assert_eq!(
-        allocations, 18,
+        allocations, 15,
         "光标移动复用编辑文本长度后的分配次数：{allocations}"
     );
 }
@@ -4157,8 +4906,8 @@ fn typing_at_a_caret_reuses_the_editing_text_length() {
         crate::ime::personal_rerank::allocations::count(|| session.character(b'x', false));
 
     assert!(result.handled);
-    // 候选行字段是 `SharedString`：克隆行只加引用计数，新建行的每个非空字段多一个 `Arc`。
-    assert_eq!(allocations, 164, "光标处输入的分配次数：{allocations}");
+    // 纠错关闭时直接走字面切分，省去纠错别名动态规划分配。
+    assert_eq!(allocations, 158, "光标处输入的分配次数：{allocations}");
 }
 
 #[test]
@@ -4689,6 +5438,91 @@ fn composed_words_become_both_wubi_profiles_only_when_learning_is_enabled() {
     }
 }
 
+/// 新世纪五笔读 `wubixsj` 表：同一个字的码与 86 不同（力 86 是 `lt`、新世纪是 `ent`；为 `ylyi` / `ytny`；上 `hhgg` / `hgd`），选着新世纪时出的是新世纪的码，86 的码不再出它；选着 86 时反过来。从拼音造的词也只在选着新世纪时学进 `wubixsj`。
+#[test]
+fn the_new_century_profile_answers_from_its_own_table() {
+    const TABLES: &str = "CREATE TABLE tbl_1_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+        INSERT INTO tbl_1_n VALUES('nan','n','男',100);
+        CREATE TABLE tbl_1_l(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+        INSERT INTO tbl_1_l VALUES('li','l','力',100);
+        CREATE TABLE tbl_2_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);
+        CREATE TABLE wubi86(key TEXT,value TEXT,weight INTEGER,UNIQUE(key,value));
+        INSERT INTO wubi86 VALUES('lt','力',100),('llb','男',100),('ylyi','为',100),('hhgg','上',100);
+        CREATE TABLE wubi98(key TEXT,value TEXT,weight INTEGER,UNIQUE(key,value));
+        INSERT INTO wubi98 VALUES('ent','办',100);
+        CREATE TABLE wubixsj(key TEXT,value TEXT,weight INTEGER,UNIQUE(key,value));
+        INSERT INTO wubixsj VALUES('ent','力',100),('ler','男',100),('ytny','为',100),('hgd','上',100);";
+    let fixture = Fixture::new(TABLES);
+    let wubi = |profile: crate::WubiProfileKind| {
+        fixture.session_with(|options| {
+            options.scheme = SchemeType::Wubi;
+            options.wubi.profile = profile;
+            options.learning = false;
+        })
+    };
+    let mut session = wubi(crate::WubiProfileKind::WubiXsj);
+    for (code, word) in [("ent", "力"), ("ler", "男"), ("ytny", "为"), ("hgd", "上")] {
+        type_text(&mut session, code);
+        assert_eq!(words(&session), [word], "{code}");
+        assert_eq!(
+            select_word(&mut session, word).commit.as_deref(),
+            Some(word)
+        );
+    }
+    drop(session);
+    for code in ["lt", "ylyi", "hhgg"] {
+        let mut session = wubi(crate::WubiProfileKind::WubiXsj);
+        type_text(&mut session, code);
+        assert!(words(&session).is_empty(), "{code}: {:?}", words(&session));
+    }
+    let mut session = wubi(crate::WubiProfileKind::Wubi86);
+    type_text(&mut session, "lt");
+    assert_eq!(words(&session), ["力"]);
+    let mut session = wubi(crate::WubiProfileKind::Wubi86);
+    type_text(&mut session, "ent");
+    assert!(words(&session).is_empty(), "{:?}", words(&session));
+    drop(session);
+
+    // 拼音造词：选着 86 时不写 `wubixsj`，选着新世纪时写，码按新世纪单字全码取（男 ler + 力 ent → leen）。
+    for (profile, learned) in [
+        (crate::WubiProfileKind::Wubi86, 0),
+        (crate::WubiProfileKind::WubiXsj, 1),
+    ] {
+        let fixture = Fixture::new(TABLES);
+        let mut session = fixture.session_with(|options| {
+            options.scheme = SchemeType::Quanpin;
+            options.wubi.profile = profile;
+            options.learning = true;
+        });
+        type_text(&mut session, "nanli");
+        assert_eq!(
+            select_word(&mut session, "男").commit.as_deref(),
+            Some("男")
+        );
+        assert_eq!(
+            select_word(&mut session, "力").commit.as_deref(),
+            Some("力")
+        );
+        drop(session);
+        assert_eq!(
+            count(
+                &fixture.main_db(),
+                "SELECT count(*) FROM wubixsj WHERE key='leen' AND value='男力'"
+            ),
+            learned,
+            "{profile:?}"
+        );
+        assert_eq!(
+            count(
+                &fixture.journal(),
+                "SELECT count(*) FROM user_dictionary_operations WHERE dictionary='wubixsj'"
+            ),
+            learned,
+            "{profile:?}"
+        );
+    }
+}
+
 /// A generated quanpin sentence selected beside a native wubi row is learned as a pinyin phrase (the per-row guards of `learn_sentence_candidate` and `follows_pinyin`); the wubi row itself writes nothing to the pinyin side.
 #[test]
 fn a_quanpin_sentence_beside_a_wubi_row_is_learned_and_the_wubi_row_is_not() {
@@ -5175,6 +6009,68 @@ INSERT INTO tbl_2_q VALUES('qi''guai','qg','奇怪',1000);",
         snapshot.candidates.iter().any(|item| item.word == "奇怪"),
         "{snapshot:?}"
     );
+}
+
+/// 四码时的续写判断只认真实读音前缀：前三码的简拼行让延长状态被继承，但 `wqiy` 之后的 `a` 续不上任何读音，不能挡住顶字。
+#[test]
+fn wubi_pinyin_continues_only_for_a_real_reading_after_a_four_code() {
+    let mixed = |fixture: &Fixture| {
+        fixture.session_with(|options| {
+            options.scheme = SchemeType::Wubi;
+            options.wubi.mixed_pinyin = true;
+        })
+    };
+    let fixture = Fixture::new(
+        "CREATE TABLE wubi86(key TEXT,value TEXT,weight INTEGER);\
+INSERT INTO wubi86 VALUES('wqiy','你',100);\
+CREATE TABLE tbl_2_w(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_2_w VALUES('wan''qi','wq','晚期',1000);",
+    );
+    let mut session = mixed(&fixture);
+    type_text(&mut session, "wqi");
+    let rows = schemes(&session);
+    assert!(
+        rows.iter()
+            .any(|(_, scheme)| *scheme == SchemeType::Quanpin),
+        "{rows:?}"
+    );
+    type_text(&mut session, "y");
+    assert!(session.input.engine.wubi_has_complete_code());
+    assert!(!session.input.engine.wubi_pinyin_continues(b'a'));
+
+    let fixture = Fixture::new(
+        "CREATE TABLE wubi86(key TEXT,value TEXT,weight INTEGER);\
+INSERT INTO wubi86 VALUES('guiy','诡',100);\
+CREATE TABLE tbl_2_g(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_2_g VALUES('gui''yi','gy','诡异',1000);",
+    );
+    let mut session = mixed(&fixture);
+    type_text(&mut session, "guiy");
+    assert!(session.input.engine.wubi_pinyin_continues(b'i'));
+
+    let fixture = Fixture::new(WUBI_BIANYI_FIXTURE);
+    let mut session = mixed(&fixture);
+    type_text(&mut session, "bian");
+    assert!(session.input.engine.wubi_pinyin_continues(b'y'));
+
+    let fixture = Fixture::new(
+        "CREATE TABLE wubi86(key TEXT,value TEXT,weight INTEGER);\
+INSERT INTO wubi86 VALUES('qigu','乐平',100);\
+CREATE TABLE tbl_2_q(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_2_q VALUES('qi''gu','qg','其故',100);",
+    );
+    let mut session = mixed(&fixture);
+    type_text(&mut session, "qigu");
+    assert!(session.input.engine.wubi_pinyin_continues(b'a'));
+
+    // 整段四码加下一字母仍在同一个音节里。
+    let fixture = Fixture::new(
+        "CREATE TABLE wubi86(key TEXT,value TEXT,weight INTEGER);\
+INSERT INTO wubi86 VALUES('chan','合成',100);",
+    );
+    let mut session = mixed(&fixture);
+    type_text(&mut session, "chan");
+    assert!(session.input.engine.wubi_pinyin_continues(b'g'));
 }
 
 /// Backspace never goes through a reset, so the emptied composition itself has to end the tail; Cancel ends it too.
@@ -5838,6 +6734,38 @@ fn repeated_dedicated_english_preserves_english_t9_composition() {
     assert!(session.snapshot().preedit.is_empty());
 }
 
+/// 九键底行把 0 并进空格那一格：还差韵母键 0 时，空格就是 0，音节打满以后再按空格才上屏。
+#[test]
+fn nine_key_shuangpin_space_takes_the_zero_key_while_a_final_is_missing() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let mut session = fixture.session();
+    let table =
+        crate::nine_key_shuangpin::resolve(crate::NineKeyShuangpinKind::Migala3, None).unwrap();
+    session.set_key_grid(Some(KeyGrid::NineKeyShuangpin(table)));
+    // 3 是 ch，只打了声母：空格补上韵母 0，拼成 chu。
+    assert!(session.character(b'3', false).handled);
+    let space = session.character(b' ', false);
+    assert!(space.handled);
+    assert!(space.commit.is_none());
+    assert_eq!(session.snapshot().editing_text, "30");
+    // 音节已经打满：空格不再当 0，交回宿主上屏。
+    assert!(!session.character(b' ', false).handled);
+    assert_eq!(session.snapshot().editing_text, "30");
+    session.command(Command::Cancel);
+    // 1 上只有韵母，10 拼不出音节：空格不接这一位。
+    assert!(session.character(b'1', false).handled);
+    assert!(!session.character(b' ', false).handled);
+    assert_eq!(session.snapshot().editing_text, "1");
+    session.command(Command::Cancel);
+    // 米旮旯 2 不用 0 键，空格照旧。
+    let migala2 =
+        crate::nine_key_shuangpin::resolve(crate::NineKeyShuangpinKind::Migala2, None).unwrap();
+    session.set_key_grid(Some(KeyGrid::NineKeyShuangpin(migala2)));
+    assert!(session.character(b'3', false).handled);
+    assert!(!session.character(b' ', false).handled);
+    assert_eq!(session.snapshot().editing_text, "3");
+}
+
 #[test]
 fn fourteen_key_shuangpin_separates_touch_groups_from_hardware_letters() {
     let fixture = Fixture::new(QUANPIN_FIXTURE);
@@ -5880,150 +6808,169 @@ fn fourteen_key_shuangpin_separates_touch_groups_from_hardware_letters() {
     assert!(!quanpin.grid_key(b'n').handled);
 }
 
-/// 无候选时仍上屏小写字母，不能泄漏内部精确标记。
-#[test]
-fn eighteen_key_shuangpin_exact_markers_do_not_escape_raw_fallback() {
-    let fixture = Fixture::new(QUANPIN_FIXTURE);
-    for finish in [false, true] {
-        let mut session = fixture.session_with(|options| {
-            options.scheme = SchemeType::Shuangpin;
-            options.shuangpin_profile = ShuangpinProfileKind::Xiaohe;
-            options.english.mixed_candidates = false;
-        });
-        let table = crate::nine_key_shuangpin::resolve_eighteen_key_shuangpin(
-            ShuangpinProfileKind::Xiaohe,
-            None,
-        )
-        .unwrap();
-        session.set_key_grid(Some(KeyGrid::EighteenKeyShuangpin(table)));
-        assert!(session.grid_key(b'I').handled);
-        assert!(session.snapshot().candidates.is_empty());
-        let result = if finish {
-            session.finish(0)
-        } else {
-            session.command(Command::CommitRaw)
-        };
-        assert_eq!(result.commit.as_deref(), Some("i"));
-        assert!(session.snapshot().editing_text.is_empty());
-    }
-}
-
-/// 逐段结束中文后，无候选的余码也不能泄漏内部精确标记。
-#[test]
-fn eighteen_key_shuangpin_exact_markers_do_not_escape_finish_tail() {
-    let fixture = Fixture::new(QUANPIN_FIXTURE);
-    let mut session = fixture.session_with(|options| {
-        options.scheme = SchemeType::Shuangpin;
-        options.shuangpin_profile = ShuangpinProfileKind::Xiaohe;
-        options.english.mixed_candidates = false;
-    });
-    let table = crate::nine_key_shuangpin::resolve_eighteen_key_shuangpin(
-        ShuangpinProfileKind::Xiaohe,
-        None,
-    )
-    .unwrap();
-    session.set_key_grid(Some(KeyGrid::EighteenKeyShuangpin(table)));
-    for key in b"NiI" {
-        assert!(session.grid_key(*key).handled);
-    }
-    assert_eq!(session.snapshot().candidates[0].word, "你");
-    assert_eq!(session.finish(0).commit.as_deref(), Some("你i"));
-    assert!(session.snapshot().editing_text.is_empty());
-}
-
-/// 横滑的确定字母保留在同一组码串；点按仍可与它交替。
-#[test]
-fn eighteen_key_shuangpin_exact_letters_constrain_the_current_grid() {
-    let fixture = Fixture::new(QUANPIN_FIXTURE);
-    let mut session = fixture.session_with(|options| {
-        options.scheme = SchemeType::Shuangpin;
-        options.shuangpin_profile = ShuangpinProfileKind::Xiaohe;
-    });
-    let table = crate::nine_key_shuangpin::resolve_eighteen_key_shuangpin(
-        ShuangpinProfileKind::Xiaohe,
-        None,
-    )
-    .unwrap();
-    session.set_key_grid(Some(KeyGrid::EighteenKeyShuangpin(table)));
-    for key in b"bi" {
-        assert!(session.grid_key(*key).handled);
-    }
-    let ambiguous = session.snapshot().nine_key_spellings;
-    assert!(ambiguous.iter().any(|s| s == "bi") && ambiguous.iter().any(|s| s == "ni"));
-    session.command(Command::Cancel);
-
-    assert!(session.grid_key(b'N').handled, "十八键双拼应接收精确字母");
-    assert!(session.grid_key(b'i').handled);
-    let exact = session.snapshot();
-    assert_eq!(exact.editing_text, "Ni");
-    assert!(exact.nine_key_spellings.iter().any(|s| s == "ni"));
-    assert!(!exact.nine_key_spellings.iter().any(|s| s == "bi"));
-    assert_eq!(
-        exact
-            .nine_key_spellings
-            .iter()
-            .collect::<std::collections::HashSet<_>>()
-            .len(),
-        exact.nine_key_spellings.len()
-    );
-    for key in b"hC" {
-        assert!(session.grid_key(*key).handled);
-    }
-    assert_eq!(
-        select_word(&mut session, "你好").commit.as_deref(),
-        Some("你好")
-    );
-
-    // 中间编辑仍在精确网格中；退格只删除当前位置之前的一位。
-    for key in b"Ni" {
-        assert!(session.grid_key(*key).handled);
-    }
-    session.command(Command::MoveLeft);
-    assert!(session.grid_key(b'H').handled);
-    assert_eq!(session.snapshot().editing_text, "NHi");
-    session.command(Command::Backspace);
-    assert_eq!(session.snapshot().editing_text, "Ni");
-    session.command(Command::DeleteForward);
-    assert_eq!(session.snapshot().editing_text, "N");
-    assert!(session.grid_key(b'I').handled);
-    assert_eq!(session.snapshot().editing_text, "NI");
-    let ni = session
-        .snapshot()
-        .nine_key_spellings
-        .iter()
-        .position(|s| s == "ni")
-        .unwrap();
-    assert!(session.choose_nine_key_spelling(ni).handled);
-    assert_eq!(session.snapshot().nine_key_reading, "ni");
-    session.command(Command::Backspace);
-    assert_eq!(session.snapshot().editing_text, "NI");
-    assert!(!session
-        .snapshot()
-        .nine_key_spellings
-        .iter()
-        .any(|s| s == "bi"));
-    session.command(Command::Cancel);
-    assert!(session.character(b'n', false).handled);
-    assert!(!session.grid_composing());
-    assert!(!session.grid_key(b'I').handled);
-    assert_eq!(session.snapshot().editing_text, "n");
-    session.command(Command::Cancel);
-    session.set_dedicated_english(true);
-    assert!(!session.grid_key(b'N').handled);
-
-    let mut quanpin = fixture.session();
-    quanpin.set_key_grid(Some(KeyGrid::EighteenKey));
-    assert!(!quanpin.grid_key(b'N').handled);
-    assert!(quanpin.grid_key(b'n').handled);
+/// 小鹤双拼的两种字母网格。后两项是「你」的韵母 i 和「好」的声母 h 在这一网格的整组码：18 键 IO 组是 `i`、h 单独一键；14 键 UI 组是 `u`、GH 组是 `g`。
+fn xiaohe_letter_grids() -> [(KeyGrid, &'static str, u8, u8); 2] {
     let fourteen = crate::nine_key_shuangpin::resolve_fourteen_key_shuangpin(
         ShuangpinProfileKind::Xiaohe,
         None,
     )
     .unwrap();
-    session.set_dedicated_english(false);
-    session.set_key_grid(Some(KeyGrid::FourteenKeyShuangpin(fourteen)));
-    assert!(!session.grid_key(b'N').handled);
-    assert!(session.grid_key(b'n').handled);
+    let eighteen = crate::nine_key_shuangpin::resolve_eighteen_key_shuangpin(
+        ShuangpinProfileKind::Xiaohe,
+        None,
+    )
+    .unwrap();
+    [
+        (KeyGrid::FourteenKeyShuangpin(fourteen), "14 键", b'u', b'g'),
+        (KeyGrid::EighteenKeyShuangpin(eighteen), "18 键", b'i', b'h'),
+    ]
+}
+
+/// 无候选时仍上屏小写字母，不能泄漏内部精确标记。
+#[test]
+fn letter_shuangpin_exact_markers_do_not_escape_raw_fallback() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    for (grid, layout, _, _) in xiaohe_letter_grids() {
+        for finish in [false, true] {
+            let mut session = fixture.session_with(|options| {
+                options.scheme = SchemeType::Shuangpin;
+                options.shuangpin_profile = ShuangpinProfileKind::Xiaohe;
+                options.english.mixed_candidates = false;
+            });
+            session.set_key_grid(Some(grid));
+            assert!(session.grid_key(b'I').handled, "{layout}");
+            assert!(session.snapshot().candidates.is_empty(), "{layout}");
+            let result = if finish {
+                session.finish(0)
+            } else {
+                session.command(Command::CommitRaw)
+            };
+            assert_eq!(result.commit.as_deref(), Some("i"), "{layout}");
+            assert!(session.snapshot().editing_text.is_empty(), "{layout}");
+        }
+    }
+}
+
+/// 逐段结束中文后，无候选的余码也不能泄漏内部精确标记。
+#[test]
+fn letter_shuangpin_exact_markers_do_not_escape_finish_tail() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    for (grid, layout, i_group, _) in xiaohe_letter_grids() {
+        let mut session = fixture.session_with(|options| {
+            options.scheme = SchemeType::Shuangpin;
+            options.shuangpin_profile = ShuangpinProfileKind::Xiaohe;
+            options.english.mixed_candidates = false;
+        });
+        session.set_key_grid(Some(grid));
+        for key in [b'N', i_group, b'I'] {
+            assert!(session.grid_key(key).handled, "{layout}");
+        }
+        assert_eq!(session.snapshot().candidates[0].word, "你", "{layout}");
+        assert_eq!(session.finish(0).commit.as_deref(), Some("你i"), "{layout}");
+        assert!(session.snapshot().editing_text.is_empty(), "{layout}");
+    }
+}
+
+/// 横滑的确定字母保留在同一组码串；点按仍可与它交替。14 键和 18 键双拼相同；全拼网格见 `tests/grid_exact.rs`。
+#[test]
+fn letter_shuangpin_exact_letters_constrain_the_current_grid() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    for (grid, layout, i_group, h_group) in xiaohe_letter_grids() {
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        let mut session = fixture.session_with(|options| {
+            options.scheme = SchemeType::Shuangpin;
+            options.shuangpin_profile = ShuangpinProfileKind::Xiaohe;
+        });
+        session.set_key_grid(Some(grid));
+        // 两种网格的 b 与 n 都在 BN 键上。
+        for key in [b'b', i_group] {
+            assert!(session.grid_key(key).handled, "{layout}");
+        }
+        let ambiguous = session.snapshot().nine_key_spellings;
+        assert!(
+            ambiguous.iter().any(|s| s == "bi") && ambiguous.iter().any(|s| s == "ni"),
+            "{layout} {ambiguous:?}"
+        );
+        session.command(Command::Cancel);
+
+        assert!(session.grid_key(b'N').handled, "{layout}双拼应接收精确字母");
+        assert!(session.grid_key(i_group).handled, "{layout}");
+        let exact = session.snapshot();
+        assert_eq!(exact.editing_text, text(&[b'N', i_group]), "{layout}");
+        assert!(
+            exact.nine_key_spellings.iter().any(|s| s == "ni"),
+            "{layout}"
+        );
+        assert!(
+            !exact.nine_key_spellings.iter().any(|s| s == "bi"),
+            "{layout}"
+        );
+        assert_eq!(
+            exact
+                .nine_key_spellings
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            exact.nine_key_spellings.len(),
+            "{layout}"
+        );
+        for key in [h_group, b'C'] {
+            assert!(session.grid_key(key).handled, "{layout}");
+        }
+        assert_eq!(
+            select_word(&mut session, "你好").commit.as_deref(),
+            Some("你好"),
+            "{layout}"
+        );
+
+        // 中间编辑仍在精确网格中；退格只删除当前位置之前的一位。
+        for key in [b'N', i_group] {
+            assert!(session.grid_key(key).handled, "{layout}");
+        }
+        session.command(Command::MoveLeft);
+        assert!(session.grid_key(b'H').handled, "{layout}");
+        assert_eq!(
+            session.snapshot().editing_text,
+            text(&[b'N', b'H', i_group]),
+            "{layout}"
+        );
+        session.command(Command::Backspace);
+        assert_eq!(
+            session.snapshot().editing_text,
+            text(&[b'N', i_group]),
+            "{layout}"
+        );
+        session.command(Command::DeleteForward);
+        assert_eq!(session.snapshot().editing_text, "N", "{layout}");
+        assert!(session.grid_key(b'I').handled, "{layout}");
+        assert_eq!(session.snapshot().editing_text, "NI", "{layout}");
+        let ni = session
+            .snapshot()
+            .nine_key_spellings
+            .iter()
+            .position(|s| s == "ni")
+            .unwrap();
+        assert!(session.choose_nine_key_spelling(ni).handled, "{layout}");
+        assert_eq!(session.snapshot().nine_key_reading, "ni", "{layout}");
+        session.command(Command::Backspace);
+        assert_eq!(session.snapshot().editing_text, "NI", "{layout}");
+        assert!(
+            !session
+                .snapshot()
+                .nine_key_spellings
+                .iter()
+                .any(|s| s == "bi"),
+            "{layout}"
+        );
+        session.command(Command::Cancel);
+        assert!(session.character(b'n', false).handled, "{layout}");
+        assert!(!session.grid_composing(), "{layout}");
+        assert!(!session.grid_key(b'I').handled, "{layout}");
+        assert_eq!(session.snapshot().editing_text, "n", "{layout}");
+        session.command(Command::Cancel);
+        session.set_dedicated_english(true);
+        assert!(!session.grid_key(b'N').handled, "{layout}");
+    }
 }
 
 /// 14 键：组码只从 `grid_key` 进九宫格，组里任一字母都归成首字母；硬件键盘的字母照常走全拼，九宫格组字中不处理。
@@ -6052,7 +6999,7 @@ fn fourteen_key_letters_enter_the_grid_only_through_grid_key() {
     assert!(!session.character(b'h', false).handled);
     assert!(!session.character(b'6', false).handled);
     assert!(!session.grid_key(b'1').handled);
-    assert!(!session.grid_key(b'A').handled);
+    assert!(!session.grid_key(b';').handled);
     assert_eq!(session.snapshot().editing_text, "bugao");
     session.command(Command::Cancel);
 
@@ -6829,7 +7776,10 @@ fn date_time_keywords_add_rows_after_their_word() {
         let snapshot = session.snapshot();
         assert_eq!(snapshot.candidates[1].source, CandidateSource::Generated);
         assert_eq!(snapshot.candidates[1].pinyin, keyword);
-        assert!(snapshot.candidate_answers_key[1]);
+        // 日期值不是整段按键的读法：不交给重排模型比较，整句降位也不按字数挪它（2026年12月1日 与 2026-12-01 同为十个字时 ISO 行曾被提到入口前面）。
+        assert!(!snapshot.candidate_answers_key[1]);
+        assert!(!snapshot.candidate_answers_key[3]);
+        assert!(snapshot.candidate_answers_key[0]);
         session.command(Command::Cancel);
     }
 
@@ -6933,8 +7883,9 @@ fn date_time_menu_opens_the_full_format_list() {
     let first = words(&session);
     assert_eq!(first[2], "📅日期", "{first:?}");
     let menu = &session.snapshot().candidates[2];
-    assert_eq!(menu.source, CandidateSource::Generated);
+    assert_eq!(menu.source, CandidateSource::Fallback);
     assert_eq!(menu.pinyin, "menu:riqi");
+    assert!(!session.snapshot().candidate_answers_key[2]);
 
     // 选中入口：不上屏，候选窗换成 T 模式的整组格式，组字原样留着。
     let result = session.select(2);
@@ -6945,6 +7896,8 @@ fn date_time_menu_opens_the_full_format_list() {
     assert_eq!(page[0], "2026年8月9日");
     assert_eq!(page[16], "丙午年六月二十七日");
     assert!(!session.snapshot().preedit.is_empty());
+    assert!(!session.expand_initial_candidates());
+    assert_eq!(words(&session), page);
 
     // 页里选一条格式：照常上屏并结束组字。
     assert_eq!(session.select(1).commit.as_deref(), Some("2026-08-09"));
@@ -9441,6 +10394,26 @@ fn symbol_mode_group_jt_gives_arrows() {
     assert!(rows.iter().any(|text| text == "→"), "{rows:?}");
 }
 
+#[test]
+fn symbol_mode_commits_reported_special_characters() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    for (code, characters) in [
+        ("ld", &["Ø", "ø"][..]),
+        ("wjx", &["★", "☆"]),
+        ("jh", &["▲", "△", "□", "■"]),
+        ("dw", &["℃"]),
+        ("oslash", &["⊘"]),
+    ] {
+        for &character in characters {
+            let mut session = fixture.session();
+            assert!(session.character(b'S', true).handled);
+            type_text(&mut session, code);
+            let result = session.select(index_of(&session, character));
+            assert_eq!(result.commit.as_deref(), Some(character), "{code}");
+        }
+    }
+}
+
 /// 符号名 `alpha` 出 α；符号名在分组码之后给，不重复。
 #[test]
 fn symbol_mode_name_alpha_gives_the_letter() {
@@ -10062,6 +11035,130 @@ fn selecting_a_plugin_row_commits_its_text_and_learns_nothing() {
     assert_eq!(session.select(0).commit.as_deref(), Some("丁"));
 }
 
+fn clipboard_session(fixture: &Fixture, configure: impl FnOnce(&mut SessionOptions)) -> Session {
+    let mut session = fixture.session_with(|options| {
+        options.local_modes.command = true;
+        configure(options);
+    });
+    TestClock::install(&mut session);
+    session
+}
+
+fn open_jtb(session: &mut Session) -> crate::types::ClipboardCommandQuery {
+    assert!(session.character(b'/', false).handled);
+    type_text(session, "jtb");
+    assert_eq!(words(session), ["/jtb"]);
+    assert_eq!(candidate_sources(session), [CandidateSource::Fallback]);
+    session
+        .clipboard_command_query()
+        .expect("a clipboard command query")
+}
+
+#[test]
+fn clipboard_command_rows_replace_fallback_preserve_full_commits_and_stay_non_learning() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let mut session = clipboard_session(&fixture, |options| {
+        options.personal_context = true;
+        options.frequency.mode = FrequencyAdjustmentMode::Promote;
+        options.frequency.trigger_count = 1;
+    });
+
+    type_text(&mut session, "nihao");
+    assert_eq!(session.select(0).commit.as_deref(), Some("你好"));
+    // 普通输入的异步学习先写完，再取剪贴板操作之前的日志基线。
+    crate::user_dictionary::ngram_store::flush_journal(&fixture.journal()).unwrap();
+    let journal_before = journal_rows(&fixture.journal());
+    assert!(
+        journal_before > 0,
+        "普通输入必须已留下学习记录，才能验证剪贴板操作不新增记录"
+    );
+    let dictionary_before = std::fs::read(fixture.main_db()).unwrap();
+
+    // 两条长剪贴板文本截断后预览完全相同，但各自保留不同的完整原文。
+    let shared_prefix = "a".repeat(47);
+    let first_full = format!("{shared_prefix} FIRST_TAIL\nline2");
+    let second_full = format!("{shared_prefix} SECOND_TAIL\nline2");
+    let preview = format!("{shared_prefix}…");
+
+    let query = open_jtb(&mut session);
+    assert_eq!(query.trigger, "jtb");
+    assert_eq!(query.argument, "");
+    assert_eq!(query.preedit, "/jtb");
+
+    // 过时的查询结果应被忽略。
+    let mut stale = query.clone();
+    stale.argument = "old".to_owned();
+    assert!(!session.apply_clipboard_command_rows(
+        &stale,
+        &[crate::types::ClipboardCommandRow {
+            preview: "stale".to_owned(),
+            commit: "stale".to_owned(),
+        }],
+    ));
+
+    let rows = vec![
+        crate::types::ClipboardCommandRow {
+            preview: preview.clone(),
+            commit: first_full.clone(),
+        },
+        crate::types::ClipboardCommandRow {
+            preview: preview.clone(),
+            commit: second_full.clone(),
+        },
+        // 完整原文重复的条目去重。
+        crate::types::ClipboardCommandRow {
+            preview: preview.clone(),
+            commit: first_full.clone(),
+        },
+    ];
+    assert!(session.apply_clipboard_command_rows(&query, &rows));
+    assert_eq!(words(&session), [preview.as_str(), preview.as_str()]);
+    assert_eq!(
+        candidate_sources(&session),
+        [CandidateSource::Plugin, CandidateSource::Plugin]
+    );
+    assert_eq!(
+        session.snapshot().candidate_annotations,
+        ["剪贴板", "剪贴板"]
+    );
+    assert!(session.clipboard_command_query().is_none());
+    assert_eq!(session.clipboard_commit_text(1), Some(second_full.as_str()));
+
+    // 不允许置顶/删除/固定位置，以词定字也不会拆出省略号 `…`。
+    assert!(!session.pin(1).handled);
+    assert!(!session.remove(1).handled);
+    assert!(!session.fix_position(1, 1).handled);
+    let item = session.snapshot().candidates[1].clone();
+    assert!(!session.input.is_editable_source(&item));
+    assert_eq!(session.select_edge(0, CandidateEdge::LastHan).commit, None);
+
+    // 左右移动光标不丢缓存，编辑字母后重新请求。
+    assert!(session.command(Command::MoveLeft).handled);
+    assert!(session.clipboard_command_query().is_none());
+    assert!(session.command(Command::MoveRight).handled);
+    assert_eq!(words(&session), [preview.as_str(), preview.as_str()]);
+
+    let result = session.select(1);
+    assert_eq!(result.commit.as_deref(), Some(second_full.as_str()));
+    assert_eq!(result.diagnostic, None);
+    assert_eq!(session.snapshot().local_mode, LocalInputMode::None);
+    // 写完本次操作可能留下的队列，确保“不学习”也覆盖延后落盘的记录。
+    crate::user_dictionary::ngram_store::flush_journal(&fixture.journal()).unwrap();
+    assert_eq!(journal_rows(&fixture.journal()), journal_before);
+    assert_eq!(std::fs::read(fixture.main_db()).unwrap(), dictionary_before);
+
+    // 没有剪贴板命中（apply 空列表）时保留原样兜底行。
+    assert!(session.character(b'/', false).handled);
+    type_text(&mut session, "clipnone");
+    let clip_query = session.clipboard_command_query().expect("a clip query");
+    assert_eq!(clip_query.trigger, "clip");
+    assert_eq!(clip_query.argument, "none");
+    assert!(session.apply_clipboard_command_rows(&clip_query, &[]));
+    assert_eq!(words(&session), ["/clipnone"]);
+    assert_eq!(candidate_sources(&session), [CandidateSource::Fallback]);
+    assert_eq!(session.select(0).commit.as_deref(), Some("/clipnone"));
+}
+
 // ---- Vietnamese ----
 
 #[test]
@@ -10432,6 +11529,62 @@ fn cantonese_without_its_dictionary_is_unavailable() {
 }
 
 #[test]
+fn cantonese_nine_key_decodes_and_preserves_the_unselected_suffix() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let cantonese = cantonese_dictionary(fixture.path());
+    Connection::open(&cantonese).unwrap().execute_batch(
+        "INSERT INTO syllables VALUES ('ng'),('mei'),('me');\
+         INSERT INTO entries VALUES ('ng','唔',500),('mei','美',600),('me','咩',500),('mei hou','美好',300);",
+    ).unwrap();
+    let mut session = fixture.session_with(|options| {
+        options.scheme = SchemeType::Cantonese;
+        options.cantonese_dictionary = cantonese.clone();
+    });
+    assert!(!session.character(b'6', false).handled);
+    session.set_key_grid(Some(KeyGrid::NineKey));
+    type_text(&mut session, "64");
+    assert!(words(&session).contains(&"唔".to_owned()));
+    session.command(Command::Cancel);
+    type_text(&mut session, "63446");
+    let completion = session
+        .snapshot()
+        .candidates
+        .into_iter()
+        .find(|item| item.word == "你好")
+        .unwrap();
+    assert_eq!(completion.canonical_pinyin, "nei hou");
+    assert_eq!(completion.pinyin, "63446");
+    type_text(&mut session, "8");
+    let view = session.snapshot();
+    assert!(session.grid_composing());
+    assert_eq!(view.editing_text, "634468");
+    assert_eq!(view.nine_key_reading, "nei'hou");
+    assert!(words(&session).contains(&"美好".to_owned()));
+    assert_eq!(
+        select_word(&mut session, "你").commit.as_deref(),
+        Some("你")
+    );
+    assert_eq!(session.snapshot().editing_text, "468");
+    assert_eq!(
+        select_word(&mut session, "好").commit.as_deref(),
+        Some("好")
+    );
+    type_text(&mut session, "634'468");
+    assert_eq!(
+        select_word(&mut session, "你好").commit.as_deref(),
+        Some("你好")
+    );
+    type_text(&mut session, "neihou");
+    assert!(!session.grid_composing());
+    assert_eq!(
+        select_word(&mut session, "你好").commit.as_deref(),
+        Some("你好")
+    );
+    session.set_key_grid(None);
+    assert!(!session.character(b'6', false).handled);
+}
+
+#[test]
 fn cantonese_double_pinyin_uses_the_existing_dictionary_and_spelling_symbols() {
     let fixture = Fixture::new(QUANPIN_FIXTURE);
     let cantonese = cantonese_dictionary(fixture.path());
@@ -10444,6 +11597,55 @@ fn cantonese_double_pinyin_uses_the_existing_dictionary_and_spelling_symbols() {
     assert!(session.snapshot().spelling_symbols.contains(';'));
     assert_eq!(words(&session)[0], "你好");
     assert!(session.select(0).commit.is_some());
+}
+
+/// #10557：粤语双拼的整句候选一次上屏；关掉「双拼显示原始按键」时宿主画展开后的粤拼，编辑文字和原始快照仍是按键。
+#[test]
+fn cantonese_shuangpin_sentence_commits_whole_and_preedit_follows_the_raw_key_preference() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let cantonese = cantonese_dictionary(fixture.path());
+    for raw in [true, false] {
+        let mut session = fixture.session_with(|options| {
+            options.scheme = SchemeType::Cantonese;
+            options.cantonese_dictionary = cantonese.clone();
+            options.force_cantonese_shuangpin = true;
+            options.shuangpin_preedit_uses_raw = raw;
+        });
+        type_text(&mut session, "vonzhb");
+        assert_eq!(words(&session)[0], "我你好");
+        let display = session.display_snapshot();
+        assert_eq!(
+            display.preedit,
+            if raw { "vonzhb" } else { "ngo nei hou" },
+            "raw={raw}"
+        );
+        assert_eq!(display.editing_text, "vo nz hb");
+        assert_eq!(session.snapshot().preedit, "vonzhb");
+        // 末尾单独的声母键原样显示。
+        type_text(&mut session, "n");
+        assert_eq!(
+            session.display_snapshot().preedit,
+            if raw { "vonzhbn" } else { "ngo nei hou n" },
+            "raw={raw}"
+        );
+        session.command(Command::Backspace);
+        let result = session.select(0);
+        assert_eq!(result.commit.as_deref(), Some("我你好"));
+        assert!(session.snapshot().preedit.is_empty());
+    }
+    // 「粤语」入口自动识别进了双拼后，偶数长度照样展开；奇数长度改按普通粤拼查候选，宿主退回原来的预编辑，不按两键一码展开成和候选对不上的粤拼。
+    let mut session = fixture.session_with(|options| {
+        options.scheme = SchemeType::Cantonese;
+        options.cantonese_dictionary = cantonese.clone();
+        options.shuangpin_preedit_uses_raw = false;
+    });
+    type_text(&mut session, "vonzhb");
+    assert_eq!(session.display_snapshot().preedit, "ngo nei hou");
+    type_text(&mut session, "n");
+    assert_eq!(
+        session.display_snapshot().preedit,
+        session.snapshot().preedit
+    );
 }
 
 #[test]
@@ -10483,14 +11685,15 @@ fn cantonese_double_pinyin_routes_semicolon_as_a_final_key() {
     assert_eq!(words(&session)[0], "名");
 }
 
+/// 「学习」关着（隐私会话里宿主也这样建会话）时粤语什么也不学，调频方式开着也一样；粤语行也不能置顶、删除、固定位置。
 #[test]
-fn cantonese_rows_are_never_learned_or_edited() {
+fn cantonese_rows_are_not_edited_and_learn_nothing_with_learning_off() {
     let fixture = Fixture::new(QUANPIN_FIXTURE);
     let cantonese = cantonese_dictionary(fixture.path());
     let configure = |options: &mut SessionOptions| {
         options.scheme = SchemeType::Cantonese;
         options.cantonese_dictionary = cantonese.clone();
-        options.learning = true;
+        options.learning = false;
         options.personal_context = true;
         options.frequency = FrequencyAdjustmentOptions {
             mode: FrequencyAdjustmentMode::Promote,
@@ -10539,6 +11742,252 @@ fn cantonese_rows_are_never_learned_or_edited() {
     assert_eq!(words(&session), ["你好", "妳好", "你", "妳"]);
 }
 
+/// 测试用的输出转换：只认夹具里的繁体字，代替宿主的繁转简。
+fn synthetic_cantonese_simplification(text: &str) -> String {
+    text.replace('妳', "你")
+        .replace('號', "号")
+        .replace('愛', "爱")
+}
+
+#[test]
+fn cantonese_output_conversion_rewrites_and_deduplicates_rows() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let cantonese = cantonese_dictionary(fixture.path());
+    let conversion = crate::TextConversion(synthetic_cantonese_simplification);
+    let mut session = fixture.session_with(|options| {
+        options.scheme = SchemeType::Cantonese;
+        options.cantonese_dictionary = cantonese.clone();
+        options.cantonese_output_conversion = Some(conversion);
+    });
+
+    // 妳好、妳转换后与你好、你相同，同一读音段只留排在前面的那条。
+    type_text(&mut session, "neihou");
+    assert_eq!(words(&session), ["你好", "你"]);
+    let result = session.select(1);
+    assert_eq!(result.commit.as_deref(), Some("你"));
+    assert_eq!(session.snapshot().editing_text, "hou");
+    assert_eq!(words(&session), ["好", "号"]);
+    assert_eq!(session.select(1).commit.as_deref(), Some("号"));
+    assert!(session.snapshot().preedit.is_empty());
+
+    // 默认学习留下的「你號」和原有词库行，在不传转换时都输出繁体原文。
+    let mut plain = fixture.session_with(|options| {
+        options.scheme = SchemeType::Cantonese;
+        options.cantonese_dictionary = cantonese;
+    });
+    type_text(&mut plain, "neihou");
+    assert_eq!(words(&plain), ["你號", "你好", "妳好", "你", "妳"]);
+}
+
+fn cantonese_learning_options(
+    cantonese: &Path,
+    mode: FrequencyAdjustmentMode,
+) -> impl Fn(&mut SessionOptions) + '_ {
+    move |options: &mut SessionOptions| {
+        options.scheme = SchemeType::Cantonese;
+        options.cantonese_dictionary = cantonese.to_path_buf();
+        options.learning = true;
+        options.frequency = FrequencyAdjustmentOptions {
+            mode,
+            trigger_count: 1,
+            linear_step: 1,
+        };
+    }
+}
+
+fn cantonese_journal_rows(fixture: &Fixture) -> Vec<(String, String, i64, bool)> {
+    let connection = Connection::open(fixture.journal()).expect("journal");
+    connection
+        .prepare(
+            "SELECT key,value,weight,user_inserted FROM user_dictionary_operations WHERE dictionary='cantonese' AND operation='upsert' ORDER BY key,value",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, i64>(3)? != 0))
+                })
+                .and_then(|rows| rows.collect())
+        })
+        .expect("cantonese rows")
+}
+
+/// 「学习」开着、调频方式不是「关闭」时，一再选同一个非首选的粤语候选，它一步步往前挪，新会话里也是这个顺序；权重只写进日志（`user_inserted=0`，不进「我的词条」），主词库不动。
+#[test]
+fn a_cantonese_candidate_picked_again_and_again_rises() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let cantonese = cantonese_dictionary(fixture.path());
+    Connection::open(&cantonese)
+        .unwrap()
+        .execute_batch("INSERT INTO entries VALUES ('hou','豪',300),('hou','毫',200);")
+        .unwrap();
+    let configure = cantonese_learning_options(&cantonese, FrequencyAdjustmentMode::Promote);
+    let main = table_counts(&fixture.main_db());
+    let mut session = fixture.session_with(&configure);
+
+    type_text(&mut session, "hou");
+    assert_eq!(words(&session), ["好", "號", "豪", "毫"]);
+    let result = session.select(3);
+    assert_eq!(result.commit.as_deref(), Some("毫"));
+    assert_eq!(result.diagnostic, None);
+    type_text(&mut session, "hou");
+    assert_eq!(words(&session), ["好", "號", "毫", "豪"]);
+    session.select(2);
+    type_text(&mut session, "hou");
+    assert_eq!(words(&session), ["好", "毫", "號", "豪"]);
+    session.select(1);
+    type_text(&mut session, "hou");
+    assert_eq!(words(&session), ["毫", "好", "號", "豪"]);
+    // 首选是默认的选择，选它不写什么。
+    session.select(0);
+    drop(session);
+    crate::flush_personal_learning();
+
+    assert_eq!(
+        cantonese_journal_rows(&fixture),
+        [("hou".to_owned(), "毫".to_owned(), 4001, false)]
+    );
+    assert_eq!(table_counts(&fixture.main_db()), main);
+    let mut session = fixture.session_with(&configure);
+    type_text(&mut session, "hou");
+    assert_eq!(words(&session), ["毫", "好", "號", "豪"]);
+
+    // 一段只覆盖前几个音节的行只和同一段的行比：选「妳」越过的是「你」，不是整段的「你好」。
+    session.command(Command::Cancel);
+    type_text(&mut session, "neihou");
+    assert_eq!(words(&session), ["你好", "妳好", "你", "妳"]);
+    session.select(3);
+    session.command(Command::Cancel);
+    type_text(&mut session, "neihou");
+    assert_eq!(words(&session), ["你好", "妳好", "妳", "你"]);
+}
+
+/// 用户在「我的词条」里删掉的粤语词若发布的词库里也有，候选里照样有这一行；再选它（非首选）调频，学到的权重照常生效，但它不回到「我的词条」。
+#[test]
+fn a_deleted_cantonese_word_stays_deleted_when_it_is_picked_again() {
+    use crate::types::{PersonalDictionaryEntry, PersonalDictionaryKind};
+    use crate::user_dictionary::personal::{
+        edit_personal_dictionary_with, personal_dictionary_entries_for_kind,
+    };
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let cantonese = cantonese_dictionary(fixture.path());
+    let configure = cantonese_learning_options(&cantonese, FrequencyAdjustmentMode::Pin);
+    let word = PersonalDictionaryEntry {
+        kind: PersonalDictionaryKind::Cantonese,
+        key: "nei hou".to_owned(),
+        value: "妳好".to_owned(),
+        weight: 30,
+    };
+    edit_personal_dictionary_with(&fixture.paths(), true, None, Some(&word), "").unwrap();
+    edit_personal_dictionary_with(&fixture.paths(), true, Some(&word), None, "").unwrap();
+    let listed = || {
+        personal_dictionary_entries_for_kind(
+            &fixture.paths(),
+            true,
+            PersonalDictionaryKind::Cantonese,
+            0,
+            10,
+        )
+        .unwrap()
+        .entries
+    };
+    assert!(listed().is_empty());
+
+    let mut session = fixture.session_with(&configure);
+    type_text(&mut session, "neihou");
+    assert_eq!(words(&session), ["你好", "妳好", "你", "妳"]);
+    assert_eq!(session.select(1).commit.as_deref(), Some("妳好"));
+    type_text(&mut session, "neihou");
+    assert_eq!(words(&session), ["妳好", "你好", "你", "妳"]);
+    drop(session);
+    crate::flush_personal_learning();
+
+    assert!(listed().is_empty());
+    assert_eq!(
+        cantonese_journal_rows(&fixture),
+        [("nei hou".to_owned(), "妳好".to_owned(), 901, false)]
+    );
+}
+
+/// 一次组字分几次选完时，整段记成一个词（`user_inserted=1`，和拼音造的词一样进「我的词条」），下次打同一读音就在候选里；这和调频方式无关，调频关着也造词，但不调频。
+#[test]
+fn cantonese_pieces_picked_in_one_composition_become_a_word() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let cantonese = cantonese_dictionary(fixture.path());
+    let configure = cantonese_learning_options(&cantonese, FrequencyAdjustmentMode::Disabled);
+    let mut session = fixture.session_with(&configure);
+
+    type_text(&mut session, "neihou");
+    assert_eq!(session.select(2).commit.as_deref(), Some("你"));
+    assert_eq!(words(&session), ["好", "號"]);
+    let result = session.select(1);
+    assert_eq!(result.commit.as_deref(), Some("號"));
+    assert_eq!(result.diagnostic, None);
+    assert!(session.snapshot().preedit.is_empty());
+    assert_eq!(
+        cantonese_journal_rows(&fixture),
+        [(
+            "nei hou".to_owned(),
+            "你號".to_owned(),
+            crate::cantonese::learning::LEARNED_WORD_WEIGHT,
+            true
+        )]
+    );
+
+    // 活着的会话下一次查询就看得到，再分几段选同一个词不会重写它。
+    type_text(&mut session, "neihou");
+    assert_eq!(words(&session), ["你號", "你好", "妳好", "你", "妳"]);
+    session.select(3);
+    session.select(1);
+    // 半路取消的组字不造词。
+    type_text(&mut session, "neihou");
+    assert_eq!(session.select(4).commit.as_deref(), Some("妳"));
+    session.command(Command::Cancel);
+    type_text(&mut session, "hou");
+    session.select(0);
+    assert_eq!(cantonese_journal_rows(&fixture).len(), 1);
+    assert_eq!(
+        crate::user_dictionary::journal::test_support::count(
+            &fixture.journal(),
+            "SELECT count(*) FROM candidate_selection_state"
+        ),
+        0
+    );
+}
+
+/// 选中组出来的整句（词库里没有这一行）时把它记成一个词，下次它就是词库里的一行，不再是组句；「学习」关着时不记。
+#[test]
+fn a_composed_cantonese_sentence_is_learned_as_a_word() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let cantonese = cantonese_dictionary(fixture.path());
+    let configure = cantonese_learning_options(&cantonese, FrequencyAdjustmentMode::Promote);
+
+    let mut off = fixture.session_with(|options| {
+        configure(options);
+        options.learning = false;
+    });
+    type_text(&mut off, "ngo'oi");
+    assert_eq!(words(&off)[0], "我愛");
+    assert_eq!(off.select(0).commit.as_deref(), Some("我愛"));
+    drop(off);
+    assert!(table_counts(&fixture.journal())
+        .iter()
+        .all(|(_, rows)| *rows == 0));
+
+    let mut session = fixture.session_with(&configure);
+    type_text(&mut session, "ngo'oi");
+    assert_eq!(words(&session)[0], "我愛");
+    assert_eq!(session.select(0).commit.as_deref(), Some("我愛"));
+    assert_eq!(
+        cantonese_journal_rows(&fixture),
+        [(
+            "ngo oi".to_owned(),
+            "我愛".to_owned(),
+            crate::cantonese::learning::LEARNED_WORD_WEIGHT,
+            true
+        )]
+    );
+}
+
 #[test]
 fn selecting_a_cantonese_candidate_does_not_clone_the_full_row() {
     let fixture = Fixture::new(QUANPIN_FIXTURE);
@@ -10568,12 +12017,12 @@ fn cantonese_caret_edits_keep_the_shown_syllables() {
     });
     type_text(&mut session, "ngo'oi");
     assert_eq!(session.snapshot().editing_text, "ngo oi");
-    assert_eq!(words(&session), ["我"]);
+    assert_eq!(words(&session), ["我愛", "我"]);
     assert!(session.command(Command::MoveLeft).handled);
     assert!(session.command(Command::Backspace).handled);
     // `ngo i`, not the single syllable `ngoi` (外).
     assert_eq!(session.snapshot().editing_text, "ngo i");
-    assert_eq!(words(&session), ["我"]);
+    assert_eq!(words(&session), ["我衣", "我"]);
 }
 
 #[test]
@@ -10651,6 +12100,53 @@ fn cantonese_key_refresh_reuses_query_rows() {
         session.input.engine.candidates()[0].word.as_ptr(),
         word_pointer
     );
+}
+
+/// 个人词库里加的粤语词在活着的会话下一次查询时就进候选，不用重建会话；改回去也一样。
+#[test]
+fn a_personal_cantonese_word_joins_the_candidates_of_a_live_session() {
+    use crate::types::{PersonalDictionaryEntry, PersonalDictionaryKind};
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let mut session = fixture.session_with(|options| {
+        options.scheme = SchemeType::Cantonese;
+        options.cantonese_dictionary = cantonese_dictionary(fixture.path());
+    });
+    type_text(&mut session, "neihou");
+    assert_eq!(words(&session), ["你好", "妳好", "你", "妳"]);
+    session.command(Command::Cancel);
+
+    let word = PersonalDictionaryEntry {
+        kind: PersonalDictionaryKind::Cantonese,
+        key: "nei5 hou2".to_owned(),
+        value: "禮好".to_owned(),
+        weight: 100_000,
+    };
+    crate::user_dictionary::personal::edit_personal_dictionary_with(
+        &fixture.paths(),
+        true,
+        None,
+        Some(&word),
+        "",
+    )
+    .unwrap();
+    type_text(&mut session, "neihou");
+    assert_eq!(words(&session), ["禮好", "你好", "妳好", "你", "妳"]);
+    assert_eq!(session.select(0).commit.as_deref(), Some("禮好"));
+
+    let stored = PersonalDictionaryEntry {
+        key: "nei hou".to_owned(),
+        ..word
+    };
+    crate::user_dictionary::personal::edit_personal_dictionary_with(
+        &fixture.paths(),
+        true,
+        Some(&stored),
+        None,
+        "",
+    )
+    .unwrap();
+    type_text(&mut session, "neihou");
+    assert_eq!(words(&session), ["你好", "妳好", "你", "妳"]);
 }
 
 #[test]
@@ -11446,6 +12942,7 @@ INSERT INTO quick_parases VALUES('dh','电话',10);",
     let phrase = |key: &str, text: &str| crate::types::QuickPhraseEntry {
         key: key.into(),
         text: text.into(),
+        position: None,
     };
     let mut session = fixture.session_with(|options| {
         options.quick_phrase_table = vec![phrase("dh", "电话"), phrase("dhhm", "电话号码")];
@@ -11500,6 +12997,7 @@ INSERT INTO quick_parases VALUES('dhx','电话线',30);",
     let phrase = |key: &str, text: &str| crate::types::QuickPhraseEntry {
         key: key.into(),
         text: text.into(),
+        position: None,
     };
     let mut session = fixture.session_with(|options| {
         options.quick_phrase_candidates = true;
@@ -11517,6 +13015,96 @@ INSERT INTO quick_parases VALUES('dhx','电话线',30);",
     let single = words(&session);
     assert!(single.contains(&"地址".to_owned()), "{single:?}");
     assert!(!single.contains(&"电话".to_owned()), "{single:?}");
+}
+
+#[test]
+fn regular_composition_uses_imported_quick_phrase_positions() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_2_n(key TEXT, jp TEXT, value TEXT, weight INTEGER);\
+INSERT INTO tbl_2_n VALUES('ni''hao','nh','你好',200),('ni''hao','nh','拟好',100),\
+('ni''hao','nh','逆好',90),('ni''hao','nh','泥号',80),('ni''hao','nh','溺号',70),\
+('ni''hao','nh','腻号',60);\
+CREATE TABLE quick_parases(key TEXT,value TEXT,weight INTEGER);\
+INSERT INTO quick_parases VALUES('nihao','合成短语',10);",
+    );
+    let phrase = |key: &str, text: &str, position| crate::types::QuickPhraseEntry {
+        key: key.into(),
+        text: text.into(),
+        position: Some(position),
+    };
+    let table = vec![
+        phrase("nihao", "か", 7),
+        phrase("nihao", "카", 8),
+        phrase("nihao", "☆", 6),
+        phrase("xq", "か", 98),
+        phrase("xq", "카", 99),
+    ];
+    let mut session = fixture.session_with(|options| {
+        options.quick_phrase_candidates = true;
+        options.quick_phrase_frequency = true;
+        options.quick_phrase_table = table.clone();
+        options.frequency = FrequencyAdjustmentOptions {
+            mode: FrequencyAdjustmentMode::Promote,
+            trigger_count: 1,
+            ..Default::default()
+        };
+    });
+
+    type_text(&mut session, "ni");
+    assert!(!words(&session).iter().any(|row| row == "か"));
+    type_text(&mut session, "hao");
+    assert_eq!(&words(&session)[5..8], ["☆", "か", "카"]);
+    assert_eq!(session.select(6).commit.as_deref(), Some("か"));
+    assert_eq!(
+        crate::user_dictionary::ranking::quick_phrase_slot(session.input.journal_path(), "nihao"),
+        None,
+    );
+    type_text(&mut session, "xq");
+    let rows = words(&session);
+    assert_eq!(&rows[rows.len() - 2..], ["か", "카"]);
+    session.command(Command::Cancel);
+
+    assert!(session.character(b'K', true).handled);
+    type_text(&mut session, "nihao");
+    assert_eq!(words(&session), ["合成短语", "か", "카", "☆"]);
+
+    let mut disabled = fixture.session_with(|options| {
+        options.quick_phrase_candidates = true;
+        options.local_modes.quick_phrase = false;
+        options.quick_phrase_table = table;
+    });
+    type_text(&mut disabled, "nihao");
+    assert!(!words(&disabled).iter().any(|row| row == "か"));
+}
+
+/// 「快捷短语放最前」只挪没有指定位置的短语组；码表写了位置的行仍按名次摆放。
+#[test]
+fn quick_phrase_first_keeps_imported_positions() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_2_n(key TEXT, jp TEXT, value TEXT, weight INTEGER);\
+INSERT INTO tbl_2_n VALUES('ni''hao','nh','你好',200),('ni''hao','nh','拟好',100),\
+('ni''hao','nh','逆好',90),('ni''hao','nh','泥号',80),('ni''hao','nh','溺号',70),\
+('ni''hao','nh','腻号',60);",
+    );
+    let phrase = |key: &str, text: &str, position| crate::types::QuickPhraseEntry {
+        key: key.into(),
+        text: text.into(),
+        position,
+    };
+    let mut session = fixture.session_with(|options| {
+        options.quick_phrase_candidates = true;
+        options.quick_phrase_first = true;
+        options.quick_phrase_table = vec![
+            phrase("nihao", "合成短语", None),
+            phrase("nihao", "か", Some(7)),
+            phrase("nihao", "☆", Some(6)),
+        ];
+    });
+
+    type_text(&mut session, "nihao");
+    let rows = words(&session);
+    assert_eq!(rows[0], "合成短语", "{rows:?}");
+    assert_eq!(&rows[5..7], ["☆", "か"], "{rows:?}");
 }
 
 /// 设置页的「快捷短语」开关同时管两种入口：关掉后普通候选里也不出现短语。
@@ -12067,7 +13655,13 @@ fn url_scheme_colon_in_quanpin_and_shuangpin() {
     for scheme in [SchemeType::Quanpin, SchemeType::Shuangpin] {
         let mut session = fixture.session_with(|options| options.scheme = scheme);
         type_text(&mut session, "https");
-        assert_eq!(session.snapshot().spelling_symbols, ":@#$%&", "{scheme:?}");
+        // 双拼组字末尾的 `/` 还要发布给后置超级简拼（#10860）。
+        let expected = if scheme == SchemeType::Shuangpin {
+            ":@#$%&/"
+        } else {
+            ":@#$%&"
+        };
+        assert_eq!(session.snapshot().spelling_symbols, expected, "{scheme:?}");
         type_url(&mut session, "://github.com/a?b=1");
         assert_eq!(session.snapshot().local_mode, LocalInputMode::Url);
         let committed = session.command(Command::CommitRaw);
@@ -12077,6 +13671,23 @@ fn url_scheme_colon_in_quanpin_and_shuangpin() {
             "{scheme:?}"
         );
         assert_eq!(session.snapshot().local_mode, LocalInputMode::None);
+
+        // `http:` 与 `www.` 是双拼中文状态下输入网址的常用入口。
+        for (prefix, key) in [("http", b':'), ("www", b'.')] {
+            type_text(&mut session, prefix);
+            assert!(session.punctuation(key).handled);
+            assert_eq!(session.snapshot().local_mode, LocalInputMode::Url);
+            assert_eq!(
+                session.snapshot().preedit,
+                format!("{prefix}{}", key as char)
+            );
+            type_url(&mut session, "example.com");
+            assert_eq!(
+                session.snapshot().preedit,
+                format!("{prefix}{}example.com", key as char)
+            );
+            session.command(Command::Cancel);
+        }
 
         // `ftp` 用 `.` 和 `:` 都能进入。
         for key in *b".:" {
@@ -12881,6 +14492,45 @@ INSERT INTO kaomoji_catalog VALUES('(•̀ᴗ•́)و','mei guo'),('(ﾟДﾟ≡
     )));
 }
 
+// ---- 拆不成音节的输入只剩表情行，云占位席位不占首位（#11896） ----
+
+/// `gi`、`wi` 这类拆不成合法音节的字母串走中英混输，本地没有可用的词时候选里只剩 emoji 行；云候选开着时引擎在第二格留一个占位席位（`CloudPending`）。Windows 候选窗不画这一行，席位坐到首位时整页一个高亮行也没有，`candidate_presentation` 抛出 `Invalid candidate highlight`，Server 在输入队列上停机（#11896）。引擎侧的兜底规则不能把席位或 AI 行提到首位。
+#[test]
+fn an_expressive_only_list_keeps_the_cloud_seat_off_the_lead() {
+    let fixture = Fixture::new(
+        "CREATE TABLE tbl_1_g(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_g VALUES('guan','g','关',300);",
+    );
+    Connection::open(fixture.path().join(assets::OTHER_DICTIONARY))
+        .and_then(|connection| {
+            connection.execute_batch(
+                "CREATE TABLE emoji_pinyin(key TEXT,emoji TEXT,sort_order INTEGER);\
+INSERT INTO emoji_pinyin VALUES('gift','🎁',10),('giraffe','🦒',20),('girl','👧',30);\
+CREATE TABLE emoji(emoji TEXT PRIMARY KEY,keywords TEXT);\
+INSERT INTO emoji VALUES('🎁','礼物 present'),('🦒','长颈鹿 animal'),('👧','女孩 person');",
+            )
+        })
+        .expect("fixture msime-others.db");
+    let mut session = fixture.session_with(|options| {
+        options.expressive.emoji_candidates = true;
+    });
+    session.set_cloud_candidates_enabled(true);
+    type_text(&mut session, "gi");
+    let snapshot = session.snapshot();
+    let seat = snapshot
+        .candidate_sources
+        .iter()
+        .position(|source| *source == CandidateSource::CloudPending)
+        .expect("a cloud seat");
+    assert_ne!(seat, 0, "{:?}", words(&session));
+    assert_eq!(
+        snapshot.candidate_sources[0],
+        CandidateSource::Emoji,
+        "{:?}",
+        words(&session)
+    );
+}
+
 // ---- 打拼音出符号（local/symbol_candidates.rs） ----
 
 /// 正负（zheng'fu）排在 政府 后面；大于 供部分选择后再选符号；派（pai）可以由 pa 加辅助码 I 拼出。
@@ -13513,6 +15163,7 @@ const CORNER_HOLLOW: crate::punctuation::PunctuationMarks = crate::punctuation::
     brackets: crate::punctuation::BracketMarks::Hollow,
     enumeration_comma_backslash: true,
     enumeration_comma_slash: false,
+    preserve_english: crate::punctuation::PreservedEnglish::NONE,
 };
 
 #[test]
@@ -13532,13 +15183,15 @@ fn punctuation_marks_reach_the_bare_prefix_route() {
     assert_eq!(session.punctuation(b'"').commit.as_deref(), Some("你好『"));
 }
 
+/// 中文标点样式作用于走中文标点表的方案；日语有自己独立的标点表，不在这里（见 `japanese_scheme_commits_japanese_punctuation`）。
 #[test]
 fn punctuation_marks_follow_every_scheme_with_chinese_punctuation() {
     let fixture = Fixture::new(QUANPIN_FIXTURE);
     let mut japanese = fixture.session_with(|options| options.punctuation_marks = CORNER_HOLLOW);
     japanese.switch_scheme(SchemeType::JapaneseRomaji).unwrap();
-    assert_eq!(japanese.punctuation(b'\'').commit.as_deref(), Some("「"));
-    assert_eq!(japanese.punctuation(b']').commit.as_deref(), Some("〗"));
+    // 弯引号键没有日文映射，交回宿主原样打出；方括号键走日文表的 「」，不受空心括号样式影响。
+    assert!(japanese.punctuation(b'\'').commit.is_none());
+    assert_eq!(japanese.punctuation(b']').commit.as_deref(), Some("」"));
 
     let mut cantonese = fixture.session_with(|options| {
         options.punctuation_marks = CORNER_HOLLOW;
@@ -13558,6 +15211,76 @@ fn punctuation_marks_follow_every_scheme_with_chinese_punctuation() {
         let idle = korean.punctuation(mark);
         assert!(!idle.handled && idle.commit.is_none());
     }
+}
+
+/// 日语方案走日文标点表，键面与上屏一致：`,` 是读点、`[` `]` 是直角引号、`/` 是中点，中文引号样式和顿号开关都不改变这些字。
+#[test]
+fn japanese_scheme_commits_japanese_punctuation() {
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let mut session = fixture.session_with(|options| {
+        options.punctuation_marks = CORNER_HOLLOW;
+        options.scheme = SchemeType::JapaneseRomaji;
+    });
+    let cases = [
+        (b',', "、"),
+        (b'.', "。"),
+        (b'[', "「"),
+        (b']', "」"),
+        (b'{', "『"),
+        (b'}', "』"),
+        (b'/', "・"),
+        (b'~', "〜"),
+        (b'?', "？"),
+        (b'!', "！"),
+        (b'(', "（"),
+        (b')', "）"),
+        (b':', "："),
+        (b';', "；"),
+    ];
+    for (key, mark) in cases {
+        assert_eq!(
+            session.punctuation(key).commit.as_deref(),
+            Some(mark),
+            "key {}",
+            key as char
+        );
+    }
+}
+
+/// 契约第 7 版的按键保留英文（#11890）：空闲时集合里的键交回宿主按 ASCII 输出，组字中先上屏组字再跟这个 ASCII 键；其余键照旧出中文标点。日文表不看这个集合。
+#[test]
+fn preserved_english_keys_stay_ascii_in_chinese_punctuation() {
+    let preserved = crate::punctuation::PunctuationMarks {
+        preserve_english: crate::punctuation::PreservedEnglish::from_keys(*b"`\\(\"<,"),
+        ..crate::punctuation::PunctuationMarks::default()
+    };
+    let fixture = Fixture::new(QUANPIN_FIXTURE);
+    let mut session = fixture.session_with(|options| options.punctuation_marks = preserved);
+    for key in *b"`\\(\"<" {
+        let idle = session.punctuation(key);
+        assert!(
+            !idle.handled && idle.commit.is_none(),
+            "key {}",
+            key as char
+        );
+    }
+    assert_eq!(session.punctuation(b')').commit.as_deref(), Some("）"));
+    assert_eq!(session.punctuation(b'\'').commit.as_deref(), Some("‘"));
+    assert_eq!(session.punctuation(b'>').commit.as_deref(), Some("》"));
+    type_text(&mut session, "nihao");
+    let composed = session.punctuation(b'`');
+    assert!(composed.handled);
+    assert_eq!(composed.commit.as_deref(), Some("你好`"));
+    assert!(!session.input.has_composition());
+
+    // 日语方案的 `,` `(` 仍走日文表。
+    let mut japanese = fixture.session_with(|options| {
+        options.punctuation_marks = preserved;
+        options.scheme = SchemeType::JapaneseRomaji;
+    });
+    assert_eq!(japanese.punctuation(b',').commit.as_deref(), Some("、"));
+    assert_eq!(japanese.punctuation(b'(').commit.as_deref(), Some("（"));
+    assert_eq!(japanese.punctuation(b'\\').commit.as_deref(), Some("、"));
 }
 
 #[test]
@@ -14071,6 +15794,147 @@ fn custom_helpcode_trigger_preserves_microsoft_final_and_other_input_modes() {
     assert!(session.input.helpcode_entry.is_none());
 }
 
+// #10731：前导键按下后组字区要看得见它。只改显示：`editing_text`、回放用的 `snapshot().preedit` 和辅助码语义都不变；前导键在还能接收辅助码时（0 或 1 位）显示，两位码齐了就不再插入。
+#[test]
+fn custom_helpcode_trigger_is_visible_while_it_waits_for_codes() {
+    let fixture = isolation_root("你", "甲");
+    std::fs::write(
+        fixture.path().join("helpcodes/helpcode.txt"),
+        "你=rx\n拟=fr\n",
+    )
+    .unwrap();
+    let at = |key: char, position: usize| Some(HelpcodeTrigger { key, position });
+    // (方案, 双拼方案, 显示原始按键, 原始按键分隔, 一位码时的显示, 两位码时的显示)
+    for (scheme, profile, uses_raw, separated, one_code, two_codes) in [
+        (
+            SchemeType::Quanpin,
+            ShuangpinProfileKind::Xiaohe,
+            true,
+            false,
+            "ni';F",
+            "ni'FR",
+        ),
+        (
+            SchemeType::Shuangpin,
+            ShuangpinProfileKind::Xiaohe,
+            true,
+            false,
+            "ni;F",
+            "nifR",
+        ),
+        (
+            SchemeType::Shuangpin,
+            ShuangpinProfileKind::Xiaohe,
+            true,
+            true,
+            "ni';F",
+            "ni'fR",
+        ),
+        (
+            SchemeType::Shuangpin,
+            ShuangpinProfileKind::Xiaohe,
+            false,
+            false,
+            "ni';f",
+            "ni'fR",
+        ),
+        (
+            SchemeType::Shuangpin,
+            ShuangpinProfileKind::Microsoft,
+            true,
+            false,
+            "ni;F",
+            "nifR",
+        ),
+        (
+            SchemeType::Shuangpin,
+            ShuangpinProfileKind::Microsoft,
+            false,
+            false,
+            "ni';f",
+            "ni'fR",
+        ),
+    ] {
+        let label = format!("{scheme:?} {profile:?} raw={uses_raw} separated={separated}");
+        let mut session = fixture.session_with(|options| {
+            options.scheme = scheme;
+            options.shuangpin_profile = profile;
+            options.shuangpin_preedit_uses_raw = uses_raw;
+            options.shuangpin_preedit_separated = separated;
+            options.helpcode_trigger_key = Some(b';');
+        });
+        type_text(&mut session, "ni");
+        assert_eq!(session.display_snapshot().helpcode_trigger, None, "{label}");
+        assert!(session.character(b';', false).handled);
+        let shown = session.display_snapshot();
+        assert_eq!(shown.preedit, "ni;", "{label}");
+        assert_eq!(shown.editing_text, "ni", "{label}");
+        assert_eq!(shown.caret_position, 2, "{label}");
+        assert_eq!(shown.helpcode_trigger, at(';', 2), "{label}");
+        // 回放比对的快照仍是原文。
+        assert!(!session.snapshot().preedit.contains(';'), "{label}");
+
+        session.character(b'f', false);
+        let shown = session.display_snapshot();
+        assert_eq!(shown.preedit, one_code, "{label}");
+        assert_eq!(shown.editing_text, "niF", "{label}");
+        assert_eq!(shown.helpcode_trigger, at(';', 2), "{label}");
+        assert_eq!(words(&session)[0], "拟", "{label}");
+
+        session.character(b'r', false);
+        let shown = session.display_snapshot();
+        assert_eq!(shown.preedit, two_codes, "{label}");
+        assert_eq!(shown.helpcode_trigger, None, "{label}");
+        assert_eq!(words(&session)[0], "拟", "{label}");
+
+        // 退回一位码时前导键重新出现，再退到前导键本身，最后一次退格把它删掉。
+        session.command(Command::Backspace);
+        let shown = session.display_snapshot();
+        assert_eq!(shown.preedit, one_code, "{label}");
+        assert_eq!(shown.helpcode_trigger, at(';', 2), "{label}");
+        session.command(Command::Backspace);
+        let shown = session.display_snapshot();
+        assert_eq!(shown.preedit, "ni;", "{label}");
+        assert_eq!(shown.helpcode_trigger, at(';', 2), "{label}");
+        session.command(Command::Backspace);
+        let shown = session.display_snapshot();
+        assert_eq!(shown.preedit, "ni", "{label}");
+        assert_eq!(shown.editing_text, "ni", "{label}");
+        assert_eq!(shown.helpcode_trigger, None, "{label}");
+
+        // 两位码之后的下一个字母开始新的拼音，前导状态结束。
+        type_text(&mut session, ";frh");
+        assert_eq!(session.display_snapshot().helpcode_trigger, None, "{label}");
+        assert!(!session.display_snapshot().preedit.contains(';'), "{label}");
+        session.command(Command::Cancel);
+    }
+
+    // 微软双拼半音节后的分号仍是韵母，不当前导键显示。
+    let mut microsoft = fixture.session_with(|options| {
+        options.scheme = SchemeType::Shuangpin;
+        options.shuangpin_profile = ShuangpinProfileKind::Microsoft;
+        options.helpcode_trigger_key = Some(b';');
+    });
+    type_text(&mut microsoft, "n;");
+    let shown = microsoft.display_snapshot();
+    assert_eq!(shown.editing_text, "n;");
+    assert_eq!(shown.helpcode_trigger, None);
+
+    // 用户自己打的隔音符留着，前导键接在它后面；别的前导键原样显示。
+    let mut quanpin = fixture.session_with(|options| {
+        options.helpcode_trigger_key = Some(b'/');
+    });
+    type_text(&mut quanpin, "ni'/");
+    let shown = quanpin.display_snapshot();
+    assert_eq!(shown.editing_text, "ni'");
+    assert_eq!(shown.preedit, "ni'/");
+    assert_eq!(shown.helpcode_trigger, at('/', 3));
+    quanpin.character(b'f', false);
+    let shown = quanpin.display_snapshot();
+    assert_eq!(shown.preedit, "ni'/F");
+    assert_eq!(shown.helpcode_trigger, at('/', 3));
+}
+
 // 顿号开关不能抢占词首的命令模式；组字和裸前缀提交仍按相同的标点表出字。
 #[test]
 fn enumeration_comma_respects_command_prefix_and_composition() {
@@ -14209,7 +16073,7 @@ fn eighteen_key_uses_ambiguous_groups_and_preserves_exact_hardware_input() {
     assert!(ambiguous.contains(&"你好".into()), "{ambiguous:?}");
     assert!(ambiguous.contains(&"波好".into()), "{ambiguous:?}");
     assert!(!session.grid_key(b'1').handled);
-    assert!(!session.grid_key(b'A').handled);
+    assert!(!session.grid_key(b';').handled);
     assert_eq!(
         select_word(&mut session, "波好").commit.as_deref(),
         Some("波好")
@@ -14392,5 +16256,14 @@ INSERT INTO quick_parases VALUES('qq','腾讯',20);"
 }
 
 mod caret_suffix;
+mod component_filter;
+mod grid_exact;
+mod grid_helpcode;
 mod lifecycle;
+mod offensive_placement;
+mod prediction_pool;
 mod raw_commit;
+mod super_jianpin_slash;
+mod wubi_run;
+
+mod cantonese_output;

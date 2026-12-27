@@ -12,6 +12,10 @@ pub struct Pick {
     pub canonical_pinyin: String,
     pub word: String,
     pub committed_at: Instant,
+    /// 每个片段的字数。拼音 pick 恒空；五笔累积段非空（连同空的 `canonical_pinyin` 一起标记这是五笔段）。
+    pub pieces: Vec<u8>,
+    /// 五笔累积段放不下下一片段（超过字数或片段数上限）时作废：此后直到关闭点或 >10s 的间隔都不计数。拼音 pick 恒为 false。
+    pub overflowed: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -25,12 +29,17 @@ pub struct CommitChain {
 }
 
 impl CommitChain {
-    /// Clears everything but `committed_at`.
+    /// 清除相邻词和累积段，保留上次上屏时间。
     pub fn reset(&mut self) {
+        self.reset_words();
+        self.last_pick = None;
+    }
+
+    /// 清除相邻词上下文，保留用于五笔造词的累积段。
+    pub(super) fn reset_words(&mut self) {
         self.previous = None;
         self.earlier = None;
         self.same_composition = false;
-        self.last_pick = None;
     }
 
     /// Shifts `word` in as the newest context word and records whether composition input was left over after it, so the next word continues that composition (`commit_chain.h:39-45`).
@@ -74,6 +83,8 @@ mod tests {
             canonical_pinyin: "ni".to_owned(),
             word: "你".to_owned(),
             committed_at: now,
+            pieces: Vec::new(),
+            overflowed: false,
         });
         chain.reset();
         assert!(chain.previous.is_none() && chain.earlier.is_none());

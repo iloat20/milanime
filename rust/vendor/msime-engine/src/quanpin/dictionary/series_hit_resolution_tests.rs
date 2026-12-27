@@ -1,5 +1,6 @@
 use super::*;
 use crate::ime::personal_rerank::allocations::count;
+use crate::isolated_test as isolation;
 use crate::quanpin::fixture::Fixture;
 
 // 冻结旧查询逐次复制主标记；预热后已有容量的测量另计一次节省。
@@ -25,7 +26,8 @@ fn clone_cost(
     segmentation: &str,
     types: u32,
 ) -> (usize, usize) {
-    let (segments, segment_copies) = count(|| dictionary.resolve_segments(raw, segmentation));
+    let (segments, segment_copies) =
+        count(|| dictionary.resolve_segments(raw, segmentation, types));
     let (resolution, copies) = count(|| dictionary.resolution(raw, segmentation, &segments, types));
     assert!(!resolution.segmentation.is_empty());
     (copies, segment_copies)
@@ -48,6 +50,17 @@ fn assert_state(before: &QuanpinDictionary, after: &QuanpinDictionary) {
 
 #[test]
 fn hot_series_answers_skip_the_unused_owned_resolution() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::hot_series_answers_skip_the_unused_owned_resolution"
+        ),
+        assert_hot_series_answers_skip_the_unused_owned_resolution,
+    )
+    .unwrap();
+}
+
+fn assert_hot_series_answers_skip_the_unused_owned_resolution() {
     let fixture = fixture();
     for (raw, segmentation, types) in [
         ("ni", "ni", 0),
@@ -93,6 +106,17 @@ fn hot_series_answers_skip_the_unused_owned_resolution() {
 
 #[test]
 fn cold_resolution_or_missing_series_keeps_original_cost() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::cold_resolution_or_missing_series_keeps_original_cost"
+        ),
+        assert_cold_resolution_or_missing_series_keeps_original_cost,
+    )
+    .unwrap();
+}
+
+fn assert_cold_resolution_or_missing_series_keeps_original_cost() {
     let fixture = fixture();
     for (raw, segmentation, types) in [
         ("ni", "ni", 0),
@@ -148,6 +172,17 @@ fn cold_resolution_or_missing_series_keeps_original_cost() {
 
 #[test]
 fn changed_sources_rebuild_a_previously_hot_series_and_keep_owned_output() {
+    isolation::run(
+        concat!(
+            module_path!(),
+            "::changed_sources_rebuild_a_previously_hot_series_and_keep_owned_output"
+        ),
+        assert_changed_sources_rebuild_a_previously_hot_series_and_keep_owned_output,
+    )
+    .unwrap();
+}
+
+fn assert_changed_sources_rebuild_a_previously_hot_series_and_keep_owned_output() {
     let fixture = fixture();
     let mut before = QuanpinDictionary::new(&fixture.paths);
     let mut after = QuanpinDictionary::new(&fixture.paths);
@@ -288,7 +323,7 @@ impl QuanpinDictionary {
                 self.personal_scored_keys.clear();
             }
         }
-        let segments = self.resolve_segments(raw, segmentation);
+        let segments = self.resolve_segments(raw, segmentation, types);
         let resolution = self.resolution(raw, segmentation, &segments, types);
         self.pinyin_segmentation = resolution.segmentation.clone();
         self.alternative_segmentations = resolution

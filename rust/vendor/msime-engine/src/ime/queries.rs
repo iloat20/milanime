@@ -4,11 +4,14 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use crate::assets;
-use crate::dictionary::english::EnglishDictionary;
+use crate::dictionary::english::{
+    takes_priority_slot, takes_priority_slot_or_own, EnglishDictionary,
+};
+use crate::lattice::offensive::is_offensive_english;
 use crate::local::chaizi::query_chaizi;
 use crate::local::command::{
-    command_title, plugin_command_source, query_command, translation_source, usable_command_table,
-    usable_plugin_commands,
+    builtin_command_title, clipboard_command_source, command_title, plugin_command_source,
+    query_command, translation_source, usable_command_table, usable_plugin_commands,
 };
 use crate::local::date_time::{query_date_time, LocalDateTime};
 use crate::local::emoji::{
@@ -28,8 +31,10 @@ use crate::paths::RuntimePaths;
 use crate::shuangpin::ShuangpinProfile;
 use crate::types::{
     CandidateSource, CommandTableEntry, EnglishInputOptions, LocalInputMode, MentionEntry,
-    MixedExpressiveOptions, PluginCommand, QuickPhraseEntry, SchemeType, WordItem,
+    MixedExpressiveOptions, PersonalDictionaryKind, PluginCommand, QuickPhraseEntry, SchemeType,
+    WordItem,
 };
+use crate::user_dictionary::journal::{has_english_upsert, has_matching_user_weight};
 
 pub const MIXED_ENGLISH_LIMIT: usize = 5;
 pub const MODE_ENGLISH_LIMIT: usize = 1_000;
@@ -41,8 +46,12 @@ const SYMBOL_AMBIGUOUS_SLOT: usize = 3;
 const SYMBOL_UNANCHORED_SLOT: usize = 5;
 /// 混入 emoji 和颜文字所需的最短输入：它们按拼音查，一个字母能匹配的太多。九宫格按数字个数算，同样是 2。
 pub(crate) const MIXED_EXPRESSIVE_MINIMUM_INPUT: usize = 2;
+/// 26 键首屏最多放一行 emoji 或颜文字，余下的表达候选留到后面，避免占掉同音字的位置。
+const MIXED_FIRST_PAGE_EXPRESSIVE_LIMIT: usize = 1;
 /// 短候选列表直接线性找锚点，避免为索引表分配堆内存。
 const EXPRESSIVE_ANCHOR_LINEAR_LIMIT: usize = 64;
+/// 同一个候选词后每组最多保留一行表情，其他行移到列表末尾，避免表情连续占满首页。
+const MIXED_ANCHORED_RESULT_LIMIT: usize = 1;
 
 pub(crate) fn lowercase_prefix(raw: &str) -> Cow<'_, str> {
     if raw.bytes().all(|byte| byte.is_ascii_lowercase()) {
@@ -118,6 +127,16 @@ impl CandidateQueries {
         plugin_command_source(code, &self.plugin_commands)
     }
 
+    /// `/` 之后的输入属于内置剪贴板指令时返回 `(触发词, 关键字)`；用户自定义指令表优先。
+    pub fn clipboard_command_source<'a>(&self, code: &'a str) -> Option<(&'static str, &'a str)> {
+        clipboard_command_source(code, &self.command_table)
+    }
+
+    /// 内置 `/` 指令的标题，只在内置清单中查找。
+    pub fn builtin_command_title(&self, trigger: &str) -> Option<&'static str> {
+        builtin_command_title(trigger)
+    }
+
     /// `code`（`/` 之后的输入）已经完整打出了一条生效的 `extended` 插件指令的触发词。
     pub fn extended_plugin_trigger_typed(&self, code: &str) -> bool {
         crate::local::command::extended_trigger_typed(code, &self.plugin_commands)
@@ -126,6 +145,82 @@ impl CandidateQueries {
     /// 保留 K 模式能用的宿主短语行，丢弃其余。
     pub fn set_quick_phrase_table(&mut self, table: &[QuickPhraseEntry]) {
         self.quick_phrase_table = usable_quick_phrase_table(table);
+    }
+
+    pub(crate) fn quick_phrase_position(&self, code: &str, text: &str) -> Option<usize> {
+        let start = self
+            .quick_phrase_table
+            .partition_point(|entry| entry.key.as_str() < code);
+        self.quick_phrase_table[start..]
+            .iter()
+            .take_while(|entry| entry.key == code)
+            .find(|entry| entry.text == text)
+            .and_then(|entry| entry.position.map(usize::from))
+    }
+
+    /// 按码表位置摆放快捷短语；同一名次保留候选次序，空出来的名次就近收拢。
+    pub(crate) fn apply_quick_phrase_positions(
+        &self,
+        code: &str,
+        candidates: &mut Vec<WordItem>,
+        is_url_completion: impl Fn(&WordItem) -> bool,
+    ) {
+        if self.quick_phrase_table.is_empty() {
+            return;
+        }
+        let positioned = |row: &WordItem| {
+            if row.source == CandidateSource::QuickPhrase && row.fixed_position == 0 {
+                self.quick_phrase_position(code, &row.word)
+            } else {
+                None
+            }
+        };
+        if !candidates.iter().any(|row| positioned(row).is_some()) {
+            return;
+        }
+        let reserved = |row: &WordItem| {
+            row.fixed_position > 0
+                || row.source.takes_online_seat()
+                || row.source == CandidateSource::Contact
+                || is_url_completion(row)
+        };
+        let mut ordinary = Vec::new();
+        let mut positions = Vec::new();
+        let mut moved = Vec::new();
+        let mut visible_index = 0;
+        let mut slots: Vec<_> = candidates
+            .drain(..)
+            .enumerate()
+            .map(|(index, row)| {
+                // 云或 AI 的占位保留原座位，不占用用户看到的名次。
+                let visible_position = visible_index;
+                visible_index += usize::from(!row.source.is_placeholder_seat());
+                if reserved(&row) {
+                    return Some(row);
+                }
+                positions.push((index, visible_position));
+                if let Some(position) = positioned(&row) {
+                    moved.push((position - 1, row));
+                } else {
+                    ordinary.push(row);
+                }
+                None
+            })
+            .collect();
+        moved.sort_by_key(|(position, _)| *position);
+        let mut next = 0;
+        for (position, row) in moved {
+            let index = positions
+                .partition_point(|&(_, visible)| visible < position)
+                .max(next)
+                .min(ordinary.len());
+            ordinary.insert(index, row);
+            next = index + 1;
+        }
+        for ((index, _), row) in positions.into_iter().zip(ordinary) {
+            slots[index] = Some(row);
+        }
+        candidates.extend(slots.into_iter().flatten());
     }
 
     /// 普通组字的编码恰好是某条快捷短语的编码时，把短语并进候选：`slot` 为 `Some(n)` 时插在第 n 个计位候选之后（`quick_phrase_slots` 学下来的位置）；为 `None`（`quick_phrase_frequency` 关着或还没有学习记录）时按 `first_page_rows`（宿主每页候选数）落在首页尾部，规则见 [`default_quick_phrase_slot`]。只认整个编码，不按前缀匹配（见 [`query_exact_quick_phrases`]）。
@@ -155,9 +250,13 @@ impl CandidateQueries {
             })
             .collect();
         // v0.9.96 P0：没有快捷短语命中时绝不访问用户日志 SQLite（此前每键 open_journal 约 1.8ms）。
+        let unpositioned = phrases
+            .iter()
+            .filter(|row| self.quick_phrase_position(code, &row.word).is_none())
+            .count();
         let slot = slot
             .or_else(|| if phrases.is_empty() { None } else { slot_fallback() })
-            .or_else(|| default_quick_phrase_slot(candidates, phrases.len(), first_page_rows));
+            .or_else(|| default_quick_phrase_slot(candidates, unpositioned, first_page_rows));
         let Some(slot) = slot else {
             candidates.extend(phrases);
             return;
@@ -330,8 +429,11 @@ impl CandidateQueries {
             LocalInputMode::TemporaryEnglish => rows(self.temporary_english(code)),
             LocalInputMode::TemporaryJapanese => rows(engine_candidates.to_vec()),
             LocalInputMode::Expression => rows(query_expression(code)),
-            // 输入属于某条插件指令时，引擎不列任何行：插件的行由宿主问过插件之后写进会话的缓存，在那之前由兜底行顶着。
-            LocalInputMode::Command if self.plugin_command_source(code).is_some() => {
+            // 输入属于插件指令或内置剪贴板指令时，引擎不列内置表行：行由宿主查过之后写进会话缓存，在那之前由兜底行顶着。
+            LocalInputMode::Command
+                if self.plugin_command_source(code).is_some()
+                    || self.clipboard_command_source(code).is_some() =>
+            {
                 LocalQueryResult::default()
             }
             LocalInputMode::Command => rows(query_command(code, now, &self.command_table)),
@@ -372,7 +474,8 @@ impl CandidateQueries {
         candidates
     }
 
-    /// 英文、emoji、颜文字、符号和日文混输行混入拼音列表，规则见 `insert_mixed_rows_with_japanese`。英文第一行默认进 candidate_queries.cpp:101-195 的优先位置（首选之后）；只有达到 `minimum_prefix`、`english_may_lead` 为真、输入拆不成完整音节（全拼 `is_complete_pinyin_input`，双拼 `is_complete_input`），且去重后剩下的第一行英文正好就是整段输入时，它才占首位。这条规则从不比较英文和拼音的权重，两边不在一个尺度上（#1040、#1063）。`japanese` 是调用方已经判定要混入的那一行日文（见 `InputSession::mixed_japanese_row`），这里只决定它的位置。符号行（打拼音出符号）另要 `symbols_allowed`：调用方在光标前缀解码和辅助码激活时传假，这两种情况下整段输入不是用户打的名称。`first_page_rows` 是宿主的每页候选数，英文组在首页最多占到这一行（`EnglishInputOptions::first_page_count`）。`mixed_enabled` 是候选混输总开关（`SessionOptions::mixed_candidates`），为假时各分成员不查，列表原样返回。不是全拼、双拼，在本地模式或专用英文里，或者什么都没开时原样返回。
+    /// 英文、emoji、颜文字、符号和日文混输行混入拼音列表，规则见 `insert_mixed_rows_with_japanese`。英文第一行默认进 candidate_queries.cpp:101-195 的优先位置（首选之后）。`english_may_lead` 为真、输入拆不成完整音节，且去重后首个英文完全匹配整串时，达到 `minimum_prefix` 或已有个人权重的两到四字母词可以领先。英文和拼音的权重各用自己的尺度（#1040、#1063）。
+    /// `japanese` 是调用方判定要混入的一行日文。符号行另要 `symbols_allowed`，光标前缀解码和辅助码激活时传假。`first_page_rows` 是宿主每页的候选数，英文组最多占其中 `EnglishInputOptions::first_page_count` 行。关掉 `mixed_enabled`、离开全拼与双拼、或进入本地模式与专用英文时，原样返回候选。
     #[allow(clippy::too_many_arguments)]
     pub fn mixed(
         &mut self,
@@ -404,9 +507,7 @@ impl CandidateQueries {
             return candidates;
         }
 
-        let dbg = crate::hot::profile_mixed();
-        let qa = dbg.then(std::time::Instant::now);
-        let english_rows =
+        let mut english_rows =
             if english.mixed_candidates && prefix.bytes().all(|byte| byte.is_ascii_lowercase()) {
                 if prefix.len() >= english.minimum_prefix.max(4) {
                     self.english_dictionary()
@@ -422,7 +523,35 @@ impl CandidateQueries {
             } else {
                 Vec::new()
             };
-        let qb = dbg.then(std::time::Instant::now);
+        // 英文粗俗词和蔑称不领先（`offensive_placement`），只在把拼写打全时坐优先位置，与中文粗俗词打全拼写时只让出首选一致。2 到 4 个字母、又能整段切成完整音节的输入（na、ai、bole），英文词和中文争的是同一串字母，查出来的第一行英文不论权重都会坐到首选之后，所以这时还要常见（`english::takes_priority_slot`），用户自己加过或选过、拼写打全了的词除外（`takes_priority_slot_or_own`，只有这一行要查日志）。坐不上的照原来的先后接在列表末尾。
+        // 只有查到了英文才算音节完整性：双拼的判定每段要分配一次。下面的优先位置和领先都用这一个结果。
+        let whole_syllables =
+            !english_rows.is_empty() && spells_whole_syllables(prefix, scheme, self.profile);
+        let short_pinyin = (2..=4).contains(&prefix.len()) && whole_syllables;
+        let seats_without_journal = |row: &WordItem| {
+            if short_pinyin {
+                takes_priority_slot(row)
+            } else {
+                row.pinyin == prefix || !is_offensive_english(&row.word)
+            }
+        };
+        // 都坐得上（最常见的情况）时不分配、不查日志。
+        let english_tail = if english_rows.iter().all(seats_without_journal) {
+            Vec::new()
+        } else {
+            let journal = self.paths.user(assets::USER_JOURNAL);
+            let (seated, tail) = std::mem::take(&mut english_rows)
+                .into_iter()
+                .partition(|row| {
+                    seats_without_journal(row)
+                        || (short_pinyin
+                            && takes_priority_slot_or_own(row, |row| {
+                                row.pinyin == prefix && has_english_upsert(&journal, &row.pinyin)
+                            }))
+                });
+            english_rows = seated;
+            tail
+        };
         let shuangpin = self.profile;
         let long_enough = prefix.len() >= MIXED_EXPRESSIVE_MINIMUM_INPUT;
         let (emoji_rows, kaomoji_rows) =
@@ -442,25 +571,29 @@ impl CandidateQueries {
             } else {
                 (Vec::new(), Vec::new())
             };
-        let qc = dbg.then(std::time::Instant::now);
         let symbol_rows = if expressive.symbol_candidates && symbols_allowed && long_enough {
             query_mixed_symbols(prefix, scheme, shuangpin)
         } else {
             Vec::new()
         };
-        let qd = dbg.then(std::time::Instant::now);
-        if let (true, Some(qa), Some(qb), Some(qc), Some(qd)) = (dbg, qa, qb, qc, qd) {
-            if (qd - qa).as_micros() > 500 {
-                eprintln!("mixed_sub prefix={} en={}us emoji={}us sym={}us en_n={} em_n={} ka_n={} sym_n={}", prefix, (qb-qa).as_micros(), (qc-qb).as_micros(), (qd-qc).as_micros(), english_rows.len(), emoji_rows.len(), kaomoji_rows.len(), symbol_rows.len());
-            }
-        }
-        // 只有查到了英文才算音节完整性：双拼的判定每段要分配一次。
+        // 短完整词已有个人权重时也允许领先。每次查询只核对取出的同一条显示形式。
         let english_lead = (english_may_lead
-            && prefix.len() >= english.minimum_prefix
-            && !english_rows.is_empty()
-            && !spells_whole_syllables(prefix, scheme, self.profile))
+            && !whole_syllables
+            && english_rows.first().is_some_and(|row| {
+                !is_offensive_english(&row.word)
+                    && (prefix.len() >= english.minimum_prefix
+                        || (!candidates.is_empty()
+                            && (2..=4).contains(&prefix.len())
+                            && has_matching_user_weight(
+                                &self.paths.user(assets::USER_JOURNAL),
+                                PersonalDictionaryKind::English,
+                                &row.pinyin,
+                                &row.word,
+                                row.weight,
+                            )))
+            }))
         .then_some(prefix);
-        insert_mixed_rows_with_japanese(
+        let mut candidates = insert_mixed_rows_with_japanese(
             candidates,
             english_rows,
             emoji_rows,
@@ -470,7 +603,13 @@ impl CandidateQueries {
             japanese,
             english.first_page_count,
             first_page_rows,
-        )
+        );
+        for row in english_tail {
+            if !candidates.iter().any(|item| item.word == row.word) {
+                candidates.push(row);
+            }
+        }
+        candidates
     }
 }
 
@@ -663,7 +802,7 @@ fn insert_mixed_rows_with_japanese(
         candidates.splice(seat + 1..seat + 1, extra);
         candidates.extend(english);
     }
-    anchor_expressive_rows(&mut candidates, emoji, kaomoji);
+    anchor_expressive_rows(&mut candidates, emoji, kaomoji, first_page_rows);
     place_symbol_rows(&mut candidates, symbols);
     candidates
 }
@@ -737,7 +876,7 @@ fn place_symbol_rows(list: &mut Vec<WordItem>, mut symbols: Vec<SymbolRow>) {
 
 /// 混排的 emoji、颜文字和符号行（来源 `Emoji`、`Kaomoji`）总跟在一个词后面，混排时不占首位；但混排之后列表还会变：只出单字筛掉了多字的名称词，固定位置把名称词挪到了后面，接在它后面的行就顶到了首位，空格会直接上屏它（W#842）。这一步在列表定型后补救：首位是这些行时，把后面第一个能挪的词提到首位，它前面的这些行各往后挪一位，填上它空出来的位置。
 ///
-/// 能挪的词是没有固定位置、也不坐在线座位（云候选、AI）的行，前面夹着的固定词和在线行原地不动；没有这样的词时退而取第一个词。整个列表都是这些行时不动。
+/// 能挪的词是没有固定位置、也不坐在线座位（云候选、AI）的行，前面夹着的固定词和在线行原地不动；没有这样的词时退而取第一个普通词（固定位置的词也算），仍然不碰在线行（占位席位不能被选中，Windows 候选窗也不画它，见 #11896）。整个列表都是这些行、或只剩在线行时不动。
 pub(crate) fn keep_expressive_rows_off_the_lead(list: &mut [WordItem]) {
     let expressive = |item: &WordItem| {
         matches!(
@@ -753,7 +892,12 @@ pub(crate) fn keep_expressive_rows_off_the_lead(list: &mut [WordItem]) {
         .position(|item| {
             !expressive(item) && item.fixed_position == 0 && !item.source.takes_online_seat()
         })
-        .or_else(|| list.iter().position(|item| !expressive(item)))
+        .or_else(|| {
+            // 没有能挪的词时退而取第一个非表情行；在线行（云候选、AI 行和它们的占位席位）仍然原地不动。
+            // 占位席位不是词，也选不中，Windows 候选窗还不画它，把它提到首位会让整页一个高亮行也没有（#11896）。
+            list.iter()
+                .position(|item| !expressive(item) && !item.source.takes_online_seat())
+        })
     else {
         return;
     };
@@ -802,16 +946,19 @@ fn priority_slot(candidates: &[WordItem]) -> usize {
     (1 + usize::from(has_cloud)).min(candidates.len())
 }
 
-/// 一行 emoji 或颜文字的某个关键词正好是某个候选词时，紧接在第一个这样的候选后面；同一个词后面的几行 emoji 在颜文字前，各自按查询的先后。它总跟在一个词后面，所以不会占首选。接不上任何候选的行每组只留前 `MIXED_RESULT_LIMIT` 行，emoji 在前，排在列表末尾。只对插入前的行找词，混入的行不互相接。容量由调用方预留；有关键词时为候选词的有序索引分配一次。
+/// 一行 emoji 或颜文字的某个关键词正好是某个候选词时，紧接在第一个这样的候选后面；同一个词后每组只保留一行，其余行按查询顺序排到末尾，避免表情连续挤占首页。它总跟在一个词后面，所以不会占首选。接不上任何候选的行每组只留前 `MIXED_RESULT_LIMIT` 行，emoji 在前，排在列表末尾。只对插入前的行找词，混入的行不互相接。容量由调用方预留；有关键词时为候选词的有序索引分配一次。
 fn anchor_expressive_rows(
     list: &mut Vec<WordItem>,
     mut emoji: Vec<ExpressiveRow>,
     mut kaomoji: Vec<ExpressiveRow>,
+    first_page_rows: usize,
 ) {
     // （接在第几行后面，组，组内第几行），按字典序排好就是插入的先后。
     let mut anchored = [(0_usize, 0_usize, 0_usize); MIXED_FETCH_LIMIT * 2];
     let mut anchored_length = 0;
     let mut placed = [0_u64; 2];
+    let mut anchored_slots = [(0_usize, 0_usize); MIXED_FETCH_LIMIT * 2];
+    let mut anchored_slots_length = 0;
     let any_keywords = emoji
         .iter()
         .chain(kaomoji.iter())
@@ -827,9 +974,20 @@ fn anchor_expressive_rows(
                         .filter_map(first_position)
                         .min();
                     if let Some(anchor) = anchor {
+                        let already_placed = anchored_slots[..anchored_slots_length]
+                            .iter()
+                            .filter(|&&(known_group, known_anchor)| {
+                                known_group == group && known_anchor == anchor
+                            })
+                            .count()
+                            >= MIXED_ANCHORED_RESULT_LIMIT;
+                        if already_placed {
+                            continue;
+                        }
                         anchored[anchored_length] = (anchor, group, index);
                         anchored_length += 1;
-                        placed[group] |= 1 << index;
+                        anchored_slots[anchored_slots_length] = (group, anchor);
+                        anchored_slots_length += 1;
                     }
                 }
             }
@@ -838,8 +996,36 @@ fn anchor_expressive_rows(
     }
     let anchored = &mut anchored[..anchored_length];
     anchored.sort_unstable();
+    let mut selected = [(0_usize, 0_usize, 0_usize); MIXED_FETCH_LIMIT * 2];
+    let mut selected_length = 0;
+    let mut inserted_before = 0;
+    let enforce_first_page_limit = first_page_rows > 0 && list.len() >= first_page_rows;
+    let mut first_page_expressive = list
+        .iter()
+        .take(first_page_rows)
+        .filter(|item| {
+            matches!(
+                item.source,
+                CandidateSource::Emoji | CandidateSource::Kaomoji
+            )
+        })
+        .count();
+    for &(anchor, group, index) in anchored.iter() {
+        let position = anchor + 1 + inserted_before;
+        let in_first_page = enforce_first_page_limit && position < first_page_rows;
+        if in_first_page && first_page_expressive >= MIXED_FIRST_PAGE_EXPRESSIVE_LIMIT {
+            continue;
+        }
+        selected[selected_length] = (anchor, group, index);
+        selected_length += 1;
+        inserted_before += 1;
+        placed[group] |= 1 << index;
+        if in_first_page {
+            first_page_expressive += 1;
+        }
+    }
     // 从后往前插：后面的插入不移动前面的锚点；同一个锚点倒着插，插完正好是要的先后。
-    for &(anchor, group, index) in anchored.iter().rev() {
+    for &(anchor, group, index) in selected[..selected_length].iter().rev() {
         let rows = if group == 0 { &mut emoji } else { &mut kaomoji };
         list.insert(anchor + 1, std::mem::take(&mut rows[index].item));
     }
@@ -1148,12 +1334,12 @@ mod tests {
             vec![
                 "开心",
                 "😄",
-                "😆",
                 "(^_^)",
                 "凯",
                 "害羞",
                 "😊",
                 "(*/ω＼*)",
+                "😆",
                 "(T_T)"
             ]
         );
@@ -1170,6 +1356,53 @@ mod tests {
             None,
         );
         assert_eq!(words(&merged), vec!["开心", "😄", "开心", "(^_^)"]);
+    }
+
+    #[test]
+    fn anchored_expressive_rows_do_not_crowd_later_words() {
+        let candidates = vec![
+            row("有", CandidateSource::Database),
+            row("由", CandidateSource::Database),
+            row("又", CandidateSource::Database),
+            row("游", CandidateSource::Database),
+        ];
+        let emoji = (0..6)
+            .map(|index| depicting(&format!("表情{index}"), CandidateSource::Emoji, "有"))
+            .collect();
+        let merged = insert_mixed_rows(candidates, Vec::new(), emoji, Vec::new(), None);
+        assert_eq!(
+            words(&merged),
+            vec!["有", "表情0", "由", "又", "游", "表情1", "表情2", "表情3"]
+        );
+    }
+
+    #[test]
+    fn mixed_expressive_rows_leave_only_one_on_the_first_page() {
+        let candidates = (0..6)
+            .map(|index| row(&format!("候选{index}"), CandidateSource::Database))
+            .collect();
+        let emoji = vec![
+            depicting("😀", CandidateSource::Emoji, "候选0"),
+            depicting("😁", CandidateSource::Emoji, "候选1"),
+        ];
+        let kaomoji = vec![depicting("(^_^)", CandidateSource::Kaomoji, "候选2")];
+        let merged = insert_mixed_rows_with_japanese(
+            candidates,
+            Vec::new(),
+            emoji,
+            kaomoji,
+            Vec::new(),
+            None,
+            None,
+            1,
+            6,
+        );
+        assert_eq!(
+            words(&merged),
+            vec![
+                "候选0", "😀", "候选1", "候选2", "候选3", "候选4", "候选5", "😁", "(^_^)"
+            ]
+        );
     }
 
     #[test]
@@ -2348,6 +2581,34 @@ mod tests {
         let mut list = vec![row(">", CandidateSource::Emoji), fixed];
         keep_expressive_rows_off_the_lead(&mut list);
         assert_eq!(words(&list), vec!["大于", ">"]);
+    }
+
+    /// #11896：拆不成音节的输入（`gi`、`wi`）只剩 emoji 行，云候选开着时引擎在第二格留一个占位席位。席位和 AI 行都不是词，也不能被选中；退而取第一个词的那一步以前会把席位提到首位，而 Windows 候选窗不画这一行，于是整页一个高亮行也没有（`Invalid candidate highlight`），Server 在输入队列上停机。没有可挪的词时就留在原样。
+    #[test]
+    fn online_seats_never_take_the_lead_from_expressive_rows() {
+        for seat in [
+            CandidateSource::CloudPending,
+            CandidateSource::AiPending,
+            CandidateSource::CloudSuggestion,
+            CandidateSource::AiSuggestion,
+        ] {
+            let mut list = vec![
+                row("🎁", CandidateSource::Emoji),
+                row("☁", seat),
+                row("🧡", CandidateSource::Emoji),
+            ];
+            keep_expressive_rows_off_the_lead(&mut list);
+            assert_eq!(words(&list), vec!["🎁", "☁", "🧡"], "{seat:?}");
+        }
+        // 席位前面没有词、后面有词时，提到首位的仍是那个词，席位跟着表情行往后挪。
+        let mut list = vec![
+            row("🎁", CandidateSource::Emoji),
+            row("☁", CandidateSource::CloudPending),
+            row("鸡", CandidateSource::Database),
+            row("🧡", CandidateSource::Emoji),
+        ];
+        keep_expressive_rows_off_the_lead(&mut list);
+        assert_eq!(words(&list), vec!["鸡", "☁", "🎁", "🧡"]);
     }
 
     #[test]

@@ -82,10 +82,10 @@ version = "0.4"
 version = "0.2"
 
 [dependencies.lru]
-version = "0.18"
+version = "0.19"
 
 [dependencies.lunar-lite]
-version = "0.1"
+version = "2"
 
 [dependencies.memmap2]
 version = "0.9"
@@ -98,7 +98,7 @@ version = "0.9.0"
 default-features = false
 
 [dependencies.rusqlite]
-version = "0.40"
+version = "0.43"
 features = [
     "bundled",
     "backup",
@@ -137,7 +137,7 @@ version = "=0.8.0"
 version = "=5.0.0"
 
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies.rusqlite]
-version = "0.40"
+version = "0.43"
 features = [
     "bundled",
     "backup",

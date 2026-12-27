@@ -76,6 +76,34 @@ pub fn open_read_only(path: &Path) -> Result<LanguageDictionary> {
 }
 
 impl LanguageDictionary {
+    /// 按完整读音的后继音节范围查长词，再核对已上屏词的词面。返回长词的完整读音与原文。
+    pub(crate) fn next_words(
+        &self,
+        key: &str,
+        word: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::dictionary::DictRow>> {
+        if key.is_empty() || word.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let lower = format!("{key} ");
+        let upper = format!("{key}!");
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = self.connection.prepare_cached(
+            "SELECT MIN(key), text, MAX(weight) FROM entries
+             WHERE key >= ?1 AND key < ?2 AND substr(text, 1, length(?3)) = ?3 AND text <> ?3
+             GROUP BY text ORDER BY MAX(weight) DESC, text LIMIT ?4",
+        )?;
+        let rows = statement.query_map((&lower, &upper, word, limit), |row| {
+            Ok(crate::dictionary::DictRow {
+                key: row.get(0)?,
+                value: row.get(1)?,
+                weight: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// 浏览全部词条，或按编码前缀、词条文字筛选后分页；`instr` 按字面处理通配符。
     pub(crate) fn browse(
         &self,
@@ -147,6 +175,20 @@ impl LanguageDictionary {
         }
         result.truncate(length);
         Ok(())
+    }
+
+    /// `key` 下有没有 `text` 这一行。用 `lookup_into` 那条已经缓存的语句逐行比文字，不复制行：粤语选词上屏时调用，那条路有分配上限（`selecting_a_cantonese_candidate_does_not_clone_the_full_row`）。
+    pub fn contains(&self, key: &str, text: &str) -> Result<bool> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT text, weight FROM entries WHERE key = ?1 ORDER BY weight DESC, text ASC LIMIT ?2",
+        )?;
+        let mut rows = statement.query((key, i64::MAX))?;
+        while let Some(row) = rows.next()? {
+            if row.get_ref(0)?.as_str().is_ok_and(|stored| stored == text) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether `syllable` is in the scheme's syllable inventory.
@@ -476,7 +518,7 @@ fn push_glob_literal(glob: &mut String, text: &str) {
 }
 
 /// `key` 的每个音节是否都是对应位置允许的读音，且音节数与位置数相同。
-fn key_matches(key: &str, positions: &[&[String]]) -> bool {
+pub(crate) fn key_matches(key: &str, positions: &[&[String]]) -> bool {
     let mut syllables = key.split(' ');
     positions.iter().all(|readings| {
         syllables

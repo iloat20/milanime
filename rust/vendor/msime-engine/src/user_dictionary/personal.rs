@@ -41,6 +41,12 @@ pub const INVALID_WUBI_CODE: &str = "Wubi codes contain one to four letters";
 pub const INVALID_QUICK_PHRASE_CODE: &str =
     "Quick-phrase codes contain one to 32 letters or digits";
 pub const INVALID_ENGLISH_CODE: &str = "English codes contain letters, hyphens and apostrophes";
+pub const INVALID_CANTONESE_CODE: &str =
+    "Use Jyutping syllables separated by spaces or apostrophes";
+pub const CANTONESE_SYLLABLE_COUNT_MISMATCH: &str =
+    "Each character must have one Jyutping syllable (maximum 64)";
+/// 最长的粤拼音节（`gwaang`）六个字母；多留两个，只挡明显不是音节的长串。
+const MAX_JYUTPING_SYLLABLE_LETTERS: usize = 8;
 
 // ---- Edits, pages and lookups (J:1792-2317); `bundled` shares them ----
 pub(super) const INVALID_REQUEST_ID: &str = "Invalid personal dictionary request ID";
@@ -64,14 +70,14 @@ pub(super) const STORAGE_UNAVAILABLE: &str = "Cannot access personal dictionary 
 pub(super) const INVALID_PAGE: &str = "Invalid personal dictionary page";
 pub(super) const DICTIONARY_NOT_READ: &str = "Cannot read personal dictionary";
 pub(super) const PAGE_READ_UNFINISHED: &str = "Cannot finish reading personal dictionary";
-/// 没有 `msime-pinyin.db` 的代次（方案集合不读它）只收英文词：拼音、五笔和快捷短语都写在 `msime-pinyin.db` 里。
+/// 没有 `msime-pinyin.db` 的代次（方案集合不读它）只收英文词和粤语词：拼音、五笔和快捷短语都写在 `msime-pinyin.db` 里。
 pub(super) const NO_CHINESE_DICTIONARY: &str =
     "This input method has no Chinese dictionary; only English words can be edited";
 /// 既没有 `msime-pinyin.db` 也没有 `msime-english.db` 的代次（方案集合两者都不要求，资源目录也没带英文库）什么词也存不下。
 pub(super) const NO_ENGLISH_DICTIONARY: &str =
     "This input method has no English dictionary; no words can be edited";
 
-/// 代次里有没有 `msime-pinyin.db`。不分方案集合的入口（[`edit_personal_dictionary`]、[`personal_dictionary_entries`]、`edit_bundled_dictionary_entry`）按代次实际准备出的内容决定：方案集合不读主库时代次里没有它（`prepare_runtime_paths_for`），这时只有英文词能编辑、列出。
+/// 代次里有没有 `msime-pinyin.db`。不分方案集合的入口（[`edit_personal_dictionary`]、[`personal_dictionary_entries`]、`edit_bundled_dictionary_entry`）按代次实际准备出的内容决定：方案集合不读主库时代次里没有它（`prepare_runtime_paths_for`），这时只有英文词和粤语词能编辑、列出。
 pub(super) fn generation_has_main_dictionary(paths: &RuntimePaths) -> bool {
     paths.dictionary(assets::MAIN_DICTIONARY).is_file()
 }
@@ -86,22 +92,22 @@ pub struct PersonalDictionaryPage {
 pub fn validate_personal_dictionary_entry(
     entry: &PersonalDictionaryEntry,
 ) -> Result<PersonalDictionaryEntry> {
-    validate_entry(entry, MAX_ENTRY_WEIGHT)
+    validate_entry(entry, 1..=MAX_ENTRY_WEIGHT)
 }
 
-/// The same checks for a row being edited or removed. It is one the list returned and is matched exactly against the journal, and English frequency learning lifts a user's own word past `MAX_ENTRY_WEIGHT` without a ceiling (J:1027-1031), so only the floor applies to its weight. The reference refused such a row (personal_dictionary.cpp:11-12), which left it impossible to edit or remove.
+/// The same checks for a row being edited or removed. It is one the list returned and is matched exactly against the journal, so its weight is held only to what the store can hold, not to the range a new entry must fall in. English frequency learning lifts a user's own word past `MAX_ENTRY_WEIGHT` without a ceiling (J:1027-1031), and a wubi word derived from the user's pinyin word ranks below the rows already on its code and can be stored at weight 0 (`wubi_learning::learn`); no writer stores a negative weight. The reference refused such rows (personal_dictionary.cpp:11-12), which left them impossible to edit or remove.
 pub(crate) fn validate_existing_entry(
     entry: &PersonalDictionaryEntry,
 ) -> Result<PersonalDictionaryEntry> {
-    validate_entry(entry, i64::MAX)
+    validate_entry(entry, 0..=i64::MAX)
 }
 
 fn validate_entry(
     entry: &PersonalDictionaryEntry,
-    max_weight: i64,
+    weights: std::ops::RangeInclusive<i64>,
 ) -> Result<PersonalDictionaryEntry> {
     let invalid = |message: &str| Err(EngineError::invalid(message));
-    if !(1..=max_weight).contains(&entry.weight) {
+    if !weights.contains(&entry.weight) {
         return invalid(WEIGHT_OUT_OF_RANGE);
     }
     if entry.key.is_empty()
@@ -137,7 +143,9 @@ fn validate_entry(
                 return invalid(SYLLABLE_COUNT_MISMATCH);
             }
         }
-        PersonalDictionaryKind::Wubi | PersonalDictionaryKind::Wubi98 => {
+        PersonalDictionaryKind::Wubi
+        | PersonalDictionaryKind::Wubi98
+        | PersonalDictionaryKind::WubiXsj => {
             if key.len() > 4 || !key.bytes().all(letters) {
                 return invalid(INVALID_WUBI_CODE);
             }
@@ -161,6 +169,16 @@ fn validate_entry(
                 return invalid(INVALID_ENGLISH_CODE);
             }
         }
+        PersonalDictionaryKind::Cantonese => {
+            let Some(syllables) = jyutping_key(&key) else {
+                return invalid(INVALID_CANTONESE_CODE);
+            };
+            let count = syllables.split(' ').count();
+            if count > MAX_PINYIN_SYLLABLES || count != entry.value.chars().count() {
+                return invalid(CANTONESE_SYLLABLE_COUNT_MISMATCH);
+            }
+            key = syllables;
+        }
     }
     Ok(PersonalDictionaryEntry {
         kind: entry.kind,
@@ -170,11 +188,34 @@ fn validate_entry(
     })
 }
 
+/// 粤语编码收成 `msime-cantonese.db` 的键：音节之间的空格或 `'`（连续几个算一个）换成单个空格，每个音节末尾的声调数字 1–6 去掉（`nei5 hou2` 存成 `nei hou`），粤语方案的编码本来就不带声调。音节只能是小写字母；首尾的分隔符忽略。这里只查写法，不查音节表：音节表在 `msime-cantonese.db` 里，没装粤语词库时也要能加词。
+fn jyutping_key(key: &str) -> Option<String> {
+    let mut normalized = String::with_capacity(key.len());
+    for part in key.split([' ', '\'']).filter(|part| !part.is_empty()) {
+        let letters = match part.as_bytes() {
+            [rest @ .., b'1'..=b'6'] => rest,
+            bytes => bytes,
+        };
+        if letters.is_empty()
+            || letters.len() > MAX_JYUTPING_SYLLABLE_LETTERS
+            || !letters.iter().all(u8::is_ascii_lowercase)
+        {
+            return None;
+        }
+        if !normalized.is_empty() {
+            normalized.push(' ');
+        }
+        // 上面只放过 ASCII 小写字母。
+        normalized.push_str(std::str::from_utf8(letters).ok()?);
+    }
+    (!normalized.is_empty()).then_some(normalized)
+}
+
 /// Add (`previous = None`), remove (`replacement = None`) or replace, in one attached transaction with its receipt. `previous` must still be user-inserted with the same weight. A request id (1..=128 of `[A-Za-z0-9_-]`) makes a retry of the same edit a no-op and a reuse for different content a failure.
 ///
 /// An empty request id edits without a receipt, as the reference allowed.
 ///
-/// 自己取独占的维护租约（`DictionaryAccess::try_maintenance`）：还有会话或别的维护持着租约时以 `Busy`（`DICTIONARY_MAINTENANCE_BUSY`）失败，什么也不写。不合法的改动在取租约之前就报出来。代次里没有 `msime-pinyin.db`（方案集合不读它）时只能编辑英文词，规则同 `edit_personal_dictionary_with`。
+/// 自己取独占的维护租约（`DictionaryAccess::try_maintenance`）：还有会话或别的维护持着租约时以 `Busy`（`DICTIONARY_MAINTENANCE_BUSY`）失败，什么也不写。不合法的改动在取租约之前就报出来。代次里没有 `msime-pinyin.db`（方案集合不读它）时只能编辑英文词和粤语词，规则同 `edit_personal_dictionary_with`。
 pub fn edit_personal_dictionary(
     paths: &RuntimePaths,
     previous: Option<&PersonalDictionaryEntry>,
@@ -195,7 +236,7 @@ pub(super) fn maintenance(paths: &RuntimePaths) -> Result<crate::access::Diction
     })
 }
 
-/// [`edit_personal_dictionary`]，`main_dictionary` 说明代次里有没有 `msime-pinyin.db`（`SchemeSet::reads_main_dictionary`）。没有时只能编辑英文词，其余种类的增删改都以 `NO_CHINESE_DICTIONARY` 失败，什么也不写；代次里连 `msime-english.db` 也没有时，英文词以 `NO_ENGLISH_DICTIONARY` 失败。不取维护租约，调用方（host 门面背后的 host-api）已经持有。
+/// [`edit_personal_dictionary`]，`main_dictionary` 说明代次里有没有 `msime-pinyin.db`（`SchemeSet::reads_main_dictionary`）。没有时只能编辑英文词和粤语词，其余种类的增删改都以 `NO_CHINESE_DICTIONARY` 失败，什么也不写；代次里连 `msime-english.db` 也没有时，编辑连接建不起来，英文词和粤语词都以 `NO_ENGLISH_DICTIONARY` 失败。不取维护租约，调用方（host 门面背后的 host-api）已经持有。
 pub fn edit_personal_dictionary_with(
     paths: &RuntimePaths,
     main_dictionary: bool,
@@ -212,8 +253,13 @@ pub fn edit_personal_dictionary_with(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| failed(EDIT_NOT_BEGUN))?;
-    let applied =
-        apply_normalized_edit(&transaction, old.as_ref(), new.as_ref(), request_id, false)?;
+    let applied = apply_normalized_edit(
+        &transaction,
+        old.as_ref(),
+        new.as_ref(),
+        request_id,
+        DictionaryInsertPolicy::Replace,
+    )?;
     transaction
         .commit()
         .map_err(|_| failed(EDIT_NOT_COMMITTED))?;
@@ -234,11 +280,18 @@ pub struct PersonalDictionaryEdit<'a> {
     pub previous: Option<&'a PersonalDictionaryEntry>,
     pub replacement: Option<&'a PersonalDictionaryEntry>,
     pub request_id: &'a str,
-    /// 集合新增不能覆盖用户原有词；先核对本请求的回执，再判断既有行。
-    pub preserve_existing: bool,
+    pub insert_policy: DictionaryInsertPolicy,
 }
 
-/// 批量编辑对一项的处理结果，既有用户词归集合管理层记录保护。
+/// 只有无旧行的新增才使用此策略。先核对本请求的回执，再判断既有行。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DictionaryInsertPolicy {
+    Replace,
+    KeepPersonal,
+    KeepPersonalAndBundled,
+}
+
+/// 批量编辑项已写入，或按新增策略保留了既有词条。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PersonalDictionaryApplied {
     Written,
@@ -271,6 +324,62 @@ pub fn edit_personal_dictionary_collection_batch_with(
         edits,
         MAX_COLLECTION_IMPORT_BATCH,
     )
+}
+
+/// 在同一个维护事务中删除所有用户快捷短语。
+///
+/// 逐条调用编辑接口会让一次清空暴露为许多独立提交，任意中途失败都会留下半个词库。
+/// 这里先在事务内读出用户行，再复用单条删除的日志和回执逻辑；任何一行失败都会回滚整次清空。
+pub fn clear_quick_phrases_with(paths: &RuntimePaths, main_dictionary: bool) -> Result<usize> {
+    paths.validate().map_err(|_| failed(STORAGE_UNAVAILABLE))?;
+    let journal = paths.user(assets::USER_JOURNAL);
+    let mut connection = open_edit_connection(paths, main_dictionary)?;
+    flush_journal(&journal).map_err(|_| failed(CONTEXT_NOT_WRITTEN))?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| failed(EDIT_NOT_BEGUN))?;
+
+    let entries = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT key,value,weight FROM personal_journal.user_dictionary_operations \
+                 WHERE dictionary='quick' AND operation='upsert' AND user_inserted=1",
+            )
+            .map_err(|_| failed(DICTIONARY_NOT_READ))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(PersonalDictionaryEntry {
+                    kind: PersonalDictionaryKind::QuickPhrase,
+                    key: row.get(0)?,
+                    value: row.get(1)?,
+                    weight: row.get(2)?,
+                })
+            })
+            .map_err(|_| failed(DICTIONARY_NOT_READ))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|_| failed(DICTIONARY_NOT_READ))?
+    };
+
+    let mut forgotten = Vec::new();
+    for entry in &entries {
+        let applied = apply_normalized_edit(
+            &transaction,
+            Some(entry),
+            None,
+            "",
+            DictionaryInsertPolicy::Replace,
+        )?;
+        if let Some(removed) = applied.forgotten {
+            forgotten.extend(removed);
+        }
+    }
+    transaction
+        .commit()
+        .map_err(|_| failed(EDIT_NOT_COMMITTED))?;
+    if !forgotten.is_empty() {
+        forget_journal_rows(&journal, &forgotten);
+    }
+    Ok(entries.len())
 }
 
 fn edit_personal_dictionary_batch_with_limit(
@@ -315,7 +424,7 @@ fn edit_personal_dictionary_batch_with_limit(
             old.as_ref(),
             new.as_ref(),
             edit.request_id,
-            edit.preserve_existing,
+            edit.insert_policy,
         );
         // RAISE(ROLLBACK) 或存储故障可能已经撤销外层事务，不能再开启保存点并误报前面的项成功。
         if savepoint.is_autocommit() {
@@ -374,7 +483,7 @@ fn normalize_edit(
         && [old.as_ref(), new.as_ref()]
             .into_iter()
             .flatten()
-            .any(|entry| entry.kind != PersonalDictionaryKind::English)
+            .any(|entry| !entry.kind.stored_without_main_dictionary())
     {
         return Err(failed(NO_CHINESE_DICTIONARY));
     }
@@ -387,7 +496,7 @@ fn apply_normalized_edit(
     old: Option<&PersonalDictionaryEntry>,
     new: Option<&PersonalDictionaryEntry>,
     request_id: &str,
-    preserve_existing: bool,
+    insert_policy: DictionaryInsertPolicy,
 ) -> Result<AppliedEdit> {
     let payload = if request_id.is_empty() {
         String::new()
@@ -412,13 +521,16 @@ fn apply_normalized_edit(
         }
         payload
     };
-    if preserve_existing && old.is_none() {
+    if insert_policy != DictionaryInsertPolicy::Replace && old.is_none() {
         if let Some(new) = new {
             let present = transaction.query_row(
                 "SELECT 1 FROM personal_journal.user_dictionary_operations WHERE dictionary=?1 AND key=?2 AND value=?3 AND operation='upsert' AND user_inserted=1",
                 params![new.kind.journal_name(), new.key, new.value], |_| Ok(()),
             ).optional().map_err(|_| failed(DICTIONARY_NOT_READ))?;
-            if present.is_some() || bundled_entry_present(transaction, new)? {
+            if present.is_some()
+                || (insert_policy == DictionaryInsertPolicy::KeepPersonalAndBundled
+                    && bundled_entry_present(transaction, new)?)
+            {
                 if !request_id.is_empty() {
                     let receipt_payload = format!("{ALREADY_PRESENT_RECEIPT_PREFIX}{payload}");
                     save_receipt(transaction, request_id, &receipt_payload)?;
@@ -483,7 +595,9 @@ fn bundled_entry_present(connection: &Connection, entry: &PersonalDictionaryEntr
             };
             ("main", table, "key", "value")
         }
-        PersonalDictionaryKind::Wubi | PersonalDictionaryKind::Wubi98 => {
+        PersonalDictionaryKind::Wubi
+        | PersonalDictionaryKind::Wubi98
+        | PersonalDictionaryKind::WubiXsj => {
             let Some(table) = entry.kind.wubi_table() else {
                 return Ok(false);
             };
@@ -496,6 +610,8 @@ fn bundled_entry_present(connection: &Connection, entry: &PersonalDictionaryEntr
             "word",
             "display",
         ),
+        // 粤语的发布词在只读的 `msime-cantonese.db` 里，编辑连接上没有它；同一个词再加一遍只是多一行，方案出候选时按词去重。
+        PersonalDictionaryKind::Cantonese => return Ok(false),
     };
     let table_exists = connection
         .query_row(
@@ -540,7 +656,7 @@ pub fn personal_dictionary_entries(
     )
 }
 
-/// [`personal_dictionary_entries`]，`main_dictionary` 为假（代次里没有 `msime-pinyin.db`）时只列英文词：别的种类的行（例如从别的版本恢复来的快照）在这里既用不上也改不了，所以不列出。
+/// [`personal_dictionary_entries`]，`main_dictionary` 为假（代次里没有 `msime-pinyin.db`）时只列英文词和粤语词：别的种类的行（例如从别的版本恢复来的快照）在这里既用不上也改不了，所以不列出。
 pub fn personal_dictionary_entries_with(
     paths: &RuntimePaths,
     main_dictionary: bool,
@@ -618,9 +734,9 @@ fn read_personal_dictionary_page(
     let connection = open_database(&journal, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|_| failed(DICTIONARY_NOT_READ))?;
     let sql = if kind.is_some() {
-        "SELECT dictionary,key,value,weight FROM user_dictionary_operations WHERE operation='upsert' AND (user_inserted=1 OR (?3 AND dictionary='pinyin')) AND NOT (?3 AND ?5 AND dictionary='pinyin' AND length(value)<=1) AND (?4 OR dictionary='english') AND dictionary=?6 ORDER BY dictionary,key,value LIMIT ?1 OFFSET ?2"
+        "SELECT dictionary,key,value,weight FROM user_dictionary_operations WHERE operation='upsert' AND (user_inserted=1 OR (?3 AND dictionary='pinyin')) AND NOT (?3 AND ?5 AND dictionary='pinyin' AND length(value)<=1) AND (?4 OR dictionary IN ('english','cantonese')) AND dictionary=?6 ORDER BY dictionary,key,value LIMIT ?1 OFFSET ?2"
     } else {
-        "SELECT dictionary,key,value,weight FROM user_dictionary_operations WHERE operation='upsert' AND (user_inserted=1 OR (?3 AND dictionary='pinyin')) AND NOT (?3 AND ?5 AND dictionary='pinyin' AND length(value)<=1) AND (?4 OR dictionary='english') ORDER BY dictionary,key,value LIMIT ?1 OFFSET ?2"
+        "SELECT dictionary,key,value,weight FROM user_dictionary_operations WHERE operation='upsert' AND (user_inserted=1 OR (?3 AND dictionary='pinyin')) AND NOT (?3 AND ?5 AND dictionary='pinyin' AND length(value)<=1) AND (?4 OR dictionary IN ('english','cantonese')) ORDER BY dictionary,key,value LIMIT ?1 OFFSET ?2"
     };
     let mut statement = connection
         .prepare(sql)
@@ -779,7 +895,9 @@ fn apply_personal_edit(
         PersonalDictionaryKind::Pinyin => {
             apply_pinyin(connection, key_bytes, value_bytes, remove, weight)?
         }
-        PersonalDictionaryKind::Wubi | PersonalDictionaryKind::Wubi98 => apply_simple(
+        PersonalDictionaryKind::Wubi
+        | PersonalDictionaryKind::Wubi98
+        | PersonalDictionaryKind::WubiXsj => apply_simple(
             connection,
             entry.kind.wubi_table().unwrap_or_default(),
             key_bytes,
@@ -803,6 +921,8 @@ fn apply_personal_edit(
             weight,
             value_bytes,
         )?,
+        // 粤语词只记在日志里，下面那一行就是它的全部存储。
+        PersonalDictionaryKind::Cantonese => true,
     };
     if !applied {
         return Ok(false);
@@ -813,7 +933,7 @@ fn apply_personal_edit(
         ""
     };
     connection.execute(
-        "INSERT INTO personal_journal.user_dictionary_operations(dictionary,key,value,operation,weight,display,user_inserted) VALUES(?1,?2,?3,?4,?5,?6,1) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation=excluded.operation, weight=excluded.weight,display=excluded.display,user_inserted=1,updated_at=unixepoch()",
+        "INSERT INTO personal_journal.user_dictionary_operations(dictionary,key,value,operation,weight,display,user_inserted,updated_at) VALUES(?1,?2,?3,?4,?5,?6,1,min(max(unixepoch(),COALESCE((SELECT reset_floor FROM personal_journal.learning_sync_clock WHERE singleton=1),0)+1),1099511627776)) ON CONFLICT(dictionary,key,value) DO UPDATE SET operation=excluded.operation, weight=excluded.weight,display=excluded.display,user_inserted=1,updated_at=min(max(excluded.updated_at,min(updated_at,1099511627776)+1),1099511627776)",
         params![
             entry.kind.journal_name(),
             key,
@@ -872,6 +992,7 @@ pub(super) fn column_i64(row: &Row<'_>, index: usize) -> rusqlite::Result<i64> {
 mod tests {
     use super::*;
     use crate::user_dictionary::generation::prepare_runtime_paths;
+    use crate::user_dictionary::replay::replay;
     use crate::user_dictionary::replay::tests::{sql, weight};
     use std::path::Path;
 
@@ -912,7 +1033,9 @@ mod tests {
                 assets::ENGLISH_DICTIONARY,
                 "SELECT count(*) FROM english_words WHERE word=?1 AND display=?2".to_owned(),
             ),
-            PersonalDictionaryKind::Wubi | PersonalDictionaryKind::Wubi98 => (
+            PersonalDictionaryKind::Wubi
+            | PersonalDictionaryKind::Wubi98
+            | PersonalDictionaryKind::WubiXsj => (
                 assets::MAIN_DICTIONARY,
                 format!(
                     "SELECT count(*) FROM {} WHERE key=?1 AND value=?2",
@@ -930,8 +1053,18 @@ mod tests {
                     crate::user_dictionary::journal::pinyin_table(&entry.key).unwrap()
                 ),
             ),
+            // 粤语词没有工作表，粤语方案从日志读它。
+            PersonalDictionaryKind::Cantonese => (
+                assets::USER_JOURNAL,
+                "SELECT count(*) FROM user_dictionary_operations WHERE dictionary='cantonese' AND key=?1 AND value=?2 AND operation='upsert'".to_owned(),
+            ),
         };
-        let count: i64 = Connection::open(paths.dictionary(database))
+        let file = if entry.kind == PersonalDictionaryKind::Cantonese {
+            paths.user(database)
+        } else {
+            paths.dictionary(database)
+        };
+        let count: i64 = Connection::open(file)
             .unwrap()
             .query_row(&query, params![entry.key, entry.value], |row| row.get(0))
             .unwrap();
@@ -952,7 +1085,7 @@ mod tests {
             previous: None,
             replacement: Some(&imported),
             request_id: "collections-preserved-retry",
-            preserve_existing: true,
+            insert_policy: DictionaryInsertPolicy::KeepPersonalAndBundled,
         }];
         let first = edit_personal_dictionary_batch_with(&paths, true, &batch).unwrap();
         assert_eq!(
@@ -967,6 +1100,79 @@ mod tests {
             &PersonalDictionaryApplied::AlreadyPresent
         );
         assert!(!has(&paths, &imported));
+    }
+
+    #[test]
+    fn clear_quick_phrases_removes_user_rows_in_one_transaction_and_keeps_bundled_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = fixture(root.path());
+        sql(
+            &paths.dictionary(assets::MAIN_DICTIONARY),
+            "INSERT INTO quick_parases(key,value,weight) VALUES('builtin','内置',10);",
+        );
+        let first = entry(PersonalDictionaryKind::QuickPhrase, "first", "用户一", 1);
+        let second = entry(PersonalDictionaryKind::QuickPhrase, "second", "用户二", 2);
+        edit_personal_dictionary(&paths, None, Some(&first), "clear-first").unwrap();
+        edit_personal_dictionary(&paths, None, Some(&second), "clear-second").unwrap();
+        assert_eq!(
+            Connection::open(paths.user(assets::USER_JOURNAL))
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM user_dictionary_operations WHERE dictionary='quick' AND operation='upsert' AND user_inserted=1",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            2
+        );
+
+        let cleared = clear_quick_phrases_with(&paths, true).unwrap();
+
+        assert_eq!(cleared, 2);
+        assert!(!has(&paths, &first));
+        assert!(!has(&paths, &second));
+        assert_eq!(
+            Connection::open(paths.dictionary(assets::MAIN_DICTIONARY))
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM quick_parases WHERE key='builtin' AND value='内置'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn clear_quick_phrases_rolls_back_when_a_delete_cannot_be_journaled() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = fixture(root.path());
+        let first = entry(PersonalDictionaryKind::QuickPhrase, "first", "用户一", 1);
+        let second = entry(PersonalDictionaryKind::QuickPhrase, "second", "用户二", 2);
+        edit_personal_dictionary(&paths, None, Some(&first), "clear-first").unwrap();
+        edit_personal_dictionary(&paths, None, Some(&second), "clear-second").unwrap();
+        assert_eq!(
+            Connection::open(paths.user(assets::USER_JOURNAL))
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM user_dictionary_operations WHERE dictionary='quick' AND operation='upsert' AND user_inserted=1",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            2
+        );
+        sql(
+            &paths.user(assets::USER_JOURNAL),
+            "CREATE TRIGGER reject_clear BEFORE INSERT ON user_dictionary_operations
+             WHEN NEW.operation='delete' AND NEW.key='second'
+             BEGIN SELECT RAISE(ABORT,'synthetic clear failure'); END;",
+        );
+
+        assert!(clear_quick_phrases_with(&paths, true).is_err());
+        assert!(has(&paths, &first));
+        assert!(has(&paths, &second));
     }
 
     #[test]
@@ -987,7 +1193,7 @@ mod tests {
                     previous: None,
                     replacement: Some(replacement),
                     request_id: "collections-preserved-payload",
-                    preserve_existing: true,
+                    insert_policy: DictionaryInsertPolicy::KeepPersonalAndBundled,
                 }],
             )
             .unwrap()
@@ -1023,7 +1229,7 @@ mod tests {
                 previous: None,
                 replacement: Some(&imported),
                 request_id: "collections-preserved-failure",
-                preserve_existing: true,
+                insert_policy: DictionaryInsertPolicy::KeepPersonalAndBundled,
             }],
         )
         .unwrap()
@@ -1053,6 +1259,21 @@ mod tests {
                 .unwrap(),
             entry(English, "hello", "different", 100_000)
         );
+        // 粤语：空格、`'` 和连续的分隔都收成单个空格，音节末尾的声调数字去掉。
+        for typed in [
+            "nei hou",
+            "Nei5 Hou2",
+            "nei'hou",
+            "  nei''hou ",
+            "nei2 'hou",
+        ] {
+            assert_eq!(
+                validate_personal_dictionary_entry(&entry(Cantonese, typed, "你好", 100_000))
+                    .unwrap(),
+                entry(Cantonese, "nei hou", "你好", 100_000),
+                "{typed:?}"
+            );
+        }
         assert_eq!(
             validate_personal_dictionary_entry(&entry(
                 QuickPhrase,
@@ -1075,6 +1296,25 @@ mod tests {
             (entry(Wubi, "abcde", "词", 1), INVALID_WUBI_CODE),
             (entry(Wubi, "ab1", "词", 1), INVALID_WUBI_CODE),
             (entry(Wubi98, "abcde", "词", 1), INVALID_WUBI_CODE),
+            (entry(WubiXsj, "abcde", "词", 1), INVALID_WUBI_CODE),
+            (
+                entry(Cantonese, "neihou", "你好", 1),
+                CANTONESE_SYLLABLE_COUNT_MISMATCH,
+            ),
+            (
+                entry(Cantonese, "nei", "你好", 1),
+                CANTONESE_SYLLABLE_COUNT_MISMATCH,
+            ),
+            (
+                entry(Cantonese, "nei7 hou", "你好", 1),
+                INVALID_CANTONESE_CODE,
+            ),
+            (entry(Cantonese, "nei 1", "你好", 1), INVALID_CANTONESE_CODE),
+            (
+                entry(Cantonese, "nei-hou", "你好", 1),
+                INVALID_CANTONESE_CODE,
+            ),
+            (entry(Cantonese, " ' ", "你", 1), INVALID_CANTONESE_CODE),
             (
                 entry(QuickPhrase, "bad;code", "text", 1),
                 INVALID_QUICK_PHRASE_CODE,
@@ -1375,7 +1615,15 @@ mod tests {
         let journal = paths.user(assets::USER_JOURNAL);
         ensure_user_database(&journal).unwrap();
         let connection = open_database(&journal, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
-        for kind in [Pinyin, Wubi, QuickPhrase, English, Wubi98] {
+        for kind in [
+            Pinyin,
+            Wubi,
+            QuickPhrase,
+            English,
+            Wubi98,
+            Cantonese,
+            WubiXsj,
+        ] {
             for (key, value, weight) in [
                 ("a", "合成甲", 11),
                 ("a", "合成乙", 12),
@@ -1397,7 +1645,15 @@ mod tests {
              ('japanese','a','合成未知','upsert',23,1);",
         ).unwrap();
         drop(connection);
-        for kind in [Pinyin, Wubi, QuickPhrase, English, Wubi98] {
+        for kind in [
+            Pinyin,
+            Wubi,
+            QuickPhrase,
+            English,
+            Wubi98,
+            Cantonese,
+            WubiXsj,
+        ] {
             let mut expected = vec![
                 entry(kind, "a", "合成乙", 12),
                 entry(kind, "a", "合成甲", 11),
@@ -1423,7 +1679,7 @@ mod tests {
                 personal_dictionary_export_entries_for_kind(&paths, false, kind, 0, 1000).unwrap();
             assert_eq!(
                 restricted.entries,
-                if kind == English {
+                if kind.stored_without_main_dictionary() {
                     expected
                 } else {
                     Vec::new()
@@ -1431,6 +1687,52 @@ mod tests {
             );
             assert!(!restricted.has_more);
         }
+    }
+
+    /// 粤语词只记在日志里：增、改权重、删都只动日志那一行，列表照常列出；回放新代次时跳过它，不会因为不认识而让整次回放回滚。
+    #[test]
+    fn cantonese_words_live_in_the_journal_and_survive_replay() {
+        use PersonalDictionaryKind::*;
+        let root = tempfile::tempdir().unwrap();
+        let paths = fixture(root.path());
+        let word = entry(Cantonese, "Nei5 Hou2", "你好", 100_000);
+        edit_personal_dictionary(&paths, None, Some(&word), "cantonese-add").unwrap();
+        let stored = entry(Cantonese, "nei hou", "你好", 100_000);
+        assert!(has(&paths, &stored));
+        assert_eq!(
+            personal_dictionary_entries_for_kind(&paths, true, Cantonese, 0, 10)
+                .unwrap()
+                .entries,
+            vec![stored.clone()]
+        );
+        // 没有主词库的代次（例如只有粤语的方案集合）同样能列出、编辑粤语词。
+        assert_eq!(
+            personal_dictionary_entries_with(&paths, false, 0, 10, false)
+                .unwrap()
+                .entries,
+            vec![stored.clone()]
+        );
+        let heavier = entry(Cantonese, "nei hou", "你好", 200_000);
+        edit_personal_dictionary_with(&paths, false, Some(&stored), Some(&heavier), "").unwrap();
+        assert!(has(&paths, &heavier));
+
+        let result = replay(
+            &paths.user(assets::USER_JOURNAL),
+            &paths.dictionary(assets::MAIN_DICTIONARY),
+            &paths.dictionary(assets::ENGLISH_DICTIONARY),
+        );
+        assert!(result.error.is_empty(), "{}", result.error);
+        assert_eq!((result.failed, result.skipped), (0, 1));
+        assert!(has(&paths, &heavier));
+
+        edit_personal_dictionary(&paths, Some(&heavier), None, "").unwrap();
+        assert!(!has(&paths, &heavier));
+        assert!(
+            personal_dictionary_entries_for_kind(&paths, true, Cantonese, 0, 10)
+                .unwrap()
+                .entries
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1512,6 +1814,62 @@ mod tests {
         // The replacement keeps the ceiling.
         let too_heavy = entry(English, "bar", "bar", MAX_ENTRY_WEIGHT + 1);
         assert!(edit_personal_dictionary(&paths, None, Some(&too_heavy), "").is_err());
+    }
+
+    /// 由拼音自造词派生的五笔词排在同码已有词之后（`wubi_learning::learn` 取同码最小权重减一，最低到 0），所以列表会返回权重为 0 的用户词。这一行必须能删除、能调权重；新写入的词仍不得低于 1。
+    #[test]
+    fn a_derived_wubi_word_with_weight_zero_stays_editable() {
+        use PersonalDictionaryKind::Wubi;
+        let root = tempfile::tempdir().unwrap();
+        let paths = fixture(root.path());
+        sql(
+            &paths.dictionary(assets::MAIN_DICTIONARY),
+            "INSERT INTO wubi86 VALUES('abcd','甲',100),('efgh','乙',100),('abef','占位',1);",
+        );
+        assert!(crate::user_dictionary::wubi_learning::learn(
+            &paths,
+            "甲乙",
+            crate::WubiProfileKind::Wubi86,
+            crate::types::WubiPhrasePlacement::Bottom
+        )
+        .unwrap());
+        let listed = || {
+            personal_dictionary_entries(&paths, 0, 10, false)
+                .unwrap()
+                .entries
+        };
+        let derived = entry(Wubi, "abef", "甲乙", 0);
+        assert_eq!(listed(), vec![derived.clone()]);
+
+        let reweighted = entry(Wubi, "abef", "甲乙", 5);
+        edit_personal_dictionary(&paths, Some(&derived), Some(&reweighted), "reweight").unwrap();
+        assert_eq!(listed(), vec![reweighted.clone()]);
+        edit_personal_dictionary(&paths, Some(&reweighted), Some(&derived), "")
+            .expect_err("a new weight stays at 1 or above");
+
+        // 回到权重 0 的状态，再按列表原样删除。
+        sql(
+            &paths.dictionary(assets::MAIN_DICTIONARY),
+            "DELETE FROM wubi86 WHERE value='甲乙'",
+        );
+        sql(
+            &paths.user(assets::USER_JOURNAL),
+            "DELETE FROM user_dictionary_operations",
+        );
+        assert!(crate::user_dictionary::wubi_learning::learn(
+            &paths,
+            "甲乙",
+            crate::WubiProfileKind::Wubi86,
+            crate::types::WubiPhrasePlacement::Bottom
+        )
+        .unwrap());
+        assert_eq!(listed(), vec![derived.clone()]);
+        edit_personal_dictionary(&paths, Some(&derived), None, "remove").unwrap();
+        assert!(listed().is_empty());
+        assert!(!has(&paths, &derived));
+
+        // 存储里没有负权重；这样的“已有行”仍按越界拒绝。
+        assert!(validate_existing_entry(&entry(Wubi, "abef", "甲乙", -1)).is_err());
     }
 
     #[test]

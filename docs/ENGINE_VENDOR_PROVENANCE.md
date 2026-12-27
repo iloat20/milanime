@@ -1,0 +1,88 @@
+# Rust 引擎 vendor 来源与上游核对（2026-12-27）
+
+本文件记录 `libmilanime.so` 内置 Rust 引擎的真实来源。引擎已不再是“只停在 crates.io
+`msime-engine 0.2.0` 的旧 vendor fork”，而是以水杉输入法主仓
+[`metasequoiaime/msime`](https://github.com/metasequoiaime/msime) 的 `crates/engine` 为上游基线，
+同时保留本项目既有词典索引、权重编码和产品行为定制。
+
+## 依赖链与锁定方式
+
+- `rust/Cargo.toml` 声明 `msime-engine = "=0.2.0"`，并通过
+  `[patch.crates-io] msime-engine = { path = "vendor/msime-engine" }`
+  指向仓库内源码；`rust/Cargo.lock` 中 `msime-engine` 是 path 依赖，没有 registry
+  `source` / `checksum`，构建不联网拉取引擎。
+- `rust/vendor/msime-engine/.cargo_vcs_info.json` 记录当前上游基线：
+  `git.sha1 = d10a01bc5710b853a979da911535c09ed5b21283`，`path_in_vcs = crates/engine`。
+  上游 `crates/engine` 的 Cargo 版本仍为 `0.2.0`，因此依赖声明仍锁定 `=0.2.0`。
+- 合并方式：在独立临时仓库中以三分支（共同祖先 = crates.io 0.2.0 源码，本地 = 原 vendor 源码，
+  上游 = 主仓 `d10a01bc` 的 `crates/engine/src`）执行三方合并，解决冲突后落入
+  `rust/vendor/msime-engine/src`。合并保留的本地能力包括：
+  - QJ 只读 mmap 词典索引（`quanpin/qj_index.rs` 等）与本地 NWX1 搭配/前缀索引；
+  - `weight_codec.rs` 定点对数权重编码与 `ime/personal_rerank.rs` 定点 softmax 缩放；
+  - 异步联想预取（`session/prediction.rs`，缓存容量 64、批量上限 48）；
+  - 学习私有输入静音门禁、固定位置缓存失效、词格本地排序/短语门控等适配。
+- 上游合并带来的更新包括主仓 0.2.0 发布后的模糊音/自动纠错边界修复、九键词典词条优先、
+  整句排序与回退路径修复等（通过三方合并进入 vendor，而非把这些提交继续留在旧分支上）。
+- 本地依赖适配：vendor 清单从 crate 发布清单改为独立依赖，
+  `lru 0.19`、`lunar-lite 2`、`rusqlite 0.43`（wasm 目标增加 `sqlite-wasm-rs 0.6.3`），
+  与宿主 `rust/Cargo.toml` 一致；当前锁定 `rusqlite 0.43.0` / `libsqlite3-sys 0.40.0`
+  （bundled SQLite 3.54.1），`jni 0.22.5`。
+- `scripts/rust-source-fingerprint.sh` 覆盖 `rust/` 下全部 `.rs` / `Cargo.toml` / `Cargo.lock`
+  （包含 vendor），`libmilanime.so.rust-stamp` 与 `scripts/verify-rust-lib.sh` 保证预编译库与源码一致。
+- `tools/check_dependency_provenance.py`（接入 `scripts/verify-all.sh`）校验上述基线与资产锁定：
+  vendor 版本/基线提交、JNI 0.22 迁移形态、NDK API 级别、qwen `.gram` 与 rime-frost 基线哈希。
+
+## 上游仓库关系（不要把两个仓库混为一谈）
+
+- **C++ 引擎 `metasequoiaime/msime-engine`（GPL-3.0）**：已于 2026-09-29 归档，最后 tag
+  为 `v0.27.2`（2026-09-20）。`v0.27.x` 的修复属于这个 C++ 代码库；Rust crate 是其移植。
+  **它已归档，不是 Rust crate 的升级版本，也不能把 v0.27.2 的 C++ 代码直接回移到 Rust crate。**
+- **Rust 引擎 `metasequoiaime/msime` 的 `crates/engine`（MPL-2.0）**：当前活跃维护，
+  2026-12-25 的 `main` HEAD 为 `d10a01bc5710b853a979da911535c09ed5b21283`，
+  `crates/engine` 的 Cargo 版本仍为 `0.2.0`。本项目已迁移到这个主仓路径作为上游基线，
+  后续上游更新按“合并/回移 + 全量回归门禁”继续跟进。
+
+## 外部审查核对项（2026-12-27）
+
+- **JNI 0.22.5**：`rust/src/lib.rs` 的 27 个 `Java_com_milanime_NativeBridge_*` 导出全部使用
+  `EnvUnowned<'local>` + `.with_env(...)` + `.resolve::<ThrowRuntimeExAndDefault>()`，
+  辅助函数接收 `&mut Env`；不是仅升级 crate 版本号。
+- **NDK 30.0.16248370 + cargo-ndk 4.1.2**：`scripts/build-rust.sh` 从
+  `app/build.gradle.kts` 读取 `minSdk=26` 并传给 `cargo-ndk -P`，clang 目标为
+  `aarch64-linux-android26`（避免 r30 裸 triple 问题）；`tools/check_dependency_provenance.py`
+  校验 `.so` 的 Android API note 与 `minSdk` 一致。
+- **rusqlite/SQLite**：`rust/Cargo.lock` 锁定 `rusqlite 0.43.0` / `libsqlite3-sys 0.40.0`；
+  新 `.so` 应复核 SQLite 版本与 `THREADSAFE=1`、FTS/RTREE 编译特征无意外变化。
+- **qwen `.gram`**：`qwen14b-zh-hans.gram` 11,935,788 B /
+  SHA-256 `386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d`，
+  与 rime-qwen-freq v0.4.1 Release 的 gz 解压结果逐字节一致；已确认 61 条单字句尾 `$`
+  标记被移除。
+- **rime-frost 基线**：commit `e69c8d9994ddc378d63a3f6e60e9122e9f29da9b` 可达；
+  `tools/lexicon/sources/base-rime-frost-e69c8d9.db.gz` 23,052,825 B /
+  SHA-256 `769e86097aea71b8260270e6babf5c33740b525790bef364cd8c8a595b5185ae`，
+  与 `tools/lexicon/sources.lock.json` 一致。
+
+## 复核记录
+
+- 2026-12-27：上游主仓 `main` HEAD `d10a01b`（2026-12-25）与 `crates/engine` 0.2.0 已合并；
+  crates.io 最高版本仍为 0.2.0；`Cargo.lock` 中 `jni` 0.22.5、`rusqlite` 0.43.0；
+  `.gram` 与 rime-frost 基线哈希如上；Rust 全量测试与 `scripts/verify-all.sh` 结果见本次提交记录。
+
+## 宿主补偿收敛与纠错掩码统一（2026-12-27）
+
+- **模糊整词完整命中补偿已收敛回上游**：删除 `rust/src/engine.rs` 中
+  `is_full_dictionary_hit()` 对 `item.fuzzy` 词库整词的宿主侧额外前置判定。
+  合并后的水杉引擎已通过 `yield_stand_in_sentence_to_fuzzy_rows` /
+  `lead_whole_fuzzy_before_completion` 保证覆盖全部输入的模糊词库整词不被同音整句或更长补全压住；
+  宿主只保留 `snapshot_of_into()` 里跨来源层的权重感知后置（处理 `pengyo` 补全词、
+  `sen'huo'g'f` 混输整词、`buff` 简拼词、以及重复尾字母/长整句等宿主分类语义），
+  相关回归集（`typing_quality_regression`、`single_letter_expansion_regression`、
+  `correction_probe_regression` 等）全部通过。
+- **纠错规则位与引擎独立掩码统一**：`rust/src/correction.rs` 的
+  `RULE_TRANSPOSITION/NEIGHBOR/DELETION/INSERTION` 直接复用
+  `msime_engine::autocorrect_type` 的位值；因命名方向相反，
+  `RULE_DELETION` 对应引擎 `INSERTION`（修复多打）、`RULE_INSERTION` 对应引擎 `DELETION`
+  （修复漏打），由 `rules_from_engine_mask()` 集中映射并单测锁定。
+  `rust/src/engine.rs` 的 `configured_autocorrect_mask()` / `configured_fuzzy_rules()`
+  同时供 `SessionOptions` 与宿主纠错变体生成器使用，避免开关/诊断位两处漂移；
+  `probe_auto_correction` 的纠错探针也随引擎掩码关闭。

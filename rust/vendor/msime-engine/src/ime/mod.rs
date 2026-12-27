@@ -1,5 +1,6 @@
 //! `ImeSession` (core-session.md §6): owns the active scheme and the providers, turns every key into a fresh request and candidate list, and runs the wubi mixed-pinyin fallback merge. Also the list-level helpers the input session builds on: local and mixed candidate queries, the online batch rule and the personal context rerank.
 
+mod cantonese_output;
 pub mod online_batch;
 pub mod personal_rerank;
 pub mod queries;
@@ -29,8 +30,8 @@ use crate::shuangpin::ShuangpinScheme;
 use crate::touch::{KeyGeometry, KeyTouch, TouchTuning};
 use crate::types::{
     autocorrect_type, CandidateSource, FirstPageRows, FuzzyPinyinOptions, QueryRequest, SchemeKey,
-    SchemeSet, SchemeType, SentenceAssociationOptions, ShuangpinProfileKind, WordItem,
-    WubiInputOptions,
+    SchemeSet, SchemeType, SentenceAssociationOptions, SharedString, ShuangpinProfileKind,
+    TextConversion, WordItem, WubiInputOptions,
 };
 use crate::user_dictionary::typo_profile::PersonalTypoProfile;
 use crate::vietnamese::{
@@ -97,13 +98,23 @@ pub struct ImeSession {
     pinyin_tail: bool,
     /// 注音九键模式。注音编辑器被换掉再新建时（切到别的方案再切回来）由这里带过去。
     zhuyin_nine_key: bool,
+    cantonese_nine_key: bool,
     autocorrect_types: u32,
+    quanpin_autocorrect_types: Option<u32>,
     quanpin_helpcode: bool,
     strict_quanpin_helpcode: bool,
+    /// 辅助码命中时原首选退避（`SessionOptions::helpcode_demote_first`）。
+    helpcode_demote_first: bool,
+    /// 全拼组字后按反引号用部件全拼筛候选（`SessionOptions::component_filter_backtick`）。
+    component_filter_backtick: bool,
     shuangpin_helpcode: bool,
     shuangpin_helpcode_modes: crate::types::ShuangpinHelpcodeModes,
     fuzzy: FuzzyPinyinOptions,
     sentence_alternatives: bool,
+    /// 26 键全拼的整句读法条数下限，随每个请求交给全拼引擎（`QueryRequest::sentence_pool`）。
+    sentence_pool: usize,
+    /// 26 键全拼拼整句时给前缀打分的模型，随每个请求交给全拼引擎（`QueryRequest::sentence_scorer`）。
+    sentence_scorer: crate::ordering::SentenceScorerHandle,
     /// 首页行数随每个请求交给各方案引擎；只影响词库要不要并入补全词。
     first_page_rows: FirstPageRows,
     sentence_association: SentenceAssociationOptions,
@@ -135,6 +146,11 @@ pub struct MixedJapaneseConversion {
 }
 
 impl ImeSession {
+    /// 当前方案用的词库的粗俗词表，候选排位（`offensive_placement`）读它，和拼整句用同一张。
+    pub(crate) fn offensive_words(&self) -> crate::lattice::offensive::OffensiveWords {
+        self.registry.offensive_words(self.scheme.scheme_type())
+    }
+
     /// ime_session.cpp:42-49. `cantonese_dictionary`, `zhuyin_dictionary` and `stroke_dictionary` are where `msime-cantonese.db`, `msime-zhuyin.db` and `msime-stroke.db` are, each read only when its scheme is activated; starting in Cantonese, Zhuyin or Stroke fails as `switch_scheme` does when its file cannot be opened. `japanese_dictionary` 是 `msime-japanese.dat` 的位置，为空时读资源目录里的那份。`enabled` 是会话允许运行的方案，`scheme` 不在其中时报 `INPUT_SCHEME_NOT_ENABLED`。
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -179,13 +195,19 @@ impl ImeSession {
             wubi_options: WubiInputOptions::default(),
             pinyin_tail: false,
             zhuyin_nine_key: false,
+            cantonese_nine_key: false,
             autocorrect_types: 0,
+            quanpin_autocorrect_types: None,
             quanpin_helpcode: false,
             strict_quanpin_helpcode: false,
+            helpcode_demote_first: false,
+            component_filter_backtick: false,
             shuangpin_helpcode: false,
             shuangpin_helpcode_modes: crate::types::ShuangpinHelpcodeModes::default(),
             fuzzy: FuzzyPinyinOptions::default(),
             sentence_alternatives: false,
+            sentence_pool: 0,
+            sentence_scorer: Default::default(),
             first_page_rows: FirstPageRows::default(),
             sentence_association: SentenceAssociationOptions::default(),
             rescoring_context: String::new(),
@@ -207,6 +229,11 @@ impl ImeSession {
         if let Scheme::Cantonese(scheme) = &mut self.scheme {
             scheme.set_force_shuangpin(enabled);
         }
+    }
+
+    /// 粤拼候选的输出转换（例如繁转简）；`None` 照词库原样输出。只影响之后的查询。
+    pub fn set_cantonese_output_conversion(&mut self, conversion: Option<TextConversion>) {
+        self.registry.set_cantonese_output_conversion(conversion);
     }
 
     pub fn candidates(&self) -> &[WordItem] {
@@ -250,6 +277,11 @@ impl ImeSession {
         &self.state.request
     }
 
+    /// 双拼辅助码的有效设置。网格组字不生成普通双拼查询，直接读取会话设置。
+    pub(crate) fn shuangpin_helpcode_modes(&self) -> crate::types::ShuangpinHelpcodeModes {
+        self.shuangpin_helpcode_modes
+    }
+
     pub fn preedit(&self) -> &str {
         &self.state.preedit
     }
@@ -265,11 +297,65 @@ impl ImeSession {
             .is_some_and(crate::cantonese::CantoneseScheme::is_shuangpin)
     }
 
+    pub(crate) fn cantonese_glide_codes(&self) -> Option<impl Iterator<Item = [u8; 2]> + '_> {
+        self.scheme
+            .as_cantonese()
+            .filter(|_| self.force_cantonese_shuangpin)
+            .map(crate::cantonese::CantoneseScheme::glide_codes)
+    }
+
+    /// 粤语双拼组字展开成粤拼的显示文字，见 `CantoneseScheme::jyutping_display`；不在粤语双拼时为 `None`。
+    pub fn cantonese_jyutping_display(&self, leading: Option<(&str, usize)>) -> Option<String> {
+        self.scheme
+            .as_cantonese()
+            .and_then(|scheme| scheme.jyutping_display(leading))
+    }
+
     /// 当前粤拼组字是否接受 `;` 作为双拼韵母键。
     pub fn cantonese_shuangpin_accepts_semicolon(&self) -> bool {
         self.scheme
             .as_cantonese()
             .is_some_and(crate::cantonese::CantoneseScheme::accepts_semicolon)
+    }
+
+    /// 粤语词库在 `key` 下有没有 `text` 这一行，见 `ProviderRegistry::cantonese_has_entry`。
+    pub fn cantonese_has_entry(&mut self, key: &str, text: &str) -> bool {
+        self.registry.cantonese_has_entry(key, text)
+    }
+
+    /// 粤语候选里 `key` 下的 `text` 是不是组出来的整句，见 `ProviderRegistry::cantonese_row_is_composed`。
+    pub fn cantonese_row_is_composed(&self, key: &str, text: &str) -> bool {
+        self.registry.cantonese_row_is_composed(key, text)
+    }
+
+    /// 输出转换前的粤语词库原文；未启用转换时只克隆共享字符串，不分配文字。
+    pub(crate) fn cantonese_dictionary_word(&self, key: &str, text: &SharedString) -> SharedString {
+        self.registry.cantonese_dictionary_word(key, text)
+    }
+
+    pub(crate) fn language_next_words(
+        &self,
+        display_word: &str,
+        key: &str,
+        dictionary_word: &str,
+        limit: usize,
+    ) -> Vec<(String, crate::dictionary::DictRow)> {
+        if self.current_scheme_type() == SchemeType::Cantonese {
+            return self
+                .registry
+                .cantonese_next_words(display_word, key, dictionary_word, limit);
+        }
+        self.scheme
+            .as_zhuyin()
+            .map_or_else(Vec::new, |zhuyin| {
+                zhuyin.next_words(key, dictionary_word, limit)
+            })
+            .into_iter()
+            .filter_map(|row| {
+                let suffix = row.value.strip_prefix(display_word)?.to_owned();
+                Some((suffix, row))
+            })
+            .collect()
     }
 
     /// 会话允许运行的方案。
@@ -380,6 +466,7 @@ impl ImeSession {
             }
             if let Scheme::Cantonese(cantonese) = &mut self.scheme {
                 cantonese.set_force_shuangpin(self.force_cantonese_shuangpin);
+                cantonese.set_nine_key(self.cantonese_nine_key);
             }
         }
         self.bind_wubi_scheme();
@@ -581,6 +668,12 @@ impl ImeSession {
             .unwrap_or_default()
     }
 
+    pub(crate) fn zhuyin_converted_key(&self) -> String {
+        self.scheme
+            .as_zhuyin()
+            .map_or_else(String::new, ZhuyinScheme::converted_key)
+    }
+
     /// Ends the Zhuyin composition and returns its converted text; the pending syllable is dropped. Empty for every other scheme.
     pub fn take_zhuyin_text(&mut self) -> String {
         let Some(zhuyin) = self.scheme.as_zhuyin_mut() else {
@@ -597,6 +690,25 @@ impl ImeSession {
         if let Some(zhuyin) = self.scheme.as_zhuyin_mut() {
             zhuyin.set_nine_key(enabled);
             self.refresh_candidates();
+        }
+    }
+
+    pub(crate) fn cantonese_nine_key(&self) -> bool {
+        self.cantonese_nine_key && matches!(self.scheme, Scheme::Cantonese(_))
+    }
+
+    pub(crate) fn cantonese_grid_composing(&self) -> bool {
+        self.scheme
+            .as_cantonese()
+            .is_some_and(|scheme| scheme.grid_composing())
+    }
+
+    pub(crate) fn set_cantonese_nine_key(&mut self, enabled: bool) {
+        self.cantonese_nine_key = enabled;
+        if let Scheme::Cantonese(cantonese) = &mut self.scheme {
+            if cantonese.set_nine_key(enabled) {
+                self.refresh_candidates();
+            }
         }
     }
 
@@ -652,8 +764,25 @@ impl ImeSession {
             .is_some_and(|wubi| wubi.has_complete_code())
     }
 
+    /// 宿主关掉了第五码顶字：混输开着时，完整四码后的下一个字母并进混输串，不再被四码上限挡掉（#10696）。
+    /// 平时只有码表答不出或读音能续写时才放开长度；这里只放开这一次，之后的查询按 `inherited_pinyin_continuation` 的「已放开、超过四码」继承。混输关着、14 键组码或码不满四位时什么也不做，返回 `false`。
+    pub fn allow_wubi_mixed_extension(&mut self) -> bool {
+        if !self.wubi_options.mixed_pinyin
+            || self.wubi_grid_composing()
+            || !self.wubi_has_complete_code()
+        {
+            return false;
+        }
+        let Some(wubi) = self.scheme.as_wubi_mut() else {
+            return false;
+        };
+        wubi.set_extended_length_allowed(true);
+        true
+    }
+
     /// 四码命中五笔时，后续小写字母能否继续当前拼音候选的完整读音或开始下一个音节。
     /// 只匹配真实读音前缀，简拼、纠错和模糊音不能把不相关的第五码当成拼音。
+    /// 不看已放开的延长状态：四码时它只是从前三码“有任何全拼行”继承来的，`wqi` 的简拼或纠错行也会让 `wqiy` 之后的任意字母被当成续写，顶字就失效了。
     pub fn wubi_pinyin_continues(&self, letter: u8) -> bool {
         // 14 键组码不是拼音字母，不进混输。
         if !self.wubi_options.mixed_pinyin
@@ -662,13 +791,6 @@ impl ImeSession {
             || !letter.is_ascii_lowercase()
         {
             return false;
-        }
-        if self
-            .scheme
-            .as_wubi()
-            .is_some_and(|wubi| wubi.extended_length_allowed())
-        {
-            return true;
         }
         let raw = &self.state.request.raw_input;
         if pinyin_prefix_can_continue_after_code(raw, letter) {
@@ -778,9 +900,12 @@ impl ImeSession {
     /// The request a scratch scheme of the current type builds for `raw`, with the session's switches applied. The current scheme was activated before it became current, so building its scratch twin cannot fail, except for Zhuyin, whose `msime-zhuyin.db` connection belongs to the live editor: an invalid request stands for both, and Zhuyin keeps its caret at the end, so it never decodes a caret prefix.
     fn build_raw_request(&self, raw: &str, raw_with_cases: &str, request: &mut QueryRequest) {
         match self.current_scheme_type() {
-            SchemeType::Quanpin => {
-                QuanpinScheme::build_request_from_raw_into(raw, raw_with_cases, request)
-            }
+            SchemeType::Quanpin => QuanpinScheme::build_request_from_raw_into_with_mode(
+                raw,
+                raw_with_cases,
+                self.quanpin_cut_mode(),
+                request,
+            ),
             SchemeType::Shuangpin => ShuangpinScheme::build_request_from_raw_into(
                 self.profile,
                 raw,
@@ -859,12 +984,38 @@ impl ImeSession {
         self.autocorrect_types = types;
     }
 
+    pub(crate) fn set_quanpin_autocorrect_types(&mut self, types: Option<u32>) {
+        self.quanpin_autocorrect_types = types.map(|types| {
+            types
+                & (autocorrect_type::TRANSPOSITION
+                    | autocorrect_type::NEIGHBOR
+                    | autocorrect_type::MISSING_OR_EXTRA)
+        });
+    }
+
     pub fn set_quanpin_helpcode_enabled(&mut self, enabled: bool) {
         self.quanpin_helpcode = enabled;
     }
 
     pub fn set_strict_quanpin_helpcode(&mut self, enabled: bool) {
         self.strict_quanpin_helpcode = enabled;
+    }
+
+    pub fn set_helpcode_demote_first(&mut self, enabled: bool) {
+        self.helpcode_demote_first = enabled;
+    }
+
+    /// 一码严格筛选，全拼和双拼共用；网格辅助码放下分隔符时取定它。
+    pub(crate) fn strict_quanpin_helpcode(&self) -> bool {
+        self.strict_quanpin_helpcode
+    }
+
+    pub fn set_component_filter_backtick(&mut self, enabled: bool) {
+        self.component_filter_backtick = enabled;
+    }
+
+    pub(crate) fn component_filter_backtick(&self) -> bool {
+        self.component_filter_backtick
     }
 
     pub fn set_shuangpin_helpcode_enabled(&mut self, enabled: bool) {
@@ -942,6 +1093,17 @@ impl ImeSession {
         self.sentence_alternatives = enabled;
     }
 
+    pub fn set_sentence_pool(&mut self, paths: usize) {
+        self.sentence_pool = paths;
+    }
+
+    pub fn set_sentence_scorer(
+        &mut self,
+        scorer: Option<std::sync::Arc<dyn crate::ordering::SentenceScorer>>,
+    ) {
+        self.sentence_scorer = crate::ordering::SentenceScorerHandle(scorer);
+    }
+
     /// Carried on every request; the engines reset their caches when it changes (overlays.md §1.6.1).
     pub fn set_sentence_association(&mut self, options: SentenceAssociationOptions) {
         self.sentence_association = options;
@@ -1015,7 +1177,12 @@ impl ImeSession {
         let prof = crate::hot::profile_refresh();
         let p0 = prof.then(std::time::Instant::now);
         let mut request = std::mem::take(&mut self.state.request);
-        self.scheme.build_request_into(&mut request);
+        match &self.scheme {
+            Scheme::Quanpin(quanpin) => {
+                quanpin.build_request_into_with_mode(&mut request, self.quanpin_cut_mode())
+            }
+            scheme => scheme.build_request_into(&mut request),
+        }
         let p1 = prof.then(std::time::Instant::now);
         self.apply_request_options(&mut request);
         let p1a = prof.then(std::time::Instant::now);
@@ -1133,6 +1300,13 @@ impl ImeSession {
         self.refresh_wubi_codes();
     }
 
+    pub(crate) fn wubi_next_words(&mut self, word: &str, limit: usize) -> Vec<(String, i64)> {
+        if self.current_scheme_type() != SchemeType::Wubi {
+            return Vec::new();
+        }
+        self.registry.wubi_next_words(word, limit)
+    }
+
     /// 宿主只在五笔方案里显示反查编码（含混输拼音的候选），其他方案的每次刷新都不必逐个候选去查五笔表。
     fn refresh_wubi_codes(&mut self) {
         if self.current_scheme_type() != SchemeType::Wubi {
@@ -1145,9 +1319,25 @@ impl ImeSession {
         self.state.wubi_codes = codes;
     }
 
+    /// 全拼主切分与词典共用精确掩码，旧会话仍按两个开关的兼容规则切分。
+    pub(crate) fn quanpin_cut_mode(&self) -> crate::pinyin::segment::CutMode {
+        use crate::pinyin::segment::CutMode;
+        match self.quanpin_autocorrect_types {
+            Some(types) => CutMode::for_autocorrect_types(types),
+            None => CutMode::for_legacy_autocorrect_types(self.autocorrect_types),
+        }
+    }
+
     /// The scheme's request with the session's switches, autocorrect suppression and the shuangpin double-helpcode segmentation applied.
     fn prepare_request(&self, scheme: &Scheme) -> QueryRequest {
-        let mut request = scheme.build_request();
+        let mut request = match scheme {
+            Scheme::Quanpin(quanpin) => {
+                let mut request = QueryRequest::default();
+                quanpin.build_request_into_with_mode(&mut request, self.quanpin_cut_mode());
+                request
+            }
+            other => other.build_request(),
+        };
         self.apply_request_options(&mut request);
         self.apply_autocorrect_suppression(&mut request);
         apply_shuangpin_helpcode_segmentation(&mut request, self.profile);
@@ -1167,13 +1357,20 @@ impl ImeSession {
         }
         request.enable_quanpin_helpcode = self.quanpin_helpcode;
         request.strict_quanpin_helpcode = self.strict_quanpin_helpcode;
+        request.helpcode_demote_first = self.helpcode_demote_first;
+        // 选项关着时会话不收反引号；宿主改写进来的反引号段照样显示，但不筛候选。
+        if !self.component_filter_backtick {
+            request.component_filter_parts.clear();
+        }
         request.sentence_alternatives = self.sentence_alternatives;
+        request.sentence_pool = self.sentence_pool;
+        request.sentence_scorer = self.sentence_scorer.clone();
         request.enable_quanpin_autocorrect_transposition =
             self.autocorrect_types & autocorrect_type::TRANSPOSITION != 0;
         request.enable_quanpin_autocorrect_neighbor =
             self.autocorrect_types & autocorrect_type::NEIGHBOR != 0;
-        // v0.9.191：把四类规则位原样下发，漏打/多打可由宿主单独关闭诊断。
-        request.quanpin_autocorrect_types = Some(self.autocorrect_types);
+        // v0.9.191：把四类规则位原样下发，漏打/多打可由宿主单独关闭诊断；宿主显式下发时优先。
+        request.quanpin_autocorrect_types = self.quanpin_autocorrect_types.or(Some(self.autocorrect_types));
         request.fuzzy_pinyin = self.fuzzy;
         request.sentence_association = self.sentence_association.clone();
         request.first_page_rows = self.first_page_rows;
@@ -1183,13 +1380,13 @@ impl ImeSession {
         request.touch_tuning = self.touch_tuning;
     }
 
-    /// An input the user committed raw while a correction was offered is answered as typed: both autocorrect switches off and a literal re-cut, because the correction aliases apply whatever the mask says (ime_session.cpp:285-297). Only consulted while some autocorrect type is on.
+    /// 当前输入曾被用户原样上屏拒绝时，清空该次查询的纠错掩码并按字面重切（ime_session.cpp:285-297）。
     fn apply_autocorrect_suppression(&self, request: &mut QueryRequest) {
         if request.scheme == SchemeType::Shuangpin {
             self.apply_shuangpin_autocorrect_suppression(request);
             return;
         }
-        if request.scheme != SchemeType::Quanpin || self.autocorrect_types == 0 {
+        if request.scheme != SchemeType::Quanpin || request.quanpin_autocorrect_mask() == 0 {
             return;
         }
         self.typo_profile.refresh_if_changed_throttled();
@@ -1266,7 +1463,8 @@ impl ImeSession {
         self.mixed_pinyin_scheme
             .set_raw_input(&request.raw_input, &request.raw_input_with_cases);
         let mut mixed = std::mem::take(&mut self.mixed_pinyin_request);
-        self.mixed_pinyin_scheme.build_request_into(&mut mixed);
+        self.mixed_pinyin_scheme
+            .build_request_into_with_mode(&mut mixed, self.quanpin_cut_mode());
         self.apply_request_options(&mut mixed);
         self.apply_autocorrect_suppression(&mut mixed);
         if !mixed.valid {
@@ -1304,7 +1502,8 @@ impl ImeSession {
     fn query_pinyin_lookup(&mut self, raw: &str, raw_with_cases: &str) -> Vec<WordItem> {
         self.mixed_pinyin_scheme.set_raw_input(raw, raw_with_cases);
         let mut request = std::mem::take(&mut self.mixed_pinyin_request);
-        self.mixed_pinyin_scheme.build_request_into(&mut request);
+        self.mixed_pinyin_scheme
+            .build_request_into_with_mode(&mut request, self.quanpin_cut_mode());
         self.apply_request_options(&mut request);
         self.apply_autocorrect_suppression(&mut request);
         let mut rows = if request.valid {
@@ -1322,6 +1521,13 @@ impl ImeSession {
         self.scheme
             .as_wubi()
             .is_some_and(|wubi| wubi.in_pinyin_lookup())
+    }
+
+    /// 当前组字是五笔 `z` 通配查询（通配打开且码里有 `z`）。
+    pub fn wubi_wildcard_query_active(&self) -> bool {
+        self.scheme
+            .as_wubi()
+            .is_some_and(|wubi| wubi.wildcard_query())
     }
 
     fn bind_wubi_scheme(&mut self) {
@@ -1353,6 +1559,7 @@ fn same_candidate_identity(left: &WordItem, right: &WordItem) -> bool {
 
 /// 四码同时落在一个更长拼音的音节边界中时，当前默认切分可能只显示整音节候选。
 /// 例如 `hang` 既是五笔整码，也可以按 `han'g...` 继续输入“韩国”。只接受合法的完整首音节和合法的未完成尾音节，避免把任意第五码当成拼音。
+/// 整段加上下一字母仍是一个音节的前缀（`chan` 接 `g`）也算续写。
 fn pinyin_prefix_can_continue_after_code(raw: &str, letter: u8) -> bool {
     if !letter.is_ascii_lowercase() {
         return false;
@@ -1361,11 +1568,12 @@ fn pinyin_prefix_can_continue_after_code(raw: &str, letter: u8) -> bool {
     let Ok(next) = std::str::from_utf8(&next) else {
         return false;
     };
-    (1..raw.len()).any(|split| {
-        let (head, tail) = raw.split_at(split);
-        crate::pinyin::segment::is_complete_pinyin_input(head)
-            && pinyin_prefix_with_next(tail, next.as_bytes()[0])
-    })
+    pinyin_prefix_with_next(raw, next.as_bytes()[0])
+        || (1..raw.len()).any(|split| {
+            let (head, tail) = raw.split_at(split);
+            crate::pinyin::segment::is_complete_pinyin_input(head)
+                && pinyin_prefix_with_next(tail, next.as_bytes()[0])
+        })
 }
 
 fn pinyin_prefix_with_next(tail: &str, next: u8) -> bool {
@@ -1815,5 +2023,7 @@ mod tests {
     fn pinyin_prefix_split_can_continue() {
         assert!(pinyin_prefix_can_continue_after_code("hang", b'u'));
         assert!(pinyin_prefix_can_continue_after_code("cang", b'u'));
+        assert!(pinyin_prefix_can_continue_after_code("chan", b'g'));
+        assert!(!pinyin_prefix_can_continue_after_code("wqiy", b'a'));
     }
 }

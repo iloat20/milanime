@@ -5,6 +5,20 @@ use super::*;
 const KEY_WIDTH: f32 = 100.0;
 const KEY_HEIGHT: f32 = 150.0;
 
+#[test]
+fn an_english_word_uses_the_shared_geometry_and_collapses_repeated_letters() {
+    for word in ["hello", "meeting", "women", "world"] {
+        let matcher = GlideMatcher::new(&keyboard(), &stroke(word, 0.1, &[])).unwrap();
+        let score = matcher.score(word).unwrap();
+        assert!(score.is_finite(), "{word}");
+        assert!(matcher.score("zqxzqx").is_none_or(|wrong| score < wrong));
+    }
+    let points = stroke("helo", 0.0, &[]);
+    let matcher = GlideMatcher::new(&keyboard(), &points).unwrap();
+    assert_eq!(matcher.score("hello"), matcher.score("helo"));
+    assert!(matcher.score("hello-world").is_none());
+}
+
 /// 各移动宿主画的 26 键布局：第二行缩进半个键，第三行越过 Shift 缩进一个半键。
 pub(crate) fn keyboard() -> GlideKeyboard {
     let rows: [(&[u8], f32); 3] = [(b"qwertyuiop", 0.0), (b"asdfghjkl", 0.5), (b"zxcvbnm", 1.5)];
@@ -26,6 +40,35 @@ pub(crate) fn keyboard() -> GlideKeyboard {
 
 fn center(keyboard: &GlideKeyboard, letter: u8) -> (f32, f32) {
     keyboard.centers[usize::from(letter - b'a')]
+}
+
+#[test]
+fn cantonese_glide_distinguishes_slow_motion_from_a_pause() {
+    let keyboard = keyboard();
+    let (l_x, l_y) = center(&keyboard, b'l');
+    let semicolon = (l_x + KEY_WIDTH, l_y);
+    let mut points = Vec::new();
+    for pair in b"yvio".windows(2) {
+        let (ax, ay) = center(&keyboard, pair[0]);
+        let (bx, by) = center(&keyboard, pair[1]);
+        for step in 0..8 {
+            let t = step as f32 / 8.0;
+            points.push(GlidePoint {
+                x: ax + (bx - ax) * t,
+                y: ay + (by - ay) * t,
+                time_ms: Some(points.len() as u32 * 80),
+            });
+        }
+    }
+    let (x, y) = center(&keyboard, b'o');
+    points.push(GlidePoint {
+        x,
+        y,
+        time_ms: Some(points.len() as u32 * 80),
+    });
+    let codes = [*b"yv", *b"io", *b"yy", *b"vj", *b"oo", *b"ii", *b"vo"];
+    let hypotheses = decode_two_key_glide(&keyboard, Some(semicolon), &points, 1, codes);
+    assert_eq!(hypotheses[0].letters, "yvio");
 }
 
 /// `-amplitude..amplitude` 之间的确定性抖动，让带噪声的笔画每次运行都相同。

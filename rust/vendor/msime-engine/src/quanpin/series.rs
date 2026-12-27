@@ -6,11 +6,12 @@ use std::fmt::Write;
 use crate::pinyin::autocorrect::{
     autocorrect_cut_kbest, looks_like_syllable_with_jianpin_tail, AutocorrectCut,
 };
-use crate::pinyin::segment::join_segments;
+use crate::pinyin::jianpin::has_single_middle_initial;
+use crate::pinyin::segment::{join_segments, reads_as_full_pinyin_while_typing};
 use crate::pinyin::syllables::{
     has_only_complete_pinyin_segments, intact_pinyin_list, is_intact, is_prefix,
 };
-use crate::types::{autocorrect_type, WordItem};
+use crate::types::{autocorrect_type, CandidateSource, WordItem};
 
 /// How many ranked correction cuts feed the query pipeline: the primary cut becomes the query key and the rest ride along as alternative segmentations. Dropped-initial keys such as `uan` have 10-15 equally weighted deletion targets (cuan/duan/guan/...), and k = 3 cut the list by table order before reaching the right reading (quan'li for uanli); k = 9 lifted R@1/R@3 on the deletion and mixed eval sets with no p95 change (QD:90-97).
 pub const AUTOCORRECT_CUT_KBEST: usize = 9;
@@ -43,6 +44,10 @@ pub struct SeriesResolution {
     pub corrected: Vec<String>,
     pub alternative_corrected_cuts: Vec<Vec<String>>,
     pub costlier_corrected_cuts: Vec<Vec<String>>,
+    /// 输入本身是一段正在打的合法全拼时找到的纠错读法（主读法、同成本读法、更贵读法依次排列）。它们不当主键、不进按词频竞争的备选，查询时整组从第二页开头接上，不抢首选也不上首页（#11772）。
+    pub deferred_corrected_cuts: Vec<Vec<String>>,
+    /// 输入按字面一种切法也没有，主读法是前段连邻键一起纠出来的（#12277）。这时几种同成本读法一样可疑，带简拼尾巴的也要一起查。
+    pub unreadable_input: bool,
     pub segmentation: String,
     pub cache_key: String,
 }
@@ -61,12 +66,10 @@ pub fn resolve_series_query(
         && !looks_like_syllable_with_jianpin_tail(raw)
         && !is_prefix_plus_complete_syllable(raw);
     if eligible {
-        let cuts = autocorrect_cut_kbest(raw, autocorrect_types, AUTOCORRECT_CUT_KBEST);
+        let unreadable = unreadable(raw, segments);
         // 「do」是 dou/dong 的未完成前缀，「y」是末音节声母：doy 应按 dou'y / dong'y 的双字混合输入读，
-        // 而不是整串纠成一个 dou 后只剩单字。整串 k-best 已有双音节纠错（如 zhopin -> zuo'pin）时
-        // 保留它作主读法，只把前缀补全当同成本备选参与词频竞争；否则前缀补全直接作主读法。
-        let whole_correction_is_multi_syllable =
-            cuts.first().is_some_and(|cut| cut.segments.len() >= 2);
+        // 而不是整串纠成一个 dou 后只剩单字。整串纠错已有双音节读法（如 zhopin -> zuo'pin）时
+        // 保留它作主读法，只把前缀补全当备选参与词频竞争；否则前缀补全直接作主读法。
         let prefix_completion = incomplete_prefix_with_jianpin_tail(raw).and_then(|(head, tail)| {
             let mut completions: Vec<&'static str> = intact_pinyin_list()
                 .iter()
@@ -84,41 +87,45 @@ pub fn resolve_series_query(
             );
             Some(cuts)
         });
-        if whole_correction_is_multi_syllable {
-            if !cuts.is_empty() {
-                result.corrected_input = true;
-                populate_from_cuts(&mut result, cuts.clone(), "");
+        if let Some((cuts, tail)) = correction_cuts(raw, autocorrect_types, unreadable) {
+            result.unreadable_input = unreadable;
+            // 打对了一半的全拼（`wozaishiyongsougo` 正打到 `gou` 的 `go`）不能被纠错读法抢走主键：那样已经读出来的字会被改读、分组被重新拆开（#11772）。纠错读法仍查，只是排到字面读法后面。
+            // MiniIME：末尾重复字母（如 wanshanghaoo / jintiantianqizhenhaoo）属于明确笔误，
+            // 即使整串仍能切成合法音节也优先采用删一字母的纠错读法，不把纠错推迟到字面句之后。
+            let repeated_tail = raw.len() >= 4 && {
+                let bytes = raw.as_bytes();
+                bytes[bytes.len() - 1] == bytes[bytes.len() - 2]
+            };
+            if !repeated_tail
+                && (reads_as_full_pinyin_while_typing(raw)
+                    || has_single_middle_initial(segments.iter().map(String::as_str)))
+            {
+                defer_cuts(&mut result, cuts, tail);
                 if let Some(prefix_cuts) = prefix_completion {
-                    result.alternative_corrected_cuts.extend(prefix_cuts);
+                    result.deferred_corrected_cuts.extend(prefix_cuts);
                 }
+            } else if let Some(mut prefix_cuts) = prefix_completion {
+                let whole_multi = tail.is_empty()
+                    && cuts.first().is_some_and(|cut| cut.segments.len() >= 2);
+                if whole_multi {
+                    result.corrected_input = true;
+                    populate_from_cuts(&mut result, cuts, tail);
+                    result.alternative_corrected_cuts.extend(prefix_cuts);
+                } else {
+                    let primary = prefix_cuts.remove(0);
+                    result.corrected_input = true;
+                    result.corrected = primary;
+                    result.alternative_corrected_cuts = prefix_cuts;
+                }
+            } else {
+                result.corrected_input = true;
+                populate_from_cuts(&mut result, cuts, tail);
             }
         } else if let Some(mut prefix_cuts) = prefix_completion {
             let primary = prefix_cuts.remove(0);
             result.corrected_input = true;
             result.corrected = primary;
             result.alternative_corrected_cuts = prefix_cuts;
-        }
-        if !result.corrected_input && !cuts.is_empty() {
-            result.corrected_input = true;
-            populate_from_cuts(&mut result, cuts.clone(), "");
-        } else if !result.corrected_input {
-            // The k-best search only reaches the end when every segment is a complete syllable, so "hauzh" (hau typo + zh jianpin) fails outright. Retry on the head without a trailing incomplete syllable, shortest tail first so the correction explains as much of the input as possible. Neighbor corrections are left out of the head: they have the widest false-positive surface, and stacking them on a speculative jianpin boundary turns deletion-shaped input into noise (shng -> sun + g -> 笋干).
-            let head_types = autocorrect_types & !autocorrect_type::NEIGHBOR;
-            let mut tail_len = 1;
-            while head_types != 0 && tail_len <= 2 && tail_len < raw.len() {
-                let (head, tail) = raw.split_at(raw.len() - tail_len);
-                tail_len += 1;
-                if !is_prefix(tail) || is_intact(tail) {
-                    continue;
-                }
-                let head_cuts = autocorrect_cut_kbest(head, head_types, AUTOCORRECT_CUT_KBEST);
-                if head_cuts.is_empty() {
-                    continue;
-                }
-                result.corrected_input = true;
-                populate_from_cuts(&mut result, head_cuts, tail);
-                break;
-            }
         }
     }
     // Both branches rebuild the segmentation from segments: they already carry the alias-normalised spelling, while a caller's explicit string could keep the alias spelling, and then nothing would look rewritten and "nue'hao" could never be marked. Delimiters sit on syllable boundaries, so split and join round-trip them.
@@ -164,6 +171,67 @@ fn incomplete_prefix_with_jianpin_tail(raw: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((head, tail))
+}
+
+/// 按字面一种切法也没有：切分为空，或调用方把整串原样当一段交来。
+fn unreadable(raw: &str, segments: &[String]) -> bool {
+    match segments {
+        [] => true,
+        [only] => only == raw && !is_prefix(raw) && !is_intact(raw),
+        _ => false,
+    }
+}
+
+/// 整串的纠错读法；整串搜不到时退到去掉末尾一两个字母简拼的前段，返回读法和那段简拼尾巴。
+///
+/// 前段默认不用邻键纠错。`unreadable` 是整串按字面一种切法也没有（`dhis`、`xhif`）：没有字面候选可以干扰，不纠就一个候选都没有，这时前段也试邻键（#12277）。
+fn correction_cuts(
+    raw: &str,
+    autocorrect_types: u32,
+    unreadable: bool,
+) -> Option<(Vec<AutocorrectCut>, &str)> {
+    let cuts = autocorrect_cut_kbest(raw, autocorrect_types, AUTOCORRECT_CUT_KBEST);
+    if !cuts.is_empty() {
+        return Some((cuts, ""));
+    }
+    // The k-best search only reaches the end when every segment is a complete syllable, so "hauzh" (hau typo + zh jianpin) fails outright. Retry on the head without a trailing incomplete syllable, shortest tail first so the correction explains as much of the input as possible. Neighbor corrections are left out of the head: they have the widest false-positive surface, and stacking them on a speculative jianpin boundary turns deletion-shaped input into noise (shng -> sun + g -> 笋干).
+    correction_cuts_before_tail(raw, autocorrect_types & !autocorrect_type::NEIGHBOR).or_else(
+        || {
+            (unreadable && autocorrect_types & autocorrect_type::NEIGHBOR != 0)
+                .then(|| correction_cuts_before_tail(raw, autocorrect_types))
+                .flatten()
+        },
+    )
+}
+
+fn correction_cuts_before_tail(raw: &str, head_types: u32) -> Option<(Vec<AutocorrectCut>, &str)> {
+    let mut tail_len = 1;
+    while head_types != 0 && tail_len <= 2 && tail_len < raw.len() {
+        let (head, tail) = raw.split_at(raw.len() - tail_len);
+        tail_len += 1;
+        if !is_prefix(tail) || is_intact(tail) {
+            continue;
+        }
+        let head_cuts = autocorrect_cut_kbest(head, head_types, AUTOCORRECT_CUT_KBEST);
+        if !head_cuts.is_empty() {
+            return Some((head_cuts, tail));
+        }
+    }
+    None
+}
+
+/// 合法全拼输入的纠错读法按原来的先后整组记下，主键仍是字面切分。
+fn defer_cuts(result: &mut SeriesResolution, cuts: Vec<AutocorrectCut>, jianpin_tail: &str) {
+    result.deferred_corrected_cuts = cuts
+        .into_iter()
+        .map(|cut| {
+            let mut segments = cut.into_syllables();
+            if !jianpin_tail.is_empty() {
+                segments.push(jianpin_tail.to_string());
+            }
+            segments
+        })
+        .collect();
 }
 
 /// The primary cut defines the cost tier; same-cost readings compete with it on frequency, costlier ones stay behind it.
@@ -448,6 +516,23 @@ pub(super) fn merge_alternative_rows(
     merged
 }
 
+/// 末尾的 `er` 也可能是前一音节的 `e` 加上单字母简拼 `r`。
+pub(super) fn trailing_er_abbreviation(segments: &[String]) -> Option<Vec<String>> {
+    let [leading @ .., previous, last] = segments else {
+        return None;
+    };
+    if last != "er" {
+        return None;
+    }
+    let completed = format!("{previous}e");
+    if !is_intact(&completed) {
+        return None;
+    }
+    let mut alternative = leading.to_vec();
+    alternative.extend([completed, "r".to_owned()]);
+    Some(alternative)
+}
+
 /// 备选系列按匹配字母数稳定合并；词频和整句概率不作跨来源比较。
 pub(super) fn merge_series_by_coverage(result: &mut Vec<WordItem>, supplemental: Vec<WordItem>) {
     result.extend(supplemental);
@@ -528,6 +613,64 @@ fn sort_by_coverage_and_dedup(rows: &mut Vec<WordItem>) {
         std::cmp::Reverse(item.pinyin.bytes().filter(|&byte| byte != b'\'').count())
     });
     retain_unique_sorted_rows(rows);
+}
+
+/// 挂了逐键打分器时每条切分多解几条整句读法（`QuanpinDictionary::set_sentence_pool`），而打分器只比较前九条回答整串的行（`ordering::COMPARED_LIMIT`）。主切分多出来的读法照原样排在备选切分的整句前面，就会把备选切分的整句挤出比较：「fangan」的主切分是 fan'gan，多解三条「反感…」以后，备选切分 fang'an 的「两个方案都挺好的」排到第十位，模型再也看不到它，首选从「方案」变成「反感」。
+///
+/// 所以主切分（第一条整句所在的切分）的整句只留前 `kept` 条在原位，其余挪到所有备选切分的整句之后；整句只来自一条切分时什么都不动。`kept` 是不挂打分器时的条数，备选切分进入比较的那几条因此和以前相同，多解的读法只占用原来空着的比较位。只动来源为词网格、读满整串、不是纠错读出的行，其余行的座位不变。
+pub(super) fn defer_pooled_sentences(rows: &mut Vec<WordItem>, raw: &str, kept: usize) {
+    let letters = |text: &str| text.bytes().filter(|&byte| byte != b'\'').count();
+    let full = letters(raw);
+    let slots: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| {
+            row.source == CandidateSource::Generated
+                && row.sentence_association
+                && row.corrected_from.is_empty()
+                && letters(&row.pinyin) == full
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let Some(&first) = slots.first() else {
+        return;
+    };
+    let primary = rows[first].canonical_pinyin.clone();
+    if slots
+        .iter()
+        .all(|&index| rows[index].canonical_pinyin == primary)
+    {
+        return;
+    }
+    // 新的第 k 个整句座位放原来第 `order[k]` 个整句。
+    let mut order = Vec::with_capacity(slots.len());
+    let mut deferred = Vec::new();
+    let mut primary_seen = 0;
+    for (position, &index) in slots.iter().enumerate() {
+        if rows[index].canonical_pinyin == primary {
+            primary_seen += 1;
+            if primary_seen > kept {
+                deferred.push(position);
+                continue;
+            }
+        }
+        order.push(position);
+    }
+    if deferred.is_empty() {
+        return;
+    }
+    order.extend(deferred);
+    // 先按座位从后往前取出全部整句，再按新顺序从前往后放回原来的座位。
+    let mut taken: Vec<Option<WordItem>> = slots
+        .iter()
+        .rev()
+        .map(|&index| Some(rows.remove(index)))
+        .collect();
+    taken.reverse();
+    for (&index, &from) in slots.iter().zip(&order) {
+        let row = taken[from].take().expect("each sentence is placed once");
+        rows.insert(index, row);
+    }
 }
 
 /// 对已排序的行按词面去重，保留首条及原有向量容量。
@@ -624,6 +767,66 @@ mod tests {
         items.iter().map(|item| item.word.as_str()).collect()
     }
 
+    /// 词网格整句行：`typed` 是打的拼音，`canonical` 是这条切分的读音。
+    fn sentence(typed: &str, canonical: &str, word: &str) -> WordItem {
+        let mut item = WordItem::new(typed, word, 0, CandidateSource::Generated, canonical);
+        item.sentence_association = true;
+        item
+    }
+
+    /// 主切分 fan'gan 解了 9 条、备选切分 fang'an 解了 3 条，中间夹着词典行和前缀行。
+    fn pooled_rows() -> Vec<WordItem> {
+        let mut rows = vec![row("fan'gan", "反感", 900)];
+        rows.extend((1..=9).map(|n| sentence("fan'gan", "fan'gan", &format!("主{n}"))));
+        rows.extend((1..=3).map(|n| sentence("fang'an", "fang'an", &format!("备{n}"))));
+        rows.push(row("fan", "反", 800));
+        rows
+    }
+
+    #[test]
+    fn pooled_primary_readings_go_behind_the_other_segmentation() {
+        let mut rows = pooled_rows();
+        defer_pooled_sentences(&mut rows, "fangan", 6);
+        assert_eq!(
+            words(&rows),
+            [
+                "反感", "主1", "主2", "主3", "主4", "主5", "主6", "备1", "备2", "备3", "主7",
+                "主8", "主9", "反"
+            ]
+        );
+    }
+
+    #[test]
+    fn one_segmentation_or_no_extra_readings_stay_put() {
+        let mut single: Vec<WordItem> = (1..=9)
+            .map(|n| sentence("fan'gan", "fan'gan", &format!("主{n}")))
+            .collect();
+        let before = words(&single).join(",");
+        defer_pooled_sentences(&mut single, "fangan", 6);
+        assert_eq!(words(&single).join(","), before);
+
+        let mut rows = pooled_rows();
+        let before = words(&rows).join(",");
+        defer_pooled_sentences(&mut rows, "fangan", 9);
+        assert_eq!(words(&rows).join(","), before);
+    }
+
+    #[test]
+    fn corrected_and_partial_readings_keep_their_seats() {
+        let mut rows = pooled_rows();
+        // 纠错读出的整句和只读了前缀的整句不参与挪动。
+        rows[8].corrected_from = "fnagan".into();
+        rows.insert(2, sentence("fan", "fan", "帆"));
+        defer_pooled_sentences(&mut rows, "fangan", 6);
+        assert_eq!(
+            words(&rows),
+            [
+                "反感", "主1", "帆", "主2", "主3", "主4", "主5", "主6", "备1", "主8", "备2", "备3",
+                "主7", "主9", "反"
+            ]
+        );
+    }
+
     #[test]
     fn series_cache_key_carries_mask_and_delimiter_mode() {
         assert_eq!(series_cache_key("nihao", "ni'hao", 0), "T0:A:ni'hao");
@@ -708,6 +911,68 @@ mod tests {
         let manual = resolve_series_query("sa'hng", &owned(&["sa", "hng"]), 15);
         assert!(!manual.corrected_input, "manual delimiters never take part");
         assert_eq!(manual.cache_key, "T15:M:sa'hng");
+    }
+
+    /// #11772：合法全拼打到一半（末尾的 `go`、`be` 还没打完）时纠错读法不当主键，整组延后；整串读不成合法全拼时照旧改写。
+    /// #12277：整串按字面读不通时，前段的邻键错字也要纠，不能一个候选都没有。
+    #[test]
+    fn an_unreadable_input_corrects_a_neighbor_typo_before_a_jianpin_tail() {
+        let both = autocorrect_type::TRANSPOSITION | autocorrect_type::NEIGHBOR;
+        for (raw, reading) in [
+            ("dhis", ["shi", "s"]),
+            ("sgis", ["shi", "s"]),
+            ("xhif", ["chi", "f"]),
+            ("vunz", ["cun", "z"]),
+        ] {
+            for segments in [Vec::new(), owned(&[raw])] {
+                let resolved = resolve_series_query(raw, &segments, both);
+                assert!(resolved.corrected_input, "{raw}");
+                let reading = owned(&reading);
+                assert!(
+                    resolved.corrected == reading
+                        || resolved.alternative_corrected_cuts.contains(&reading)
+                        || resolved.costlier_corrected_cuts.contains(&reading),
+                    "{raw}: {resolved:?}"
+                );
+            }
+            // 没开邻键纠错时照旧不猜。
+            let resolved = resolve_series_query(raw, &[], autocorrect_type::TRANSPOSITION);
+            assert!(!resolved.corrected_input, "{raw}");
+        }
+        // 字面读得通（sh'n'g）时，邻键仍不进前段，免得把「笋干」这类猜测混进来。
+        let shng = resolve_series_query("shng", &owned(&["sh", "n", "g"]), both);
+        assert!(!shng.corrected.contains(&"sun".to_owned()), "{shng:?}");
+    }
+
+    #[test]
+    fn resolution_defers_corrections_of_full_pinyin_being_typed() {
+        let product = crate::types::request_autocorrect_mask(true, true);
+        let segments = owned(&["wo", "zai", "shi", "yong", "sou", "go"]);
+        let typing = resolve_series_query("wozaishiyongsougo", &segments, product);
+        assert!(!typing.corrected_input, "{typing:?}");
+        assert_eq!(typing.segmentation, "wo'zai'shi'yong'sou'go");
+        assert_eq!(typing.cache_key, "T15:A:wo'zai'shi'yong'sou'go");
+        assert!(typing.corrected.is_empty());
+        assert!(typing.alternative_corrected_cuts.is_empty());
+        assert!(typing.costlier_corrected_cuts.is_empty());
+        assert_eq!(
+            typing.deferred_corrected_cuts.first(),
+            Some(&owned(&["wo", "zai", "shi", "yong", "gao", "guo"])),
+            "{typing:?}"
+        );
+
+        let typing = resolve_series_query("nenggoube", &owned(&["neng", "gou", "be"]), product);
+        assert!(!typing.corrected_input, "{typing:?}");
+        assert_eq!(typing.segmentation, "neng'gou'be");
+        assert!(!typing.deferred_corrected_cuts.is_empty(), "{typing:?}");
+
+        let both = autocorrect_type::TRANSPOSITION | autocorrect_type::NEIGHBOR;
+        let gau = resolve_series_query("gau", &[], both);
+        assert!(gau.corrected_input);
+        assert!(gau.deferred_corrected_cuts.is_empty());
+        let hauzh = resolve_series_query("hauzh", &[], both);
+        assert!(hauzh.corrected_input);
+        assert!(hauzh.deferred_corrected_cuts.is_empty());
     }
 
     #[test]

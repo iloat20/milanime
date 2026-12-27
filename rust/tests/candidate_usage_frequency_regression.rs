@@ -64,14 +64,6 @@ fn is_han(w: &str) -> bool {
     !w.is_empty() && w.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
 }
 
-fn first_unused_candidate<'a>(snap: &'a UiSnapshot, used: &[&str], min_chars: usize) -> &'a str {
-    snap.candidates
-        .iter()
-        .find(|w| is_han(w) && w.chars().count() >= min_chars && !used.contains(&w.as_str()))
-        .map(String::as_str)
-        .unwrap_or_else(|| panic!("找不到可用候选: {:?}", snap.candidates))
-}
-
 #[test]
 fn cumulative_usage_orders_a3_before_b1_across_restart_and_reset_clears_counts() {
     let (work, dict) = setup_dict("ni");

@@ -2,6 +2,17 @@
 //!
 //! The digits stay the composition: a chosen spelling only rewrites its span of digits and is remembered in `locked`, and every candidate's `pinyin` is the run of digits it consumes, so selection advances the same way whichever reading produced the row.
 
+mod grid_direct;
+mod grid_exact;
+mod grid_helpcode;
+mod lenient_reading;
+mod precise;
+mod typo_prefix;
+
+use grid_exact::{fits, marks_agree};
+use grid_helpcode::GridHelpcode;
+pub use grid_helpcode::GridHelpcodeOp;
+
 use std::borrow::Cow;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
@@ -11,7 +22,9 @@ use std::sync::OnceLock;
 
 use crate::assets;
 use crate::diagnostics;
-use crate::dictionary::english::{append_keypad_ranked, EnglishDictionary, KeypadRow};
+use crate::dictionary::english::{
+    append_keypad_ranked, seat_nine_key_english, EnglishDictionary, KeypadRow,
+};
 use crate::error::EngineError;
 use crate::ime::queries::{
     insert_expressive_rows, keep_expressive_rows_off_the_lead, MIXED_EXPRESSIVE_MINIMUM_INPUT,
@@ -21,12 +34,14 @@ use crate::lattice::decode::PHRASE_LENGTH_BONUS;
 use crate::lattice::neural::{
     shared_sentence_model, NeuralReranker, CONTEXT_CHARACTERS, MAX_RERANK_PATHS,
 };
+use crate::lattice::offensive::OffensiveWords;
 use crate::lattice::personal::PersonalTransition;
 use crate::lattice::SentencePath;
 use crate::local::date_time::{inline_date_time_keyword, insert_inline_date_time};
 use crate::local::emoji::{query_emoji_readings, query_kaomoji_readings, ExpressiveRow};
 use crate::local::symbol_candidates::{query_symbol_readings, SymbolRow, MIXED_SYMBOL_LIMIT};
 use crate::nine_key_shuangpin::NineKeyShuangpin;
+use crate::offensive_placement::{evict_after_positions, grid_demotion, keep_off_first_page};
 use crate::paths::RuntimePaths;
 use crate::pinyin::segment::{is_complete_pinyin_input, split_segments};
 use crate::pinyin::syllables::intact_pinyin_list;
@@ -52,7 +67,7 @@ const SENTENCE_SEED_LIMIT: usize = 4;
 /// 上一次的种子仍对得上数字时一起留着，合计最多这么多条。只留这一次的种子时，末尾几个数字的噪声会把前面已经拼对的切分挤掉。
 const SEED_RETAIN_LIMIT: usize = 8;
 /// 每条种子接几条余下数字的切分。
-const SEED_TAIL_LIMIT: usize = 3;
+const SEED_TAIL_LIMIT: usize = 4;
 /// 有种子时，数字至少这么长才把按音节频度留的切分截到 `SEEDED_PATH_LIMIT` 条：长串的好切分主要靠种子补，频度切分截短省下的查询抵掉种子的开销；短串（词级输入）照旧留满 `PATH_LIMIT` 条。
 const SEEDED_TRUNCATE_DIGITS: usize = 12;
 const SEEDED_PATH_LIMIT: usize = 24;
@@ -193,12 +208,12 @@ impl KeyGrid {
         }
     }
 
-    /// 字母所在键的组码；十八键双拼的大写字母标记精确输入。字母双拼网格的分号归入 L，九键双拼不按字母归组。
+    /// 字母所在键的组码；全拼九键、14／18 键的全拼和双拼另收大写字母，标记精确输入（见 `takes_exact_letters`）。字母双拼网格的分号归入 L，九键双拼不按字母归组。
     pub fn code_of(self, letter: u8) -> Option<u8> {
+        if self.takes_exact_letters() && letter.is_ascii_uppercase() {
+            return Some(letter);
+        }
         if matches!(self, Self::EighteenKeyShuangpin(_)) {
-            if letter.is_ascii_uppercase() {
-                return Some(letter);
-            }
             return eighteen_key_code(letter);
         }
         if matches!(self, Self::FourteenKeyShuangpin(_)) {
@@ -214,8 +229,23 @@ impl KeyGrid {
             .then(|| keypad[usize::from(letter - b'a')])
     }
 
+    /// `grid_key` 另收大写 ASCII 字母，表示同一组里的一个精确小写字母。大写只是组码串里的内部标记，兜底上屏前转回小写。全拼网格的匹配见 `grid_exact`。
+    pub(crate) fn takes_exact_letters(self) -> bool {
+        matches!(
+            self,
+            Self::NineKey
+                | Self::FourteenKey
+                | Self::EighteenKey
+                | Self::FourteenKeyShuangpin(_)
+                | Self::EighteenKeyShuangpin(_)
+        )
+    }
+
     /// 组码键上的字母；不是这种键盘的组码时为空。九键双拼是这个键上能起头一个音节的字母（声母的首字母和从这个键开始的零声母音节的首字母）。
     pub fn letters(self, code: u8) -> &'static str {
+        if let Some(letter) = self.exact_letter(code) {
+            return letter;
+        }
         match self {
             Self::NineKey if (b'2'..=b'9').contains(&code) => {
                 DIGIT_LETTERS[usize::from(code - b'0')]
@@ -275,7 +305,7 @@ impl KeyGrid {
             let Some(&digit) = digits.get(index) else {
                 return Some(index);
             };
-            if keypad[usize::from(letter - b'a')] != digit {
+            if !fits(keypad, letter, digit) {
                 return None;
             }
             covered = Some(index + 1);
@@ -386,6 +416,9 @@ pub struct NineKeySession {
     remember_recent: bool,
     /// 最近一次刷新是否按 `discount_completions_on_first_page` 折算过首页里的补全；置顶要知道调频写进去的权重会不会被折算挡住。
     completions_discounted: bool,
+    /// 十四／十八键组码后的网格辅助码（`grid_helpcode`）；`None` 是没有放下分隔符。
+    helpcode: Option<GridHelpcode>,
+    direct: Option<grid_direct::GridDirect>,
     digits: String,
     locked: Vec<String>,
     /// 用户用 `'` 切开音节的数字位置，升序，都在已锁定的部分之后。和锁定的拼写不同，切分只定下一个音节在哪里结束，两边数字的各种读法都还保留：`94'26` 可以是 xi'an，也可以是 yi'an，但不会是 xian。
@@ -396,6 +429,8 @@ pub struct NineKeySession {
     /// `SessionSnapshot::nine_key_reading`，随候选一起重建。
     reading: String,
     candidates: Vec<WordItem>,
+    /// 与 `candidates` 同序的窄裁决标记（`ordering::CONTEST_*`），随候选一起重建；一行都没有标记时为空。
+    contests: Vec<u8>,
     /// 前几次刷新排在前面、覆盖全部数字的几行的全拼（`'` 连接）。下一次刷新把它们去掉最后一个音节，接上余下数字的切分一起查，见 `seeded_paths`。
     sentence_seeds: Vec<String>,
     /// 算下一批种子用的空缓冲，和 `sentence_seeds` 轮换，刷新时不再分配。
@@ -440,6 +475,8 @@ pub struct NineKeySession {
     stroke_texts: HashSet<char>,
     /// 把字母归成组码的键盘，`digits` 里存的是它的组码。
     grid: KeyGrid,
+    /// 全拼九键的可选精确拼写模式。
+    precise_nine_key: bool,
 }
 
 /// 一次锁定之前的样子。
@@ -513,6 +550,8 @@ impl NineKeySession {
             personal_context: true,
             remember_recent: true,
             completions_discounted: false,
+            helpcode: None,
+            direct: None,
             digits: String::new(),
             locked: Vec::new(),
             splits: Vec::new(),
@@ -520,6 +559,7 @@ impl NineKeySession {
             spelling_match_indices: Vec::new(),
             reading: String::new(),
             candidates: Vec::new(),
+            contests: Vec::new(),
             // 两个缓冲一开始就留够容量，按键时轮换着用，不再分配。
             sentence_seeds: Vec::with_capacity(SEED_RETAIN_LIMIT),
             seed_buffer: Vec::with_capacity(SEED_RETAIN_LIMIT),
@@ -545,7 +585,12 @@ impl NineKeySession {
             stroke: None,
             stroke_texts: HashSet::new(),
             grid: KeyGrid::NineKey,
+            precise_nine_key: false,
         }
+    }
+
+    pub(crate) fn set_precise_nine_key(&mut self, enabled: bool) {
+        self.precise_nine_key = enabled;
     }
 
     /// 笔画筛选读的 `msime-stroke.db`；空路径表示没有，`set_filter` 带笔画时报 `LANGUAGE_DICTIONARY_UNAVAILABLE`。
@@ -655,6 +700,38 @@ impl NineKeySession {
         !self.digits.is_empty()
     }
 
+    /// 组字光标前的最后一个音节还差一位韵母，而 `0` 正是它的韵母键：这时按空格等于按 `0`，九键底行因此可以把 0 并进空格那一格
+    /// （米旮旯 3 里 `3` 是 ch，空格补成 chu = `30`；`1` 上没有声母，`10` 拼不出音节，空格照旧交回宿主上屏）。
+    ///
+    /// 只看最后一段还没有锁定的数字：双拼一个音节恰好两位，段长是奇数才可能在等韵母；再核对 `0` 与这一位真能组成音节，
+    /// 免得把打不满的码也接下去。只认九键双拼——14 键和 18 键没有 0 键，全拼九宫格的韵母也不止一位。
+    pub fn space_takes_the_zero_key(&self) -> bool {
+        let table = match self.grid {
+            KeyGrid::NineKeyShuangpin(table) => table,
+            _ => return false,
+        };
+        if self.helpcode.is_some() || self.caret_position() != self.digits.len() {
+            return false;
+        }
+        let end = self.digits.len();
+        let start = self
+            .splits
+            .iter()
+            .copied()
+            .filter(|&split| split <= end)
+            .max()
+            .unwrap_or(0)
+            .max(self.locked_length());
+        let segment = &self.digits[start..end];
+        if segment.len().is_multiple_of(2) {
+            return false;
+        }
+        segment
+            .as_bytes()
+            .last()
+            .is_some_and(|last| table.has_code([*last, b'0']))
+    }
+
     /// English-only T9 is a mode the host enters deliberately, so it is not gated on the mixed-candidate setting or on the minimum prefix a mixed list needs (nine_key_session.h:22-35).
     pub fn set_english_only(&mut self, english_only: bool) {
         if self.english_only == english_only {
@@ -674,6 +751,8 @@ impl NineKeySession {
     /// `2`..=`9`；到 `DIGIT_LIMIT` 个数字时按 `NINE_KEY_DIGIT_LIMIT` 处理（运行时会先用 `limit_pick_ready` 判断能不能替用户选掉首选再接着打）。组字中按 `'` 在光标处切开音节；在同一处再切一次，或者紧跟在锁定的拼写之后切，都没有作用。光标在数字中间时数字插在光标处，光标落在锁定的拼写里时从那个音节起解除锁定。
     pub fn character(&mut self, digit: u8) -> KeyResult {
         if digit == b'\'' {
+            // 分词键先清掉网格辅助码，再照旧切分。
+            let constrained = self.drop_grid_helpcode();
             // 英文九键的数字拼的是字母不是音节，没有可切的地方，记下的切分上屏时也只会被丢掉。
             if !self.active() || self.english_only || !self.pinyin {
                 return KeyResult::unhandled();
@@ -681,6 +760,9 @@ impl NineKeySession {
             let caret = self.caret_position();
             // 开头和锁定拼写之间的边界本来就是音节的分界，切分没有作用，锁定的拼写也不解除；只有切在一个锁定拼写中间时，才从那个音节起解除锁定，再记下切分。
             if self.on_lock_boundary(caret) || self.splits.contains(&caret) {
+                if constrained {
+                    self.refresh();
+                }
                 return KeyResult::handled();
             }
             self.unlock_from(caret);
@@ -690,6 +772,10 @@ impl NineKeySession {
             return KeyResult::handled();
         }
         if !self.grid.is_code(digit) {
+            return KeyResult::unhandled();
+        }
+        // 放下网格辅助码的分隔符后组码不再变，辅助码只从 `grid_helpcode` 进。
+        if self.helpcode.is_some() {
             return KeyResult::unhandled();
         }
         if self.digits.len() >= DIGIT_LIMIT {
@@ -717,6 +803,7 @@ impl NineKeySession {
     /// 组码已经到 `DIGIT_LIMIT`、光标在末尾，再按一个组码 `digit` 时，先选掉首选能不能腾出位置：首选要占用至少一位组码。光标在中间（用户在改前面的码）、首选不占组码或者没有候选时不行，那一键照旧按上限拦下。
     pub fn limit_pick_ready(&self, digit: u8) -> bool {
         self.active()
+            && self.helpcode.is_none()
             && self.grid.is_code(digit)
             && self.digits.len() >= DIGIT_LIMIT
             && self.caret_position() == self.digits.len()
@@ -755,8 +842,11 @@ impl NineKeySession {
         }
     }
 
-    /// 选左列的一项。音节锁进数字；字母限定下一个音节的首字母；数字直接上屏这一位。数字全部锁定时左列是最后一次锁定时的选项，选哪一项都先撤销那次锁定，相当于换选。
+    /// 选左列的一项。音节锁进数字；精确模式下字母锁住一键，否则只限定下一个音节的首字母。数字直接上屏这一位。数字全部锁定时左列是最后一次锁定时的选项，选哪一项都先撤销那次锁定，相当于换选。放下网格辅助码的分隔符后左列是辅助码的整串解释。
     pub fn choose_spelling(&mut self, index: usize) -> KeyResult {
+        if self.helpcode.is_some() {
+            return self.choose_grid_helpcode(index);
+        }
         let Some(choice) = self.spellings.get(index).cloned() else {
             return KeyResult::unhandled();
         };
@@ -783,14 +873,18 @@ impl NineKeySession {
                 self.refresh();
                 return KeyResult::committed(char::from(digit).to_string());
             }
-            Choice::Letter(letter) => {
+            Choice::Letter(letter) if !self.precise() => {
                 self.initial = Some(Initial {
                     letter,
                     typed: self.digits.len(),
                     splits: self.splits.len(),
                 });
             }
-            Choice::Syllable => {
+            choice_kind => {
+                let choice = match choice_kind {
+                    Choice::Letter(letter) => char::from(letter).to_string(),
+                    _ => choice,
+                };
                 let choices = if reselecting {
                     choices
                 } else {
@@ -806,7 +900,7 @@ impl NineKeySession {
                 let replaced = self.digits[offset..end].to_string();
                 let before = self.digits.len();
                 self.digits
-                    .replace_range(offset..end, &self.grid.encode(&choice));
+                    .replace_range(offset..end, &self.grid.locked_code(&choice, &replaced));
                 // 拼写比已打的数字长时数字串变长；光标原来在被替换的那段之后的，跟着后移。
                 if let Some(caret) = self.caret {
                     if caret >= end {
@@ -889,7 +983,10 @@ impl NineKeySession {
         // 用过的简拼行在九键里的位置只由个人上下文模型里的计数决定（`boost_used_initials`）。这一行会记进模型时不再调全局词频：两边都挪的话一次选词挪两次，全局权重还会连带改掉 26 键里这个词的位置（#6185）。
         let recorded_initials =
             self.records_personal_use(selected_source, &selected_word) && selected_is_initials;
-        let mut diagnostic = if self.learning_writes_enabled
+        // 选词清掉网格辅助码。筛过的列表里的下标和普通列表的不是一回事，不拿它调词频、记最近选择。
+        let filtered = self.drop_grid_helpcode();
+        let reorders = self.learning && !filtered && self.learning_writes_enabled;
+        let mut diagnostic = if reorders
             && self.frequency.mode != FrequencyAdjustmentMode::Disabled
             && index != 0
             && selected_fixed_position == 0
@@ -901,7 +998,7 @@ impl NineKeySession {
             None
         };
         // 最近选中的候选要在下一次相同数字输入中直接显示在首位。选定读法后，首候选也是显式选择，另外记到未锁定的上下文；不把单字写进个人模型，也不改主词库权重。
-        if self.learning_writes_enabled
+        if reorders
             && selected_source.is_dictionary()
             && !selected_canonical_pinyin.is_empty()
             && !selected_is_initials
@@ -1060,6 +1157,7 @@ impl NineKeySession {
         if !self.active() {
             return KeyResult::unhandled();
         }
+        // 网格辅助码筛空时这里转给 `CommitRaw`，丢掉组字、什么也不上屏（`grid_helpcode_command`）。
         if first_index >= self.candidates.len() {
             return self.command(Command::CommitRaw);
         }
@@ -1068,7 +1166,10 @@ impl NineKeySession {
         let mut index = first_index;
         while self.active() {
             if self.candidates.is_empty() {
-                if matches!(self.grid, KeyGrid::EighteenKeyShuangpin(_)) {
+                if self.has_direct_marker() {
+                    break;
+                }
+                if self.grid.takes_exact_letters() {
                     self.digits.make_ascii_lowercase();
                 }
                 commit.push_str(&self.digits);
@@ -1098,16 +1199,24 @@ impl NineKeySession {
         if !self.active() {
             return KeyResult::unhandled();
         }
+        if let Some(result) = self.grid_helpcode_command(command) {
+            return result;
+        }
         match command {
             Command::CommitCandidate => return self.select(0),
             Command::CommitRaw => {
+                if self.candidates.is_empty() && self.has_direct_marker() {
+                    self.clear_composition();
+                    self.refresh();
+                    return KeyResult::handled();
+                }
                 // 14 键的组码只是每组的首字母（按「你好」的键是 `bugao`），不是用户想写的字母：原样上屏改为结束组字、逐段取首选，与 `finish(0)` 相同。没有候选时只剩组码可上屏。
                 if !self.grid.offers_raw_key() && !self.candidates.is_empty() {
                     return self.finish(0);
                 }
                 let mut raw = std::mem::take(&mut self.digits);
-                // 精确字母的大写只是十八键双拼内部标记，兜底上屏仍是小写字母。
-                if matches!(self.grid, KeyGrid::EighteenKeyShuangpin(_)) {
+                // 精确字母的大写只是网格的内部标记，兜底上屏仍是小写字母。
+                if self.grid.takes_exact_letters() {
                     raw.make_ascii_lowercase();
                 }
                 self.clear_composition();
@@ -1165,6 +1274,7 @@ impl NineKeySession {
 
     /// 结束这次组字：数字连同锁定、撤销记录、切分、首字母、光标和正在拼的词一起清掉。
     fn clear_composition(&mut self) {
+        self.helpcode = None;
         self.path_scratch.pages.clear();
         // 选词学习可能刚改了英文权重。
         self.english_rows = None;
@@ -1205,12 +1315,27 @@ impl NineKeySession {
             return KeyResult::unhandled();
         }
         let selected = self.candidates[index].clone();
-        let replaces_recent = selected.fixed_position == 0
-            && self
-                .candidates
-                .iter()
-                .any(|candidate| candidate.fixed_position == 1);
-        let diagnostic = self.adjust_frequency(index, true);
+        // 已经坐在第 1 槽的行（多半是自动记下的最近选择）是固定行，调频会拒绝它；先放开这一槽，同别的置顶一样把权重抬到最高，再固定回第 1 位。这样它以后被别的选择挤下第 1 槽时，也和别的置顶一样按权重排在前面，不会掉回词典原位。
+        let holds_first = selected.fixed_position == 1;
+        let released = holds_first
+            .then(|| {
+                positions::clear_fixed_position(
+                    &self.paths.user(assets::USER_JOURNAL),
+                    &self.ranking_context(),
+                    &selected.canonical_pinyin,
+                    &selected.word,
+                )
+                .err()
+                .map(|_| diagnostics::NINE_KEY_POSITION_NOT_PERSISTED.to_string())
+            })
+            .flatten();
+        let replaces_recent = holds_first
+            || (selected.fixed_position == 0
+                && self
+                    .candidates
+                    .iter()
+                    .any(|candidate| candidate.fixed_position == 1));
+        let diagnostic = released.or_else(|| self.adjust_frequency(index, true));
         let position_diagnostic = replaces_recent.then(|| {
             positions::set_fixed_position(
                 &self.paths.user(assets::USER_JOURNAL),
@@ -1222,8 +1347,11 @@ impl NineKeySession {
             .err()
             .map(|_| diagnostics::NINE_KEY_POSITION_NOT_PERSISTED.to_string())
         });
-        self.refresh();
         let mut diagnostic = diagnostic.or(position_diagnostic.flatten());
+        if diagnostic.is_none() {
+            diagnostic = self.remember_manual_pin(&selected.word);
+        }
+        self.refresh();
         // 首页里的补全按权重的几分之一和完整读法比，置顶写进去的权重（最重的权重再加一点）越不过完整读法；这时同 `replaces_recent` 一样固定到第 1 位。
         if diagnostic.is_none()
             && self.completions_discounted
@@ -1300,12 +1428,27 @@ impl NineKeySession {
                 diagnostics::NINE_KEY_POSITION_NOT_PERSISTED.to_string(),
             ));
         }
+        // 手动固定到第 1 位和置顶一样是用户明说的首选，同样记下来，不交给「增强」裁决；取消固定或挪到别的槽位时，这个词在这个上下文里的手动置顶记录随之解除，以后它再被自动记成最近选择时照旧裁决。
+        let word = self.candidates[index].word.clone();
+        let diagnostic = if position == 1 {
+            self.remember_manual_pin(&word)
+        } else {
+            positions::clear_pinned_candidate(&journal, &context, &word)
+                .err()
+                .map(|_| diagnostics::NINE_KEY_POSITION_NOT_PERSISTED.to_string())
+        };
         self.refresh();
-        KeyResult::handled()
+        KeyResult::handled().with_diagnostic(diagnostic)
     }
 
     pub fn snapshot(&self) -> SessionSnapshot {
         let locked_length = self.locked_length();
+        let protect_exact = self.precise()
+            && self.candidates.iter().any(|item| {
+                reads_pinyin(item.source)
+                    && item.pinyin.len() == self.digits.len()
+                    && !self.precise_completion(item)
+            });
         let locked_preedit_length = self
             .locked
             .iter()
@@ -1362,28 +1505,41 @@ impl NineKeySession {
             candidates: self.candidates.clone(),
             editing_text: self.digits.clone(),
             caret_position: self.caret_position(),
-            nine_key_spellings: self.spellings.clone(),
+            nine_key_spellings: self
+                .grid_helpcode_choices()
+                .unwrap_or_else(|| self.spellings.clone()),
             nine_key_reading: self.reading.clone(),
             nine_key_single_character: self.single_character,
             nine_key_strokes: self.strokes.clone(),
+            grid_helpcode_display: self.grid_helpcode_display(),
+            grid_helpcode_constrained: self.grid_helpcode_constrains(),
             candidate_sources: self.candidates.iter().map(|item| item.source).collect(),
             candidate_annotations: self
                 .candidates
                 .iter()
                 .map(|item| item.corrected_from.to_string())
                 .collect(),
-            // The same test `select` performs: consuming the candidate's digits empties the buffer exactly when its code covers everything typed.
+            // 精确读法已覆盖整串时，重排模型只比较同样覆盖整串的精确读法。
             candidate_answers_key: self
                 .candidates
                 .iter()
-                .map(|item| item.pinyin.len() >= self.digits.len())
+                .map(|item| {
+                    item.pinyin.len() >= self.digits.len()
+                        && (!protect_exact || !self.precise_completion(item))
+                })
                 .collect(),
+            candidate_contest: if self.contests.len() == self.candidates.len() {
+                self.contests.clone()
+            } else {
+                Vec::new()
+            },
             ..SessionSnapshot::default()
         }
     }
 
     fn refresh(&mut self) {
         self.candidates.clear();
+        self.contests.clear();
         self.reading.clear();
         self.completions_discounted = false;
         if !self.active() {
@@ -1402,11 +1558,17 @@ impl NineKeySession {
             self.spellings.clear();
             // No syllables to offer and no pinyin to look up: the digits stand for letters only.
             self.candidates = self.english_candidates(false);
+            let vulgar = self.offensive_words();
+            keep_off_first_page(&mut self.candidates, self.first_page_rows.get(), |item| {
+                grid_demotion(item, &vulgar)
+            });
             return;
         }
         // 每个锁定都有一条撤销记录，哪怕是作废的。
         self.lock_undo.resize_with(self.locked.len(), || None);
         let grid = self.grid;
+        let precise = self.precise();
+        let direct_marker = self.has_direct_marker();
         let table = grid.spelling_table();
         let locked_length = self.locked_length();
         let remaining = remaining_digits(&self.digits, locked_length);
@@ -1421,6 +1583,8 @@ impl NineKeySession {
             |piece: &str| initial.is_none_or(|letter| piece.as_bytes().first() == Some(&letter));
         let dictionary_options = self.dictionary_options();
         let mut alternatives = std::mem::take(&mut self.path_buffer);
+        // 候选核对覆盖时看的那段数字到哪一位为止：整串切不开时只到最长可切前缀的末尾（`typo_prefix`），其余时候是全部数字。
+        let mut window = self.digits.len();
         let alternatives = if remaining.is_empty() {
             self.spellings.clear();
             alternatives.clear();
@@ -1438,7 +1602,10 @@ impl NineKeySession {
                 &mut self.spellings,
                 &mut self.spelling_match_indices,
             );
-            self.spellings.retain(|syllable| starts_right(syllable));
+            self.spellings.retain(|syllable| {
+                starts_right(syllable)
+                    && (!precise || (2..=remaining.len()).contains(&syllable.len()))
+            });
             table.split_paths_with_scratch(
                 remaining,
                 splits,
@@ -1447,19 +1614,31 @@ impl NineKeySession {
                 &mut self.path_scratch,
                 &mut alternatives,
             );
+            // 整串切不开（多按或按错了一键）时退到错键之前能切成完整音节的最长前缀，见 `typo_prefix`；种子也只接这一段。
+            let span = if alternatives.is_empty() {
+                let prefix = typo_prefix::append_prefix_paths(
+                    table,
+                    remaining,
+                    splits,
+                    prior,
+                    &mut alternatives,
+                );
+                if prefix == 0 {
+                    remaining
+                } else {
+                    window = locked_length + prefix;
+                    &remaining[..prefix]
+                }
+            } else {
+                remaining
+            };
             alternatives.retain(|path| path.first().is_none_or(|piece| starts_right(piece)));
             // 种子只在用户没锁定拼写、没打切分、没选首字母时用：那些情况下切分已经被用户限定，种子未必守得住这些限定。
             if self.locked.is_empty() && splits.is_empty() && initial.is_none() {
-                if !self.sentence_seeds.is_empty() && remaining.len() >= SEEDED_TRUNCATE_DIGITS {
+                if !self.sentence_seeds.is_empty() && span.len() >= SEEDED_TRUNCATE_DIGITS {
                     alternatives.truncate(SEEDED_PATH_LIMIT);
                 }
-                seeded_paths(
-                    &mut alternatives,
-                    &self.sentence_seeds,
-                    remaining,
-                    table,
-                    prior,
-                );
+                seeded_paths(&mut alternatives, &self.sentence_seeds, span, table, prior);
             }
             // Even an unfinished or invalid tail must still offer the leading syllable for partial selection.
             alternatives.extend(
@@ -1471,8 +1650,19 @@ impl NineKeySession {
             alternatives
         };
 
+        let window = &self.digits[..window];
+        let coverage = |reading: &str| {
+            if precise {
+                precise::align(reading, window, &self.locked, &self.splits, |_| {})
+                    .map(|aligned| aligned.covered)
+            } else {
+                grid.matching_code_prefix_len(reading, window)
+            }
+        };
         let mut locked_key = String::new();
         append_path_key(&mut locked_key, "", &self.locked);
+        // 按切分查出的词库行的 `pinyin` 换成它覆盖的那段数字：同样长度的行共用一份，一次刷新上千行只按不同的覆盖长度各申请一次。简拼行和九键双拼的整词行另在下面就地改写自己独占的缓冲区，本来就不申请。
+        let mut covered_digits = CoveredDigits::new(&self.digits);
         let mut dictionary = self
             .dictionary
             .get_or_insert_with(|| open_dictionary(&self.paths, dictionary_options.clone()))
@@ -1493,7 +1683,8 @@ impl NineKeySession {
             self.locked.is_empty() && initial.is_none() && initials_apply(remaining.len(), splits);
         let initials_lead = initials && !splits.is_empty();
         // 模糊页已拥有结果；九键双拼的覆盖核对会另建编码，保留原单次核对路径。
-        let filter_dominated = self.fuzzy.rules == 0
+        let filter_dominated = !precise
+            && self.fuzzy.rules == 0
             && matches!(
                 grid,
                 KeyGrid::NineKey | KeyGrid::FourteenKey | KeyGrid::EighteenKey
@@ -1522,7 +1713,7 @@ impl NineKeySession {
                     return false;
                 }
                 let matched = if fuzzy { pinyin } else { canonical };
-                if !agrees_with_locked(matched, &locked_key) {
+                if !precise && !agrees_with_locked(matched, &locked_key) {
                     return false;
                 }
                 if let Some(letter) = initial {
@@ -1537,8 +1728,7 @@ impl NineKeySession {
                 }
                 if cached && filter_dominated {
                     if let Some(best) = leading_rank(&leading, &candidates, word) {
-                        let Some(covered) = grid.matching_code_prefix_len(matched, &self.digits)
-                        else {
+                        let Some(covered) = grid.matching_code_prefix_len(matched, window) else {
                             return false;
                         };
                         // 只查已接纳的前页结果；本页内的同词仍由 `push_ranked` 处理。
@@ -1558,9 +1748,11 @@ impl NineKeySession {
                 }
                 true
             };
-            for mut candidate in
-                dictionary.query_filtered_rows(&key, &key, self.fuzzy, accepts_reading)
-            {
+            let mut rows = dictionary.query_filtered_rows(&key, &key, self.fuzzy, accepts_reading);
+            if precise {
+                precise::append_long_tail_completions(&dictionary, &key, &mut rows);
+            }
+            for mut candidate in rows {
                 let canonical = take_candidate_canonical_pinyin(&mut candidate);
                 let matched = if candidate.fuzzy {
                     candidate.pinyin.as_str()
@@ -1568,20 +1760,24 @@ impl NineKeySession {
                     canonical.as_str()
                 };
                 // 组码覆盖只算一次；九键双拼的既有实现会申请临时编码。
-                let Some(covered) = grid.matching_code_prefix_len(matched, &self.digits) else {
+                let Some(covered) = coverage(matched) else {
                     continue;
                 };
                 // 词库行与缓存共享，整段换新比在共享的那份上清空再写少一次复制。
-                candidate.pinyin = SharedString::from(&self.digits[..covered]);
+                candidate.pinyin = covered_digits.prefix(covered);
                 candidate.canonical_pinyin = canonical;
-                push_ranked(
-                    &mut candidates,
-                    &mut leading,
-                    candidate,
-                    prefer_exact,
-                    initials_lead,
-                    grid,
-                );
+                if precise {
+                    candidates.push(candidate);
+                } else {
+                    push_ranked(
+                        &mut candidates,
+                        &mut leading,
+                        candidate,
+                        prefer_exact,
+                        initials_lead,
+                        grid,
+                    );
+                }
             }
             if let Some(seen) = queried.as_mut() {
                 seen.insert(key.clone());
@@ -1671,14 +1867,43 @@ impl NineKeySession {
                 // 没有锁定的拼音时 `remaining` 就是全部数字，简拼行一个数字一个音节，吃掉全部数字。
                 candidate.pinyin.clear();
                 candidate.pinyin.push_str(&self.digits);
-                push_ranked(
-                    &mut candidates,
-                    &mut leading,
-                    candidate,
-                    prefer_exact,
-                    initials_lead,
-                    grid,
-                );
+                if precise {
+                    candidates.push(candidate);
+                } else {
+                    push_ranked(
+                        &mut candidates,
+                        &mut leading,
+                        candidate,
+                        prefer_exact,
+                        initials_lead,
+                        grid,
+                    );
+                }
+            }
+        }
+        if let Some(direct) = &self.direct {
+            if direct_marker {
+                candidates.clear();
+                leading.clear();
+            }
+            let input = grid_direct::GridDirectInput::new(
+                table,
+                &self.digits,
+                &self.locked,
+                &self.splits,
+                initial,
+            );
+            for candidate in direct.candidates(&mut dictionary, grid, input) {
+                if !self.single_character_only || !is_han_phrase(&candidate.word) {
+                    push_ranked(
+                        &mut candidates,
+                        &mut leading,
+                        candidate,
+                        prefer_exact,
+                        initials_lead,
+                        grid,
+                    );
+                }
             }
         }
         drop(dictionary);
@@ -1687,14 +1912,41 @@ impl NineKeySession {
             let strokes = (!self.strokes.is_empty()).then_some(&self.stroke_texts);
             candidates.retain(|item| passes_filter(&item.word, self.single_character, strokes));
         }
-        rank_candidates(
-            &mut candidates,
-            prefer_exact,
-            initials_lead,
-            boost.as_ref(),
-            grid,
-        );
+        // 网格辅助码要在整张已查到的列表上筛，先不截断。
+        let constrained = self.grid_helpcode_constrains();
+        if precise {
+            self.order_precise_candidates(&mut candidates, initials_lead);
+            candidates.truncate(CANDIDATE_LIMIT);
+        } else if constrained {
+            order_candidates(
+                &mut candidates,
+                prefer_exact,
+                initials_lead,
+                boost.as_ref(),
+                grid,
+            );
+        } else {
+            rank_candidates(
+                &mut candidates,
+                prefer_exact,
+                initials_lead,
+                boost.as_ref(),
+                grid,
+            );
+        }
         self.rerank_sentences(&mut candidates);
+        if precise && self.sentence_association.neural_keyboard {
+            self.restore_precise_groups(&mut candidates);
+        }
+        if constrained {
+            self.settle_grid_helpcode(candidates, alternatives);
+            return;
+        }
+        // 粗俗词和轻度粗口不进歧义码的首屏（`offensive_placement`）。在插入英文、表情和固定位置之前挪：英文行坐的是首选之后的位置，挪动不能把它推上首选；用户固定的位置照旧生效。
+        let vulgar = self.offensive_words();
+        keep_off_first_page(&mut candidates, self.first_page_rows.get(), |item| {
+            grid_demotion(item, &vulgar)
+        });
         let mut seeds = std::mem::take(&mut self.seed_buffer);
         next_seeds(
             grid,
@@ -1714,30 +1966,21 @@ impl NineKeySession {
         // 没有任何拼音读法时（77 拼不出音节），列表本来是空的，混输开关和最短前缀保护的「拼音列表的可读性」无从谈起；这时照样给英文九键词，否则 QQ 这类词只能切到全键盘去打。
         let unanswered = candidates.is_empty();
         // 首字母和筛选都只针对拼音读法，英文词一概不列。
-        let mut english = if initial.is_some() || filtering {
+        let english = if initial.is_some() || filtering {
             Vec::new()
         } else {
             self.english_candidates(unanswered)
         };
         if !english.is_empty() {
-            // 有权重的英文保留第二位，零权重词仍接在拼音末尾；额外英文只占首页剩余空间。
-            let first = english.remove(0);
-            let slot = if first.weight > 0 {
-                candidates.len().min(1)
-            } else {
-                candidates.len()
-            };
-            candidates.insert(slot, first);
-            let extra = self
-                .english_options
-                .first_page_count
-                .saturating_sub(1)
-                .min(self.first_page_rows.get().saturating_sub(slot + 1))
-                .min(english.len());
-            if extra > 0 {
-                candidates.splice(slot + 1..slot + 1, english.drain(..extra));
-            }
-            candidates.extend(english);
+            let journal = self.paths.user(assets::USER_JOURNAL);
+            seat_nine_key_english(
+                &mut candidates,
+                english,
+                self.digits.len(),
+                &journal,
+                self.english_options.first_page_count,
+                self.first_page_rows.get(),
+            );
         }
         let mut candidates = insert_expressive_rows(candidates, emoji, kaomoji, symbols);
         // 选了首字母或在筛选时用户是在逐字拼，不加日期时间行。
@@ -1754,17 +1997,23 @@ impl NineKeySession {
                 insert_inline_date_time(&mut candidates, anchor, kind, digits, || clock(), None);
             }
         }
+        let journal = self.paths.user(assets::USER_JOURNAL);
+        let position_context = format!("nine-key:{}:{locked_key}", self.digits);
         positions::apply_fixed_positions(
-            &self.paths.user(assets::USER_JOURNAL),
-            &format!("nine-key:{}:{locked_key}", self.digits),
+            &journal,
+            &position_context,
             &mut candidates,
             false,
             None,
             false,
         );
         keep_expressive_rows_off_the_lead(&mut candidates);
+        evict_after_positions(&mut candidates, self.first_page_rows.get(), |item| {
+            grid_demotion(item, &vulgar)
+        });
         // 混入行、固定位置都排好之后才折算，只在首页的拼音词典行之间调序：英文、固定位置这些行坐着原来的位置，首页由哪些行组成与不折算时相同。句子种子和 emoji 查读法用的也是折算前的顺序。
-        self.completions_discounted = !prefer_exact
+        self.completions_discounted = !precise
+            && !prefer_exact
             && discount_completions_on_first_page(
                 &mut candidates,
                 self.first_page_rows.get(),
@@ -1792,6 +2041,18 @@ impl NineKeySession {
         let mut reading = std::mem::take(&mut self.reading);
         self.write_reading(candidates.first(), &mut reading);
         self.reading = reading;
+        if !precise {
+            mark_contests(
+                &candidates,
+                self.digits.len(),
+                self.first_page_rows.get(),
+                grid,
+                |word, kind| {
+                    manually_pinned(&journal, &position_context, locked_key.len(), word, kind)
+                },
+                &mut self.contests,
+            );
+        }
         self.candidates = candidates;
         self.path_buffer = alternatives;
         let remaining = remaining_digits(&self.digits, locked_length);
@@ -2061,7 +2322,10 @@ impl NineKeySession {
         };
         let table = self.grid.spelling_table();
         let letters = self.grid.letters(digit);
-        let raw_key = self.locked.is_empty() && self.grid.offers_raw_key();
+        let raw_key = digit.is_ascii_digit()
+            && !self.precise()
+            && self.locked.is_empty()
+            && self.grid.offers_raw_key();
         self.spellings.reserve(letters.len() + usize::from(raw_key));
         for letter in letters
             .bytes()
@@ -2088,7 +2352,7 @@ impl NineKeySession {
             .filter(|&letter| table.starts_syllable(letter))
             .map(|letter| char::from(letter.to_ascii_uppercase()).to_string())
             .collect();
-        if self.locked.is_empty() && self.grid.offers_raw_key() {
+        if digit.is_ascii_digit() && self.locked.is_empty() && self.grid.offers_raw_key() {
             choices.push(char::from(digit).to_string());
         }
         choices
@@ -2112,6 +2376,9 @@ impl NineKeySession {
         }
         if strokes.is_empty() {
             self.stroke_texts.clear();
+        } else {
+            // 笔画和网格辅助码不同时筛。
+            self.helpcode = None;
         }
         self.single_character = single_character;
         self.strokes = strokes.to_string();
@@ -2136,7 +2403,7 @@ impl NineKeySession {
         )
     }
 
-    /// 读音行：首行的拼音截到它覆盖的那几个键，后面接上没覆盖的键码和切分，例如 `94'26` 上的 西安 是 `xi'an`，`942` 上的 遗产 是 `yi'c`。首行不是从拼音读出来的（英文词、emoji、日期时间行）或者没有首行时为空；14 键的首行是英文词时是这个词覆盖已打键数的那段小写字母，一键一个字母，没有歧义。
+    /// 读音行（`lenient_reading` 的 `write_reading`）：首行的拼音截到它覆盖的那几个键，后面接上没覆盖的那段按音节频度切出的拼音，例如 `94'26` 上的 西安 是 `xi'an`，`942` 上的 遗产 是 `yi'c`；尾段切不成音节时，全拼网格上切不开的那一键单独成段、显示这个键上的一个字母（`6442677` 是 `ni'hao's's`），双拼网格仍是原样的键码和切分。首行不是从拼音读出来的（英文词、emoji、日期时间行）、是模糊音行或者没有首行时，全拼九键上是已按的键切出的拼写（首行是英文词时是这个词覆盖已打键数的小写字母），其他网格为空；14 键的首行是英文词时是这个词覆盖已打键数的那段小写字母，一键一个字母，没有歧义。
     #[cfg(test)]
     fn reading_for(&self, front: Option<&WordItem>) -> String {
         let mut reading = String::new();
@@ -2144,7 +2411,8 @@ impl NineKeySession {
         reading
     }
 
-    fn write_reading(&self, front: Option<&WordItem>, reading: &mut String) {
+    /// 按首行写读音：首行给不出读音时 `reading` 为空，全拼九键上由 `write_reading` 接着兜底。
+    fn write_front_reading(&self, front: Option<&WordItem>, reading: &mut String) {
         reading.clear();
         let Some(front) = front else {
             return;
@@ -2156,7 +2424,7 @@ impl NineKeySession {
         if front.source == CandidateSource::EnglishDictionary
             && matches!(self.grid, KeyGrid::FourteenKey | KeyGrid::EighteenKey)
         {
-            // 英文行的 `pinyin` 是小写的查询键（完整组码查询保证全是字母）；九键不给英文读音，与按数字判断时相同。
+            // 英文行的 `pinyin` 是小写的查询键（完整组码查询保证全是字母）；九键的英文读音取词本身逐位核对，见 `lenient_reading`。
             let typed = front.pinyin.len().min(self.digits.len());
             for byte in front.pinyin[..typed].bytes() {
                 reading.push(char::from(byte.to_ascii_lowercase()));
@@ -2183,7 +2451,11 @@ impl NineKeySession {
             return;
         }
         let covered = front.pinyin.len();
-        if let Some(table) = self.grid.shuangpin_table() {
+        if self.precise() {
+            if !self.write_precise_reading(front, reading) {
+                return;
+            }
+        } else if let Some(table) = self.grid.shuangpin_table() {
             // 一个音节两位；只覆盖了一位的那个音节显示它的声母（零声母音节显示首字母）：`8146` 上没打完的 中国 是 `zhong'g`。
             let mut digits = covered;
             for syllable in front.canonical_pinyin.split('\'') {
@@ -2221,6 +2493,12 @@ impl NineKeySession {
         let mut start = covered.min(self.digits.len());
         if start < self.digits.len() {
             reading.push('\'');
+            if self.write_tail_spelling(start, reading) {
+                return;
+            }
+            if self.write_lenient_tail(start, reading) {
+                return;
+            }
             for &split in &self.splits {
                 if split > start && split < self.digits.len() {
                     reading.push_str(&self.digits[start..split]);
@@ -2230,6 +2508,44 @@ impl NineKeySession {
             }
             reading.push_str(&self.digits[start..]);
         }
+    }
+
+    /// 首行没覆盖的尾段写成最可能的那条音节切分（与左列、切分路径同一份音节频度，音节少的在前），而不是原样的键码：整句关掉时首行常常只是前面一段的词，`今天你` 后面的 `926` 显示成 `yao`，不再把数字写进读音行和输入框（#10603）。用户打的切分照样守住；尾段切不成音节（`77`、切分处不能断开）时返回 `false`，调用方在全拼网格上改用容错切分（`write_lenient_tail`，切不开的那一键单独成段），双拼网格按原样写键码。
+    fn write_tail_spelling(&self, start: usize, reading: &mut String) -> bool {
+        let Some(prior) = self.prior.as_ref() else {
+            return false;
+        };
+        let tail = &self.digits[start..];
+        let mut splits = [0usize; DIGIT_LIMIT];
+        let mut split_count = 0;
+        for &split in &self.splits {
+            if split > start && split < self.digits.len() {
+                splits[split_count] = split - start;
+                split_count += 1;
+            }
+        }
+        let paths =
+            self.grid
+                .spelling_table()
+                .split_paths_limited(tail, &splits[..split_count], prior, 1);
+        let Some(path) = paths.first() else {
+            return false;
+        };
+        for (index, syllable) in path.iter().enumerate() {
+            if index != 0 {
+                reading.push('\'');
+            }
+            reading.push_str(syllable);
+        }
+        true
+    }
+
+    /// 全拼词库的粗俗词表（复制一个 `Arc`），候选排位用，和拼整句同一张；词典还没打开时是内嵌表。
+    fn offensive_words(&self) -> OffensiveWords {
+        self.dictionary
+            .as_ref()
+            .map(|dictionary| dictionary.offensive_words().clone())
+            .unwrap_or_default()
     }
 
     /// `unanswered`：拼音一行候选都没有，英文词就是整个答案，和英文模式一样不受混输开关和最短前缀限制；锁定了拼音时仍不给。
@@ -2409,10 +2725,12 @@ impl NineKeySession {
         format!("nine-key:{}:{}", self.digits, self.locked.join("'"))
     }
 
+    /// 网格辅助码筛选时不置顶、删除或固定位置：筛过的列表不是这个上下文的普通列表。
     fn editable(&self, index: usize) -> bool {
-        self.candidates
-            .get(index)
-            .is_some_and(|item| !item.canonical_pinyin.is_empty() && item.source.is_dictionary())
+        !self.grid_helpcode_constrains()
+            && self.candidates.get(index).is_some_and(|item| {
+                !item.canonical_pinyin.is_empty() && item.source.is_dictionary()
+            })
     }
 
     /// Learning and explicit management use canonical dictionary keys, never digit strings.
@@ -2465,6 +2783,17 @@ impl NineKeySession {
             canonical_pinyin,
             word,
             1,
+        )
+        .err()
+        .map(|_| diagnostics::NINE_KEY_POSITION_NOT_PERSISTED.to_string())
+    }
+
+    /// 把 `word` 记成当前九键上下文里用户手动置顶的词（`pinned_candidates`，每个上下文一条，后一次手动置顶替换它）。固定位置表分不清手动和自动写进第 1 槽的行，`mark_contests` 靠这一条把手动置顶的首行排除在裁决之外。自动记下的最近选择不写也不清它：同一个词以后又因为最近选择回到第 1 位时，仍按用户置顶过它对待。
+    fn remember_manual_pin(&self, word: &str) -> Option<String> {
+        positions::record_pinned_candidate(
+            &self.paths.user(assets::USER_JOURNAL),
+            &self.ranking_context(),
+            word,
         )
         .err()
         .map(|_| diagnostics::NINE_KEY_POSITION_NOT_PERSISTED.to_string())
@@ -2578,6 +2907,31 @@ fn place_keyboard_pick(
     }
 }
 
+/// 一次刷新里按切分查出的候选行的 `pinyin`：输入数字的前缀，按长度各建一份共享字符串，行里存的是同一份的引用。
+struct CoveredDigits<'a> {
+    digits: &'a str,
+    prefixes: Vec<Option<SharedString>>,
+}
+
+impl<'a> CoveredDigits<'a> {
+    fn new(digits: &'a str) -> Self {
+        Self {
+            digits,
+            prefixes: Vec::new(),
+        }
+    }
+
+    /// 前 `len` 个数字。
+    fn prefix(&mut self, len: usize) -> SharedString {
+        if self.prefixes.len() <= len {
+            self.prefixes.resize(len + 1, None);
+        }
+        self.prefixes[len]
+            .get_or_insert_with(|| SharedString::from(&self.digits[..len]))
+            .clone()
+    }
+}
+
 /// 种子真正用到的部分：去掉最后一个音节，它可能被后面的数字续长，或者本来只拼了一半。
 fn seed_prefix(seed: &str) -> &str {
     seed.rfind('\'').map_or("", |end| &seed[..end])
@@ -2617,9 +2971,10 @@ fn letters_spell_code(grid: KeyGrid, letters: &str, code: &str) -> bool {
         };
     };
     letters.len() == code.len()
-        && letters.bytes().zip(code.bytes()).all(|(letter, digit)| {
-            letter.is_ascii_lowercase() && keypad[usize::from(letter - b'a')] == digit
-        })
+        && letters
+            .bytes()
+            .zip(code.bytes())
+            .all(|(letter, digit)| fits(keypad, letter, digit))
 }
 
 /// 把这次刷新之后的种子写进 `seeds`（先清空），`previous` 用完清空：先取排好的候选里覆盖全部数字、不是模糊音的前 `SENTENCE_SEED_LIMIT` 条全拼（`seed_prefix` 相同的只留一条，免得几条种子只差在最后一个音节上），再接上 `previous` 里 `seed_prefix` 仍拼得出数字开头的，合计最多 `SEED_RETAIN_LIMIT` 条。末尾只按了下一个音节的头一两个数字时没有覆盖全部数字的行，这时全靠留下来的种子，否则每隔一键就丢一次。`previous` 里已有的同一条直接挪过来，不再复制字符串。
@@ -3117,6 +3472,100 @@ fn reads_pinyin(source: CandidateSource) -> bool {
         || source == CandidateSource::NeuralKeyboard
 }
 
+/// 九宫格里让 runtime 键盘模型参与的窄裁决点，标在 `out` 里（与候选同序，没有标记时清空）。首行是可信的词典命中时 runtime 一向不重排；这里只在下面的位置上把首行和它的对手标出来，模型凭上文在它们之间挑，其余情况 `trusted_leader` 照旧。没有挂模型（「增强」关着）时标记不起作用。
+///
+/// - 最近选择（`CONTEST_RECENCY`）：首行是固定在第 1 位、拼满读法（不是补全）的词典行，对手是首页里其后第一条没有固定、同样覆盖全部数字的词典行，也就是没有置顶时会领先的那一行；它也得拼满读法、字数和首行相同，否则不裁决。置顶记录本身不动，模型只决定这一次谁坐首位。
+/// - 拼满读法的前两名（`CONTEST_RUNNER_UP`）：首行是没有固定、拼满读法（不是补全）的词典行，对手是首页里其后第一条同样条件、字数相同的词典行，读音可以不同（监狱/教育）也可以相同（他/她），权重不低于首行的 `RUNNER_UP_WEIGHT_RATIO`。
+///
+/// 首行是用户手动置顶的词（`manually_pinned` 按词面和裁决种类查 `pinned_candidates`，`pin` 和固定到第 1 位时写，见 [`manually_pinned`]）时两种都不标：手动置顶是用户明说的首选，模型只裁决自动记下的最近选择和词频排出来的首选。这一查只在真要标的时候做，没有裁决点的按键不碰日志。
+fn mark_contests(
+    candidates: &[WordItem],
+    digits: usize,
+    first_page_rows: usize,
+    grid: KeyGrid,
+    manually_pinned: impl FnOnce(&str, u8) -> bool,
+    out: &mut Vec<u8>,
+) {
+    out.clear();
+    let Some(leader) = candidates.first() else {
+        return;
+    };
+    let rows = first_page_rows.min(candidates.len());
+    let plain = |item: &WordItem| {
+        item.source.is_dictionary()
+            && item.pinyin.len() == digits
+            && !item.fuzzy
+            && !is_initials_row(item)
+    };
+    if !plain(leader) {
+        return;
+    }
+    let full_reading = |item: &WordItem| grid.reading_code_len(&item.canonical_pinyin) <= digits;
+    let chars = count_utf8_chars(&leader.word);
+    let contest = if leader.fixed_position == 1 {
+        if !full_reading(leader) {
+            return;
+        }
+        // 没有置顶时会领先的那一行是补全（让 对 然后）或字数不同（您 对 你们）时不裁决：逐字平均分偏向第二个字好猜的多字补全，两边不能放在一起比。
+        (1..rows)
+            .find(|&seat| {
+                let item = &candidates[seat];
+                item.fixed_position == 0 && plain(item) && item.word != leader.word
+            })
+            .filter(|&seat| {
+                let item = &candidates[seat];
+                full_reading(item) && count_utf8_chars(&item.word) == chars
+            })
+            .map(|rival| (rival, crate::ordering::CONTEST_RECENCY))
+    } else {
+        let spelled =
+            |item: &WordItem| item.fixed_position == 0 && plain(item) && full_reading(item);
+        if !spelled(leader) || leader.weight <= 0 {
+            return;
+        }
+        (1..rows)
+            .find(|&seat| {
+                let item = &candidates[seat];
+                spelled(item) && count_utf8_chars(&item.word) == chars
+            })
+            .filter(|&rival| {
+                let weight = candidates[rival].weight;
+                weight > 0 && weight as f64 >= leader.weight as f64 * RUNNER_UP_WEIGHT_RATIO
+            })
+            .map(|rival| (rival, crate::ordering::CONTEST_RUNNER_UP))
+    };
+    let Some((rival, kind)) = contest else {
+        return;
+    };
+    if manually_pinned(&leader.word, kind) {
+        return;
+    }
+    out.resize(candidates.len(), crate::ordering::CONTEST_NONE);
+    out[0] = kind;
+    out[rival] = kind;
+}
+
+/// `word` 是不是 `mark_contests` 这一种裁决里用户手动置顶的首行。`context` 是这次刷新的上下文 `nine-key:<数字>:<锁定>`，`locked_len` 是末尾锁定部分的长度。
+///
+/// - 最近选择：首行坐的是这个上下文的固定第 1 槽，只认同一个上下文里的记录。
+/// - 前两名：首行没有固定，是靠置顶写进的全局权重领先的，而权重不分锁定读法；所以同一串数字下任何锁定读法（包括不锁定）里置顶过它都算，不锁定时置顶、锁定读法后再看（或者反过来）仍然不裁决。
+fn manually_pinned(
+    user_db: &std::path::Path,
+    context: &str,
+    locked_len: usize,
+    word: &str,
+    kind: u8,
+) -> bool {
+    if kind == crate::ordering::CONTEST_RECENCY {
+        positions::is_pinned_candidate(user_db, context, word)
+    } else {
+        positions::is_pinned_candidate_under(user_db, &context[..context.len() - locked_len], word)
+    }
+}
+
+/// 拼满读法的第二名至少要有首选权重的这一份，才交给模型裁决；差得更远时首选的词频已经说明了问题。dev 上按事先写下的规则在 0.1 和 0.3 里选了 0.1。
+const RUNNER_UP_WEIGHT_RATIO: f64 = 0.1;
+
 /// 一个数字一个音节、全拼比数字长的词典行：按简拼查出来的行（`68` 的 明天 mei'tian）。只有两个及以上数字时才算，一个数字本来就按首字母补全。
 fn is_initials_row(item: &WordItem) -> bool {
     is_initials_reading(item, item.pinyin.len(), &item.canonical_pinyin)
@@ -3290,6 +3739,18 @@ fn rank_candidates(
     boost: Option<&InitialsBoost>,
     grid: KeyGrid,
 ) {
+    order_candidates(candidates, prefer_exact, initials_lead, boost, grid);
+    candidates.truncate(CANDIDATE_LIMIT);
+}
+
+/// `rank_candidates` 不截断的部分，网格辅助码筛选前用。
+fn order_candidates(
+    candidates: &mut Vec<WordItem>,
+    prefer_exact: bool,
+    initials_lead: bool,
+    boost: Option<&InitialsBoost>,
+    grid: KeyGrid,
+) {
     if candidates.len() <= SMALL_CANDIDATE_SORT {
         candidates.sort_by_key(|item| rank_key(item, prefer_exact, initials_lead, grid));
     } else {
@@ -3302,7 +3763,6 @@ fn rank_candidates(
     if let Some(boost) = boost {
         boost_used_initials(candidates, initials_lead, boost);
     }
-    candidates.truncate(CANDIDATE_LIMIT);
 }
 
 /// 简拼行按用户用过的次数挪位（#6185），沿用调频的模式、触发次数和步长。
@@ -3524,9 +3984,10 @@ fn keyword_spells_digits(grid: KeyGrid, keyword: &str, digits: &str) -> bool {
         };
     };
     keyword.len() == digits.len()
-        && keyword.bytes().zip(digits.bytes()).all(|(letter, digit)| {
-            letter.is_ascii_lowercase() && keypad[usize::from(letter - b'a')] == digit
-        })
+        && keyword
+            .bytes()
+            .zip(digits.bytes())
+            .all(|(letter, digit)| fits(keypad, letter, digit))
 }
 
 /// `letter_prefixes` 展开到第几位数字、共多少个前缀。
@@ -3755,22 +4216,22 @@ impl SpellingTable {
             destination.clear();
             return;
         }
-        matches.extend(
-            self.syllables
-                .iter()
-                .enumerate()
-                .filter_map(|(index, (_, code))| {
-                    let matches = match split {
-                        Some(split) => code.len() <= split && remaining.starts_with(code.as_str()),
-                        None => {
-                            locked_length + remaining.len().max(code.len()) <= DIGIT_LIMIT
-                                && (remaining.starts_with(code.as_str())
-                                    || code.starts_with(remaining))
-                        }
-                    };
-                    matches.then_some(index)
-                }),
-        );
+        let mut buffer = [0; DIGIT_LIMIT];
+        let groups = self.grid.group_codes(remaining, &mut buffer);
+        let codes = groups.as_deref().unwrap_or(remaining);
+        matches.extend(self.syllables.iter().enumerate().filter_map(
+            |(index, (syllable, code))| {
+                let matches = match split {
+                    Some(split) => code.len() <= split && codes.starts_with(code.as_str()),
+                    None => {
+                        locked_length + remaining.len().max(code.len()) <= DIGIT_LIMIT
+                            && (codes.starts_with(code.as_str()) || code.starts_with(codes))
+                    }
+                };
+                (matches && (groups.is_none() || marks_agree(syllable, remaining.as_bytes())))
+                    .then_some(index)
+            },
+        ));
         let covered = |code: &str| code.len().min(remaining.len());
         matches.sort_by(|&a, &b| {
             let (a, a_code) = &self.syllables[a];
@@ -3856,6 +4317,9 @@ impl SpellingTable {
         destination: &mut Vec<Path>,
     ) {
         let length = digits.len();
+        let mut buffer = [0; DIGIT_LIMIT];
+        let groups = self.grid.group_codes(digits, &mut buffer);
+        let codes = groups.as_deref().unwrap_or(digits);
         if scratch.pages.is_empty() {
             scratch.pages = vec![Vec::new(); length + 1];
         } else {
@@ -3881,12 +4345,15 @@ impl SpellingTable {
                 if splits.iter().any(|&split| offset < split && split < end) {
                     break;
                 }
-                let Some(pieces) = self.by_code.get(&digits[offset..end]) else {
+                let Some(pieces) = self.by_code.get(&codes[offset..end]) else {
                     continue;
                 };
                 let must_complete = end != length || splits.contains(&end);
                 for (piece, complete) in pieces {
                     if must_complete && !complete {
+                        continue;
+                    }
+                    if groups.is_some() && !marks_agree(piece, &digits.as_bytes()[offset..end]) {
                         continue;
                     }
                     let score = prior.score(piece);
@@ -4048,8 +4515,6 @@ mod dominated_projection_tests;
 #[cfg(test)]
 mod filter_projection_tests;
 #[cfg(test)]
-mod isolated_test;
-#[cfg(test)]
 mod leading_entry_refresh_tests;
 #[cfg(test)]
 mod leading_entry_tests;
@@ -4086,7 +4551,14 @@ mod code_prefix_tests;
 mod spelling_buffer_tests;
 
 #[cfg(test)]
+mod lenient_reading_tests;
+
+#[cfg(test)]
+mod typo_prefix_tests;
+
+#[cfg(test)]
 mod tests {
+    include!("nine_key/precise_tests.rs");
     use super::*;
     use crate::types::{CandidateSource, NineKeyShuangpinKind, DEFAULT_FIRST_PAGE_ROWS};
     use rusqlite::Connection;
@@ -4449,13 +4921,14 @@ mod tests {
             &table,
             &prior,
         );
-        // 种子去掉最后一个音节剩 wo'men，余下的 9474 按切分先后取前三条，已经在的不重复。
+        // 种子去掉最后一个音节剩 wo'men，余下的 9474 按切分先后取前 `SEED_TAIL_LIMIT` 条，已经在的不重复。
         assert_eq!(
             alternatives,
             [
                 path(&["wo", "men", "xi", "pi"]),
                 path(&["wo", "men", "xi", "qi"]),
                 path(&["wo", "men", "yi", "pi"]),
+                path(&["wo", "men", "yi", "qi"]),
             ]
         );
         // 前半截正好拼完全部数字时加它自己。
@@ -4470,11 +4943,48 @@ mod tests {
         assert_eq!(whole, [path(&["wo", "men", "yi", "qi"])]);
     }
 
-    /// 「吃饭」之后再按 `22`，种子 chi'fan 去掉末音节接 `32622` 的三条尾段按频度是 dao'ba、dan'ba、dao'ca，fan'ba 排第四；种子的末音节 fan 整个拼得出，再接一条以它开头的尾段，「吃饭吧」的切分就不丢。
+    /// #12301：从真实九键会话刷新候选，验证第四条尾段能把目标整句交给词库。
+    #[test]
+    fn issue_12301_session_keeps_the_long_sentence_tail() {
+        let fixture = fixture_with(
+            "CREATE TABLE tbl_1_j(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_j VALUES('jia','j','假',100);\
+CREATE TABLE tbl_1_r(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_r VALUES('ru','r','如',100);\
+CREATE TABLE tbl_1_s(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_s VALUES('sheng','s','生',100);\
+CREATE TABLE tbl_1_h(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_h VALUES('huo','h','活',100);\
+CREATE TABLE tbl_1_q(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_q VALUES('qi','q','欺',100);\
+CREATE TABLE tbl_1_p(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_p VALUES('pian','p','骗',100);\
+CREATE TABLE tbl_1_l(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_l VALUES('le','l','了',100);\
+CREATE TABLE tbl_1_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_n VALUES('ni','n','你',100);\
+CREATE TABLE tbl_8_j(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_8_j VALUES('jia''ru''sheng''huo''qi''pian''le''ni','jrshqpln','假如生活欺骗了你',100000);",
+        );
+        let mut session = open(&fixture.paths, false, EnglishInputOptions::default());
+        type_digits(&mut session, "54278743644867474265364");
+        assert!(
+            session
+                .candidates
+                .iter()
+                .any(|candidate| candidate.word == "假如生活欺骗了你"),
+            "{:?}",
+            session.candidates
+        );
+    }
+
+    /// 「吃饭」之后再按 `22`，种子 chi'fan 去掉末音节接 `32622` 的前 `SEED_TAIL_LIMIT` 条尾段里没有 fan'ba；锚定种子的末音节仍把「吃饭吧」的切分补回来。
     #[test]
     fn seed_tails_keep_the_seed_last_syllable_when_it_is_spelled_in_full() {
-        let table = KeyGrid::NineKey.spelling_table();
-        let prior = SyllablePrior::shipped(table);
+        let table = SpellingTable::new(&["chi", "fan", "ba", "dan", "dao", "ca"]);
+        let best: HashMap<String, i64> = [
+            ("dan", 100),
+            ("dao", 99),
+            ("ba", 98),
+            ("ca", 97),
+            ("fan", 1),
+            ("chi", 1),
+        ]
+        .into_iter()
+        .map(|(syllable, weight)| (syllable.to_owned(), weight))
+        .collect();
+        let prior = SyllablePrior::from_weights(&table.syllables, &best);
         let remaining = encode("chi'fan'ba");
         let seeds = ["chi'fan".to_owned()];
         let tail = &remaining[encode("chi").len()..];
@@ -4482,23 +4992,19 @@ mod tests {
             .split_paths_limited(tail, &[], &prior, SEED_TAIL_LIMIT)
             .contains(&path(&["fan", "ba"])));
         let mut alternatives = Vec::new();
-        seeded_paths(&mut alternatives, &seeds, &remaining, table, &prior);
+        seeded_paths(&mut alternatives, &seeds, &remaining, &table, &prior);
         assert!(alternatives.contains(&path(&["chi", "fan", "ba"])));
         assert_eq!(alternatives.len(), SEED_TAIL_LIMIT + 1);
     }
 
-    /// 种子接尾段时只取频度最高的 `SEED_TAIL_LIMIT` 条，两个音节各有一对读法（ma/na、ji/li）时四种组合留三种。只按最常用的一个字估频度时（dict-v2.0.32 的单字权重），吗 比 那 高 1.5%，尾段取 ma'ji、na'ji、ma'li，na'li 排第四；内嵌的音节频度表里 na 远比 ma 常见，na'li 留在尾段里。
+    /// 只按最常用的一个字估频度时（dict-v2.0.32 的单字权重），吗 比 那 高 1.5%，尾段取 ma'ji、na'ji、ma'li，na'li 排第四；内嵌的音节频度表里 na 远比 ma 常见，na'li 留在前三条尾段里。
     #[test]
     fn seed_tails_keep_a_reading_whose_best_character_barely_loses() {
         let table = KeyGrid::NineKey.spelling_table();
         let remaining = encode("wo'men'jin'tian'qu'na'li");
-        let seeds = ["wo'men'jin'tian'qu'na".to_owned()];
-        let wanted = path(&["wo", "men", "jin", "tian", "qu", "na", "li"]);
-        let tails = |prior: &SyllablePrior| {
-            let mut alternatives = Vec::new();
-            seeded_paths(&mut alternatives, &seeds, &remaining, table, prior);
-            alternatives
-        };
+        let wanted = path(&["na", "li"]);
+        let tail = &remaining[encode("wo'men'jin'tian'qu").len()..];
+        let tails = |prior: &SyllablePrior| table.split_paths_limited(tail, &[], prior, 3);
         // dict-v2.0.32 各音节最常用的那个字的权重；末尾的 ji 按前缀取以它开头的 jiu 的频度，jiu 的权重是编的。
         let best: HashMap<String, i64> = [
             ("na", 5_580_163),
@@ -4512,17 +5018,40 @@ mod tests {
         .collect();
         assert!(!tails(&SyllablePrior::from_weights(&table.syllables, &best)).contains(&wanted));
         assert!(tails(&SyllablePrior::shipped(table)).contains(&wanted));
+        // 生产尾段束扩大到四条后，两种口径都保留目标路径。
+        assert!(table
+            .split_paths_limited(
+                tail,
+                &[],
+                &SyllablePrior::from_weights(&table.syllables, &best),
+                SEED_TAIL_LIMIT
+            )
+            .contains(&wanted));
     }
 
     #[test]
     fn shipped_syllable_frequency_covers_every_spelling_and_names_its_source() {
-        // 第一行记着取自哪份 msime-pinyin.db，和那一版词库发布锁里的 sha256 对得上；换词库重新生成时一起换。
+        // 第一行是生成器写下的来源 `msime-dict-build syllable-frequency --pinyin <db>` 的 sha256，必须等于桌面词库锁固定的那份 msime-pinyin.db：换锁时没有重新生成这张表，或者表取自别的词库，这里就失败。表的内容是否真由那份词库算出，由 dict-builder 的 `shipped_table_is_rebuilt_from_the_locked_dictionary`（要 `MSIME_EVAL_RESOURCES`，CI 的 Rust engine 作业按锁下载那份词库后运行它）逐字节核对。
         let source = SYLLABLE_FREQUENCY
             .lines()
             .next()
             .and_then(|line| line.strip_prefix("# msime-pinyin.db sha256="))
             .expect("source line");
-        assert!(source.len() == 64 && source.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let lock: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../resources/desktop-dictionary.lock.json"
+        ))
+        .expect("desktop dictionary lock parses");
+        let locked = lock["artifacts"]
+            .as_array()
+            .expect("lock artifacts")
+            .iter()
+            .find(|artifact| artifact["name"] == "msime-pinyin.db")
+            .and_then(|artifact| artifact["sha256"].as_str())
+            .expect("the lock pins msime-pinyin.db");
+        assert_eq!(
+            source, locked,
+            "syllable_frequency.tsv was generated from another msime-pinyin.db than resources/desktop-dictionary.lock.json pins; rerun `msime-dict-build syllable-frequency --pinyin <the locked msime-pinyin.db>`"
+        );
         // 只缺 jv、lue 这类别写：词库行记在 ju、lve 这些正写下，原先现查单字时别写同样查不到、按 1 算。
         let weights = shipped_syllable_frequency();
         let mut missing: Vec<&str> = KeyGrid::NineKey
@@ -4564,9 +5093,9 @@ mod tests {
         .collect();
         let tails = |weights: &HashMap<String, i64>| {
             let prior = SyllablePrior::from_weights(&table.syllables, weights);
-            table.split_paths_limited(&tail, &[], &prior, SEED_TAIL_LIMIT)
+            table.split_paths_limited(&tail, &[], &prior, 3)
         };
-        // 只按单字：xia'yu、xia'zu、xia'xu，xia'wu 排第四。
+        // 只按单字：xia'yu、xia'zu、xia'xu，xia'wu 排第四；音节频度表把它留在前三条。
         assert!(!tails(&characters).contains(&wanted));
         assert!(tails(shipped_syllable_frequency()).contains(&wanted));
     }
@@ -5482,6 +6011,43 @@ mod tests {
         }
     }
 
+    /// 按切分查出的词库行的 `pinyin` 是它覆盖的那段数字；同样长度的行共用一份字符串，不各自申请。简拼行就地改写自己的缓冲区，不在此列。
+    #[test]
+    fn rows_with_the_same_covered_digits_share_one_pinyin_buffer() {
+        let fixture = fixture_with(
+            "CREATE TABLE tbl_1_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_n VALUES('ni','n','你',100);INSERT INTO tbl_1_n VALUES('ni','n','尼',90);INSERT INTO tbl_1_n VALUES('ni','n','泥',80);CREATE TABLE tbl_1_m(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_m VALUES('mi','m','米',50);INSERT INTO tbl_1_m VALUES('mi','m','秘',40);CREATE TABLE tbl_1_h(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_h VALUES('hao','h','好',100);CREATE TABLE tbl_2_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_2_n VALUES('ni''hao','nh','你好',1000);INSERT INTO tbl_2_n VALUES('ni''hui','nh','你会',900);CREATE TABLE tbl_2_m(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_2_m VALUES('mi''hu','mh','迷糊',800);",
+        );
+        for digits in ["64426", "64", "644"] {
+            let mut session = open(&fixture.paths, false, EnglishInputOptions::default());
+            type_digits(&mut session, digits);
+            let rows: Vec<&WordItem> = session
+                .candidates
+                .iter()
+                .filter(|item| reads_pinyin(item.source) && !is_initials_row(item))
+                .collect();
+            assert!(rows.len() >= 3, "{digits}: {:?}", session.candidates);
+            for row in &rows {
+                assert!(digits.starts_with(row.pinyin.as_str()), "{digits}: {row:?}");
+            }
+            let mut compared = 0;
+            for (index, row) in rows.iter().enumerate() {
+                for other in &rows[index + 1..] {
+                    if row.pinyin == other.pinyin {
+                        assert!(
+                            row.pinyin.shares_storage_with(&other.pinyin),
+                            "{digits}: {} and {} hold separate copies of {}",
+                            row.word,
+                            other.word,
+                            row.pinyin
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+            assert!(compared > 0, "{digits}: no two rows cover the same digits");
+        }
+    }
+
     fn index_of(session: &NineKeySession, word: &str) -> usize {
         session
             .snapshot()
@@ -6107,15 +6673,23 @@ mod tests {
     }
 
     #[test]
-    fn a_fuzzy_leading_row_has_no_reading() {
+    fn a_fuzzy_leading_row_reads_as_the_typed_keys() {
         let mut session = detached();
         session.digits = "94".into();
         let xi = spelled("西", "94", "xi", 100, CandidateSource::Database);
         assert_eq!(session.reading_for(Some(&xi)), "xi");
-        // 知 reached through zi under `94`: cutting zhi to two letters would show zh.
+        // 知 reached through zi under `94`: cutting zhi to two letters would show zh. 读音改用已按的键切出的拼写：一键一个字母，都印在各自的键上。
         let mut zhi = spelled("知", "94", "zhi", 100, CandidateSource::Database);
         zhi.fuzzy = true;
-        assert_eq!(session.reading_for(Some(&zhi)), "");
+        let reading = session.reading_for(Some(&zhi));
+        assert_ne!(reading, "zh");
+        assert_eq!(reading.len(), 2, "{reading}");
+        for (letter, key) in reading.bytes().zip(session.digits.bytes()) {
+            assert!(
+                KeyGrid::NineKey.letters(key).as_bytes().contains(&letter),
+                "{reading}"
+            );
+        }
     }
 
     #[test]
@@ -6932,7 +7506,8 @@ mod tests {
         let fixture = fixture();
         Connection::open(fixture.paths.dictionary(assets::ENGLISH_DICTIONARY))
             .unwrap()
-            .execute_batch("INSERT INTO english_words VALUES('night','night',900),('nights','nights',800),('nightly','nightly',700);")
+            // 权重取自 dict-v2.0.41，都常见到能坐优先位置（`english::takes_priority_slot`）。
+            .execute_batch("INSERT INTO english_words VALUES('night','night',130531484),('nights','nights',21258662),('nightly','nightly',4115392);")
             .unwrap();
         for (count, page_rows, expected) in [
             (
@@ -7078,6 +7653,56 @@ mod tests {
         );
         type_digits(&mut fresh, "64426");
         assert!(sentence_words(&fresh).is_empty(), "{:?}", words(&fresh));
+    }
+
+    /// #10603：整句关掉时首行只覆盖前面一段（`你好` 覆盖 `64426`），读音行后面接的是没覆盖那段最可能的拼音，不是原样的数字 `926`；用户打的切分照样守住，切不成音节的尾段里切不开的键单独成段、显示这个键上的字母。
+    #[test]
+    fn uncovered_tail_reads_as_pinyin_when_sentences_are_off() {
+        let fixture = fixture_with(&format!(
+            "{MAIN_FIXTURE}CREATE TABLE tbl_1_y(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_1_y VALUES('yao','y','要',100);"
+        ));
+        let mut session = open(&fixture.paths, false, EnglishInputOptions::default());
+        session.set_sentence_options(
+            SentenceAssociationOptions {
+                word_lattice: false,
+                ..SentenceAssociationOptions::default()
+            },
+            false,
+        );
+        type_digits(&mut session, "64426926");
+        assert!(sentence_words(&session).is_empty(), "{:?}", words(&session));
+        assert_eq!(words(&session).first().map(String::as_str), Some("你好"));
+        assert_eq!(session.snapshot().nine_key_reading, "ni'hao'yao");
+        session.command(Command::Cancel);
+
+        // 尾段里用户打的切分：`92'6` 只能是两段。
+        type_keys(&mut session, "6442692'6");
+        let reading = session.snapshot().nine_key_reading;
+        assert!(reading.starts_with("ni'hao'"), "{reading}");
+        let tail: Vec<&str> = reading["ni'hao'".len()..].split('\'').collect();
+        assert_eq!(tail.len(), 2, "{reading}");
+        assert!(
+            tail.iter()
+                .all(|syllable| syllable.bytes().all(|byte| byte.is_ascii_lowercase())),
+            "{reading}"
+        );
+        session.command(Command::Cancel);
+
+        // 没打完的尾段显示为音节的开头字母。
+        type_digits(&mut session, "644269");
+        let reading = session.snapshot().nine_key_reading;
+        assert!(reading.starts_with("ni'hao'"), "{reading}");
+        assert!(
+            !reading.bytes().any(|byte| byte.is_ascii_digit()),
+            "{reading}"
+        );
+        session.command(Command::Cancel);
+
+        // 切不成音节的尾段不再显示键码：`77` 不是任何音节的开头，整串切不开，候选退到能切成完整音节的前 5 键，首行是 `你好`；两个 7 各自成段。
+        type_digits(&mut session, "6442677");
+        assert_eq!(session.snapshot().nine_key_reading, "ni'hao's's");
+        assert_eq!(session.candidates[0].word, "你好");
+        assert_eq!(session.candidates[0].pinyin, "64426");
     }
 
     /// 九键打 我们走路去（966369685878）首选曾是「我们有巨乳」：zou/you、lu/ju、qu/ru 同码，粗俗词 巨乳 靠多字词奖励被拼进整句。粗俗词不进词网格之后，整串打出来的候选里没有它；整串就是它的读音时它照样是候选。权重取自 dict-v2.0.39。
@@ -7465,13 +8090,13 @@ INSERT INTO tbl_1_b VALUES('ba','b','巴',16099);",
         }
     }
 
-    /// 有权重的英文坐第二位，折算只在它周围的拼音行之间调序：被折算的补全仍在首页，首页里的行与不折算时相同。
+    /// 常见的英文坐第二位，折算只在它周围的拼音行之间调序：被折算的补全仍在首页，首页里的行与不折算时相同。权重取自 dict-v2.0.41。
     #[test]
     fn a_mixed_english_row_does_not_push_a_discounted_completion_off_the_first_page() {
         let fixture = fixture_with("CREATE TABLE tbl_2_c(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_2_c VALUES('chi''fan','cf','吃饭',1100);INSERT INTO tbl_2_c VALUES('ci''ge','cg','次格',700);CREATE TABLE tbl_2_a(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_2_a VALUES('ai''ge','ag','挨个',1000);INSERT INTO tbl_2_a VALUES('ai''he','ah','爱河',900);CREATE TABLE tbl_2_b(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl_2_b VALUES('bi''he','bh','碧荷',800);INSERT INTO tbl_2_b VALUES('bi''ge','bg','笔格',600);");
         Connection::open(fixture.directory.path().join(assets::ENGLISH_DICTIONARY))
             .and_then(|db| {
-                db.execute_batch("INSERT INTO english_words VALUES('chief','chief',1000);")
+                db.execute_batch("INSERT INTO english_words VALUES('chief','chief',45699591);")
             })
             .expect("english row");
         let mut session = open(&fixture.paths, false, mixed());
@@ -7551,6 +8176,284 @@ INSERT INTO tbl_1_n VALUES('neng','n','能',1),('neng','n','恁',100),('neng','n
         type_digits(&mut repeated, "6364");
         assert_eq!(words(&repeated)[0], "能");
         assert_eq!(repeated.snapshot().candidates[0].fixed_position, 1);
+    }
+
+    /// 置顶的最近选择和没有它时会领先的词典行被标成一次裁决，交给 runtime 的键盘模型；没有置顶时不标。
+    #[test]
+    fn a_recent_pin_and_the_dictionary_leader_are_marked_as_a_contest() {
+        let fixture = fixture_with(
+            "CREATE TABLE tbl_1_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_n VALUES('neng','n','能',1),('neng','n','恁',100),('neng','n','嫩',90);",
+        );
+        let mut first = open(&fixture.paths, true, EnglishInputOptions::default());
+        type_digits(&mut first, "6364");
+        assert_eq!(words(&first)[0], "恁");
+        assert!(contest_seats(&first, crate::ordering::CONTEST_RECENCY).is_empty());
+        let selected = index_of(&first, "能");
+        assert_eq!(first.select(selected).commit.as_deref(), Some("能"));
+
+        let mut repeated = open(&fixture.paths, true, EnglishInputOptions::default());
+        type_digits(&mut repeated, "6364");
+        let snapshot = repeated.snapshot();
+        assert_eq!(words(&repeated)[..2], ["能", "恁"]);
+        assert_eq!(
+            contest_seats(&repeated, crate::ordering::CONTEST_RECENCY),
+            [0, 1]
+        );
+        assert_eq!(snapshot.candidate_contest.len(), snapshot.candidates.len());
+    }
+
+    /// 没有置顶时会领先的那一行是补全（让 对 然后）或字数不同（让 对 萨米）时不标：逐字平均分不能在这两种行之间比。
+    #[test]
+    fn a_recent_pin_is_not_contested_by_a_completion_or_a_longer_word() {
+        for rival in [
+            "CREATE TABLE tbl_2_r(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_2_r VALUES('ran''hou','rh','然后',1000);",
+            "CREATE TABLE tbl_2_s(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_2_s VALUES('sa''mi','sm','萨米',1000);",
+        ] {
+            let fixture = fixture_with(&format!(
+                "CREATE TABLE tbl_1_r(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_r VALUES('rang','r','让',1);{rival}"
+            ));
+            let mut first = open(&fixture.paths, true, EnglishInputOptions::default());
+            type_digits(&mut first, "7264");
+            let leader = words(&first)[0].clone();
+            assert_ne!(leader, "让", "{rival}");
+            let selected = index_of(&first, "让");
+            assert_eq!(first.select(selected).commit.as_deref(), Some("让"));
+
+            let mut repeated = open(&fixture.paths, true, EnglishInputOptions::default());
+            type_digits(&mut repeated, "7264");
+            assert_eq!(words(&repeated)[..2], ["让", leader.as_str()]);
+            assert!(
+                contest_seats(&repeated, crate::ordering::CONTEST_RECENCY).is_empty(),
+                "{leader}"
+            );
+        }
+    }
+
+    fn contest_seats(session: &NineKeySession, kind: u8) -> Vec<usize> {
+        session
+            .snapshot()
+            .candidate_contest
+            .iter()
+            .enumerate()
+            .filter(|(_, marked)| **marked == kind)
+            .map(|(seat, _)| seat)
+            .collect()
+    }
+
+    /// 拼满读法、字数相同的前两名词典行，权重相近时标成一次裁决：读音不同（监狱/教育）和同音（他/她）都算；第二名差得太远时不标。
+    #[test]
+    fn close_spelled_runners_up_are_marked_as_a_contest() {
+        let runner_up = crate::ordering::CONTEST_RUNNER_UP;
+        for (weight, marked) in [(500, vec![0, 1]), (50, vec![])] {
+            let fixture = fixture_with(&format!(
+                "CREATE TABLE tbl_2_j(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_2_j VALUES('jiao''yu','jy','教育',1000),('jian''yu','jy','监狱',{weight});"
+            ));
+            let mut session = open(&fixture.paths, false, EnglishInputOptions::default());
+            type_digits(&mut session, "542698");
+            assert_eq!(words(&session)[..2], ["教育", "监狱"]);
+            assert_eq!(
+                contest_seats(&session, runner_up),
+                marked,
+                "weight {weight}"
+            );
+        }
+        let fixture = fixture_with(
+            "CREATE TABLE tbl_1_t(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_t VALUES('ta','t','他',1000),('ta','t','她',600);",
+        );
+        let mut session = open(&fixture.paths, false, EnglishInputOptions::default());
+        type_digits(&mut session, "82");
+        assert_eq!(words(&session)[..2], ["他", "她"]);
+        assert_eq!(contest_seats(&session, runner_up), [0, 1]);
+    }
+
+    /// 用户手动置顶的首行不标任何裁决：置顶靠调频领先（没有最近选择时）、置顶接管自动记下的第 1 槽、固定到第 1 位、置顶已经坐在第 1 槽的最近选择，四种都算。自动记下的最近选择照旧标，见 `a_recent_pin_and_the_dictionary_leader_are_marked_as_a_contest`。三种置顶都把权重抬到最高：之后选了别的词、它被挤下第 1 槽时排在第 2；固定到第 1 位不改权重，挤下去后回到词典原位。
+    #[test]
+    fn a_manual_pin_is_never_marked_as_a_contest() {
+        const FIXTURE: &str = "CREATE TABLE tbl_1_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_n VALUES('neng','n','能',1),('neng','n','恁',100),('neng','n','嫩',90);";
+        let marked = |session: &NineKeySession| -> Vec<usize> {
+            [
+                crate::ordering::CONTEST_RECENCY,
+                crate::ordering::CONTEST_RUNNER_UP,
+            ]
+            .into_iter()
+            .flat_map(|kind| contest_seats(session, kind))
+            .collect()
+        };
+        type Manage = fn(&mut NineKeySession) -> KeyResult;
+        let cases: [(&str, Manage, usize); 4] = [
+            (
+                "pin by weight",
+                |session| session.pin(index_of(session, "能")),
+                1,
+            ),
+            (
+                "pin over a recent pick",
+                |session| {
+                    assert!(session.select(index_of(session, "嫩")).commit.is_some());
+                    type_digits(session, "6364");
+                    assert_eq!(words(session)[0], "嫩");
+                    session.pin(index_of(session, "能"))
+                },
+                1,
+            ),
+            (
+                "fix at 1",
+                |session| session.set_position(index_of(session, "能"), 1),
+                2,
+            ),
+            (
+                "pin the recent pick",
+                |session| {
+                    assert!(session.select(index_of(session, "能")).commit.is_some());
+                    type_digits(session, "6364");
+                    assert_eq!(words(session)[0], "能");
+                    assert_eq!(
+                        contest_seats(session, crate::ordering::CONTEST_RECENCY),
+                        [0, 1]
+                    );
+                    session.pin(0)
+                },
+                1,
+            ),
+        ];
+        for (case, manage, after_another_pick) in cases {
+            let fixture = fixture_with(FIXTURE);
+            let mut session = open(&fixture.paths, true, EnglishInputOptions::default());
+            type_digits(&mut session, "6364");
+            assert_eq!(words(&session)[..2], ["恁", "嫩"], "{case}");
+            assert_eq!(marked(&session), [0, 1], "{case}: runner-up before");
+            assert_eq!(manage(&mut session), KeyResult::handled(), "{case}");
+            assert_eq!(words(&session)[0], "能", "{case}");
+            assert!(marked(&session).is_empty(), "{case}");
+
+            let mut repeated = open(&fixture.paths, true, EnglishInputOptions::default());
+            type_digits(&mut repeated, "6364");
+            assert_eq!(words(&repeated)[0], "能", "{case}");
+            assert!(marked(&repeated).is_empty(), "{case}: after reopening");
+
+            assert!(repeated.select(index_of(&repeated, "嫩")).commit.is_some());
+            type_digits(&mut repeated, "6364");
+            assert_eq!(words(&repeated)[0], "嫩", "{case}");
+            assert_eq!(index_of(&repeated, "能"), after_another_pick, "{case}");
+        }
+    }
+
+    /// 取消固定或者把手动固定在第 1 位的词挪到别的槽位，就解除了它的手动置顶：以后它再被自动记成最近选择时，照旧交给模型裁决。固定在别的槽位的词选了也不会记成最近选择，所以挪到第 2 位之后先让别的词占掉第 2 位、再取消那个词的固定，它才重新是普通的行。
+    #[test]
+    fn unfixing_a_manual_pin_lets_its_recent_pick_be_contested() {
+        for position in [0, 2] {
+            let fixture = fixture_with(
+                "CREATE TABLE tbl_1_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_n VALUES('neng','n','能',1),('neng','n','恁',100),('neng','n','嫩',90);",
+            );
+            let mut session = open(&fixture.paths, true, EnglishInputOptions::default());
+            type_digits(&mut session, "6364");
+            assert_eq!(
+                session.set_position(index_of(&session, "能"), 1),
+                KeyResult::handled()
+            );
+            assert_eq!(
+                session.set_position(index_of(&session, "能"), position),
+                KeyResult::handled(),
+                "{position}"
+            );
+            if position == 2 {
+                for slot in [2, 0] {
+                    assert_eq!(
+                        session.set_position(index_of(&session, "嫩"), slot),
+                        KeyResult::handled()
+                    );
+                }
+                assert_eq!(
+                    session.snapshot().candidates[index_of(&session, "能")].fixed_position,
+                    0
+                );
+            }
+            assert!(session.select(index_of(&session, "能")).commit.is_some());
+
+            let mut repeated = open(&fixture.paths, true, EnglishInputOptions::default());
+            type_digits(&mut repeated, "6364");
+            assert_eq!(words(&repeated)[0], "能", "{position}");
+            assert_eq!(repeated.snapshot().candidates[0].fixed_position, 1);
+            assert_eq!(
+                contest_seats(&repeated, crate::ordering::CONTEST_RECENCY),
+                [0, 1],
+                "{position}"
+            );
+        }
+    }
+
+    /// 靠调频坐上首位的置顶不分锁定读法：不锁定时置顶、锁定读法后再看，或者锁定读法时置顶、不锁定再看，首行都不交给「前两名」裁决。
+    #[test]
+    fn a_weight_pin_stays_uncontested_under_another_lock() {
+        for pin_locked in [false, true] {
+            let fixture = fixture_with(
+                "CREATE TABLE tbl_1_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_n VALUES('neng','n','能',1),('neng','n','恁',100),('neng','n','嫩',90);",
+            );
+            let type_neng = |session: &mut NineKeySession, locked: bool| {
+                type_digits(session, "6364");
+                if locked {
+                    assert!(
+                        session
+                            .choose_spelling(spelling_index(session, "neng"))
+                            .handled
+                    );
+                    assert_eq!(session.snapshot().preedit, "neng");
+                }
+            };
+            let runner_up = crate::ordering::CONTEST_RUNNER_UP;
+            for locked in [false, true] {
+                let mut fresh = open(&fixture.paths, true, EnglishInputOptions::default());
+                type_neng(&mut fresh, locked);
+                assert_eq!(words(&fresh)[..2], ["恁", "嫩"], "{locked}");
+                assert_eq!(contest_seats(&fresh, runner_up), [0, 1], "{locked}");
+            }
+            let mut session = open(&fixture.paths, true, EnglishInputOptions::default());
+            type_neng(&mut session, pin_locked);
+            assert_eq!(session.pin(index_of(&session, "能")), KeyResult::handled());
+
+            let mut repeated = open(&fixture.paths, true, EnglishInputOptions::default());
+            type_neng(&mut repeated, !pin_locked);
+            assert_eq!(words(&repeated)[0], "能", "pinned locked: {pin_locked}");
+            assert_eq!(repeated.snapshot().candidates[0].fixed_position, 0);
+            assert!(
+                contest_seats(&repeated, runner_up).is_empty(),
+                "pinned locked: {pin_locked}"
+            );
+        }
+    }
+
+    /// 手动置顶记的是那一个词：之后选了别的词，自动记下的最近选择接管第 1 槽，它照旧交给模型裁决。
+    #[test]
+    fn a_recent_pick_after_a_manual_pin_is_still_contested() {
+        let fixture = fixture_with(
+            "CREATE TABLE tbl_1_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);\
+INSERT INTO tbl_1_n VALUES('neng','n','能',1),('neng','n','恁',100),('neng','n','嫩',90);",
+        );
+        let mut session = open(&fixture.paths, true, EnglishInputOptions::default());
+        type_digits(&mut session, "6364");
+        assert_eq!(
+            session.set_position(index_of(&session, "能"), 1),
+            KeyResult::handled()
+        );
+        assert!(session.select(index_of(&session, "嫩")).commit.is_some());
+
+        let mut repeated = open(&fixture.paths, true, EnglishInputOptions::default());
+        type_digits(&mut repeated, "6364");
+        assert_eq!(words(&repeated)[0], "嫩");
+        assert_eq!(repeated.snapshot().candidates[0].fixed_position, 1);
+        assert_eq!(
+            contest_seats(&repeated, crate::ordering::CONTEST_RECENCY),
+            [0, 1]
+        );
     }
 
     const SPELLING_RECENT_FIXTURE: &str =
@@ -8160,12 +9063,12 @@ CREATE TABLE tbl_2_y(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl
         Connection::open(fixture.paths.dictionary(assets::ENGLISH_DICTIONARY))
             .unwrap()
             .execute(
-                "INSERT INTO english_words(word, display, weight) VALUES ('mei', 'Mei', 700)",
+                "INSERT INTO english_words(word, display, weight) VALUES ('mei', 'Mei', 5000000)",
                 [],
             )
             .unwrap();
         let mut session = open_expressive(&fixture, mixed(), BOTH_EXPRESSIVE);
-        // 九宫格的英文首行有权重时占首选之后的位置；关键词里有这个英文词的 emoji 接在它后面，接不上的排在末尾。
+        // 九宫格的英文首行常见到能坐优先位置时（`english::takes_priority_slot`）占首选之后的位置；关键词里有这个英文词的 emoji 接在它后面，接不上的排在末尾。
         type_digits(&mut session, "634");
         let listed = words(&session);
         assert_eq!(listed[..3], ["美", "Mei", "🌸"]);
@@ -8706,9 +9609,11 @@ CREATE TABLE tbl_2_y(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl
                 let code = grid.code_of(letter).unwrap();
                 assert!(grid.letters(code).as_bytes().contains(&letter));
             }
-            assert_eq!(grid.code_of(b'A'), None);
+            // 全拼网格的大写是精确字母，见 `grid_exact`。
+            assert_eq!(grid.code_of(b'A'), Some(b'A'));
+            assert!(grid.is_code(b'A'));
             assert_eq!(grid.code_of(b'\''), None);
-            assert!(!grid.is_code(b'\'') && !grid.is_code(b'A') && !grid.is_code(b'1'));
+            assert!(!grid.is_code(b'\'') && !grid.is_code(b'1'));
         }
         assert_eq!(FOURTEEN_KEYPAD, b"abcdedggujjlmbooqeatucqztz");
         assert_eq!(KeyGrid::FourteenKey.encode("ni'hao"), "bugao");
@@ -8932,7 +9837,7 @@ CREATE TABLE tbl_2_y(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl
         assert!(!session.active());
     }
 
-    /// 读音行按首行的来源判定：九键下与按 `pinyin` 是否全是数字判定的结果相同，14 键下英文首行也有读音。
+    /// 读音行按首行的来源判定：首行是从拼音读出来的才取它的拼音，14 键下英文首行也有读音。首行给不出读音时，全拼九键上是已按的键切出的拼写（这里的会话不经 `refresh`，没有音节频度，`94` 按字典序是 `xi`），14 键仍为空。
     #[test]
     fn reading_is_judged_by_where_the_leading_row_came_from() {
         let mut nine = detached();
@@ -8956,21 +9861,30 @@ CREATE TABLE tbl_2_y(key TEXT,jp TEXT,value TEXT,weight INTEGER);INSERT INTO tbl
                 fourteen.reading_for(Some(&spelled("西", "zu", "xi", 1, source))),
                 "xi"
             );
-            // 日期时间行是 `Generated`，没有规范读音。
-            assert_eq!(nine.reading_for(Some(&item("2026年", "94", 1, source))), "");
+            // 日期时间行是 `Generated`，没有规范读音：九键上是按键拼写。
+            assert_eq!(
+                nine.reading_for(Some(&item("2026年", "94", 1, source))),
+                "xi"
+            );
         }
         for source in [CandidateSource::Emoji, CandidateSource::Kaomoji] {
-            // emoji、颜文字行的 `pinyin` 是全部组码，没有规范读音。
-            assert_eq!(nine.reading_for(Some(&item("😀", "94", 1, source))), "");
+            // emoji、颜文字行的 `pinyin` 是全部组码，没有规范读音：九键上是按键拼写，14 键为空。
+            assert_eq!(nine.reading_for(Some(&item("😀", "94", 1, source))), "xi");
             assert_eq!(fourteen.reading_for(Some(&item("😀", "zu", 1, source))), "");
         }
         let english = item("xi", "xi", 1, CandidateSource::EnglishDictionary);
-        // 英文行的 `pinyin` 是查询键：九键下不全是数字，没有读音；14 键下是覆盖已打键数的字母。
-        assert_eq!(nine.reading_for(Some(&english)), "");
+        // 英文行：九键和 14 键下都是这个词覆盖已打键数的字母。九键上词对不上已按的键时退回按键拼写。
+        assert_eq!(nine.reading_for(Some(&english)), "xi");
         assert_eq!(fourteen.reading_for(Some(&english)), "xi");
+        let zi = item("zi", "zi", 1, CandidateSource::EnglishDictionary);
+        assert_eq!(nine.reading_for(Some(&zi)), "zi");
+        let off_key = item("ok", "ok", 1, CandidateSource::EnglishDictionary);
+        assert_eq!(nine.reading_for(Some(&off_key)), "xi");
         let longer = item("Xian", "xian", 1, CandidateSource::EnglishDictionary);
         assert_eq!(fourteen.reading_for(Some(&longer)), "xi");
-        assert_eq!(nine.reading_for(None), "");
+        assert_eq!(nine.reading_for(Some(&longer)), "xi");
+        assert_eq!(nine.reading_for(None), "xi");
+        assert_eq!(fourteen.reading_for(None), "");
     }
 
     #[test]

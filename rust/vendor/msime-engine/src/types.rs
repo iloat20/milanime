@@ -70,6 +70,11 @@ impl CandidateSource {
         self == Self::CloudPending
     }
 
+    /// 宿主不画的占位席位：云候选的占位行（固定云候选位置用的「☁」）和已退役的 AI 占位行。桌面端和移动端画候选、编号时都跳过它们，见 `SelectionFact::visible_position`。
+    pub fn is_placeholder_seat(self) -> bool {
+        matches!(self, Self::AiPending | Self::CloudPending)
+    }
+
     /// AI 行：AI 候选和已退役的占位行。
     pub fn holds_ai_seat(self) -> bool {
         matches!(self, Self::AiSuggestion | Self::AiPending)
@@ -107,7 +112,7 @@ pub enum SchemeType {
     JapaneseRomaji = 3,
     /// 韩语两套式或罗马字布局：音节在预编辑中组合，稳定前缀逐步上屏；`Command::ConvertHanja` 打开当前音节的汉字候选。
     Korean = 4,
-    /// Cantonese in toneless Jyutping read against `msime-cantonese.db`: candidates are Traditional as stored, a candidate covering the leading syllables commits at once and leaves the rest composing, and nothing is learned.
+    /// Cantonese in toneless Jyutping read against `msime-cantonese.db`: candidates are Traditional as stored, a candidate covering the leading syllables commits at once and leaves the rest composing. Selections learn into the user journal under the pinyin learning switches (`cantonese::learning`), never into a main dictionary.
     Cantonese = 5,
     /// Zhuyin (bopomofo) on the Dachen layout read against `msime-zhuyin.db`: keys compose syllables that convert to Traditional text as typed, a list the user opens pins a span's text without committing, Enter or any key outside the layout commits the conversion, and nothing is learned.
     Zhuyin = 6,
@@ -535,17 +540,16 @@ impl SchemeType {
         }
     }
 
-    /// 九键网格能拼出该方案的音节：全拼用拼音九宫格，注音用注音九键。
+    /// 全拼、注音和粤拼各自解释九键网格的组码。
     pub const fn nine_key(self) -> bool {
         match self {
-            Self::Quanpin | Self::Zhuyin => true,
+            Self::Quanpin | Self::Zhuyin | Self::Cantonese => true,
             Self::Shuangpin
             | Self::Wubi
             | Self::JapaneseRomaji
             | Self::Korean
             | Self::Vietnamese
             | Self::Tibetan
-            | Self::Cantonese
             | Self::Stroke => false,
         }
     }
@@ -628,6 +632,10 @@ pub enum ShuangpinProfileKind {
     /// 用户自定义的键位，表在 [`ShuangpinCustomTable`] 里（`EngineOptions::shuangpin_custom_profile`、`SessionOptions::shuangpin_custom_profile`），没有内置的表。
     Custom = 4,
     SmartAbc = 5,
+    Sogou = 6,
+    Jiajia = 7,
+    Ziguang = 8,
+    Guobiao = 9,
 }
 
 impl ShuangpinProfileKind {
@@ -639,6 +647,10 @@ impl ShuangpinProfileKind {
             3 => Self::Microsoft,
             4 => Self::Custom,
             5 => Self::SmartAbc,
+            6 => Self::Sogou,
+            7 => Self::Jiajia,
+            8 => Self::Ziguang,
+            9 => Self::Guobiao,
             _ => return None,
         })
     }
@@ -652,6 +664,10 @@ impl ShuangpinProfileKind {
             "microsoft" => Self::Microsoft,
             "custom" => Self::Custom,
             "smart_abc" => Self::SmartAbc,
+            "sogou" => Self::Sogou,
+            "jiajia" => Self::Jiajia,
+            "ziguang" => Self::Ziguang,
+            "guobiao" => Self::Guobiao,
             _ => return None,
         })
     }
@@ -664,6 +680,10 @@ impl ShuangpinProfileKind {
             Self::Microsoft => "microsoft",
             Self::Custom => "custom",
             Self::SmartAbc => "smart_abc",
+            Self::Sogou => "sogou",
+            Self::Jiajia => "jiajia",
+            Self::Ziguang => "ziguang",
+            Self::Guobiao => "guobiao",
         }
     }
 }
@@ -741,13 +761,19 @@ pub enum WubiProfileKind {
     #[default]
     Wubi86 = 0,
     Wubi98 = 1,
+    /// 新世纪五笔，码表 `wubixsj`。序号追加在末尾，已有的值不变。
+    WubiXsj = 2,
 }
 
 impl WubiProfileKind {
+    /// 全部版本，按序号排列。
+    pub const ALL: [Self; 3] = [Self::Wubi86, Self::Wubi98, Self::WubiXsj];
+
     pub fn from_u8(value: u8) -> Option<Self> {
         Some(match value {
             0 => Self::Wubi86,
             1 => Self::Wubi98,
+            2 => Self::WubiXsj,
             _ => return None,
         })
     }
@@ -756,6 +782,7 @@ impl WubiProfileKind {
         Some(match name {
             "wubi86" => Self::Wubi86,
             "wubi98" => Self::Wubi98,
+            "wubixsj" => Self::WubiXsj,
             _ => return None,
         })
     }
@@ -764,6 +791,7 @@ impl WubiProfileKind {
         match self {
             Self::Wubi86 => "wubi86",
             Self::Wubi98 => "wubi98",
+            Self::WubiXsj => "wubixsj",
         }
     }
 
@@ -777,6 +805,7 @@ impl WubiProfileKind {
         match self {
             Self::Wubi86 => PersonalDictionaryKind::Wubi,
             Self::Wubi98 => PersonalDictionaryKind::Wubi98,
+            Self::WubiXsj => PersonalDictionaryKind::WubiXsj,
         }
     }
 }
@@ -833,6 +862,12 @@ impl WordItem {
         Some(crate::ordering::StaticEvidence {
             log_prob_milli_nats: self.weight.saturating_sub(bonus),
             characters: self.word.chars().count(),
+            longest_word_characters: self
+                .sentence_words
+                .iter()
+                .map(|word| word.chars().count())
+                .max()
+                .unwrap_or(0),
         })
     }
 
@@ -883,7 +918,7 @@ impl FuzzyPinyinOptions {
     }
 }
 
-/// Quanpin autocorrect type bits (`SessionOptions::autocorrect_types`). Either of the first two also enables deletion and insertion, see `request_autocorrect_mask`.
+/// 全拼纠错类型位（`SessionOptions::autocorrect_types`）。四个位可以独立组合，旧的两个布尔开关映射见 `request_autocorrect_mask`。
 pub mod autocorrect_type {
     pub const TRANSPOSITION: u32 = 1 << 0;
     pub const NEIGHBOR: u32 = 1 << 1;
@@ -903,22 +938,44 @@ pub fn request_autocorrect_mask_for(request: &QueryRequest) -> u32 {
     }
 }
 
-/// The mask the quanpin dictionary runs with for a request: the two user switches, and when either is on, also missing and extra letters.
+/// 兼容旧偏好字段的掩码映射。任一旧开关打开时，漏打和多打仍按历史行为一起打开。
 pub fn request_autocorrect_mask(transposition: bool, neighbor: bool) -> u32 {
-    let legacy = if transposition {
+    let missing_or_extra = transposition || neighbor;
+    request_autocorrect_mask_with_missing_extra(
+        transposition,
+        neighbor,
+        missing_or_extra,
+        missing_or_extra,
+    )
+}
+
+/// 将四类独立偏好映射为引擎掩码。
+///
+/// 新偏好契约接入时使用此入口，旧的两个字段继续通过
+/// [`request_autocorrect_mask`] 保持原有默认和兼容行为。
+pub fn request_autocorrect_mask_with_missing_extra(
+    transposition: bool,
+    neighbor: bool,
+    missing: bool,
+    extra: bool,
+) -> u32 {
+    (if transposition {
         autocorrect_type::TRANSPOSITION
     } else {
         0
-    } | if neighbor {
+    }) | (if neighbor {
         autocorrect_type::NEIGHBOR
     } else {
         0
-    };
-    if legacy == 0 {
-        0
+    }) | (if missing {
+        autocorrect_type::DELETION
     } else {
-        legacy | autocorrect_type::MISSING_OR_EXTRA
-    }
+        0
+    }) | (if extra {
+        autocorrect_type::INSERTION
+    } else {
+        0
+    })
 }
 
 /// Neural sentence association switches. The desktop-model switch is not among them: that model runs only as the input runtime's settled reranker, which the host gates on the preference.
@@ -1038,8 +1095,7 @@ pub struct QueryRequest {
     /// Lowercased, apostrophes kept.
     pub raw_input: String,
     pub raw_input_with_cases: String,
-    /// 输入串里带辅助码段（'`' 句中、'|' 末尾）时，`raw_input` / `raw_input_with_cases` 是每段换成
-    /// `'`（末尾的末尾段去掉）的去段串，原串（用户敲的原样）在这里。没有段时为空。
+    /// 输入串里带辅助码段（双拼 '`' 句中、'|' 末尾）时，`raw_input` / `raw_input_with_cases` 是每段换成 `'`（末尾的末尾段去掉）的去段串，原串（用户敲的原样）在这里。全拼的部件辅助段（反引号起到末尾）同样只留在这里，去段串是反引号前的拼音。没有段时为空。
     pub raw_input_with_helpcode_marks: String,
     /// 句中辅助码约束；段敲进串里就带着，是否参与筛查看 `shuangpin_helpcode_modes.mid_sentence`。
     pub syllable_helpcodes: Vec<SyllableHelpcode>,
@@ -1061,16 +1117,25 @@ pub struct QueryRequest {
     pub enable_quanpin_helpcode: bool,
     /// 一码辅助码是否严格排除未命中的候选；默认关闭以保持历史排序。
     pub strict_quanpin_helpcode: bool,
+    /// 辅助码命中时原首选是否退到命中组末尾；默认关闭，筛选和重排保持原有相对顺序。全拼和双拼共用，取当前方案那一族的偏好。
+    pub helpcode_demote_first: bool,
+    /// 全拼的部件辅助段：输入串里反引号后面的部件全拼（小写，`'` 原样保留），候选按 [`crate::local::chaizi::component_filter`] 筛。反引号和这一段不进 `raw_input` 及其派生字段，原串在 `raw_input_with_helpcode_marks`；会话没打开 `SessionOptions::component_filter_backtick` 时为空。
+    pub component_filter_parts: String,
     /// 会话的「拼音纠错」开关。名字带 quanpin 是历史原因：双拼也按它决定是否给纠错整句。
     pub enable_quanpin_autocorrect_transposition: bool,
     pub enable_quanpin_autocorrect_neighbor: bool,
     /// v0.9.191：会话下发的精确纠错规则位（TRANSPOSITION/NEIGHBOR/DELETION/INSERTION）。
     /// `None` 时退回旧语义 `request_autocorrect_mask(t, n)`（任一主项开启即附带漏打/多打），
     /// 供直接构造 QueryRequest 的测试与旧调用方保持兼容。
+    /// 宿主给全拼的精确掩码；缺省按上述两个开关维持原有漏打和多打联动。
     pub quanpin_autocorrect_types: Option<u32>,
     pub fuzzy_pinyin: FuzzyPinyinOptions,
     /// Hand back every whole-sentence reading rather than only the best.
     pub sentence_alternatives: bool,
+    /// 26 键全拼每条切分至少解出多少条整句读法交给逐键打分器比较；0 是不挂打分器时的默认条数。见 [`crate::Session::set_sentence_pool`]。
+    pub sentence_pool: usize,
+    /// 26 键全拼拼整句时给前缀打分的模型，见 [`crate::ordering::SentenceScorer`]；没挂时为空。
+    pub sentence_scorer: crate::ordering::SentenceScorerHandle,
     pub sentence_association: SentenceAssociationOptions,
     /// 首页能放下的行数：全长度组的精确同音词够这么多就不再并入更长的补全词。
     pub first_page_rows: FirstPageRows,
@@ -1090,6 +1155,17 @@ pub struct QueryRequest {
     pub touch_tuning: crate::touch::TouchTuning,
     /// False means no query at all.
     pub valid: bool,
+}
+
+impl QueryRequest {
+    pub(crate) fn quanpin_autocorrect_mask(&self) -> u32 {
+        self.quanpin_autocorrect_types.unwrap_or_else(|| {
+            request_autocorrect_mask(
+                self.enable_quanpin_autocorrect_transposition,
+                self.enable_quanpin_autocorrect_neighbor,
+            )
+        })
+    }
 }
 
 /// A key a scheme can consume. The session maps host characters onto these, so schemes never see virtual-key codes.
@@ -1415,6 +1491,8 @@ pub struct LocalModeOptions {
     pub emoji: bool,
     pub kaomoji: bool,
     pub super_jianpin: bool,
+    /// 双拼组字末尾按 `/` 把整段原文改成超级简拼（#10860）。依附 `super_jianpin`，不受 `shift_letter_entry` 管；`/` 已经是万象式辅助码结束键、辅助码前导键或顿号键时让位。
+    pub super_jianpin_slash: bool,
     pub temporary_english: bool,
     pub temporary_japanese: bool,
     pub expression: bool,
@@ -1439,6 +1517,7 @@ impl Default for LocalModeOptions {
             emoji: true,
             kaomoji: true,
             super_jianpin: true,
+            super_jianpin_slash: true,
             temporary_english: true,
             temporary_japanese: true,
             expression: false,
@@ -1481,6 +1560,8 @@ pub struct QuickPhraseEntry {
     pub key: String,
     /// 上屏的文本。
     pub text: String,
+    /// 普通候选中的一基位置；K 模式不采用此字段。
+    pub position: Option<u8>,
 }
 
 /// One name or place of the host's mention list (`@` mode).
@@ -1521,6 +1602,28 @@ pub struct MixedExpressiveOptions {
     pub symbol_candidates: bool,
 }
 
+/// 宿主交给引擎的一段文字转换，例如粤拼输出简体时的繁转简（`SessionOptions::cantonese_output_conversion`）。引擎不带转换数据，宿主从自己的共享层传入函数；两个转换按函数地址判断相等。
+#[derive(Clone, Copy)]
+pub struct TextConversion(pub fn(&str) -> String);
+
+impl TextConversion {
+    pub fn apply(self, text: &str) -> String {
+        (self.0)(text)
+    }
+}
+
+impl PartialEq for TextConversion {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+
+impl std::fmt::Debug for TextConversion {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("TextConversion(..)")
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WubiInputOptions {
     /// Answer an unmatched wubi code with quanpin candidates for the same letters.
@@ -1531,6 +1634,29 @@ pub struct WubiInputOptions {
     ///
     /// 与混输无关：混输里 `z` 是普通拼音字母，这里它是未知码位。两者都关时 `z` 不进码。
     pub z_wildcard: bool,
+    /// 五笔自造词落库时的初始权重档（`input.wubi_phrase_placement`）：`Bottom` 沉底（默认，同码
+    /// 已有行最小权重 −1，clamp 到 0..=9）、`Top` 置顶（同码已有行最大权重 + 1，各表独立算；之后照常参与调频，不是永远浮顶）。
+    pub wubi_phrase_placement: WubiPhrasePlacement,
+}
+
+/// 五笔自造词落库时的初始权重档；缺省 `Bottom`（现状语义）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WubiPhrasePlacement {
+    /// 沉底：同码已有行最小权重 −1，clamp 到 0..=9。
+    #[default]
+    Bottom,
+    /// 置顶：同码已有行最大权重 + 1（各表独立算），只管入库这一次，之后照常参与调频。
+    Top,
+}
+
+impl WubiPhrasePlacement {
+    /// `EngineOptions::wubi_phrase_placement` 的编码；不认识的值回退默认（`Bottom`）。
+    pub fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Top,
+            _ => Self::Bottom,
+        }
+    }
 }
 
 /// 在线请求的输入语义；缺省沿用原有的拼音及方案转换路径。
@@ -1581,6 +1707,24 @@ pub struct PluginCommandQuery {
     pub argument: String,
 }
 
+/// 内置剪贴板 `/` 指令要宿主去查历史的那一次：`/` 模式里输入以 `jtb` 或 `clip` 开头、这份预编辑串还没有缓存时产生。宿主在本地历史中筛选并格式化预览后，通过 `Session::apply_clipboard_command_rows` 交回。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ClipboardCommandQuery {
+    pub session_id: u64,
+    /// 整段本地预编辑串，含开头的 `/`。
+    pub preedit: String,
+    pub trigger: String,
+    /// 触发词后面的小写字母筛选关键字，可以为空（`/jtb`、`/clip`）。
+    pub argument: String,
+}
+
+/// 宿主交回的一条剪贴板指令候选：候选窗展示单行截断的 `preview`，选中上屏时输出完整原文 `commit`。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ClipboardCommandRow {
+    pub preview: String,
+    pub commit: String,
+}
+
 /// Which dictionary a personal entry or journal row belongs to. The ordinal is the host ABI value.
 ///
 /// `non_exhaustive` because the host facade re-exports this as the bridge's `DictionaryKind`, a cxx shared enum that callers had to match with a wildcard arm (host-api `dictionary.rs`); a closed enum would turn those arms into `unreachable_patterns` warnings. Matches inside this crate stay exhaustive.
@@ -1595,6 +1739,10 @@ pub enum PersonalDictionaryKind {
     English = 3,
     /// 98 五笔，写入 `wubi98` 表。序号追加在末尾，已有的值不变。
     Wubi98 = 4,
+    /// 粤语，编码是不带声调的粤拼音节，以单个空格连接（与 `msime-cantonese.db` 的 `entries.key` 同一写法）。只记在用户日志里，没有工作表：粤语方案查词时从日志读出合进候选（`cantonese::UserWords`）。
+    Cantonese = 5,
+    /// 新世纪五笔，写入 `wubixsj` 表，日志里的 `dictionary` 也是 `wubixsj`。序号追加在末尾，已有的值不变。
+    WubiXsj = 6,
 }
 
 impl PersonalDictionaryKind {
@@ -1605,13 +1753,20 @@ impl PersonalDictionaryKind {
             2 => Self::QuickPhrase,
             3 => Self::English,
             4 => Self::Wubi98,
+            5 => Self::Cantonese,
+            6 => Self::WubiXsj,
             _ => return None,
         })
     }
 
-    /// 两版五笔共用编码规则（1..=4 个 a..=y 字母）与按码排序的写法，只是表不同。
+    /// 各版五笔共用编码规则（1..=4 个 a..=y 字母）与按码排序的写法，只是表不同。
     pub fn is_wubi(self) -> bool {
-        matches!(self, Self::Wubi | Self::Wubi98)
+        matches!(self, Self::Wubi | Self::Wubi98 | Self::WubiXsj)
+    }
+
+    /// 不写 `msime-pinyin.db` 的种类：英文词写在 `msime-english.db`，粤语词只记在日志里。代次里没有主词库时只有它们能编辑、列出。
+    pub fn stored_without_main_dictionary(self) -> bool {
+        matches!(self, Self::English | Self::Cantonese)
     }
 
     /// 五笔种类对应的 `msime-pinyin.db` 码表。
@@ -1619,7 +1774,8 @@ impl PersonalDictionaryKind {
         match self {
             Self::Wubi => Some(WubiProfileKind::Wubi86.table()),
             Self::Wubi98 => Some(WubiProfileKind::Wubi98.table()),
-            Self::Pinyin | Self::QuickPhrase | Self::English => None,
+            Self::WubiXsj => Some(WubiProfileKind::WubiXsj.table()),
+            Self::Pinyin | Self::QuickPhrase | Self::English | Self::Cantonese => None,
         }
     }
 
@@ -1631,6 +1787,8 @@ impl PersonalDictionaryKind {
             Self::QuickPhrase => "quick",
             Self::English => "english",
             Self::Wubi98 => "wubi98",
+            Self::Cantonese => "cantonese",
+            Self::WubiXsj => "wubixsj",
         }
     }
 
@@ -1641,12 +1799,14 @@ impl PersonalDictionaryKind {
             "quick" => Self::QuickPhrase,
             "english" => Self::English,
             "wubi98" => Self::Wubi98,
+            "cantonese" => Self::Cantonese,
+            "wubixsj" => Self::WubiXsj,
             _ => return None,
         })
     }
 }
 
-/// A user's own dictionary entry. Pinyin keys are complete syllables joined by `'`; wubi 1..=4 letters; quick phrases 1..=32 letters or digits; English 1..=64 letters.
+/// A user's own dictionary entry. Pinyin keys are complete syllables joined by `'`; wubi 1..=4 letters; quick phrases 1..=32 letters or digits; English 1..=64 letters; 粤语是不带声调的粤拼音节，以单个空格连接。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PersonalDictionaryEntry {
     pub kind: PersonalDictionaryKind,
@@ -1672,7 +1832,43 @@ impl Default for PersonalDictionaryEntry {
 
 #[cfg(test)]
 mod tests {
-    use super::{CandidateSource, SchemeSet, SchemeType, WordItem};
+    use super::{
+        autocorrect_type, request_autocorrect_mask, request_autocorrect_mask_with_missing_extra,
+        CandidateSource, SchemeSet, SchemeType, WordItem,
+    };
+
+    #[test]
+    fn autocorrect_mask_supports_independent_missing_and_extra_bits() {
+        assert_eq!(
+            request_autocorrect_mask_with_missing_extra(false, false, true, false),
+            autocorrect_type::DELETION
+        );
+        assert_eq!(
+            request_autocorrect_mask_with_missing_extra(false, false, false, true),
+            autocorrect_type::INSERTION
+        );
+        assert_eq!(
+            request_autocorrect_mask_with_missing_extra(true, false, false, false),
+            autocorrect_type::TRANSPOSITION
+        );
+        assert_eq!(
+            request_autocorrect_mask_with_missing_extra(false, true, false, false),
+            autocorrect_type::NEIGHBOR
+        );
+    }
+
+    #[test]
+    fn legacy_autocorrect_mask_keeps_missing_and_extra_compatibility() {
+        assert_eq!(request_autocorrect_mask(false, false), 0);
+        assert_eq!(
+            request_autocorrect_mask(true, false),
+            autocorrect_type::TRANSPOSITION | autocorrect_type::MISSING_OR_EXTRA
+        );
+        assert_eq!(
+            request_autocorrect_mask(false, true),
+            autocorrect_type::NEIGHBOR | autocorrect_type::MISSING_OR_EXTRA
+        );
+    }
 
     /// 线上的来源编号按值往返；10 空着（原 `NeuralDesktop`，未发布就删了）。日文混输行（13）不属于任何谓词：上屏走整段结束组字的路，不学习，不坐在线座位。
     #[test]
@@ -2029,9 +2225,9 @@ mod tests {
         for (name, predicate) in off {
             assert!(!predicate(scheme), "{name}");
         }
-        // 除上面两处外，每个谓词都与粤拼相同。
+        // 除 `accepts_apostrophe`、`draws_reading`、`nine_key` 外，每个谓词都与粤拼相同。
         for (name, predicate) in on.into_iter().chain(off) {
-            if name == "accepts_apostrophe" || name == "draws_reading" {
+            if name == "accepts_apostrophe" || name == "draws_reading" || name == "nine_key" {
                 assert_ne!(
                     predicate(scheme),
                     predicate(SchemeType::Cantonese),
@@ -2116,11 +2312,11 @@ mod tests {
         }
     }
 
-    // Cantonese is a Chinese scheme writing Traditional text as stored, with Chinese punctuation and `'` boundaries; it learns nothing, holds no phrase progress and has none of the pinyin machinery.
+    // Cantonese is a Chinese scheme writing Traditional text as stored, with Chinese punctuation and `'` boundaries; it learns only into the journal's Cantonese rows (not `learns_into_main_dictionary`), holds no phrase progress and has none of the pinyin machinery.
     #[test]
     fn cantonese_predicates() {
         let scheme = SchemeType::Cantonese;
-        let on: [Named; 6] = [
+        let on: [Named; 7] = [
             ("is_chinese", SchemeType::is_chinese),
             (
                 "outputs_traditional_natively",
@@ -2133,8 +2329,9 @@ mod tests {
             ("host_smart_punctuation", SchemeType::host_smart_punctuation),
             ("widens_full_width", SchemeType::widens_full_width),
             ("accepts_apostrophe", SchemeType::accepts_apostrophe),
+            ("nine_key", SchemeType::nine_key),
         ];
-        let off: [Named; 20] = [
+        let off: [Named; 19] = [
             (
                 "cancel_keeps_composition",
                 SchemeType::cancel_keeps_composition,
@@ -2174,7 +2371,6 @@ mod tests {
             ("locks_caret", SchemeType::locks_caret),
             ("supports_fuzzy", SchemeType::supports_fuzzy),
             ("supports_autocorrect", SchemeType::supports_autocorrect),
-            ("nine_key", SchemeType::nine_key),
             ("helpcode", SchemeType::helpcode),
         ];
         for (name, predicate) in on {
@@ -2332,9 +2528,11 @@ mod tests {
         let mut item = WordItem::new("xian", "西安", 36000, CandidateSource::Generated, "xi'an");
         assert_eq!(item.static_evidence(), None);
         item.sentence_association = true;
+        item.sentence_words = vec!["西安".into()];
         let expected = Some(crate::ordering::StaticEvidence {
             log_prob_milli_nats: -4000,
             characters: 2,
+            longest_word_characters: 2,
         });
         assert_eq!(item.static_evidence(), expected);
         item.source = CandidateSource::NeuralKeyboard;

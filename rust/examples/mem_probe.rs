@@ -94,7 +94,4 @@ fn main() {
     dump_smaps("after_warm");
     milanime::engine::shutdown();
     dump_smaps("after_shutdown");
-    return;
-    milanime::engine::shutdown();
-    println!("after_shutdown rss_kb={}", rss_kb());
 }
