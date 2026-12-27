@@ -14,6 +14,8 @@ import argparse
 import hashlib
 import json
 import os
+import sqlite3
+import gzip
 import subprocess
 import sys
 import tempfile
@@ -56,6 +58,59 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def check_hotword_qwen_signals(base_path: Path) -> list[str]:
+    """校验白霜基线内嵌的 hotword_qwen_signals 覆盖全部 hotword_batches。"""
+    if not base_path.is_file():
+        return []
+    tempdir = tempfile.TemporaryDirectory(prefix="milanime-hwqwen-")
+    try:
+        db_path = Path(tempdir.name) / "base.db"
+        if base_path.suffix == ".gz":
+            with gzip.open(base_path, "rb") as src, open(db_path, "wb") as dst:
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+        else:
+            db_path = base_path
+        con = sqlite3.connect(str(db_path))
+        try:
+            tables = {
+                r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            if "hotword_batches" not in tables:
+                return []
+            hotwords = {
+                str(r[0]) for r in con.execute("SELECT DISTINCT value FROM hotword_batches")
+            }
+            if "hotword_qwen_signals" not in tables:
+                return [
+                    f"白霜基线缺少 hotword_qwen_signals 表（{len(hotwords)} 条热词未接入 Qwen 多源信号，"
+                    "请用 build_rime_frost_base.py --qwen-dir 重建基线）"
+                ]
+            signals = {
+                str(r[0]) for r in con.execute("SELECT value FROM hotword_qwen_signals")
+            }
+            missing = sorted(hotwords - signals)
+            extra = sorted(signals - hotwords)
+            errors: list[str] = []
+            if missing:
+                sample = "、".join(missing[:5])
+                errors.append(
+                    f"白霜基线 hotword_qwen_signals 覆盖不完整：缺少 {len(missing)} 条（{sample}）"
+                )
+            if extra:
+                errors.append(
+                    f"白霜基线 hotword_qwen_signals 含非热词行：{len(extra)} 条"
+                )
+            return errors
+        finally:
+            con.close()
+    finally:
+        tempdir.cleanup()
+
+
 def check_fingerprint() -> list[str]:
     errors: list[str] = []
     if not FINGERPRINT.is_file():
@@ -70,6 +125,8 @@ def check_fingerprint() -> list[str]:
         errors.append(f"白霜基线缺失：{base_path}")
     elif sha256_file(base_path) != fp.get("base_sha256"):
         errors.append("Qwen 管线指纹与当前白霜基线不一致（基线已更新，需重跑 build_qwen_pipeline.py --write）")
+    if base_path.is_file():
+        errors.extend(check_hotword_qwen_signals(base_path))
     if sha256_file(LEVEL1_PATH) != fp.get("level1_sha256"):
         errors.append("Qwen 管线指纹与 level1_3500.tsv 不一致")
     upstream_qwen = lock.get("upstream", {}).get("rime_qwen_freq", {})

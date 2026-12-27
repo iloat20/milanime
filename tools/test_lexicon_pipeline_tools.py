@@ -3,6 +3,8 @@
 """Qwen 统一管线 / 一致性检查 / 词库回归门禁的轻量单测。"""
 from __future__ import annotations
 
+import gzip
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -79,6 +81,38 @@ class QwenPipelineToolsTest(unittest.TestCase):
                 errors = qwen_check.check_fingerprint()
             self.assertTrue(any("脚本已变更但未重算产物" in e for e in errors), errors)
             self.assertFalse(any("level1" in e for e in errors), errors)
+
+    def test_hotword_qwen_signal_coverage_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "base.db"
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE hotword_batches (batch_date TEXT, key TEXT, jp TEXT, value TEXT, pinyin TEXT, weight INTEGER)")
+            con.executemany("INSERT INTO hotword_batches VALUES (?,?,?,?,?,?)", [
+                ("2026-12-27", "duan'hui", "dh", "短会", "duan hui", 0),
+                ("2026-12-27", "jing'ying", "jy", "镜映", "jing ying", 0),
+            ])
+            con.commit(); con.close()
+            gz = Path(td) / "base.db.gz"
+            with open(db, "rb") as src, gzip.open(gz, "wb") as dst:
+                dst.write(src.read())
+            errs = qwen_check.check_hotword_qwen_signals(gz)
+            self.assertTrue(any("缺少 hotword_qwen_signals 表" in e for e in errs), errs)
+
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE hotword_qwen_signals (value TEXT PRIMARY KEY, nsrc INTEGER, raw_max INTEGER, raw_sum INTEGER, sources TEXT)")
+            con.execute("INSERT INTO hotword_qwen_signals VALUES ('短会', 0, 0, 0, '')")
+            con.commit(); con.close()
+            with open(db, "rb") as src, gzip.open(gz, "wb") as dst:
+                dst.write(src.read())
+            errs = qwen_check.check_hotword_qwen_signals(gz)
+            self.assertTrue(any("覆盖不完整" in e and "镜映" in e for e in errs), errs)
+
+            con = sqlite3.connect(db)
+            con.execute("INSERT INTO hotword_qwen_signals VALUES ('镜映', 2, 104, 180, 'zhwiki=104;moegirl=76')")
+            con.commit(); con.close()
+            with open(db, "rb") as src, gzip.open(gz, "wb") as dst:
+                dst.write(src.read())
+            self.assertEqual(qwen_check.check_hotword_qwen_signals(gz), [])
 
     def test_regression_sets_parse_and_rare_rate(self):
         with tempfile.TemporaryDirectory() as td:

@@ -109,6 +109,85 @@ class BuildRimeFrostBaseTest(unittest.TestCase):
                 ],
             )
 
+    def test_collects_hotword_qwen_multi_source_signals(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            qdir = tdp / "qwen"
+            qdir.mkdir()
+            def write_qwen(name, rows):
+                with gzip.open(qdir / f"{name}.dict.yaml.gz", "wt", encoding="utf-8") as fh:
+                    fh.write("# header\n...\n")
+                    for row in rows:
+                        fh.write(row + "\n")
+            write_qwen("zhwiki", ["镜映\tjing ying\t104", "短会\tduan hui\t50", "无关词\ta b\t9999"])
+            write_qwen("zhwiktionary", ["镜映\tjing ying\t80", "短会\tduan hui\t40"])
+            write_qwen("moegirl", ["镜映\tjing ying\t20"])
+            write_qwen("web_slang", [])
+            hotwords = [
+                mod.HotwordBatch("2026-12-27", "duan'hui", "短会", "duan hui"),
+                mod.HotwordBatch("2026-12-27", "jing'ying", "镜映", "jing ying"),
+                mod.HotwordBatch("2026-12-27", "jia'shi", "家师", "jia shi"),
+            ]
+            sigs = {s.word: s for s in mod.collect_hotword_qwen_signals(qdir, hotwords)}
+            self.assertEqual(sigs["镜映"].nsrc, 3)
+            self.assertEqual(sigs["镜映"].raw_max, 104)
+            self.assertEqual(sigs["镜映"].raw_sum, 204)
+            self.assertIn("zhwiki=104", sigs["镜映"].sources)
+            self.assertEqual(sigs["短会"].nsrc, 2)
+            self.assertEqual(sigs["短会"].raw_max, 50)
+            self.assertEqual(sigs["家师"].nsrc, 0)
+            self.assertEqual(sigs["家师"].raw_max, 0)
+            self.assertEqual(sigs["家师"].sources, "")
+
+    def test_base_embeds_hotword_qwen_signals_table(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            src = tdp / "rime-frost"
+            for rel, rows in {
+                "cn_dicts/8105.dict.yaml": ["的\tde\t1500"],
+                "cn_dicts/base.dict.yaml": [],
+                "cn_dicts/ext.dict.yaml": [],
+                "cn_dicts/others.dict.yaml": [
+                    "# 2026-12-27 新增：知乎热榜缺词",
+                    "镜映\tjing ying\t0",
+                ],
+            }.items():
+                write_dict(src / rel, rows)
+            q = tdp / "quick.tsv"
+            q.write_text("", encoding="utf-8")
+            qdir = tdp / "qwen"; qdir.mkdir()
+            for name in mod.QWEN_GENERAL_SOURCES:
+                with gzip.open(qdir / f"{name}.dict.yaml.gz", "wt", encoding="utf-8") as fh:
+                    fh.write("...\n" + ("镜映\tjing ying\t120\n" if name in ("zhwiki", "moegirl") else ""))
+            out = tdp / "base.db.gz"
+            rc = mod.main.__wrapped__ if hasattr(mod.main, "__wrapped__") else None
+            # 直接走命令行参数路径
+            import sys as _sys
+            old_argv = _sys.argv
+            try:
+                _sys.argv = [
+                    str(SCRIPT), "--source-dir", str(src), "--quick-parases", str(q),
+                    "--out-db", str(out), "--qwen-dir", str(qdir), "--revision", "test",
+                ]
+                self.assertEqual(mod.main(), 0)
+            finally:
+                _sys.argv = old_argv
+            import sqlite3 as _sqlite3
+            with gzip.open(out, "rb") as fh:
+                raw = tdp / "base.db"
+                raw.write_bytes(fh.read())
+            con = _sqlite3.connect(raw)
+            rows = con.execute(
+                "SELECT value, nsrc, raw_max, raw_sum, sources FROM hotword_qwen_signals"
+            ).fetchall()
+            con.close()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][0], "镜映")
+            self.assertEqual(rows[0][1], 2)
+            self.assertEqual(rows[0][2], 120)
+
 
 if __name__ == "__main__":
     unittest.main()

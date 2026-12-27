@@ -41,7 +41,8 @@ try:
     from lexicon_clean import (
         Row, SourceRow, SourceLock, TsvSource, CalibratedSource, CalibratedRow,
         WeightOverrideSource, WeightOverrideRow,
-        HotwordBatch, load_base_rows, load_calibrated_sources, load_hotword_batches, load_level1,
+        HotwordBatch, HotwordQwenSignal, has_hotword_qwen_signals, load_base_rows, load_calibrated_sources,
+        load_hotword_batches, load_hotword_qwen_signals, load_level1,
         load_source_lock, load_stoplist, load_syllables, load_tsv_sources, load_weight_overrides,
         normalize_word, is_stopped, strip_tone, project_auto_weight,
     )
@@ -49,7 +50,8 @@ except ImportError:  # package-style import from repo root
     from tools.lexicon_clean import (
         Row, SourceRow, SourceLock, TsvSource, CalibratedSource, CalibratedRow,
         WeightOverrideSource, WeightOverrideRow,
-        HotwordBatch, load_base_rows, load_calibrated_sources, load_hotword_batches, load_level1,
+        HotwordBatch, HotwordQwenSignal, has_hotword_qwen_signals, load_base_rows, load_calibrated_sources,
+        load_hotword_batches, load_hotword_qwen_signals, load_level1,
         load_source_lock, load_stoplist, load_syllables, load_tsv_sources, load_weight_overrides,
         normalize_word, is_stopped, strip_tone, project_auto_weight,
     )
@@ -66,6 +68,21 @@ PROJECT_WEIGHT_CAP = 400_000
 HOTWORD_MIN_ZIPF = 2.0
 HOTWORD_MAX_WEIGHT = 2000
 HOTWORD_TOP1_PROTECT_MIN = 200
+# Qwen 多源共识（zhwiki/zhwiktionary/moegirl/web_slang，与 v12 同口径）：
+# - 至少 2 个来源共现且原始权重 >=100，才把 Qwen 映射权重并入热词权重（取 wordfreq 与 Qwen 较大值）；
+# - 至少 2 个来源共现且原始权重 >=1000 视为强共识，允许绕过 wordfreq zipf 噪声阈值（仍受 2000 封顶与 Top1 保护）；
+# - 单源信号不作为热词抬权依据，避免把百科孤例抬进热词层。
+HOTWORD_QWEN_MIN_SOURCES = 2
+HOTWORD_QWEN_MIN_RAW = 100
+HOTWORD_QWEN_STRONG_RAW = 1000
+
+
+def hotword_qwen_weight(raw_max: int) -> int:
+    """Qwen 原始权重 -> 本地词库尺度（与 build_qwen_calibration_v10.local_weight 的 log-log 映射一致）。"""
+    if raw_max <= 0:
+        return 0
+    mapped = math.exp((math.log(float(max(1, raw_max))) - 2.043864) / 0.825259)
+    return max(1, min(HOTWORD_MAX_WEIGHT, int(round(mapped))))
 
 # 项目词与基础库同词但读音不同（多音字）时，仅保留基础库中达到最低有效权重的
 # 另一个读音，避免像「美的 mei'de」这样的常用读音被品牌词条覆盖；低权噪声读音
@@ -403,6 +420,9 @@ def build_clean_rows(
     # others.dict.yaml 注释批次解析），不再依赖外部日期 TSV。权重由 wordfreq zh
     # 经统一参考尺度映射并施加上限/噪声阈值；最终合并后再做同音首词保护。
     hotword_pairs: set[tuple[str, str]] = set()
+    qwen_signals = load_hotword_qwen_signals(lock.base_db)
+    if qwen_signals is None:
+        bump("hotword_qwen_table_missing")
     for hb in load_hotword_batches(lock.base_db):
         bump("hotword_rows_input")
         norm = normalize_word(hb.word)
@@ -416,11 +436,26 @@ def build_clean_rows(
         if not key or not _project_pinyin_matches(norm, key):
             bump("hotword_rejected_pinyin")
             continue
+        qs = qwen_signals.get(norm) if qwen_signals is not None else None
+        qwen_nsrc = qs.nsrc if qs is not None else 0
+        qwen_raw = qs.raw_max if qs is not None else 0
+        qwen_consensus = (
+            qwen_nsrc >= HOTWORD_QWEN_MIN_SOURCES and qwen_raw >= HOTWORD_QWEN_MIN_RAW
+        )
+        qwen_strong = (
+            qwen_nsrc >= HOTWORD_QWEN_MIN_SOURCES and qwen_raw >= HOTWORD_QWEN_STRONG_RAW
+        )
         z = _zipf(norm)
-        if z < HOTWORD_MIN_ZIPF:
+        if z < HOTWORD_MIN_ZIPF and not qwen_strong:
             bump("hotword_noise_skipped")
             continue
-        weight = max(1, min(HOTWORD_MAX_WEIGHT, scale.zipf_to_weight(z)))
+        wf_weight = max(1, min(HOTWORD_MAX_WEIGHT, scale.zipf_to_weight(max(0.0, z))))
+        qwen_weight = hotword_qwen_weight(qwen_raw) if qwen_consensus else 0
+        weight = max(wf_weight, qwen_weight)
+        if qwen_consensus:
+            bump("hotword_qwen_consensus")
+            if qwen_weight > wf_weight:
+                bump("hotword_qwen_lifted")
         add_evidence(key, norm, scale.weight_to_zipf(weight), CALIBRATED_PRECISION)
         hotword_pairs.add((key, norm))
         bump("hotword_rows_kept")
@@ -601,6 +636,7 @@ def write_full_db(
     out_path: Path,
     data_revision: str,
     hotword_batches: Sequence[HotwordBatch] | None = None,
+    hotword_qwen_signals: Sequence[HotwordQwenSignal] | None = None,
 ) -> None:
     out_path = Path(out_path)
     if out_path.exists():
@@ -630,6 +666,19 @@ def write_full_db(
                     (hb.batch_date, hb.key, "".join(seg[0] for seg in hb.key.split("'") if seg),
                      hb.word, hb.pinyin, 0)
                     for hb in hotword_batches
+                ],
+            )
+        if hotword_qwen_signals is not None:
+            con.execute(
+                "CREATE TABLE hotword_qwen_signals ("
+                "value TEXT PRIMARY KEY, nsrc INTEGER NOT NULL, raw_max INTEGER NOT NULL, "
+                "raw_sum INTEGER NOT NULL, sources TEXT NOT NULL)"
+            )
+            con.executemany(
+                "INSERT INTO hotword_qwen_signals VALUES (?,?,?,?,?)",
+                [
+                    (sig.word, sig.nsrc, sig.raw_max, sig.raw_sum, sig.sources)
+                    for sig in hotword_qwen_signals
                 ],
             )
         grouped: dict[str, list[Row]] = collections.defaultdict(list)
@@ -705,7 +754,10 @@ def main() -> int:
         f"length_skipped={stats.get('calibrated_length_skipped', 0)} "
         f"pinyin_rejected={stats.get('calibrated_rejected_pinyin', 0)} "
         f"hotword_capped={stats.get('hotword_capped', 0)} "
-        f"hotword_ceiling={stats.get('hotword_ceiling_capped', 0)}"
+        f"hotword_ceiling={stats.get('hotword_ceiling_capped', 0)} "
+        f"hotword_qwen_consensus={stats.get('hotword_qwen_consensus', 0)} "
+        f"hotword_qwen_lifted={stats.get('hotword_qwen_lifted', 0)} "
+        f"hotword_qwen_table_missing={stats.get('hotword_qwen_table_missing', 0)}"
     )
     return 0
 

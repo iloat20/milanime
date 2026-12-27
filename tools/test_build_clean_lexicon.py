@@ -11,7 +11,7 @@ def load_module():
     return mod
 
 
-def make_base(td, rows_by_table=None, quick=None, hotwords=None):
+def make_base(td, rows_by_table=None, quick=None, hotwords=None, qwen_signals=None):
     rows_by_table = rows_by_table or {}
     hotwords = hotwords or []
     db = os.path.join(td, "base.db")
@@ -30,6 +30,12 @@ def make_base(td, rows_by_table=None, quick=None, hotwords=None):
             "jp TEXT NOT NULL, value TEXT NOT NULL, pinyin TEXT NOT NULL, weight INTEGER NOT NULL DEFAULT 0)"
         )
         con.executemany("INSERT INTO hotword_batches VALUES (?,?,?,?,?,?)", hotwords)
+    if qwen_signals is not None:
+        con.execute(
+            "CREATE TABLE hotword_qwen_signals (value TEXT PRIMARY KEY, nsrc INTEGER NOT NULL, "
+            "raw_max INTEGER NOT NULL, raw_sum INTEGER NOT NULL, sources TEXT NOT NULL)"
+        )
+        con.executemany("INSERT INTO hotword_qwen_signals VALUES (?,?,?,?,?)", qwen_signals)
     con.commit(); con.close()
     gz = db + ".gz"
     with open(db, "rb") as src, gzip.open(gz, "wb") as dst:
@@ -574,6 +580,75 @@ class BuildCleanLexiconTest(unittest.TestCase):
             self.assertEqual(stats["hotword_noise_skipped"], 1)
             self.assertGreaterEqual(stats["hotword_capped"], 1)
             self.assertLess(by_word["报号"].weight, by_word["包好"].weight)
+
+    def test_hotword_qwen_multi_source_consensus_lifts_and_rescues_noise(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(
+                td,
+                {
+                    "tbl_2_j": [
+                        ("jia'shi", "js", "驾驶", 3806),
+                    ],
+                },
+                hotwords=[
+                    ("2026-12-27", "jing'ying", "jy", "镜映", "jing ying", 0),
+                    ("2026-12-27", "qiang'ci", "qc", "强词", "qiang ci", 0),
+                    ("2026-12-27", "dan'yuan", "dy", "单源", "dan yuan", 0),
+                    ("2026-12-27", "jia'shi", "js", "家师", "jia shi", 0),
+                ],
+                qwen_signals=[
+                    # 两源共识、wordfreq zipf=2.43（wf≈9），Qwen raw=104 -> 映射约 23
+                    ("镜映", 2, 104, 180, "zhwiki=104;moegirl=76"),
+                    # 两源强共识（>=1000），即使 zipf<2 也允许绕过噪声阈值
+                    ("强词", 2, 1200, 1500, "zhwiki=1200;web_slang=300"),
+                    # 仅单源，不作为热词抬权依据
+                    ("单源", 1, 5000, 5000, "zhwiki=5000"),
+                ],
+            )
+            lock = mod.SourceLock(base, (), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text(
+                "1\t驾\tjia\n2\t驶\tshi\n3\t家\tjia\n4\t师\tshi\n"
+                "5\t镜\tjing\n6\t映\tying\n7\t强\tqiang\n8\t词\tci\n"
+                "9\t单\tdan\n10\t源\tyuan\n",
+                encoding="utf-8",
+            )
+            zipf = {"镜映": 2.43, "强词": 1.0, "单源": 1.0, "家师": 4.4}
+            stats = {}
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "overrides.tsv",
+                zipf_fn=lambda w: zipf.get(w, 0.0), stats=stats,
+            )
+            by_word = {r.value: r for r in rows}
+            self.assertAlmostEqual(by_word["镜映"].weight, mod.hotword_qwen_weight(104), delta=2)
+            self.assertGreater(by_word["镜映"].weight, 9)
+            self.assertAlmostEqual(by_word["强词"].weight, mod.hotword_qwen_weight(1200), delta=2)
+            self.assertLessEqual(by_word["强词"].weight, mod.HOTWORD_MAX_WEIGHT)
+            # 单源即使 raw 高，仍按 wordfreq 噪声阈值丢弃（不被单源抬权/救回）
+            self.assertNotIn("单源", by_word)
+            # Qwen 抬权后仍必须服从同键既有 Top1 90% 保护
+            self.assertGreater(by_word["驾驶"].weight, by_word["家师"].weight)
+            self.assertGreaterEqual(stats["hotword_qwen_consensus"], 2)
+            self.assertGreaterEqual(stats["hotword_qwen_lifted"], 2)
+            self.assertNotIn("hotword_qwen_table_missing", stats)
+
+    def test_missing_qwen_signal_table_falls_back_without_crash(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(td, hotwords=[("2026-12-27", "jia'shi", "js", "家师", "jia shi", 0)])
+            lock = mod.SourceLock(base, (), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text("1\t家\tjia\n2\t师\tshi\n3\t驾\tjia\n4\t驶\tshi\n", encoding="utf-8")
+            stats = {}
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "overrides.tsv",
+                zipf_fn=lambda w: 4.0, stats=stats,
+            )
+            self.assertIn("家师", {r.value for r in rows})
+            self.assertEqual(stats.get("hotword_qwen_table_missing"), 1)
 
 if __name__ == "__main__":
     unittest.main()

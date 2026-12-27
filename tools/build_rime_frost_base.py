@@ -31,11 +31,11 @@ from pathlib import Path
 
 try:
     from tools.build_clean_lexicon import Row, write_full_db
-    from tools.lexicon_clean import HotwordBatch
+    from tools.lexicon_clean import HotwordBatch, HotwordQwenSignal
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from tools.build_clean_lexicon import Row, write_full_db
-    from tools.lexicon_clean import HotwordBatch
+    from tools.lexicon_clean import HotwordBatch, HotwordQwenSignal
 
 HAN_BASIC = re.compile(r"^[\u4e00-\u9fff]+$")
 
@@ -119,6 +119,56 @@ def parse_dict_file(path: Path) -> list[tuple[str, str, int]]:
 
 
 HOTWORD_BLOCK_RE = re.compile(r"^#\s*(\d{4}-\d{2}-\d{2})\s*新增[:：]\s*知乎热榜缺词")
+# 与 Qwen v12 校准保持同一「多源共识」口径：zhwiki / zhwiktionary / moegirl / web_slang。
+QWEN_GENERAL_SOURCES = ("zhwiki", "zhwiktionary", "moegirl", "web_slang")
+
+
+def collect_hotword_qwen_signals(
+    qwen_dir: Path, hotwords: list[HotwordBatch]
+) -> list[HotwordQwenSignal]:
+    """读取 Qwen 离线词频资产的 4 个通用来源，只保留当前白霜热词的信号。
+
+    输出对每个热词都有一行（未命中来源记 0），保证基线内嵌表可审计、可做覆盖校验；
+    行按词排序，来源按固定顺序拼接，确保不同机器重建出的指纹一致。
+    """
+    words = sorted({hb.word for hb in hotwords})
+    wanted = set(words)
+    per_source: list[dict[str, int]] = []
+    for name in QWEN_GENERAL_SOURCES:
+        asset = Path(qwen_dir) / f"{name}.dict.yaml.gz"
+        if not asset.is_file():
+            raise FileNotFoundError(f"缺少 Qwen 资产：{asset}")
+        found: dict[str, int] = {}
+        with gzip.open(asset, "rt", encoding="utf-8") as fh:
+            started = False
+            for line in fh:
+                line = line.rstrip("\n")
+                if line == "...":
+                    started = True
+                    continue
+                if not started or not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 3 or parts[0] not in wanted:
+                    continue
+                try:
+                    weight = int(float(parts[2]))
+                except ValueError:
+                    continue
+                if weight > 0 and weight > found.get(parts[0], 0):
+                    found[parts[0]] = weight
+        per_source.append(found)
+    out: list[HotwordQwenSignal] = []
+    for word in words:
+        vals = [src.get(word, 0) for src in per_source]
+        nsrc = sum(v > 0 for v in vals)
+        raw_max = max(vals) if vals else 0
+        raw_sum = sum(vals)
+        sources = ";".join(
+            f"{name}={val}" for name, val in zip(QWEN_GENERAL_SOURCES, vals) if val > 0
+        )
+        out.append(HotwordQwenSignal(word, nsrc, raw_max, raw_sum, sources))
+    return out
 
 
 def parse_hotword_batches(path: Path) -> list[HotwordBatch]:
@@ -238,18 +288,25 @@ def main() -> int:
     ap.add_argument("--out-db", required=True, help="输出 base-*.db.gz 路径")
     ap.add_argument("--source-commit", default="", help="上游 rime-frost commit")
     ap.add_argument("--revision", default="", help="写入 metadata 的基线标识")
+    ap.add_argument("--qwen-dir", default=None, help="rime-qwen-freq 资产目录；提供时内嵌热词 Qwen 多源信号表")
     args = ap.parse_args()
 
     source_dir = Path(args.source_dir)
     out_gz = Path(args.out_db)
     rows = collect_rows(source_dir)
     hotword_batches = parse_hotword_batches(source_dir / "cn_dicts/others.dict.yaml")
+    hotword_qwen_signals = None
+    if args.qwen_dir:
+        hotword_qwen_signals = collect_hotword_qwen_signals(Path(args.qwen_dir), hotword_batches)
     quick = load_quick_parases(Path(args.quick_parases))
     revision = args.revision or (f"rime-frost-{args.source_commit[:9]}" if args.source_commit else "rime-frost")
 
     with tempfile.TemporaryDirectory() as td:
         raw_db = Path(td) / "base.db"
-        write_full_db(rows, quick, raw_db, revision, hotword_batches)
+        write_full_db(
+            rows, quick, raw_db, revision, hotword_batches,
+            hotword_qwen_signals=hotword_qwen_signals,
+        )
         con = sqlite3.connect(str(raw_db))
         check = con.execute("PRAGMA integrity_check").fetchone()[0]
         con.close()
@@ -258,7 +315,8 @@ def main() -> int:
         write_gzip_deterministic(raw_db, out_gz)
 
     print(
-        f"rime-frost base rows={len(rows)} hotwords={len(hotword_batches)} quick={len(quick)} "
+        f"rime-frost base rows={len(rows)} hotwords={len(hotword_batches)} "
+        f"hotword_qwen={len(hotword_qwen_signals) if hotword_qwen_signals is not None else 0} quick={len(quick)} "
         f"gz={out_gz.stat().st_size} sha256={sha256_file(out_gz)} -> {out_gz}"
     )
     return 0

@@ -240,7 +240,15 @@ def main() -> int:
         short = frost_commit[:7]
 
         # 1) 白霜不可变基线：同 commit 复用已有压缩基线，不重复构建
-        if old_frost == frost_commit and old_base_path.is_file() and sha256_file(old_base_path) == old_base_sha:
+        reuse_base = (
+            old_frost == frost_commit
+            and old_base_path.is_file()
+            and sha256_file(old_base_path) == old_base_sha
+        )
+        if reuse_base:
+            from tools.lexicon_clean import has_hotword_qwen_signals
+            reuse_base = has_hotword_qwen_signals(old_base_path)
+        if reuse_base:
             base_path = old_base_path
             base_sha = old_base_sha
             log(f"白霜基线未变，复用 {base_path.name}（{base_sha[:12]}）")
@@ -254,6 +262,7 @@ def main() -> int:
                 "--out-db", str(base_out),
                 "--source-commit", frost_commit,
                 "--revision", f"rime-frost-{short}",
+                "--qwen-dir", str(qwen_dir),
             ], check=True)
             base_path = ROOT / f"tools/lexicon/sources/base-rime-frost-{short}.db.gz"
             base_path.parent.mkdir(parents=True, exist_ok=True)

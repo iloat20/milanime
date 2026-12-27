@@ -24,4 +24,4 @@
 上述相对路径均指上游仓库；数据内容未修改词条文本，仅做格式转换、筛选与权重尺度校准。再分发时请保留本说明及 `GPL-3.0.txt`。
 ## v0.9.216 热词构建流程
 
-上游 `cn_dicts/others.dict.yaml` 中全部「新增：知乎热榜缺词」块（当前 275 条 `weight=0` 热词）会被项目清洗层 `weight<10` 过滤，因此由 `tools/build_rime_frost_base.py` 按注释批次解析并写入不可变基线库 `hotword_batches` 表（`key`/`jp`/`value`/`pinyin`/`batch_date`/`weight`），再由 `tools/build_clean_lexicon.py` 在构建期自动消费：wordfreq 中文 zipf <2.0 丢弃、单条上限 2000、同键既有非热词 Top1 权重 ≥200 时 cap 到其 90%。不再维护按日期命名的热词 TSV；词条文本与拼音均来自上游，未改动上游源文件。
+上游 `cn_dicts/others.dict.yaml` 中全部「新增：知乎热榜缺词」块（当前 275 条 `weight=0` 热词）会被项目清洗层 `weight<10` 过滤，因此由 `tools/build_rime_frost_base.py` 按注释批次解析并写入不可变基线库 `hotword_batches` 表（`key`/`jp`/`value`/`pinyin`/`batch_date`/`weight`），再由 `tools/build_clean_lexicon.py` 在构建期自动消费：wordfreq 中文 zipf <2.0 丢弃、单条上限 2000、同键既有非热词 Top1 权重 ≥200 时 cap 到其 90%。不再维护按日期命名的热词 TSV；v0.9.217 起基线额外内嵌 `hotword_qwen_signals`（来源为 rime-qwen-freq v0.4.1 的 zhwiki/zhwiktionary/moegirl/web_slang 四源对热词的命中计数，仅作权重共识信号，不引入新词条），至少 2 源共现才抬权、至少 2 源强共识（raw_max≥1000）才豁免 zipf 噪声阈值；词条文本与拼音均来自上游，未改动上游源文件。

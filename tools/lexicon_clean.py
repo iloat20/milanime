@@ -33,6 +33,7 @@ CalibratedRow = collections.namedtuple("CalibratedRow", "word pinyin weight sour
 WeightOverrideSource = collections.namedtuple("WeightOverrideSource", "id path license")
 WeightOverrideRow = collections.namedtuple("WeightOverrideRow", "word pinyin weight source_id")
 HotwordBatch = collections.namedtuple("HotwordBatch", "batch_date key word pinyin")
+HotwordQwenSignal = collections.namedtuple("HotwordQwenSignal", "word nsrc raw_max raw_sum sources")
 SourceLock = collections.namedtuple(
     "SourceLock", "base_db tsv_sources wordfreq_lang calibrated_sources override_sources", defaults=((), ())
 )
@@ -276,6 +277,60 @@ def load_hotword_batches(path: Path) -> list[HotwordBatch]:
         finally:
             con.close()
     finally:
+        if tempdir is not None:
+            tempdir.cleanup()
+
+
+def _open_base_db(path: Path):
+    """返回 (sqlite3 连接, 临时目录对象)；调用方负责关闭连接并清理临时目录。"""
+    path = Path(path)
+    tempdir = None
+    db_path = path
+    if path.suffix == ".gz":
+        tempdir = tempfile.TemporaryDirectory()
+        db_path = Path(tempdir.name) / "base.db"
+        with gzip.open(path, "rb") as src, open(db_path, "wb") as dst:
+            while True:
+                chunk = src.read(1 << 20)
+                if not chunk:
+                    break
+                dst.write(chunk)
+    con = sqlite3.connect(str(db_path))
+    return con, tempdir
+
+
+def has_hotword_qwen_signals(path: Path) -> bool:
+    con, tempdir = _open_base_db(Path(path))
+    try:
+        return con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='hotword_qwen_signals'"
+        ).fetchone() is not None
+    finally:
+        con.close()
+        if tempdir is not None:
+            tempdir.cleanup()
+
+
+def load_hotword_qwen_signals(path: Path) -> dict[str, HotwordQwenSignal] | None:
+    """读取基线库 hotword_qwen_signals（Qwen 四路通用来源对热词的多源信号）。
+
+    表不存在时返回 None（旧基线兼容）；存在时按词返回，缺失词由构建层按 0 信号处理。
+    """
+    con, tempdir = _open_base_db(Path(path))
+    try:
+        exists = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='hotword_qwen_signals'"
+        ).fetchone()
+        if not exists:
+            return None
+        return {
+            str(word): HotwordQwenSignal(str(word), int(nsrc), int(raw_max), int(raw_sum), str(sources))
+            for word, nsrc, raw_max, raw_sum, sources in con.execute(
+                "SELECT value, nsrc, raw_max, raw_sum, sources FROM hotword_qwen_signals"
+            )
+        }
+    finally:
+        con.close()
         if tempdir is not None:
             tempdir.cleanup()
 
