@@ -20,8 +20,8 @@ import android.widget.TextView
 /**
  * 剪贴板面板（v0.9.86）。
  *
- * 基底直接复用键盘同一块面板背景：本视图透明，不另画白/灰底，背后由 NativeInputView 容器的
- * panelDrawable（键盘同款 glass tint / opacity / backdrop blur / 圆角与边距）透出，深浅色跟随键盘。
+ * 基底自绘不透明面板底（浅色 #F7F7F5 / 深色 #1B1B1F），覆盖整块键盘区，不复用也不透出
+ * NativeInputView 的键盘 panelDrawable；深浅色跟随键盘。
  * 内容结构：
  * 第一行：返回箭头 + 居中标题「剪贴板」 + 右侧列表/批量管理图标、设置齿轮（无「常用语」分段）；
  * 第二行：居中 `N/99999` 条数计数（管理态右侧出现「清空全部」）；
@@ -83,7 +83,7 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
     private val sheetHost = FrameLayout(context)
 
     init {
-        // 关键：透明背景，直接透出 NativeInputView 的键盘 panelDrawable（同一块面板）
+        // 不透明面板底，覆盖键盘区；onDraw 按深色模式切换为 #1B1B1F
         setBackgroundColor(0xFFF7F7F5.toInt())
         isClickable = true
 

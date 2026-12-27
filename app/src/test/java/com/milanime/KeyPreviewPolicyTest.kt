@@ -15,8 +15,7 @@ class KeyPreviewPolicyTest {
         assertFalse(KeyPreviewPolicy.shouldShow(true, false, true, KeyboardUi.PAGE_NUM))
     }
 
-    @Test fun emojiAndFunctionKeysAndDisabledFlagNeverShowPreview() {
-        assertFalse(KeyPreviewPolicy.shouldShow(true, true, true, KeyboardUi.PAGE_EMOJI))
+    @Test fun functionKeysAndDisabledFlagNeverShowPreview() {
         assertFalse(KeyPreviewPolicy.shouldShow(true, false, true, KeyboardUi.PAGE_LETTERS))
         assertFalse(KeyPreviewPolicy.shouldShow(true, true, false, KeyboardUi.PAGE_LETTERS))
         assertFalse(KeyPreviewPolicy.shouldShow(false, true, true, KeyboardUi.PAGE_LETTERS))

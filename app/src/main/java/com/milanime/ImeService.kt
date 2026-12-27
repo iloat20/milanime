@@ -1,5 +1,6 @@
 package com.milanime
 
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.ClipboardManager
 import android.content.Context
@@ -232,12 +233,19 @@ class ImeService : InputMethodService() {
     private var decorBoundView: View? = null
     private var decorLayoutListener: View.OnLayoutChangeListener? = null
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
         if (!glassReceiverRegistered) {
             try {
-                registerReceiver(glassPrefsReceiver, IntentFilter(ACTION_GLASS_PREFS_CHANGED))
+                val filter = IntentFilter(ACTION_GLASS_PREFS_CHANGED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // Android 13+ 必须显式声明是否导出；偏好广播只在本应用内使用，不对外导出
+                    registerReceiver(glassPrefsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    registerReceiver(glassPrefsReceiver, filter)
+                }
                 glassReceiverRegistered = true
             } catch (_: Throwable) { }
         }
@@ -1558,8 +1566,8 @@ class ImeService : InputMethodService() {
             }
             return
         }
-        // 空格：中文且组字中 = 首选上屏；英文先按候选首选替换当前 token（无候选保持原文），
-        // 连续两次空格（700ms 内）补句号，其余上屏半角空格
+        // 空格：中文且组字中 = 首选上屏；英文已移除候选，直接上屏半角空格，
+        // 连续两次空格（700ms 内）补英文句号，中文无组字时同样上屏空格
         if (key == KeyboardUi.KEY_SPACE) {
             if (chineseMode && composingNow) {
                 lastSpaceAt = 0L
@@ -1598,18 +1606,6 @@ class ImeService : InputMethodService() {
             } else {
                 deleteBackward()
             }
-            return
-        }
-
-        // 表情：直接上屏（若中文组字中先把首选上屏，避免表情插在拼音前）
-        if (key.startsWith("emoji:")) {
-            commitAuxiliaryText(key.removePrefix("emoji:"))
-            return
-        }
-
-        // 数字键盘的小数点：中文模式下也固定输出半角「.」（不映射成句号）
-        if (key == KeyboardUi.KEY_NUM_DOT) {
-            commitAuxiliaryText(".")
             return
         }
 
@@ -1655,7 +1651,7 @@ class ImeService : InputMethodService() {
     }
 
     /**
-     * 上屏标点 / 数字 / 表情等辅助文本：若中文模式正在组字，先一次 JNI 选中首选上屏并收拢组字，
+     * 上屏标点 / 数字 / 符号等辅助文本：若中文模式正在组字，先一次 JNI 选中首选上屏并收拢组字，
      * 再提交辅助文本，避免「标点跑到首选词前面」或拼音组字一直悬挂。
      */
     private fun commitAuxiliaryText(text: String) {
@@ -1667,17 +1663,31 @@ class ImeService : InputMethodService() {
             // 异步收拢：selectSnapshot 与此前已接收按键严格 FIFO；若仍有剩余字母同任务内 reset，再回主线程上屏标点
             enginePostResult({ res ->
                 if (session != inputSessionToken) return@enginePostResult
+                var staleDiscarded = false
                 res.onSuccess { s ->
                     if (s.isNotEmpty()) {
                         if (s[0].isNotEmpty()) {
                             rememberTyped(preeditBefore, s[0])
                             commitText(s[0])
                         }
-                        applySnapshot(s, 1)
+                        // s[1]=="1" 表示选首选后仍有剩余字母，引擎已在任务内 reset 丢弃；
+                        // 此时旧快照仍带剩余组字，不能回写到候选栏，否则标点之后会残留过期拼音候选
+                        staleDiscarded = s.size > 1 && s[1] == "1"
+                        if (!staleDiscarded) applySnapshot(s, 1)
                     }
                 }.onFailure { t ->
                     Log.w(TAG, "收拢组字失败", t)
+                    staleDiscarded = true
                     enginePost { try { NativeBridge.reset() } catch (_: Throwable) {} }
+                }
+                if (staleDiscarded) {
+                    composingNow = false
+                    currentPreedit = ""
+                    displayMap = null
+                    localWordsByDisplay = null
+                    clearPresentation()
+                    inputView?.setState("", emptyList())
+                    updateActionEnabled()
                 }
                 composingNow = false
                 commitText(text)

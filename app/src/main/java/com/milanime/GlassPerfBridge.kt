@@ -61,8 +61,11 @@ internal object GlassPerfBridge {
     /** 窗口隐藏时复位滞后计数，下次弹键盘从 NORMAL 重新评估。 */
     @Synchronized
     fun reset() {
+        val changed = level != GlassLevel.NORMAL
         policy.reset()
         level = GlassLevel.NORMAL
+        // 降级档复位后通知已登记视图回放 NORMAL 参数，避免旧档 RenderEffect 残留到下一次弹出
+        if (changed) notifyChanged()
     }
 
     private fun notifyChanged() {

@@ -15,7 +15,8 @@ export PATH="/home/user/.cargo/bin:${PATH}"
 cd "${ROOT}/rust"
 cargo run --release --offline --example frame_timeline_bench -- "${BENCH_DIR}" 120 > "${CUR}"
 # 若复用已有数据集则直接评估；否则用 dump_rerank_data 重建
-DATA="/tmp/rerank_data.tsv"
+# 每次用新临时文件，避免复用上一次遗留的数据集导致评估口径失真
+DATA="$(mktemp /tmp/milanime-rerank-data.XXXXXX)"
 if [ ! -s "${DATA}" ]; then
   cargo run --release --offline --example dump_rerank_data -- "${BENCH_DIR}" "${DATA}" 600 >/dev/null
 fi

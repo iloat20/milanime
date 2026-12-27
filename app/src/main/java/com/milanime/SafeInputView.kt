@@ -241,10 +241,10 @@ class SafeInputView(context: Context) : ImeInputView(context) {
                 listOf("ABC" to KeyboardUi.KEY_LETTERS, "空格" to KeyboardUi.KEY_SPACE, "⌫" to KeyboardUi.KEY_BACKSPACE)
             )
             else -> listOf(
-                "qwertyuiop".map { it.toString().let { s -> if (shifted) s.uppercase() to s else s to s } },
-                "asdfghjkl".map { it.toString().let { s -> if (shifted) s.uppercase() to s else s to s } },
+                "qwertyuiop".map { it.toString().let { s -> val v = if (shifted) s.uppercase() else s; v to v } },
+                "asdfghjkl".map { it.toString().let { s -> val v = if (shifted) s.uppercase() else s; v to v } },
                 listOf("⇧" to KeyboardUi.KEY_SHIFT) +
-                    "zxcvbnm".map { it.toString().let { s -> if (shifted) s.uppercase() to s else s to s } } +
+                    "zxcvbnm".map { it.toString().let { s -> val v = if (shifted) s.uppercase() else s; v to v } } +
                     listOf("⌫" to KeyboardUi.KEY_BACKSPACE),
                 listOf(
                     "123" to KeyboardUi.KEY_SYM,
@@ -279,7 +279,7 @@ class SafeInputView(context: Context) : ImeInputView(context) {
                     setOnClickListener {
                         if (value == KeyboardUi.KEY_SHIFT) {
                             shifted = !shifted
-                            onKeyListener?.invoke(KeyboardUi.KEY_SHIFT)
+                            buildKeys()
                             return@setOnClickListener
                         }
                         if (value == KeyboardUi.KEY_SYM || value == KeyboardUi.KEY_LETTERS || value == KeyboardUi.KEY_NUM) {
@@ -292,6 +292,11 @@ class SafeInputView(context: Context) : ImeInputView(context) {
                             return@setOnClickListener
                         }
                         onKeyListener?.invoke(value)
+                        // 安全键盘的 Shift 为一次性大写：字母上屏后立即回到小写，与主键盘行为一致
+                        if (shifted && value.length == 1 && value[0] in 'A'..'Z') {
+                            shifted = false
+                            buildKeys()
+                        }
                     }
                     setOnLongClickListener {
                         onLongPressListener?.invoke()

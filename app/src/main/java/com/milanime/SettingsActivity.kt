@@ -292,7 +292,7 @@ class SettingsActivity : Activity() {
             root.addView(seek, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         fun notifyGlassChanged() {
-            try { sendBroadcast(Intent("com.milanime.ACTION_GLASS_PREFS_CHANGED").setPackage(packageName)) } catch (_: Throwable) { }
+            try { sendBroadcast(Intent(ImeService.ACTION_GLASS_PREFS_CHANGED).setPackage(packageName)) } catch (_: Throwable) { }
         }
         sliderRow("背景不透明度：%d", 0, 100, Prefs.bgOpacity(this), "%") { v ->
             Prefs.setBgOpacity(this, v); notifyGlassChanged()
@@ -329,7 +329,9 @@ class SettingsActivity : Activity() {
         root.addView(hintText("默认关闭，避免每次弹键盘都有气泡。只有键盘真的起不来时才会无条件提示一次失败原因。"))
         root.addView(actionButton("恢复默认设置") {
             Prefs.resetAppearance(this)
-            Toast.makeText(this, "已恢复默认通透设置，重新呼出键盘生效", Toast.LENGTH_SHORT).show()
+            // 已弹出的键盘立即收到广播刷新，无需等下次呼出
+            notifyGlassChanged()
+            Toast.makeText(this, "已恢复默认通透设置", Toast.LENGTH_SHORT).show()
             recreate()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(8)

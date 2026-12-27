@@ -9,10 +9,8 @@ if [[ ! -x "$BIN" ]]; then
 fi
 DIR="$(mktemp -d /tmp/milanime-bench.XXXXXX)"
 trap 'rm -rf "$DIR"' EXIT
-cp "$ROOT/app/src/main/assets/dict/msime-pinyin.db" "$ROOT/app/src/main/assets/dict/msime-english.db" \
-   "$ROOT/app/src/main/assets/dict/msime-bigram.bin" "$ROOT/app/src/main/assets/dict/msime-trigram.bin" "$DIR/"
-[[ -f "$ROOT/app/src/main/assets/dict/sentence-model.safetensors" ]] && \
-  cp "$ROOT/app/src/main/assets/dict/sentence-model.safetensors" "$DIR/"
+# 全量复制运行时词典资产（含 .qj / nextword / contextlm / rerank / 句模型），保证与产品加载路径一致
+cp -r "$ROOT/app/src/main/assets/dict/." "$DIR/"
 python3 - "$BIN" "$DIR" <<'PY'
 import resource, subprocess, sys, time
 bin_path, d = sys.argv[1], sys.argv[2]

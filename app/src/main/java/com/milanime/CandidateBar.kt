@@ -1112,7 +1112,7 @@ class CandidateBar(context: Context) : View(context) {
             }
         }
 
-        // 空闲态：候选栏里显示工具栏图标（表情 / 剪贴板 / 设置），打字开始即隐藏换成候选
+        // 空闲态：候选栏里显示工具栏图标（剪贴板 / 设置 / 隐藏键盘），打字开始即隐藏换成候选
         if (isIdle()) {
             if (drawClip.bottom > preeditClipBottom) drawToolbar(canvas)
             return

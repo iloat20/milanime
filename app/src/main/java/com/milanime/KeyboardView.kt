@@ -134,7 +134,7 @@ class KeyboardView(context: Context) : View(context) {
         Key("", KEY_BACKSPACE, 1.25f, style = KeyStyle.FUNCTION, icon = Icon.BACKSPACE, gapBefore = 5f),
     )
 
-    /** 符号页 / 表情页的底行：ABC + 123 + 空格 + 退格 */
+    /** 符号页的底行：ABC + 123 + 空格 + 退格 */
     private fun funcBottomRow(firstLabel: String, firstValue: String): List<Key> = listOf(
         Key(firstLabel, firstValue, fnWeight, style = KeyStyle.FUNCTION, gapBefore = 0f),
         Key("123", KEY_NUM, fnWeight, style = KeyStyle.FUNCTION, gapBefore = 5f),
@@ -158,17 +158,6 @@ class KeyboardView(context: Context) : View(context) {
         funcBottomRow("ABC", KEY_LETTERS),
     )
 
-    /** 表情页：8 列常用 emoji，点一下直接上屏 */
-    private val emojiList = listOf(
-        "😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😜",
-        "🤔", "😎", "😭", "😡", "👍", "👎", "👌", "🙏",
-        "👏", "💪", "❤️", "💔", "🎉", "🔥", "✨", "🌹",
-        "🍎", "☕", "⚽", "🚗", "🐶", "🐱", "🌙", "🍺"
-    )
-    private val emojiRows: List<List<Key>> = emojiList.chunked(8).map { chunk ->
-        chunk.mapIndexed { i, e -> Key(e, "emoji:$e", 1f, gapBefore = if (i == 0) 0f else 4f) }
-    } + listOf(funcBottomRow("ABC", KEY_LETTERS))
-
     /** 底部功能行：123/ABC + 逗号 + 空格 + 拼/英 + 动作键（两页共用同一套键位比例） */
     private fun buildBottomRow(firstLabel: String, firstValue: String): List<Key> {
         val lang = Key("拼/英", KEY_LANG, LangKeyPolicy.LANG_WEIGHT, style = KeyStyle.FUNCTION, gapBefore = 5f)
@@ -184,7 +173,7 @@ class KeyboardView(context: Context) : View(context) {
         )
     }
 
-    /** 当前页面：字母 26 键 / 九宫格数字 / 符号 / 表情 */
+    /** 当前页面：字母 26 键 / 九宫格数字 / 符号 */
     private var page = PAGE_LETTERS
 
     /** 当前页的行集合 */
@@ -192,7 +181,6 @@ class KeyboardView(context: Context) : View(context) {
         get() = when (page) {
             PAGE_NUM -> numRows
             PAGE_SYMBOL -> symRows
-            PAGE_EMOJI -> emojiRows
             else -> letterRows
         }
 
@@ -647,13 +635,13 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
-    /** 切换页面：0 字母 / 1 九宫格数字 / 2 符号 / 3 表情 */
+    /** 切换页面：0 字母 / 1 九宫格数字 / 2 符号 */
     fun setPage(p: Int) {
         if (page == p) return
         page = p
         shifted = false
         capsLocked = false
-        // 不同页行数不同（表情页 5 行），换页后需要按新行数重新测量
+        // 符号页与字母页行数/键宽不同，换页后需要重新测量
         requestLayout()
         if (width > 0) layoutKeys(width.toFloat())
         notifyAccessibilityChanged()
@@ -965,7 +953,7 @@ class KeyboardView(context: Context) : View(context) {
         val pk = pressedKey ?: return
         if (!shouldShowPreview(pk)) return
         if (primarySlot >= 0 && ptrConsumed[primarySlot]) return
-        if (pk.label.isEmpty() || page == PAGE_EMOJI) return
+        if (pk.label.isEmpty()) return
         val rect = pk.rect
         val keyH = rect.height()
         val w = maxOf(rect.width() * 1.12f, 48f * density)
@@ -1738,7 +1726,6 @@ class KeyboardView(context: Context) : View(context) {
         const val KEY_BACKSPACE = "backspace"
         const val KEY_LANG = "lang"
         const val KEY_ACTION = "action"
-        const val KEY_NUM_DOT = "numdot"
         const val KEY_SHIFT = "shift"
 
         /** 内部翻页指令：切到符号页 / 切回字母页（不会传给 ImeService） */
@@ -1749,7 +1736,6 @@ class KeyboardView(context: Context) : View(context) {
         const val PAGE_LETTERS = 0
         const val PAGE_NUM = 1
         const val PAGE_SYMBOL = 2
-        const val PAGE_EMOJI = 3
 
         // v0.9.93 键盘纵向几何（纯常量 + 纯函数，方便 JVM 单测锁定；键宽/键高比例不变）
         const val SIDE_PAD_DP = 7.8f

@@ -6,8 +6,8 @@ package com.milanime
  * 结构：
  * 1) 打开剪贴板时面板从键盘区域顶部开始铺满整块键盘区（含原候选栏折叠区），
  *    原键盘工具栏（CandidateBar）隐藏，[overlayTopMarginPx] 打开时为 0；
- * 2) 面板基底直接复用键盘面板背景（同一 glass tint / opacity / backdrop blur / 圆角与左右边距），
- *    本面板不再绘制独立底色，只保留内容（[USES_KEYBOARD_PANEL_BACKGROUND]）；
+ * 2) 面板基底不复用键盘面板背景（[USES_KEYBOARD_PANEL_BACKGROUND] = false），由 ClipboardPanel
+ *    自绘不透明底色（浅色 #F7F7F5 / 深色 #1B1B1F）覆盖整块键盘区；
  * 3) 顶部第一行：返回箭头 + 居中标题「剪贴板」+ 列表/批量管理图标 + 设置齿轮（无「常用语」分段）；
  * 4) 第二行计数：`N/99999`（当前条目数 / 展示上限）；
  * 5) 列表：首屏最多 5 张独立圆角卡片，超出上下滑动并提示「↓ 还有 N 条，下滑查看」。
@@ -25,7 +25,7 @@ object ClipPanelPolicy {
     /** 计数行展示的容量上限（参考图口径：N/99999） */
     const val CAPACITY = 99999
 
-    /** 剪贴板面板不自己画底：基底使用键盘同一块 panel 背景（NativeInputView 容器 panelDrawable） */
+    /** 剪贴板面板不复用键盘 panelDrawable，而是自绘不透明面板底色 */
     const val USES_KEYBOARD_PANEL_BACKGROUND = false
 
     /** 顶部标题（不再有「常用语」分段标签） */

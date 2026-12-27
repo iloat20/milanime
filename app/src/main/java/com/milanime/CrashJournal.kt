@@ -35,7 +35,9 @@ object CrashJournal {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
         }.getOrNull())
         sb.appendLine("device=" + Build.MANUFACTURER + " " + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT)
-        sb.appendLine("process=" + (runCatching { android.app.Application.getProcessName() }.getOrNull() ?: "?"))
+        sb.appendLine("process=" + (runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) android.app.Application.getProcessName() else "?"
+        }.getOrNull() ?: "?"))
         sb.appendLine("stage=" + stageLine(ctx))
         sb.appendLine("defaultIme=" + runCatching {
             android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
