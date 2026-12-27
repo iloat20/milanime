@@ -14,7 +14,7 @@ use crate::error::{EngineError, Result};
 use crate::paths::RuntimePaths;
 use crate::types::SchemeSet;
 use crate::user_dictionary::journal::{open_database, quarantine_corrupt_journal};
-use crate::user_dictionary::replay::{replay, replay_english};
+use crate::user_dictionary::replay::{replay, replay_english, replay_without_english};
 use crate::user_dictionary::reset::restore_interrupted_reset;
 use crate::wubi::provider::ensure_reverse_indexes;
 
@@ -54,6 +54,17 @@ pub fn prepare_runtime_paths(
     prepare_runtime_paths_for(resources, user_data, cache, content_id, SchemeSet::ALL)
 }
 
+/// 与 [`prepare_runtime_paths`] 相同，但 `msime-english.db` 视为可选：资源目录带了才复制进代次，
+/// 没带时不要求、不复制，回放日志时跳过英文行（项目已移除英文输入，不再随包附带该库）。
+pub fn prepare_runtime_paths_without_english(
+    resources: &Path,
+    user_data: &Path,
+    cache: &Path,
+    content_id: &str,
+) -> Result<RuntimePaths> {
+    prepare_runtime_paths_impl(resources, user_data, cache, content_id, SchemeSet::ALL, false)
+}
+
 /// 按会话允许的方案准备代次，资源目录只要有这些方案读的词库。`schemes` 读 `msime-pinyin.db`（[`SchemeSet::reads_main_dictionary`]，即含全拼、双拼或五笔）时与 [`prepare_runtime_paths`] 完全相同：`msime-pinyin.db` 和 `msime-english.db` 都必须在资源目录里，都复制进代次。不读它时（只有日文、韩语、越南语、藏文、粤语、注音、笔画这类方案）资源目录不必有它，代次里也没有它；这样的集合也不要求 `msime-english.db`（[`SchemeSet::requires_english_dictionary`]），资源目录带了它就复制进代次、日志只回放英文行（`replay_english`），没带就连它也没有、日志一行也不回放（记录留在日志里，以后带英文库的代次照样回放）。粤语、注音、笔画的语言库和日文模型不经过代次，会话从 `SessionOptions` 给的路径或资源目录直接读。
 pub fn prepare_runtime_paths_for(
     resources: &Path,
@@ -62,8 +73,19 @@ pub fn prepare_runtime_paths_for(
     content_id: &str,
     schemes: SchemeSet,
 ) -> Result<RuntimePaths> {
+    prepare_runtime_paths_impl(resources, user_data, cache, content_id, schemes, true)
+}
+
+fn prepare_runtime_paths_impl(
+    resources: &Path,
+    user_data: &Path,
+    cache: &Path,
+    content_id: &str,
+    schemes: SchemeSet,
+    require_english: bool,
+) -> Result<RuntimePaths> {
     let main_dictionary = schemes.reads_main_dictionary();
-    let english_required = main_dictionary || schemes.requires_english_dictionary();
+    let english_required = require_english && (main_dictionary || schemes.requires_english_dictionary());
     if !valid_content_id(content_id) {
         return Err(EngineError::invalid(
             diagnostics::INVALID_RUNTIME_CONTENT_ID,
@@ -432,12 +454,14 @@ fn replay_into(
 ) -> Result<()> {
     let journal = paths.user(assets::USER_JOURNAL);
     let english = generation.join(assets::ENGLISH_DICTIONARY);
-    let replayed = if dictionaries.main {
+    let replayed = if dictionaries.main && dictionaries.english {
         replay(
             &journal,
             &generation.join(assets::MAIN_DICTIONARY),
             &english,
         )
+    } else if dictionaries.main {
+        replay_without_english(&journal, &generation.join(assets::MAIN_DICTIONARY))
     } else if dictionaries.english {
         replay_english(&journal, &english)
     } else {

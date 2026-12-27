@@ -1,7 +1,7 @@
 //! 回归：非法整串不得丢中间字母做单音节纠错，优先「合法简拼/声母前缀 + 合法全拼后缀」分段。
 //! sji -> s + ji（司机/四季等）；dhui -> d + hui（都会/等会等）；siji/sj 不回归。
 use std::path::{Path, PathBuf};
-use msime_engine::{Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions, fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask};
+use msime_engine::{Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions, fuzzy_rule, prepare_runtime_paths_without_english, request_autocorrect_mask};
 
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH | fuzzy_rule::N_L
     | fuzzy_rule::F_H | fuzzy_rule::R_L | fuzzy_rule::AN_ANG | fuzzy_rule::EN_ENG
@@ -12,7 +12,7 @@ fn make_session(tag: &str) -> (Session, PathBuf) {
     let dict = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
     let work = std::env::temp_dir().join(format!("milanime-jp-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
-    let paths = prepare_runtime_paths(&dict, &work.join("user"), &work.join("cache"), "eval").unwrap();
+    let paths = prepare_runtime_paths_without_english(&dict, &work.join("user"), &work.join("cache"), "eval").unwrap();
     let _a = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries).unwrap().unwrap();
     let mut opt = SessionOptions::new(paths);
     opt.learning = true;

@@ -1,8 +1,8 @@
 # 常用 / 流行 / 金融经济词库 —— 来源与许可说明
 
 - 数据源：tools/lexicon/common_lexicon.tsv（本项目离线手写原创选录）
-- 合并脚本：scripts/merge-common-lexicon.py（幂等、可复现；不联网下载任何外部词库）
-- 引入版本：米兰键盘（milanime） 词典 2.0.46（DATA_VERSION 与 Rust 侧 DICT_CONTENT_ID 同步）
+- 合并入口：tools/build_clean_lexicon.py（由 tools/lexicon/sources.lock.json 登记，幂等、可复现；不联网下载任何外部词库）
+- 现行版本：米兰键盘（milanime） 词典 2.4.27（DATA_VERSION 由 tools/lexicon/DICT_VERSION 生成）
 
 ## 来源声明
 

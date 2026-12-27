@@ -27,7 +27,7 @@ class LearningStorageTest {
         write(File(user, "marker"), 8)
         // 词库工作副本：40MB + 20MB
         write(File(user, "dictionaries/abc123/msime-pinyin.db"), 40 * 1024 * 1024)
-        write(File(user, "dictionaries/abc123/msime-english.db"), 20 * 1024 * 1024)
+        write(File(user, "dictionaries/abc123/msime-nextword.bin"), 20 * 1024 * 1024)
 
         val u = LearningStorage.measure(user)
         assertEquals(367_000L, u.learningBytes)

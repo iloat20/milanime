@@ -24,8 +24,8 @@ use crate::context_charlm::CharLm as ContextCharLm;
 use msime_engine::{
     CandidateSource, Command, DictionaryAccess, FrequencyAdjustmentMode, NgramTable,
     FrequencyAdjustmentOptions, FuzzyPinyinOptions, RuntimePaths, Session,
-    SessionOptions, fuzzy_rule, prepare_runtime_paths, request_autocorrect_mask_with_missing_extra,
-    reset_learned_data,
+    SessionOptions, fuzzy_rule, prepare_runtime_paths_without_english,
+    request_autocorrect_mask_with_missing_extra, reset_learned_data_without_english,
 };
 
 /// 从随包 `msime-pinyin.qj` 的 META 段读取版本号（由 tools/lexicon/DICT_VERSION 驱动构建），
@@ -664,7 +664,7 @@ pub fn prepare(dict_dir: &str) -> bool {
     let work = base.join("msime");
     let user_data = work.join("user");
     let cache = work.join("cache");
-    prepare_runtime_paths(resources, &user_data, &cache, &content_id).is_ok()
+    prepare_runtime_paths_without_english(resources, &user_data, &cache, &content_id).is_ok()
 }
 
 /// 当前线程配置的模糊音规则位：init 与宿主纠错变体生成器共用同一口径。
@@ -738,7 +738,7 @@ pub fn init(dict_dir: &str) -> bool {
     let Some(content_id) = runtime_dict_content_id(resources) else {
         return false;
     };
-    let Ok(paths) = prepare_runtime_paths(resources, &user_data, &cache, &content_id) else {
+    let Ok(paths) = prepare_runtime_paths_without_english(resources, &user_data, &cache, &content_id) else {
         return false;
     };
 
@@ -3710,7 +3710,7 @@ pub fn reset_learning() -> bool {
     let paths = engine.paths.clone();
     // 显式 drop 会话与共享租约，释放 sqlite 连接并交还租约
     drop(engine);
-    let reset_ok = reset_learned_data(&paths).is_ok();
+    let reset_ok = reset_learned_data_without_english(&paths).is_ok();
     let reinit_ok = init(&dict_dir);
     reset_ok && reinit_ok
 }

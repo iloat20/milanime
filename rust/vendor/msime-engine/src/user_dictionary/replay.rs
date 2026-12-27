@@ -23,12 +23,17 @@ pub struct ReplayResult {
 
 /// Apply every operation in `(updated_at, rowid)` order to `main_db` and `english_db` (J:1642-1735). Never panics or errors; failures are counted and described.
 pub fn replay(user_db: &Path, main_db: &Path, english_db: &Path) -> ReplayResult {
-    replay_with(user_db, Some(main_db), english_db)
+    replay_with(user_db, Some(main_db), Some(english_db))
+}
+
+/// 没有 `msime-english.db` 的代次：只回放主词库的拼音/五笔/快捷短语行，英文行计入 skipped 并保留在日志里。
+pub fn replay_without_english(user_db: &Path, main_db: &Path) -> ReplayResult {
+    replay_with(user_db, Some(main_db), None)
 }
 
 /// 没有 `msime-pinyin.db` 的代次（方案集合不读它，见 `SchemeSet::reads_main_dictionary`）：只把英文行回放进 `english_db`。拼音、五笔和快捷短语的行在这里没有能写的表，计入 `skipped` 而不是 `failed`，所以它们（例如从别的版本恢复来的快照）不会让这个代次被拒；行本身留在日志里不动。
 pub fn replay_english(user_db: &Path, english_db: &Path) -> ReplayResult {
-    replay_with(user_db, None, english_db)
+    replay_with(user_db, None, Some(english_db))
 }
 
 /// 不带 `msime-pinyin.db` 时代替它的连接：一个内存库，`msime-english.db` 和日志照常 attach 上去，写进去的只有 attach 的那几个库。等待锁的时间与 `open_database` 打开的连接相同。
@@ -42,7 +47,7 @@ pub(super) fn open_without_main_dictionary() -> rusqlite::Result<Connection> {
     Ok(connection)
 }
 
-fn replay_with(user_db: &Path, main_db: Option<&Path>, english_db: &Path) -> ReplayResult {
+fn replay_with(user_db: &Path, main_db: Option<&Path>, english_db: Option<&Path>) -> ReplayResult {
     let mut result = ReplayResult::default();
     // A first install has no journal and nothing to replay; replay never creates one (J:1646-1647).
     if !user_db.exists() {
@@ -55,9 +60,6 @@ fn replay_with(user_db: &Path, main_db: Option<&Path>, english_db: &Path) -> Rep
     let Ok(journal) = open_database(user_db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
         return fail(result, "cannot open user dictionary database");
     };
-    if ensure_english_schema(english_db).is_err() {
-        return fail(result, "cannot migrate English dictionary database");
-    }
     let main = match main_db {
         Some(main_db) => open_database(main_db, OpenFlags::SQLITE_OPEN_READ_WRITE).ok(),
         None => open_without_main_dictionary().ok(),
@@ -65,9 +67,17 @@ fn replay_with(user_db: &Path, main_db: Option<&Path>, english_db: &Path) -> Rep
     let Some(main) = main else {
         return fail(result, "cannot open target dictionary database");
     };
-    if attach(&main, english_db, "replay_english").is_err() {
-        return fail(result, "cannot attach English dictionary database");
-    }
+    let has_english = if let Some(english_db) = english_db {
+        if ensure_english_schema(english_db).is_err() {
+            return fail(result, "cannot migrate English dictionary database");
+        }
+        if attach(&main, english_db, "replay_english").is_err() {
+            return fail(result, "cannot attach English dictionary database");
+        }
+        true
+    } else {
+        false
+    };
     // 代次里有哪几张五笔表。资源目录不带 `msime-wubi.db`（macOS 发布包改为按需下载）时一张都没有，词库是还没有新世纪表的旧发布时缺 `wubixsj`：这一版的五笔行没有能写的表，与没有拼音库的代次一样计入 `skipped`，行留在日志里，码表并进来后的那次回放再写（`generation::merge_downloaded_wubi`）。只看这一行自己的表，别的五笔表在不在不影响它。读不出 schema 时当作表在，交给写入去报告。
     let wubi_tables: Vec<&str> = if main_db.is_some() {
         WubiProfileKind::ALL
@@ -99,6 +109,10 @@ fn replay_with(user_db: &Path, main_db: Option<&Path>, english_db: &Path) -> Rep
         while let Some(row) = cursor.next()? {
             let operation = JournalRow::read(row)?;
             if main_db.is_none() && operation.kind != b"english" {
+                result.skipped += 1;
+                continue;
+            }
+            if !has_english && operation.kind == b"english" {
                 result.skipped += 1;
                 continue;
             }

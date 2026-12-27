@@ -123,6 +123,26 @@ class LexiconCleanTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mod.load_source_lock(lock)
 
+    def test_source_lock_explicit_root_allows_stage_lock_outside_repo(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            root.mkdir()
+            base = root / "base.db.gz"
+            base.write_bytes(b"x")
+            digest = hashlib.sha256(b"x").hexdigest()
+            work = Path(td) / "work"
+            work.mkdir()
+            lock = work / "sources.lock.json"
+            lock.write_text(json.dumps({
+                "version": 1,
+                "base": {"path": "base.db.gz", "sha256": digest, "license": "x"},
+                "tsv_sources": [],
+                "wordfreq_lang": "zh",
+            }), encoding="utf-8")
+            resolved = mod.load_source_lock(lock, root)
+            self.assertEqual(resolved.base_db, base.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

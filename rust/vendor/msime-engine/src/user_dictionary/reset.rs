@@ -38,6 +38,12 @@ pub fn reset_learned_data(paths: &RuntimePaths) -> Result<()> {
     reset(paths, true, true, true)
 }
 
+/// 与 [`reset_learned_data`] 相同，但 `msime-english.db` 视为可选（资源目录没带就不要求、不换回，
+/// 仅换回主词库并清空日志），供不移除英文库的宿主在资源目录不再携带该文件时使用。
+pub fn reset_learned_data_without_english(paths: &RuntimePaths) -> Result<()> {
+    reset(paths, true, false, true)
+}
+
 /// [`reset_learned_data`]，按代次准备时的方案集合（[`crate::prepare_runtime_paths_for`] 的 `schemes`）换回词库：只换回、只要求这个集合读的那几个，与准备代次的规则相同。不读 `msime-pinyin.db` 的集合不要求也不复制它；不要求 `msime-english.db` 的集合在资源目录带了它时换回它，没带时只清空日志。还有会话开着时以 `Busy` 失败，规则同 [`reset_learned_data`]。
 pub fn reset_learned_data_for(paths: &RuntimePaths, schemes: SchemeSet) -> Result<()> {
     let main_dictionary = schemes.reads_main_dictionary();

@@ -44,7 +44,7 @@
 
 ## 外部审查核对项（2026-12-27）
 
-- **JNI 0.22.5**：`rust/src/lib.rs` 的 27 个 `Java_com_milanime_NativeBridge_*` 导出全部使用
+- **JNI 0.22.5**：`rust/src/lib.rs` 的 24 个 `Java_com_milanime_NativeBridge_*` 导出全部使用
   `EnvUnowned<'local>` + `.with_env(...)` + `.resolve::<ThrowRuntimeExAndDefault>()`，
   辅助函数接收 `&mut Env`；不是仅升级 crate 版本号。
 - **NDK 30.0.16248370 + cargo-ndk 4.1.2**：`scripts/build-rust.sh` 从
@@ -89,3 +89,16 @@
   `rust/src/engine.rs` 的 `configured_autocorrect_mask()` / `configured_fuzzy_rules()`
   同时供 `SessionOptions` 与宿主纠错变体生成器使用，避免开关/诊断位两处漂移；
   `probe_auto_correction` 的纠错探针也随引擎掩码关闭。
+
+## v0.9.219 本地补丁：可选英文库（去掉 msime-english.db 强依赖）
+
+- 背景：v0.9.97 起英文专项已移除，但 vendor 引擎的 `prepare_runtime_paths` 仍要求随包提供 `msime-english.db`（SCOWL 壳库）；本版把英文库改为可选资源并从 APK 移除资产。
+- vendor 补丁（`rust/vendor/msime-engine`）：
+  - `user_dictionary/generation.rs`：新增 `prepare_runtime_paths_without_english(...)`（`require_english=false`）；原 `prepare_runtime_paths` / `prepare_runtime_paths_for` 保持 `require_english=true` 兼容上游语义。`english_required = require_english && (main_dictionary || schemes.requires_english_dictionary())`；英文库不存在时跳过复制并在代次目录不生成该文件。
+  - `user_dictionary/replay.rs`：`replay_with` 的 `english_db` 改为 `Option<&Path>`，新增 `replay_without_english(user_db, main_db)`；无英文库时跳过 `ensure_english_schema`/attach，回放日志中的 `english` 操作记为跳过但保留日志行；原 `replay`/`replay_english` 仍传 `Some(english_db)`。
+  - `user_dictionary/reset.rs`：新增 `reset_learned_data_without_english(paths)`（只校验/回填主库，允许无英文库）。
+  - `lib.rs`：导出上述两个新函数。
+- 本项目适配层（`rust/src/engine.rs`）：`prepare()`、`init()`、`reset_learning()` 改用 `*_without_english`；`rust/tests/*` 使用 `prepare_runtime_paths_without_english`（测试词典目录已无英文库）。
+- Kotlin `DictInstaller`：`DATA_VERSION` 2.4.26→2.4.27 触发升级重装，安装时删除 `filesDir/dict` 中的 `msime-english.db` 与 `msime-scowl_Copyright.txt` 残留；`dict_manifest.json` / `DictManifestData.kt` 重新生成后只含 9 个运行时资产 + manifest。
+- 兼容行为：旧安装代次目录若仍带 `msime-english.db`，`dictionaries.english` 会按文件存在判定为 true 并沿用旧回放路径；全新安装与无残留升级走无英文库路径。
+- 本版重新交叉编译 `libmilanime.so`（8,531,376 B / SHA-256 `2d5f35ca3e735d7fd0ee1a642c829162b52c7ccb6a2e1936891b0178881c573d`），Rust 全量单测通过。

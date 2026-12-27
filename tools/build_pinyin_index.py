@@ -34,7 +34,7 @@ Header（80 字节）:
   * 首字母/前缀：Rust 侧在 exact/jp 有序数组上做前缀范围扫描；本脚本只保证数组有序。
 
 注意：本脚本只覆盖内置 pinyin.db 行；用户自造词、个人调频、学习短语仍由引擎现有
-内存/日志路径处理，索引缺失或加载失败时引擎必须自动回退旧 SQLite 后端（见 PERF_V0985.md）。
+内存/日志路径处理，索引缺失或加载失败时引擎必须自动回退旧 SQLite 后端（见 rust/PERF_HISTORY.md 与 BENCHMARK.md）。
 """
 
 from __future__ import annotations

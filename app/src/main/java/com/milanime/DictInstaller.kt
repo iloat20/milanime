@@ -42,6 +42,12 @@ object DictInstaller {
     private const val MARKER_NAME = ".ready"
 
     /**
+     * 已随版本退役的旧资源：v0.9.219 起不再随包携带 msime-english.db（引擎已改为可选英文库）及其 SCOWL 许可文本。
+     * 升级安装时主动清掉 filesDir/dict 里的残留副本。
+     */
+    private val OBSOLETE_ASSET_FILES = listOf("msime-english.db", "msime-scowl_Copyright.txt")
+
+    /**
      * 随包资产的精确体积与 SHA-256 唯一来源是 [DictManifestData]（由 tools/generate_dict_manifest.py 从
      * assets/dict + tools/lexicon/DICT_VERSION + dict_manifest.json 生成）。Rust 引擎在运行时读取
      * `dict_manifest.json` / `.qj` META 版本，不再在源码里硬编码 DICT_CONTENT_ID。
@@ -189,6 +195,7 @@ object DictInstaller {
         val assets = context.assets
         // 先删旧标记：中途失败时下次启动会重新安装
         File(dir, MARKER_NAME).delete()
+        for (name in OBSOLETE_ASSET_FILES) File(dir, name).delete()
 
         val totalStart = SystemClock.elapsedRealtime()
         var totalBytes = 0L

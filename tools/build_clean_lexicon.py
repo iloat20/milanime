@@ -711,6 +711,7 @@ def write_full_db(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--lock", required=True)
+    ap.add_argument("--root", default=None, help="lock 中相对路径的解析根目录（默认由 lock 位置推断）")
     ap.add_argument("--level1", required=True)
     ap.add_argument("--stoplist", required=True)
     ap.add_argument("--syllables", required=True)
@@ -718,7 +719,7 @@ def main() -> int:
     ap.add_argument("--out-db", required=True)
     ap.add_argument("--revision", default="2.2.0")
     args = ap.parse_args()
-    lock = load_source_lock(Path(args.lock))
+    lock = load_source_lock(Path(args.lock), Path(args.root) if args.root else None)
     out_db = Path(args.out_db)
     try:
         guard_output_path(lock.base_db, out_db)

@@ -1,12 +1,12 @@
 use std::path::Path;
-use msime_engine::{Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions, prepare_runtime_paths};
+use msime_engine::{Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions, prepare_runtime_paths_without_english};
 use msime_engine::test_support::prediction_words_for_test;
 
 fn session(tag: &str, async_pred: bool) -> (Session, std::path::PathBuf) {
     let dict = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
     let work = std::env::temp_dir().join(format!("milanime-nw-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
-    let paths = prepare_runtime_paths(&dict, &work.join("user"), &work.join("cache"), "eval-nw").unwrap();
+    let paths = prepare_runtime_paths_without_english(&dict, &work.join("user"), &work.join("cache"), "eval-nw").unwrap();
     let _access = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries).unwrap().unwrap();
     let mut o = SessionOptions::new(paths);
     o.learning = true;
@@ -52,8 +52,8 @@ fn missing_nextword_index_falls_back_to_filtered_dictionary_continuation() {
     let dict = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
     let work = std::env::temp_dir().join(format!("milanime-nw-fallback-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
-    let paths = prepare_runtime_paths(&dict, &work.join("user"), &work.join("cache"), "eval-nw-fallback").unwrap();
-    // prepare_runtime_paths 已把资源复制到代次目录；删除该代次里的下一篇索引模拟旧数据包。
+    let paths = prepare_runtime_paths_without_english(&dict, &work.join("user"), &work.join("cache"), "eval-nw-fallback").unwrap();
+    // prepare_runtime_paths_without_english 已把资源复制到代次目录；删除该代次里的下一篇索引模拟旧数据包。
     let _ = std::fs::remove_file(paths.dictionary("msime-nextword.bin"));
     let _access = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries).unwrap().unwrap();
     let mut o = SessionOptions::new(paths);

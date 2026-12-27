@@ -3,7 +3,7 @@
 # 选取规则：在 wordfreq 中文高频基准与 chinese-xinhua 成语基准中确属缺失；
 #   已排除繁体/异体/同义词变体（库内已有标准形）、音译人名碎片、数量短语碎片；
 #   新词权重低于库内顶级常用词（双字十万级），不抢占「你好」等既有首选。
-# 幂等：scripts/audit-dict-coverage.py --fix 重复运行结果一致，不调低既有权重。
+# 历史人工补全清单（现行构建由 tools/build_clean_lexicon.py 合并 sources.lock.json 登记的 v2 词表；旧脚本已删除）。
 
 # ===== 双字常见词 =====
 作出	zuo chu	10000	日常常用

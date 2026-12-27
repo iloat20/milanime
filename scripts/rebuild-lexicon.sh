@@ -6,7 +6,7 @@
 #     → app/src/main/assets/dict/msime-pinyin.db（最小 schema 壳）
 #     → app/src/main/assets/dict/msime-nextword.bin（NWX1 下一词索引，含 v11 短上下文 + v12 长后缀/词级 bigram + v13 低阈值词级 bigram）
 #     → app/src/main/assets/dict/msime-contextlm.bin（CLM1+WFQ1 字符 bigram + 词频先验，仅当 CONTEXT_CHARLM_CORPUS=文章级 train_articles.jsonl 时重建）
-# msime-english.db 保持不变（含拉丁字母/数字展示词）。
+# 不再生成 msime-english.db：v0.9.219 起引擎把英文库改为可选资源。
 # 用法：bash scripts/rebuild-lexicon.sh
 set -euo pipefail
 

@@ -7,8 +7,8 @@
   idioms_benchmark.tsv     四字成语基准（chinese-xinhua，按 wordfreq 词频排序）
 
 依赖：pip install pypinyin wordfreq
-来源与许可见 SOURCES.md。基准清单仅用于覆盖核对；写入词典的词条以
-scripts/audit-dict-coverage.py --fix 与 supplement_common.tsv 为准。
+来源与许可见 SOURCES.md。基准清单仅用于覆盖核对；旧审计/补全脚本已删除，
+现行词库由 tools/build_clean_lexicon.py 按 sources.lock.json 构建。
 """
 import json
 import os

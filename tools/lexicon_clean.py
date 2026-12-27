@@ -56,9 +56,10 @@ def _resolve(root: Path, raw: str) -> Path:
     return p if p.is_absolute() else root / p
 
 
-def load_source_lock(path: Path) -> SourceLock:
+def load_source_lock(path: Path, root: Path | None = None) -> SourceLock:
+    """读取 sources.lock.json；root 显式给出时按它解析相对路径（stage lock 可放任意临时目录）。"""
     path = Path(path).resolve()
-    root = path.parents[2]
+    root = Path(root).resolve() if root is not None else path.parents[2]
     data = json.loads(path.read_text(encoding="utf-8"))
     base = data["base"]
     base_path = _resolve(root, base["path"])

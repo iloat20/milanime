@@ -16,7 +16,7 @@
      高权重 Top1 被低置信词抢占或大面积增删/降权时退出非零）。
 
 用法：
-  python3 tools/update_upstream_lexicon.py --check-only
+  python3 tools/update_upstream_lexicon.py --check-only   # 退出码：0 已最新；2 有上游更新
   python3 tools/update_upstream_lexicon.py
   python3 tools/update_upstream_lexicon.py --frost-source-dir /tmp/... --qwen-dir /tmp/... --frost-commit ... --qwen-tag v0.4.1
 """
@@ -222,7 +222,8 @@ def main() -> int:
     if args.check_only:
         updates = (frost_commit != old_frost) or (qwen_tag != old_qwen_tag)
         log("有上游更新可用" if updates else "已是最新上游版本")
-        return 0 if not updates else 0
+        # 检查模式约定：0=已是最新，2=有更新可用（与 build_qwen_pipeline --check 的差异退出码一致）。
+        return 2 if updates else 0
 
     with tempfile.TemporaryDirectory(prefix="milanime-upstream-") as td:
         work = Path(td)

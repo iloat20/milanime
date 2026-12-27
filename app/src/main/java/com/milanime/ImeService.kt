@@ -46,7 +46,7 @@ import java.util.concurrent.TimeUnit
  * 1. 后台 initWorker 校验/解压 assets/dict，并执行 NativeBridge.prepare 准备运行目录；
  * 2. 回到主线程后把 NativeBridge.init 投递到专用 milanime-engine 线程（适配层用 thread_local
  *    保存引擎，所有有状态 native 调用严格串行在该线程，主线程永不直接调用引擎；唯一例外是
- *    纯静态查表的 NativeBridge.cuoyinHint，用于首屏同步取提示，不触碰会话/线程状态）。
+ *    v0.9.219 起主线程零 JNI：错音提示随 Rust 快照第 4 槽返回，不再在主线程调用任何 NativeBridge 方法）。
  *
  * 按键语义：
  * - 中文模式（默认，全拼 + 常见模糊音）：
@@ -1976,17 +1976,14 @@ class ImeService : InputMethodService() {
         return localPredictor.predict(lastCommittedToken, limit)
     }
 
-    /** 展示组字候选的统一入口：记录当前列表快照，并安排长句空闲回填 */
-    private fun presentComposingCandidates(preedit: String, words: List<String>, map: IntArray?, local: Array<String?>?) {
+    /** 展示组字候选的统一入口：记录当前列表快照，并安排长句空闲回填（hint 来自 Rust 快照） */
+    private fun presentComposingCandidates(preedit: String, words: List<String>, map: IntArray?, local: Array<String?>?, hint: String) {
         // 发送键等待窗口：旧快照/异步结果不得覆盖正在上屏的预编辑状态
         if (actionCommitPending) return
         displayMap = map
         localWordsByDisplay = local
         presentationSeq++
         if (preedit.isNotEmpty()) currentPreedit = preedit
-        val hint = if (preedit.isNotEmpty() && words.isNotEmpty() && NativeBridge.isLoaded && engineReady) {
-            try { NativeBridge.cuoyinHint(preedit, words[0]).firstOrNull().orEmpty() } catch (t: Throwable) { "" }
-        } else ""
         inputView?.setState(preedit, words, false, hint)
         // 快照到达后立刻按最新预编辑重算发送键可用态（修 v0.9.85 首键 16ms 计时先到导致发送键一直灰）
         updateActionEnabled()
@@ -2144,7 +2141,7 @@ class ImeService : InputMethodService() {
         mainHandler.postDelayed(r3, 240L)
     }
 
-    /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, 候选...]）并推给候选栏 */
+    /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, hint, 候选...]）并推给候选栏 */
     private fun applySnapshot(s: Array<String>, offset: Int = 0) {
         val bar = inputView ?: return
         // 英文模式不复用中文引擎快照，避免异步旧快照覆盖英文候选栏/预编辑
@@ -2180,6 +2177,8 @@ class ImeService : InputMethodService() {
         val preedit = s[offset + 1]
         currentPreedit = if (composing) preedit else ""
         val predicting = s[offset + 2] == "1" && predictionAllowed()
+        // 第 4 槽（offset+3）：Rust 引擎线程按 preedit + 首选词算好的错音/错字提示，无则空串
+        val hint = s[offset + 3]
         val localPreds = if (!composing && predictionAllowed()) localPredictions(12) else emptyList()
         if (PredictionHygienePolicy.shouldScheduleRefill(composing, predictionAllowed(), predicting)) {
             schedulePredictionRefill()
@@ -2214,7 +2213,7 @@ class ImeService : InputMethodService() {
             // 触发异步纠错探测（结果经 setCorrectionWords 同步给 Rust，由 Rust 合并进快照）；
             // 纠错/记忆提升已由 Rust 完成，Kotlin 不再合并或重排，Rust 合成的候选用显示下标直接交给 selectSnapshot。
             correctionWordsFor(preedit)
-            presentComposingCandidates(preedit, list, baseMap, null)
+            presentComposingCandidates(preedit, list, baseMap, null, hint)
         } else {
             clearPresentation()
             displayMap = baseMap

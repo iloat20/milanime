@@ -1,12 +1,12 @@
 //! 上屏后联想应给足常用搭配（上限 48），只含中文、不混普通英文。
 use std::path::{Path, PathBuf};
-use msime_engine::{Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions, prepare_runtime_paths};
+use msime_engine::{Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions, prepare_runtime_paths_without_english};
 
 fn session(tag: &str) -> (Session, PathBuf) {
     let dict = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src/main/assets/dict");
     let work = std::env::temp_dir().join(format!("milanime-pred-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
-    let paths = prepare_runtime_paths(&dict, &work.join("user"), &work.join("cache"), "eval").unwrap();
+    let paths = prepare_runtime_paths_without_english(&dict, &work.join("user"), &work.join("cache"), "eval").unwrap();
     let _access = DictionaryAccess::try_session(&paths.user_data, &paths.dictionaries).unwrap().unwrap();
     let mut o = SessionOptions::new(paths);
     o.learning = true;

@@ -136,7 +136,9 @@ def run_step(label: str, cmd: list[str], log_path: Path) -> None:
 
 def run_pipeline(work: Path, qwen_dir: Path, base_db: Path) -> dict[str, dict[str, Path]]:
     base_lock = load_lock()
-    stage_lock = LEX_DIR / f".tmp-qwen-pipeline-{hashlib.sha1(str(work).encode()).hexdigest()[:8]}.lock.json"
+    # stage lock 放在本次 work 目录内（临时目录或显式 --work-dir），不再污染 tools/lexicon/；
+    # build_clean_lexicon 通过 --root ROOT 解析 lock 中的仓库相对路径。
+    stage_lock = work / "sources.lock.json"
     logs = work / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     outputs: dict[str, dict[str, Path]] = {
@@ -165,6 +167,7 @@ def run_pipeline(work: Path, qwen_dir: Path, base_db: Path) -> dict[str, dict[st
             [
                 sys.executable, str(ROOT / "tools/build_clean_lexicon.py"),
                 "--lock", str(stage_lock),
+                "--root", str(ROOT),
                 "--level1", str(LEVEL1_PATH),
                 "--stoplist", str(LEX_DIR / "stoplist.tsv"),
                 "--syllables", str(LEX_DIR / "syllables_413.txt"),

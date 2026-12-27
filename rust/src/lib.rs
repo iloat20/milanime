@@ -4,8 +4,8 @@
 //! 边界约定：只传 UTF-8 字符串和字符串数组（Java String / String[]），不传复杂对象。
 //!
 //! 导出接口全部沿用字符串/字符串数组/布尔/整数边界约定：init / prepare / reset / shutdown、
-//! 按键与选词快照（pushKeySnapshot / selectSnapshot / snapshot）、候选展示快照、
-//! 学习与模式开关、纠错探测（probeAutoCorrection）、错音提示（cuoyinHint）、整句重排轮询等；
+//! 按键与选词快照（pushKeySnapshot / selectSnapshot / snapshot，快照第 4 槽直接携带错音提示）、
+//! 学习与模式开关、纠错探测（probeAutoCorrection）、整句重排轮询等；
 //! 旧的滑行批量接口（pushSequenceSnapshot）与独立 probeCorrections 已随对应宿主路径移除。
 
 pub mod abbrev_phrase;
@@ -317,24 +317,23 @@ pub extern "system" fn Java_com_milanime_NativeBridge_trimMemory<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// v0.9.101 候选传输协议：把来源标签合并为一个与候选等长的单字符数字串（'0'..'9'），
-/// 候选数组直接传干净词面；Kotlin 不再对每个候选 `substring(2)` 解析，Rust 也不再维护每候选编码串。
-/// 10（FUZZY_DEFERRED，内部后置模糊层）在对外传输时归入 '2' 模糊层，避免被钳成前缀层。
-/// 打包格式：[composing("1"/"0"), preedit, prediction("1"/"0"), sources("012..."), 候选...]
-fn source_digits(snap: &engine::UiSnapshot) -> String {
-    let mut sources = String::with_capacity(snap.candidates.len());
-    for i in 0..snap.candidates.len() {
-        let raw = snap.sources.get(i).copied().unwrap_or(0);
-        let src = if raw == engine::CAND_SOURCE_FUZZY_DEFERRED { 2 } else { raw.min(9) };
-        sources.push(char::from(b'0' + src));
+/// v0.9.219 候选传输协议：来源标签只在 Rust 策略层消费，不再跨 JNI 传输；
+/// 第 4 槽改为组字态错音/错字提示（无则空串），由引擎线程计算，主线程不再调用 JNI cuoyinHint。
+/// 打包格式：[composing("1"/"0"), preedit, prediction("1"/"0"), hint, 候选...]
+fn snapshot_hint(snap: &engine::UiSnapshot) -> &'static str {
+    if !snap.composing {
+        return "";
     }
-    sources
+    match snap.candidates.first() {
+        Some(word) => cuoyin::hint_for(&snap.preedit, word),
+        None => "",
+    }
 }
 
 fn snapshot_to_array(env: &mut Env, snap: &engine::UiSnapshot) -> JniResult<jobjectArray> {
     // 直接把字段写入 JNI 数组，不再先建 items Vec 再二次搬运 String
     let total = 4 + snap.candidates.len();
-    let sources = source_digits(snap);
+    let hint = snapshot_hint(snap);
     let arr = env.with_local_frame_returning_local::<_, JObjectArray<JString>, jni::errors::Error>(total + 4, |env| {
         let initial = JString::from_str(env, "")?;
         let arr = JObjectArray::<JString>::new(env, total, &initial)?;
@@ -343,7 +342,7 @@ fn snapshot_to_array(env: &mut Env, snap: &engine::UiSnapshot) -> JniResult<jobj
         let e0 = JString::from_str(env, composing)?;
         let e1 = JString::from_str(env, &snap.preedit)?;
         let e2 = JString::from_str(env, prediction)?;
-        let e3 = JString::from_str(env, &sources)?;
+        let e3 = JString::from_str(env, hint)?;
         arr.set_element(env, 0, &e0)?;
         arr.set_element(env, 1, &e1)?;
         arr.set_element(env, 2, &e2)?;
@@ -359,7 +358,7 @@ fn snapshot_to_array(env: &mut Env, snap: &engine::UiSnapshot) -> JniResult<jobj
 
 fn select_result_to_array(env: &mut Env, text: &str, snap: &engine::UiSnapshot) -> JniResult<jobjectArray> {
     let total = 5 + snap.candidates.len();
-    let sources = source_digits(snap);
+    let hint = snapshot_hint(snap);
     let arr = env.with_local_frame_returning_local::<_, JObjectArray<JString>, jni::errors::Error>(total + 4, |env| {
         let initial = JString::from_str(env, "")?;
         let arr = JObjectArray::<JString>::new(env, total, &initial)?;
@@ -369,7 +368,7 @@ fn select_result_to_array(env: &mut Env, text: &str, snap: &engine::UiSnapshot) 
         let e1 = JString::from_str(env, composing)?;
         let e2 = JString::from_str(env, &snap.preedit)?;
         let e3 = JString::from_str(env, prediction)?;
-        let e4 = JString::from_str(env, &sources)?;
+        let e4 = JString::from_str(env, hint)?;
         arr.set_element(env, 0, &e0)?;
         arr.set_element(env, 1, &e1)?;
         arr.set_element(env, 2, &e2)?;
@@ -384,7 +383,7 @@ fn select_result_to_array(env: &mut Env, text: &str, snap: &engine::UiSnapshot) 
     Ok(arr.as_raw() as jobjectArray)
 }
 
-/// selectSnapshot(index: Int) -> Array<String>：选中候选并一次取回 [上屏文本, composing, preedit, prediction, sources, 候选...]
+/// selectSnapshot(index: Int) -> Array<String>：选中候选并一次取回 [上屏文本, composing, preedit, prediction, hint, 候选...]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_selectSnapshot<'local>(
     mut unowned_env: EnvUnowned<'local>,
@@ -445,25 +444,6 @@ pub extern "system" fn Java_com_milanime_NativeBridge_probeAutoCorrection<'local
             let hint = model_hint.try_to_string(env)?;
             let result = engine::probe_auto_correction(&hint);
             to_string_array(env, &result)
-        })
-        .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-/// cuoyinHint(preedit, word) -> Array<String>：返回 1 元素数组，内容是当前预编辑码下候选词的正音/正字提示（无则空串）。
-/// 用单元素数组而不是 JNI 字符串返回，保持与其余 JNI 接口一致的字符串数组边界。
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milanime_NativeBridge_cuoyinHint<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    preedit: JString<'local>,
-    word: JString<'local>,
-) -> jobjectArray {
-    unowned_env
-        .with_env(|env| -> JniResult<jobjectArray> {
-            let pre = preedit.try_to_string(env)?;
-            let w = word.try_to_string(env)?;
-            let hint = cuoyin::hint_for(&pre, &w);
-            to_string_array(env, &[hint.to_string()])
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }

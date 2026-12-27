@@ -44,8 +44,8 @@ object NativeBridge {
 
     /**
      * 一次 JNI 调用完成「按键 + 取快照」，返回打包数组（v0.9.101）：
-     * [composing("1"/"0"), preedit, prediction("1"/"0"), sources("012..."), 候选...]。
-     * 来源标签合并为单串、候选为干净词面，Kotlin 侧不再逐候选 substring 解析。
+     * [composing("1"/"0"), preedit, prediction("1"/"0"), hint, 候选...]。
+     * 第 4 槽为组字态错音/错字提示（无则空串），由引擎线程随快照一起计算；候选为干净词面。
      */
     external fun pushKeySnapshot(key: String): Array<String>
 
@@ -54,7 +54,7 @@ object NativeBridge {
 
     /**
      * 一次 JNI 完成「选中候选 + 取选后快照」，返回打包数组（v0.9.101）：
-     * [上屏文本, composing("1"/"0"), preedit, prediction("1"/"0"), sources("012..."), 候选...]。
+     * [上屏文本, composing("1"/"0"), preedit, prediction("1"/"0"), hint, 候选...]。
      * 替代 select + snapshot 两次往返，点击候选上屏更跟手。
      */
     external fun selectSnapshot(index: Int): Array<String>
@@ -64,9 +64,6 @@ object NativeBridge {
      * 传入离线 Seq2Seq 模型提示串（可为空），由 Rust 生成一处编辑变体、按代价排序并试算。
      */
     external fun probeAutoCorrection(modelHint: String): Array<String>
-
-    /** v0.9.154：当前预编辑码下候选词的正音/正字提示（返回单元素数组，无提示为空串）。 */
-    external fun cuoyinHint(preedit: String, word: String): Array<String>
 
     /**
      * v0.9.151：整句异步重排空闲轮询：0=继续 20ms 轮询，1=已更新候选，-1=空闲/超时停止。
