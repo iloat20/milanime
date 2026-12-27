@@ -74,10 +74,10 @@ object TypedHistory {
         return out
     }
 
-    /** 记忆词是否允许提升：隐藏词/敏感为空不允许；纯 ASCII 词必须正好等于当前预编辑（去撇号），
+    /** 记忆词是否允许提升：空词不允许；纯 ASCII 词必须正好等于当前预编辑（去撇号），
      * 防止历史里曾误上屏的英文前缀补全（如 gao→gaol）永远压在中文首选上；v0.9.97 移除英文尾词豁免。 */
-    fun isPromotable(preedit: String, remembered: String, hiddenWords: Set<String>): Boolean {
-        if (remembered.isEmpty() || remembered in hiddenWords) return false
+    fun isPromotable(preedit: String, remembered: String): Boolean {
+        if (remembered.isEmpty()) return false
         var pureAscii = true
         for (ch in remembered) {
             if (!(ch in 'a'..'z' || ch in 'A'..'Z' || ch == '\'' || ch == '-')) { pureAscii = false; break }
@@ -170,7 +170,7 @@ class TypedHistoryStore(context: Context) {
         persistNow()
     }
 
-    /** 设置页「重置学习数据」会递增 hidden_words_ver，这里按版本号清空已打过的文本。 */
+    /** 设置页「重置学习数据」会递增 hidden_words_ver（兼容旧键名，仅作重置代次），这里按版本号清空已打过的文本。 */
     fun reload() {
         if (dirty) flush()
         val ver = try { prefs.getInt("hidden_words_ver", 0) } catch (_: Throwable) { 0 }

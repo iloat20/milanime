@@ -358,20 +358,19 @@ object CandidateSpacing {
     fun shiftPxForScroll(scrollPx: Float, offset: Int, stepPx: Float): Float =
         scrollPx - offset * stepPx
 
-    /** 折叠态是否应进入候选横滑：非展开、按下候选、长按未触发、候选多于可见槽位、且横向位移大于纵向 */
+    /** 折叠态是否应进入候选横滑：非展开、按下候选、候选多于可见槽位、且横向位移大于纵向 */
     /** 折叠候选栏开始横滑所需的最小水平位移（dp）：远大于触摸 tap slop，避免点候选时轻微抖动被当成横滑而吞掉点选 */
     const val ROW_SWIPE_START_DP = 8f
 
     fun shouldBeginRowSwipe(
         expanded: Boolean,
         downIsSelect: Boolean,
-        longPressFired: Boolean,
         total: Int,
         slots: Int,
         absDx: Float,
         absDy: Float,
         swipeSlopPx: Float = 0f
-    ): Boolean = !expanded && downIsSelect && !longPressFired && total > slots &&
+    ): Boolean = !expanded && downIsSelect && total > slots &&
         absDx >= swipeSlopPx && absDx > absDy
 
     /** 折叠态窗口内第 slotInWindow 个可见候选对应的全局候选下标（与 rowOffset 相加，命中/绘制共用） */

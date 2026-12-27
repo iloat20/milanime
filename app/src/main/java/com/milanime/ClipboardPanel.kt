@@ -303,7 +303,7 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
                 )
             }
             if (ClipPanelPolicy.hasMore(total)) {
-                footer.text = "↓ " + ClipPanelPolicy.moreLabel(total)
+                footer.text = context.getString(R.string.clipboard_more_footer, ClipPanelPolicy.moreLabel(total))
                 footer.visibility = VISIBLE
             } else {
                 footer.visibility = GONE

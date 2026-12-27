@@ -49,8 +49,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 250
-        versionName = "0.9.209"
+        versionCode = 251
+        versionName = "0.9.210"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；
@@ -104,6 +104,13 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+
+    lint {
+        // 仅发布 arm64-v8a（原生引擎为 arm64 预编译），有意不支持 ChromeOS x86_64；
+        // LiteRT 传递依赖里未被本 APK 打包的 x86_64 .so 存在 16KB 对齐提示，arm64 产物不受影响。
+        disable += "ChromeOsAbiSupport"
+        disable += "Aligned16KB"
     }
 
 }

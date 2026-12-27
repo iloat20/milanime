@@ -14,12 +14,9 @@ class LifecycleCleanupSourceTest {
     @Test fun candidateBarStopsAllDelayedCallbacksOnDetachAndHide() {
         val detach = bar.substringAfter("override fun onDetachedFromWindow()").substringBefore("private fun restartCaretBlink")
         assertTrue("detach 停止光标闪烁", detach.contains("mainHandler.removeCallbacks(caretRunnable)"))
-        assertTrue("detach 停止长按", detach.contains("mainHandler.removeCallbacks(longPressRunnable)"))
         assertTrue("detach 停止 row fling（View 队列）", detach.contains("removeCallbacks(rowFlingRunnable)"))
         assertTrue(detach.contains("rowFlingRunning = false"))
-        assertTrue(detach.contains("longPressFired = false"))
         assertTrue("隐藏停止光标", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("mainHandler.removeCallbacks(caretRunnable)"))
-        assertTrue("隐藏停止长按", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("mainHandler.removeCallbacks(longPressRunnable)"))
         assertTrue("隐藏停止 row fling", bar.substringAfter("fun setWindowVisible(visible: Boolean)").contains("stopRowFling(true)"))
     }
 

@@ -99,7 +99,7 @@ class ImeService : InputMethodService() {
     private var inputView: ImeInputView? = null
 
     // v0.9.97：英文专项优化（会话/候选/纠错/上下文/持久化）已按用户要求暂时移除，
-    // 英文模式仅保留最基础字母直上屏；回滚留档见 archive/english_v0.9.96/。
+    // 英文模式仅保留最基础字母直上屏；历史英文专项实现已删除。
     private var auxWarmed = false
 
     /** 是否中文模式（false = 英文直输模式） */
@@ -251,7 +251,6 @@ class ImeService : InputMethodService() {
         }
         CrashJournal.markStage(applicationContext, "ImeService.onCreate")
         if (Prefs.consumeVersionToast(this, appVersionCode())) diagToast("已启动，请点输入框试键盘")
-        loadHiddenWords()
         refreshCachedPrefs()
         logv { "onCreate" }
         // 剪贴板历史：JSON 读取/解析放后台，主线程只接收结果；加载完成前不 capture，避免空列表覆盖旧历史
@@ -314,7 +313,7 @@ class ImeService : InputMethodService() {
         val start = SystemClock.elapsedRealtime()
         initWorker.execute {
             val t0 = SystemClock.elapsedRealtime()
-            var installed = DictInstaller.isInstalled(applicationContext)
+            var installed = DictInstaller.isInstalledFast(applicationContext)
             if (!installed) {
                 installed = DictInstaller.install(applicationContext)
                 logv { "词典解压 ok=$installed 用时 ${SystemClock.elapsedRealtime() - t0} ms" }
@@ -500,7 +499,6 @@ class ImeService : InputMethodService() {
                         cachedAutocorrect = wantAutocorrect
                         applyLearningMode()
                         applyFuzzyMode()
-                        syncHiddenWordsIfChanged()
                         syncContextPredictionsToEngine()
                         syncTypedHistoryToEngine()
                         refreshCandidateBar()
@@ -1136,8 +1134,12 @@ class ImeService : InputMethodService() {
             setBackgroundColor(0xFF101010.toInt())
         }
         val tv = android.widget.TextView(this).apply {
-            text = "米兰键盘 输入法界面初始化失败\n" + t.javaClass.simpleName + ": " + (t.message ?: "") +
-                "\n\n" + t.stackTrace.take(4).joinToString("\n") { it.toString() }
+            text = getString(
+                R.string.fallback_init_error,
+                t.javaClass.simpleName,
+                t.message ?: "",
+                t.stackTrace.take(4).joinToString("\n") { it.toString() },
+            )
             setTextColor(0xFFFFFFFF.toInt())
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextIsSelectable(true)
@@ -1524,16 +1526,24 @@ class ImeService : InputMethodService() {
         }
         // 系统资源里的导航栏高度：部分 ROM（ColorOS）上输入法窗口的 windowInsets 恒为 0，
         // 只能靠这个资源值让最后一排键避开三键导航的返回 / 隐藏键盘图标。
-        val navRes = run {
-            val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-            if (id > 0) resources.getDimensionPixelSize(id) else (32f * resources.displayMetrics.density).toInt()
-        }
+        val navRes = legacyNavigationBarHeightPx()
         val lift = (LIFT_DP * resources.displayMetrics.density).toInt()
         val pad = bottomPaddingPx(overlap, navInset, sysNav, navRes, lift)
         if (container.paddingBottom != pad) {
             container.setPadding(0, 0, 0, pad)
             logv { "底部避让 overlap=$overlap inset=$navInset sysNav=$sysNav navRes=$navRes -> padding=$pad" }
         }
+    }
+
+    /**
+     * 系统导航栏高度资源兜底：部分 ROM（ColorOS）上输入法窗口的 windowInsets 恒为 0，
+     * 只能读取框架资源 `navigation_bar_height` 让最后一排键避开三键导航。该读取仅作无 inset 时的兜底，
+     * 正常路径仍优先使用 WindowInsets/WindowMetrics，因此在此局部抑制内部资源与反射 API 的 Lint 提示。
+     */
+    @SuppressLint("DiscouragedApi", "InternalInsetResource")
+    private fun legacyNavigationBarHeightPx(): Int {
+        val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else (32f * resources.displayMetrics.density).toInt()
     }
 
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
@@ -1961,24 +1971,9 @@ class ImeService : InputMethodService() {
     }
 
     /** 纯本地联想展示：无引擎快照时直接按最近上屏词给出学习到的下一词 */
-    /** 取本地联想预测并按隐藏词过滤：无隐藏命中时直接复用缓存列表，避免逐键 filter 分配 */
     private fun localPredictions(limit: Int): List<String> {
         if (lastCommittedToken.isEmpty()) return emptyList()
-        val raw = localPredictor.predict(lastCommittedToken, limit)
-        if (raw.isEmpty() || hiddenWords.isEmpty()) return raw
-        var filtered: ArrayList<String>? = null
-        for (i in raw.indices) {
-            val w = raw[i]
-            if (w in hiddenWords) {
-                if (filtered == null) {
-                    filtered = ArrayList(raw.size)
-                    for (j in 0 until i) filtered.add(raw[j])
-                }
-            } else if (filtered != null) {
-                filtered.add(w)
-            }
-        }
-        return filtered ?: raw
+        return localPredictor.predict(lastCommittedToken, limit)
     }
 
     /** 展示组字候选的统一入口：记录当前列表快照，并安排长句空闲回填 */
@@ -2161,7 +2156,7 @@ class ImeService : InputMethodService() {
         val remembered = typedHistoryStore.lookup(preedit)
             ?: preedit.takeIf { it.indexOf('\'') >= 0 }?.let { typedHistoryStore.lookup(it.replace("'", "")) }
             ?: return null
-        if (!TypedHistory.isPromotable(preedit, remembered, hiddenWords)) return null
+        if (!TypedHistory.isPromotable(preedit, remembered)) return null
         return TypedHistory.promote(remembered, words, map, sources)
     }
 
@@ -2184,8 +2179,7 @@ class ImeService : InputMethodService() {
         }
         val preeditForDigest = s[offset + 1]
         if (chineseMode) {
-            var extra = hiddenWords.hashCode().toLong()
-            extra = 31 * extra + (if (predictionAllowed()) 1 else 0)
+            var extra = if (predictionAllowed()) 1L else 0L
             extra = 31 * extra + (if (privateInput) 1 else 0)
             extra = 31 * extra + lastCommittedToken.hashCode()
             extra = 31 * extra + correctionPreedit.hashCode()
@@ -2249,13 +2243,9 @@ class ImeService : InputMethodService() {
     /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
     private val contextHistory = StringBuilder()
 
-    /** 引擎不支持删除的候选（联想词/静态词）长按「不再推荐」时本地隐藏，并持久化 */
-    private val hiddenWords = LinkedHashSet<String>()
-    private var hiddenWordsVer = -1
-
     /**
-     * 展示下标 → 引擎候选下标 的映射：仅在「不再推荐」过滤导致列表变化时非空。
-     * 否则过滤后的候选栏下标会与引擎下标错位，点选会选中被隐藏的词或错词。
+     * 展示下标 → 引擎候选下标 的映射：本地联想词以 -1 标记（直接上屏本地词），
+     * 其余候选按下标对应引擎快照，避免点选错位。
      */
     private var displayMap: IntArray? = null
 
@@ -2398,7 +2388,7 @@ class ImeService : InputMethodService() {
                 if (arr != null && arr.size > 1) {
                     for (i in 1 until arr.size) {
                         val w = arr[i]
-                        if (w.isNotEmpty() && w !in hiddenWords && w !in out) out.add(w)
+                        if (w.isNotEmpty() && w !in out) out.add(w)
                         if (out.size >= 4) break
                     }
                 }
@@ -2450,35 +2440,6 @@ class ImeService : InputMethodService() {
 
     /** 英文模式下上一次空格键的按下时刻（用于双击空格补句号） */
     private var lastSpaceAt = 0L
-
-    /** 「不再推荐」长按隐藏已取消：忽略旧版本持久化的隐藏词表，避免候选被历史记录永久隐藏 */
-    private fun loadHiddenWords() {
-        try {
-            val sp = Prefs.prefs(this)
-            hiddenWordsVer = sp.getInt("hidden_words_ver", 0)
-            hiddenWords.clear()
-            syncHiddenWordsToEngine()
-        } catch (_: Throwable) {}
-    }
-
-    /** 设置页重置学习数据会递增版本号，进入输入法时只在版本变化时重新读取 */
-    private fun syncHiddenWordsIfChanged() {
-        try {
-            val ver = Prefs.prefs(this).getInt("hidden_words_ver", 0)
-            if (ver != hiddenWordsVer) loadHiddenWords() else syncHiddenWordsToEngine()
-        } catch (_: Throwable) {}
-    }
-
-    /** v0.9.148：隐藏词过滤已迁入 Rust；引擎就绪时把当前集合同步给 native 策略层 */
-    private fun syncHiddenWordsToEngine() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val words = hiddenWords.toTypedArray()
-        enginePost {
-            try { NativeBridge.setHiddenWords(words) } catch (t: Throwable) {
-                Log.w(TAG, "同步隐藏词集合失败", t)
-            }
-        }
-    }
 
     /** 候选重排已迁入 Rust；引擎就绪时把当前上下文预测候选同步给 native */
     private fun syncContextPredictionsToEngine() {
@@ -2852,8 +2813,8 @@ class ImeService : InputMethodService() {
     }
 
     /**
-     * 设置页递增 hidden_words_ver 后通知服务：本地联想词对、已上屏记忆与隐藏词缓存立即失效并同步给引擎，
-     * 避免重置后仍从内存/旧 SharedPreferences 缓存里冒出旧候选。
+     * 设置页递增 hidden_words_ver（兼容旧键名，仅作重置代次版本号）后通知服务：
+     * 本地联想词对与已上屏记忆立即失效并重新同步给引擎，避免重置后仍从内存/旧缓存里冒出旧候选。
      */
     private fun applyExternalLearningReset() {
         if (destroyed) return
@@ -2861,8 +2822,6 @@ class ImeService : InputMethodService() {
         try { if (typedHistoryInitialized) typedHistoryStore.reload() } catch (t: Throwable) { Log.w(TAG, "重载已上屏记忆失败", t) }
         lastCommittedToken = ""
         contextHistory.setLength(0)
-        hiddenWordsVer = -1
-        syncHiddenWordsIfChanged()
         syncTypedHistoryToEngine()
         syncContextPredictionsToEngine()
         refreshCandidateBar()

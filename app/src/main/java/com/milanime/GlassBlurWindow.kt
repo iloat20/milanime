@@ -208,7 +208,7 @@ internal class GlassBlurWindow(
         window.attributes = window.attributes.apply {
             type = WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA
             this.token = token
-            gravity = Gravity.TOP or Gravity.LEFT
+            gravity = Gravity.TOP or Gravity.START
             flags = (flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) and

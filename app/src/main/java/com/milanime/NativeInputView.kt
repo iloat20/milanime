@@ -26,7 +26,6 @@ class NativeInputView(context: Context) : ImeInputView(context) {
 
     private val bar = CandidateBar(context).also { candidateBar ->
         candidateBar.onSelectListener = CandidateBar.OnSelectListener { index -> onSelectListener?.invoke(index) }
-        candidateBar.onLongPressListener = { index -> onCandidateLongPressListener?.invoke(index) }
         candidateBar.onSettingsClick = { onSettingsClick?.invoke() }
         candidateBar.onClipboardClick = { onClipboardClick?.invoke() }
         candidateBar.onHideClick = { onHideClick?.invoke() }

@@ -84,12 +84,13 @@ class SettingsActivity : Activity() {
             val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
             imm.inputMethodList.any { it.packageName == packageName }
         }.getOrDefault(false)
-        val systemLine = if (visibleToSystem) "系统已识别米兰键盘" else "⚠️ 系统输入法列表里找不到米兰键盘（可能是安装不完整或 Android 版本不兼容）"
-        t.text = (when {
-            current -> "✅ 正在使用米兰键盘\n点下面的输入框就能直接试键盘。"
-            enabled -> "⚠️ 已启用，但不是当前输入法\n当前：\n" + currentImeId() + "\n点「切换输入法」选择米兰键盘。"
-            else -> "❌ 系统里还没有启用米兰键盘\n只有先启用，点任何输入框才会弹出这个键盘。"
-        }) + "\n\n" + systemLine
+        val systemLine = getString(if (visibleToSystem) R.string.ime_status_system_ok else R.string.ime_status_system_missing)
+        val status = when {
+            current -> getString(R.string.ime_status_current)
+            enabled -> getString(R.string.ime_status_enabled, currentImeId())
+            else -> getString(R.string.ime_status_not_enabled)
+        }
+        t.text = getString(R.string.ime_status_template, status, systemLine)
         t.setTextColor(if (current) 0xFF7BE0A8.toInt() else 0xFFFFC46B.toInt())
     }
 
@@ -210,7 +211,7 @@ class SettingsActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 (210 * density).toInt()
             ).apply { topMargin = dp(6) })
-            previewResult.text = "✅ 键盘视图构建成功（NativeInputView 可正常初始化）"
+            previewResult.text = getString(R.string.settings_preview_ok)
             previewResult.setTextColor(0xFF7BE0A8.toInt())
             CrashJournal.markStage(applicationContext, "SettingsActivity.preview.ok")
         } catch (t: Throwable) {
@@ -361,7 +362,7 @@ class SettingsActivity : Activity() {
             topMargin = dp(6)
         })
         val fuzzySw = Switch(this).apply {
-            text = "模糊音全部开启（zh/z、ch/c、sh/s、n/l、f/h、r/l、un/ong 等）"
+            text = getString(R.string.settings_fuzzy_all_on)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             isChecked = Prefs.fuzzyPinyinEnabled(this@SettingsActivity)
             setOnCheckedChangeListener { _, checked ->
@@ -406,7 +407,7 @@ class SettingsActivity : Activity() {
             }
             showManagedDialog(AlertDialog.Builder(this)
                 .setTitle("重置学习数据")
-                .setMessage("将清空个人词频、联想学习记录与「不再推荐」词表，确定继续？")
+                .setMessage("将清空个人词频与联想学习记录，确定继续？")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重置") { _, _ ->
                     if (resetInProgress) return@setPositiveButton
@@ -415,8 +416,8 @@ class SettingsActivity : Activity() {
                         resetInProgress = false
                         if (ok) {
                             val sp = Prefs.prefs(applicationContext)
+                            // 沿用旧键 hidden_words_ver 作为「重置学习数据」代次，兼容已有本地预测/已上屏记忆缓存
                             sp.edit()
-                                .remove("hidden_words")
                                 .putInt("hidden_words_ver", sp.getInt("hidden_words_ver", 0) + 1)
                                 .apply()
                             ImeService.notifyLearningReset()
@@ -541,7 +542,7 @@ class SettingsActivity : Activity() {
     private fun runResetStandaloneAsync(onDone: (Boolean) -> Unit) {
         ioWorker.execute {
             val ok = try {
-                if (!NativeBridge.isLoaded || !DictInstaller.isInstalled(this)) {
+                if (!NativeBridge.isLoaded || !DictInstaller.isInstalledFast(this)) {
                     false
                 } else {
                     val dir = DictInstaller.targetDir(this).absolutePath

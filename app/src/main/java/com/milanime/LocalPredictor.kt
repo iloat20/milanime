@@ -8,7 +8,7 @@ import android.os.Looper
  * 本地联想增强：记录用户实际连续上屏的汉语词对（A→B），按次数排序预测 B。
  *
  * 纯本地 SharedPreferences 存储，无网络、无权限；数据条目上限 600 对，避免无限增长。
- * 设置页“重置学习数据”会递增兼容文件名 milanime_prefs 里的 hidden_words_ver，这里检测到版本变化时清空。
+ * 设置页“重置学习数据”会递增兼容键名 hidden_words_ver（仅作重置代次）后清空本地联想缓存。
  */
 class LocalPredictor(context: Context) {
     private val appCtx = context.applicationContext

@@ -54,9 +54,6 @@ class CandidateBar(context: Context) : View(context) {
         }
     }
 
-    /** 长按候选回调（用于「不再推荐」本地隐藏），index 为当前显示列表下标 */
-    var onLongPressListener: ((Int) -> Unit)? = null
-
     /** 折叠态固定显示几个候选（4~8，固定槽位宽度，不随候选长度伸缩） */
     private var maxVisible = 8
     fun setMaxVisible(n: Int) {
@@ -444,19 +441,6 @@ class CandidateBar(context: Context) : View(context) {
     /** onDraw 与 getClipBounds 求交，局部脏区时跳过无关拼音/候选槽位绘制 */
     private val drawClip = Rect()
 
-    // 长按候选：按住选中槽位超过 380ms 触发一次，松手不再上屏
-    private var longPressFired = false
-    private val longPressRunnable = Runnable {
-        if (pressedKind == KIND_SELECT && pressedIndex >= 0) {
-            longPressFired = true
-            val idx = pressedIndex
-            pressedKind = KIND_NONE
-            pressedIndex = -1
-            invalidate()
-            onLongPressListener?.invoke(idx)
-        }
-    }
-
     init {
         isClickable = true
         setBackgroundColor(colorBg)
@@ -475,13 +459,11 @@ class CandidateBar(context: Context) : View(context) {
         if (backdropApplied) NativeBackdrop.clear(this)
         backdropApplied = false
         super.onDetachedFromWindow()
-        // 停止全部视图/Handler 延迟任务：光标闪烁、长按、状态收拢动效、行惯性/回弹 fling
+        // 停止全部视图/Handler 延迟任务：光标闪烁、状态收拢动效、行惯性/回弹 fling
         mainHandler.removeCallbacks(caretRunnable)
-        mainHandler.removeCallbacks(longPressRunnable)
         removeCallbacks(rowFlingRunnable)
         rowFlingRunning = false
         rowFlingFramePosted = false
-        longPressFired = false
         pressedKind = KIND_NONE
         pressedIndex = -1
         windowVisible = false
@@ -501,9 +483,7 @@ class CandidateBar(context: Context) : View(context) {
             restartCaretBlink()
         } else {
             mainHandler.removeCallbacks(caretRunnable)
-            mainHandler.removeCallbacks(longPressRunnable)
             stopRowFling(true)
-            longPressFired = false
             val hadPress = pressedKind != KIND_NONE
             pressedKind = KIND_NONE
             pressedIndex = -1
@@ -603,7 +583,6 @@ class CandidateBar(context: Context) : View(context) {
         this.downKind = KIND_NONE
         this.downIndex = -1
         this.movedBeyondSlop = false
-        this.longPressFired = false
         this.gridScrollY = 0f
         this.gridScrolling = false
         // 新候选集合：横滑窗口归零，不沿用上一批候选的偏移
@@ -615,7 +594,6 @@ class CandidateBar(context: Context) : View(context) {
         this.rowDragScrollPx = 0f
         this.rowDragShiftPx = 0f
         this.rowDragStepPx = 0f
-        mainHandler.removeCallbacks(longPressRunnable)
         restartCaretBlink()
         // 高度恒定（未展开时与候选数量无关），内容更新只重绘不重新布局；
         // 但若之前是展开网格，折叠回单行后必须重新布局，否则会留下整块网格高度的空白
@@ -1621,12 +1599,6 @@ class CandidateBar(context: Context) : View(context) {
                 gridScrolling = false
                 rowPaging = false
                 rowDragAccum = 0f
-                longPressFired = false
-                mainHandler.removeCallbacks(longPressRunnable)
-                // 长按隐藏候选功能已取消：没有长按监听时不再启动长按计时，松手按普通点选处理
-                if (pressedKind == KIND_SELECT && pressedIndex >= 0 && onLongPressListener != null) {
-                    mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
-                }
                 invalidateSlot(pressedKind, pressedIndex)
                 return true
             }
@@ -1634,13 +1606,12 @@ class CandidateBar(context: Context) : View(context) {
                 if (toolbarDownTool >= 0) return true
                 velocityTracker?.addMovement(event)
                 // 展开网格：超过容错半径的垂直拖拽优先转为网格滚动；滚动手势不触发滑选/选词
-                if (expanded && !gridScrolling && !longPressFired) {
+                if (expanded && !gridScrolling) {
                     val sdx = event.x - downX
                     val sdy = event.y - downY
                     if (sdx * sdx + sdy * sdy > touchSlop * touchSlop && maxGridScroll() > 0f) {
                         gridScrolling = true
                         movedBeyondSlop = true
-                        mainHandler.removeCallbacks(longPressRunnable)
                     }
                 }
                 if (gridScrolling) {
@@ -1664,18 +1635,14 @@ class CandidateBar(context: Context) : View(context) {
                     val dy = event.y - downY
                     if (dx * dx + dy * dy > touchSlop * touchSlop) {
                         movedBeyondSlop = true
-                        // 手指开始滑动就取消长按计时，避免滑选途中误触发「长按删词/不再推荐」
-                        mainHandler.removeCallbacks(longPressRunnable)
                     }
                 }
-                if (!movedBeyondSlop || longPressFired) { lastTouchX = event.x; return true }
+                if (!movedBeyondSlop) { lastTouchX = event.x; return true }
                 // 折叠态：横向拖拽优先进入连续横滑（跟手位移 + 松手惯性/吸附）；只挪候选层，
                 // 不 requestLayout（高度恒定），右侧箭头/竖线固定不动；横滑手势抬手不上屏候选。
-                // 长按已触发（longPressFired）时不进入横滑，保留长按后滑选。
                 if (!rowPaging && CandidateSpacing.shouldBeginRowSwipe(
                         expanded = expanded,
                         downIsSelect = downKind == KIND_SELECT,
-                        longPressFired = longPressFired,
                         total = candidates.size,
                         slots = activeWindowSlots(),
                         absDx = kotlin.math.abs(event.x - downX),
@@ -1688,7 +1655,6 @@ class CandidateBar(context: Context) : View(context) {
                     rowDragStepPx = step
                     rowDragStartScrollPx = rowPos(rowOffset)
                     rowDragAccum = 0f
-                    mainHandler.removeCallbacks(longPressRunnable)
                     val oldK = pressedKind
                     val oldI = pressedIndex
                     pressedKind = KIND_NONE
@@ -1736,7 +1702,6 @@ class CandidateBar(context: Context) : View(context) {
                     }
                     return true
                 }
-                mainHandler.removeCallbacks(longPressRunnable)
                 velocityTracker?.addMovement(event)
                 var upVelocityX = 0f
                 velocityTracker?.let {
@@ -1759,11 +1724,6 @@ class CandidateBar(context: Context) : View(context) {
                     resetPress()
                     return true
                 }
-                if (longPressFired) {
-                    longPressFired = false
-                    resetPress()
-                    return true
-                }
                 performClick()
                 val h = hit(event.x, event.y)
                 val upK = (h ushr 32).toInt()
@@ -1780,7 +1740,7 @@ class CandidateBar(context: Context) : View(context) {
                 var targetKind = KIND_NONE
                 var targetIndex = -1
                 if (dk == KIND_SELECT) {
-                    // P0 真机「明明点中了，结果是旁边的词」：未进入横滑/网格滚动/长按滑动时，
+                    // P0 真机「明明点中了，结果是旁边的词」：未进入横滑/网格滚动时，
                     // 抬手永远按 ACTION_DOWN 命中的候选上屏，绝不按指尖偏移后的 upI 重算邻居。
                     targetKind = KIND_SELECT
                     targetIndex = di
@@ -1798,8 +1758,6 @@ class CandidateBar(context: Context) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 toolbarDownTool = -1
-                mainHandler.removeCallbacks(longPressRunnable)
-                longPressFired = false
                 gridScrolling = false
                 if (rowPaging) stopRowFling(true)
                 rowPaging = false
@@ -1927,10 +1885,8 @@ class CandidateBar(context: Context) : View(context) {
             info.isClickable = true
             info.isFocusable = true
             info.isSelected = pressedKind == slot.kind && pressedIndex == slot.index
-            val longClickable = slot.kind == KIND_SELECT && onLongPressListener != null
-            info.isLongClickable = longClickable
+            info.isLongClickable = false
             info.addAction(AccessibilityNodeInfo.ACTION_CLICK)
-            if (longClickable) info.addAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
             info.isAccessibilityFocused = a11yFocusedId == virtualViewId
             if (a11yFocusedId == virtualViewId) info.addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
             else info.addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
@@ -1954,14 +1910,6 @@ class CandidateBar(context: Context) : View(context) {
                     activateSlot(slot)
                     sendVirtualAccessibilityEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED, slotLabel(slot))
                     true
-                }
-                AccessibilityNodeInfo.ACTION_LONG_CLICK -> {
-                    if (slot.kind == KIND_SELECT && onLongPressListener != null && slot.index >= 0) {
-                        onLongPressListener?.invoke(slot.index)
-                        sendVirtualAccessibilityEvent(virtualViewId,
-                            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED, slotLabel(slot))
-                        true
-                    } else false
                 }
                 AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
                     if (a11yFocusedId != virtualViewId) {
@@ -2032,7 +1980,6 @@ class CandidateBar(context: Context) : View(context) {
             CandidateSpacing.CANDIDATE_ROW_DP + CandidateSpacing.BOTTOM_PAD_DP
 
         private const val CARET_BLINK_MS = 530L
-        private const val LONG_PRESS_MS = 380L
 
         private const val KIND_NONE = 0
         private const val KIND_SELECT = 1

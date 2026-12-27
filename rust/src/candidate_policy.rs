@@ -1,14 +1,9 @@
-//! v0.9.148：候选过滤/排序策略从 Kotlin 候选层迁入 Rust 引擎。
-//!
-//! 迁移顺序遵循“先搬纯策略、后搬依赖状态”的约束：本模块先承接
-//! CandidateFilter 的候选卫生规则（隐藏词、纯英文混入、汉字+英文伪混输），
-//! 让 Kotlin 侧只负责按键与绘制。规则与旧 Kotlin `CandidateFilter` 保持逐条等价：
-//! 1. 用户主动隐藏的词一律剔除；
-//! 2. 组字态存在中文等非 ASCII 候选时，纯 ASCII 候选一律剔除；
-//! 3. 只有纯 ASCII 候选（无任何中文候选）时，只保留与原始输入完全一致且不含撇号的英文词；
-//! 4. 汉字 + 英文/拼音混合候选（如“变小nxiao”）一律剔除。
-
-use std::collections::HashSet;
+//! 候选卫生过滤策略（纯函数）：从旧 Kotlin `CandidateFilter` 迁入 Rust 引擎。
+//! 规则：
+//! 1. 组字态存在中文等非 ASCII 候选时，纯 ASCII 候选一律剔除；
+//! 2. 只有纯 ASCII 候选（无任何中文候选）时，只保留与原始输入完全一致且不含撇号的英文词；
+//! 3. 汉字 + 英文/拼音混合候选（如“变小nxiao”）一律剔除。
+//! 候选长按「不再推荐」隐藏链路已全部退役，不再接收任何隐藏词集合。
 
 /// 就地过滤候选与来源数组；返回是否发生了删除。
 /// `words` 与 `sources` 必须等长（或 sources 为空）；过滤后保持相对顺序与逐项对齐。
@@ -16,7 +11,6 @@ pub fn filter_in_place(
     preedit: &str,
     words: &mut Vec<String>,
     sources: &mut Vec<u8>,
-    hidden_words: &HashSet<String>,
 ) -> bool {
     let n = words.len();
     if n == 0 {
@@ -24,14 +18,10 @@ pub fn filter_in_place(
     }
     let has_preedit = preedit.chars().any(|ch| ch != '\'');
     // 预扫描：与 Kotlin 旧实现一致，has_non_ascii 只看原始列表，不随删除变化。
-    let mut has_hidden = false;
     let mut has_ascii = false;
     let mut has_mixed = false;
     let mut has_non_ascii = false;
     for w in words.iter() {
-        if !hidden_words.is_empty() && hidden_words.contains(w.as_str()) {
-            has_hidden = true;
-        }
         if is_pure_ascii_word(w) {
             has_ascii = true;
         } else if !w.is_empty() {
@@ -41,7 +31,7 @@ pub fn filter_in_place(
             }
         }
     }
-    if !has_hidden && (!has_preedit || (!has_ascii && !has_mixed)) {
+    if !has_preedit || (!has_ascii && !has_mixed) {
         return false;
     }
 
@@ -50,9 +40,6 @@ pub fn filter_in_place(
     let mut write = 0usize;
     for read in 0..n {
         let w = &words[read];
-        if !hidden_words.is_empty() && hidden_words.contains(w.as_str()) {
-            continue;
-        }
         if has_preedit && is_pure_ascii_word(w) {
             if has_non_ascii {
                 continue;
@@ -138,20 +125,10 @@ mod tests {
     }
 
     #[test]
-    fn filters_hidden_words_and_keeps_source_alignment() {
-        let mut w = words(&["你好", "你好像", "你好好", "拟好"]);
-        let mut s = vec![0u8, 1, 2, 3];
-        let hidden: HashSet<String> = ["你好像".to_owned()].into();
-        assert!(filter_in_place("", &mut w, &mut s, &hidden));
-        assert_eq!(w, words(&["你好", "你好好", "拟好"]));
-        assert_eq!(s, vec![0, 2, 3]);
-    }
-
-    #[test]
     fn drops_mixed_han_ascii_candidates() {
         let mut w = words(&["变小", "变小nxiao", "边笑nxiao", "边笑"]);
         let mut s = vec![0u8, 1, 2, 3];
-        assert!(filter_in_place("bian'xiao", &mut w, &mut s, &HashSet::new()));
+        assert!(filter_in_place("bian'xiao", &mut w, &mut s));
         assert_eq!(w, words(&["变小", "边笑"]));
         assert_eq!(s, vec![0, 3]);
     }
@@ -160,7 +137,7 @@ mod tests {
     fn drops_pure_english_when_chinese_exists() {
         let mut w = words(&["你", "night", "泥", "拟"]);
         let mut s = vec![0u8, 1, 2, 3];
-        assert!(filter_in_place("ni", &mut w, &mut s, &HashSet::new()));
+        assert!(filter_in_place("ni", &mut w, &mut s));
         assert_eq!(w, words(&["你", "泥", "拟"]));
         assert_eq!(s, vec![0, 2, 3]);
     }
@@ -169,7 +146,7 @@ mod tests {
     fn drops_english_prefix_on_valid_pinyin_gao() {
         let mut w = words(&["gaol", "搞", "高", "告", "糕"]);
         let mut s = vec![0u8, 1, 2, 3, 4];
-        assert!(filter_in_place("gao", &mut w, &mut s, &HashSet::new()));
+        assert!(filter_in_place("gao", &mut w, &mut s));
         assert_eq!(w, words(&["搞", "高", "告", "糕"]));
         assert_eq!(s, vec![1, 2, 3, 4]);
     }
@@ -178,7 +155,7 @@ mod tests {
     fn keeps_exact_raw_english_only_when_no_chinese_candidate() {
         let mut w = words(&["night", "NI", "ni"]);
         let mut s = vec![0u8, 1, 2];
-        assert!(filter_in_place("ni", &mut w, &mut s, &HashSet::new()));
+        assert!(filter_in_place("ni", &mut w, &mut s));
         assert_eq!(w, words(&["NI", "ni"]));
         assert_eq!(s, vec![1, 2]);
     }
@@ -187,7 +164,7 @@ mod tests {
     fn noop_returns_false_without_allocation_order_change() {
         let mut w = words(&["你好", "拟好"]);
         let mut s = vec![0u8, 1];
-        assert!(!filter_in_place("ni'hao", &mut w, &mut s, &HashSet::new()));
+        assert!(!filter_in_place("ni'hao", &mut w, &mut s));
         assert_eq!(w, words(&["你好", "拟好"]));
         assert_eq!(s, vec![0, 1]);
     }

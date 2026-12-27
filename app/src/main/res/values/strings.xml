@@ -23,4 +23,15 @@
     <string name="about_license">词库基于白霜拼音 rime-frost（GPL-3.0）、chinese-xinhua（MIT）、ECDICT（MIT）、中国行政区划（WTFPL）等开源数据整理，并包含 CC BY-SA 4.0 语料统计的整句模型与 CC BY 4.0 搭配模型。许可证与来源说明随 APK 打包在 assets/dict/licenses 目录。</string>
     <string name="settings_slider_label">%1$s%2$s</string>
     <string name="settings_neural_rerank">神经整句重排（本地小模型，默认开启）</string>
+    <string name="clipboard_more_footer">↓ %1$s</string>
+    <string name="fallback_init_error">米兰键盘 输入法界面初始化失败\n%1$s: %2$s\n\n%3$s</string>
+    <string name="safe_mode_status">米兰键盘 v%1$s · %2$s · %3$s · %4$s</string>
+    <string name="ime_status_current">✅ 正在使用米兰键盘\n点下面的输入框就能直接试键盘。</string>
+    <string name="ime_status_enabled">⚠️ 已启用，但不是当前输入法\n当前：%1$s\n点「切换输入法」选择米兰键盘。</string>
+    <string name="ime_status_not_enabled">❌ 系统里还没有启用米兰键盘\n只有先启用，点任何输入框才会弹出这个键盘。</string>
+    <string name="ime_status_system_ok">系统已识别米兰键盘</string>
+    <string name="ime_status_system_missing">⚠️ 系统输入法列表里找不到米兰键盘（可能是安装不完整或 Android 版本不兼容）</string>
+    <string name="ime_status_template">%1$s\n\n%2$s</string>
+    <string name="settings_preview_ok">✅ 键盘视图构建成功（NativeInputView 可正常初始化）</string>
+    <string name="settings_fuzzy_all_on">模糊音全部开启（zh/z、ch/c、sh/s、n/l、f/h、r/l、un/ong 等）</string>
 </resources>

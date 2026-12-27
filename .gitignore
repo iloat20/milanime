@@ -14,6 +14,10 @@ app/src/main/assets/msime/
 
 # 本地评测临时数据、词库备份与缓存
 mtmp/
+perf/.cache/
+eval/eval_report_zh.txt
+eval/eval_report_engine_*.txt
+eval/eval_short_phrases_*.txt
 tools/lexicon/backup/
 scripts/__pycache__/
 __pycache__/

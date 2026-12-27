@@ -12,13 +12,14 @@ class LongPressCancelAndSJMappingTest {
     private val bar = File("src/main/java/com/milanime/CandidateBar.kt").readText()
     private val safe = File("src/main/java/com/milanime/SafeInputView.kt").readText()
 
-    @Test fun candidateLongPressNoLongerHidesOrPersistsWords() {
-        assertFalse("长按隐藏回调接线已移除", ime.contains("input.onCandidateLongPressListener"))
-        assertFalse("不再在长按时写入隐藏词表", ime.contains("hiddenWords.add(word)"))
-        assertFalse("不再持久化隐藏词表", ime.contains("persistHiddenWords("))
-        assertFalse("不再反序列化旧隐藏词表", ime.contains("sp.getStringSet(\"hidden_words\""))
+    @Test fun candidateLongPressHideEntireChainIsRetired() {
+        assertFalse("长按候选回调已从接口移除", File("src/main/java/com/milanime/ImeInputView.kt").readText().contains("onCandidateLongPressListener"))
+        assertFalse("候选栏不再暴露长按回调", bar.contains("onLongPressListener") || bar.contains("longPressRunnable") || bar.contains("longPressFired"))
+        assertFalse("不再写入隐藏词表", ime.contains("hiddenWords") || ime.contains("hidden_words\""))
+        assertFalse("不再向引擎同步隐藏词", File("src/main/java/com/milanime/NativeBridge.kt").readText().contains("setHiddenWords"))
         assertFalse("兜底键盘不再消费候选长按", safe.contains("onCandidateLongPressListener"))
-        assertTrue("没有长按监听时不启动长按计时，松手按普通点选", bar.contains("onLongPressListener != null"))
+        assertFalse("兜底键盘仍保留空格长按打开设置回调", !File("src/main/java/com/milanime/ImeInputView.kt").readText().contains("var onLongPressListener"))
+        assertTrue("普通候选点选路径保留", bar.contains("onSelectListener?.onSelect(targetIndex)"))
     }
 
     @Test fun collapsedAndExpandedGridShareSameDisplayIndex() {

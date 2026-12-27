@@ -118,30 +118,6 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setContextPredictions<'loc
         .resolve::<ThrowRuntimeExAndDefault>();
 }
 
-/// setHiddenWords(words: Array<String>)：同步用户「不再推荐」隐藏词集合，交由 Rust 候选策略层过滤
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milanime_NativeBridge_setHiddenWords<'local>(
-    mut unowned_env: EnvUnowned<'local>,
-    _class: JClass<'local>,
-    words: JObjectArray<'local, JString<'local>>,
-) {
-    unowned_env
-        .with_env(|env| -> JniResult<()> {
-            let len = words.len(env)?;
-            let mut list = Vec::with_capacity(len);
-            for i in 0..len {
-                let item = words.get_element(env, i)?;
-                let word = item.try_to_string(env)?;
-                if !word.is_empty() {
-                    list.push(word);
-                }
-            }
-            engine::set_hidden_words(list);
-            Ok(())
-        })
-        .resolve::<ThrowRuntimeExAndDefault>();
-}
-
 /// setCorrectionWords(preedit: String, words: Array<String>)：同步宿主异步探测到的纠错候选
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_setCorrectionWords<'local>(

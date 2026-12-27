@@ -1,5 +1,7 @@
 package com.milanime
 
+import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
@@ -29,7 +31,9 @@ internal object ImeInsetsAnimationCompat {
     private fun isQpr2(): Boolean =
         Build.VERSION.SDK_INT >= 37 && sdkIntFull >= SDK_FULL_ANDROID_17_QPR2
 
-    @android.annotation.TargetApi(Build.VERSION_CODES.R)
+    // 仅由 install() 中 API 30+ 分支调用；用 @TargetApi 局部标注并说明，不引入额外注解依赖
+    @SuppressLint("UseRequiresApi")
+    @TargetApi(Build.VERSION_CODES.R)
     private fun affectsBottomInsets(animation: WindowInsetsAnimation): Boolean {
         val mask = animation.typeMask
         return mask and (WindowInsets.Type.ime() or WindowInsets.Type.navigationBars()) != 0

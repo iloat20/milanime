@@ -39,7 +39,7 @@ object Prefs {
         prefs(ctx).getInt(KEY_BG_OPACITY, 50).coerceIn(0, 100)
 
     fun setBgOpacity(ctx: Context, v: Int) {
-        prefs(ctx).edit().putInt(KEY_BG_OPACITY, v.coerceIn(0, 100)).commit()
+        prefs(ctx).edit().putInt(KEY_BG_OPACITY, v.coerceIn(0, 100)).apply()
     }
 
     /** 高斯模糊半径（px），0 关闭，上限 150px；仅在系统支持局部窗口模糊时生效。 */
@@ -63,7 +63,7 @@ object Prefs {
         prefs(ctx).edit()
             .putInt(KEY_BLUR_PX, v.coerceIn(0, GlassSettingsPolicy.MAX_BLUR_PX))
             .remove(KEY_BLUR_DP_LEGACY)
-            .commit()
+            .apply()
     }
 
     /** 键盘面板顶部圆角开关，默认关闭（与参考截图的方底一致） */

@@ -1,7 +1,0 @@
-# v0.9.98 JVM 候选处理基准（无 Android UI；!= 真机帧时间）
-row input=nihao	cands=40	n=300	avg_us=50.7	p50_us=13	p95_us=63	p99_us=1133	max_us=2484	alloc_bytes_per_op=3656
-repeat_apply_skip input=nihao	raw_cands=40	n=1000	avg_us=5.27	p50_us=0	p95_us=5	p99_us=7	max_us=2173	alloc_bytes_per_op=10	digest=-7039726689227489633
-row input=zhonggou	cands=40	n=300	avg_us=9.0	p50_us=5	p95_us=6	p99_us=20	max_us=1094	alloc_bytes_per_op=3816
-repeat_apply_skip input=zhonggou	raw_cands=40	n=1000	avg_us=0.06	p50_us=0	p95_us=0	p99_us=0	max_us=22	alloc_bytes_per_op=0	digest=-4232426090733550307
-row input=zhegeshoujibanbendetiyanfeichangliuchang	cands=40	n=300	avg_us=38.8	p50_us=12	p95_us=27	p99_us=917	max_us=2622	alloc_bytes_per_op=4018
-repeat_apply_skip input=zhegeshoujibanbendetiyanfeichangliuchang	raw_cands=40	n=1000	avg_us=4.69	p50_us=1	p95_us=1	p99_us=2	max_us=2461	alloc_bytes_per_op=0	digest=-2687898265559884137

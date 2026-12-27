@@ -414,8 +414,6 @@ thread_local! {
     static FUZZY_ENABLED: Cell<bool> = const { Cell::new(true) };
     /// 是否启用拼音自动纠错（相邻键误触/字母颠倒/漏打多打）；设置页可关闭。
     static AUTOCORRECT_ENABLED: Cell<bool> = const { Cell::new(true) };
-    /// 宿主同步的「不再推荐」隐藏词集合；过滤策略已从 Kotlin 候选层迁入 Rust。
-    static HIDDEN_WORDS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// 宿主同步的本机上下文预测候选（LocalPredictor 的上一词→下一词排序提示），供 Rust CandidateRanker 使用。
     static CONTEXT_PREDICTIONS: RefCell<Vec<String>> = RefCell::new(Vec::new());
     /// 宿主异步纠错探测结果（preedit → 纠错词列表）；只在 preedit 与当前快照一致时合并。
@@ -2605,15 +2603,11 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
         usage_cache,
         ..
     } = engine;
-    HIDDEN_WORDS.with(|hidden| {
-        let hidden = hidden.borrow();
-        crate::candidate_policy::filter_in_place(
-            snap.preedit.as_str(),
-            &mut snap.candidates,
-            &mut snap.sources,
-            &hidden,
-        );
-    });
+    crate::candidate_policy::filter_in_place(
+        snap.preedit.as_str(),
+        &mut snap.candidates,
+        &mut snap.sources,
+    );
     // 组字态：Ranker + 来源配额 → 纠错合并 → 已上屏记忆提升，顺序与旧产品管线
     // `filter → ranker+quota → 纠错合并 → 记忆提升` 保持一致。
     if snap.composing {
@@ -2657,18 +2651,14 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                         .iter()
                         .map(|w| lookup_snapshot_weight(snapshot_weights, w))
                         .collect();
-                    HIDDEN_WORDS.with(|hidden| {
-                        let hidden = hidden.borrow();
-                        crate::typed_history::promote_in_place_with_weights(
-                            preedit.as_str(),
-                            &mut snap.candidates,
-                            &mut snap.sources,
-                            &mut aligned_weights,
-                            &history,
-                            &hidden,
-                            synth_phrases,
-                        );
-                    });
+                    crate::typed_history::promote_in_place_with_weights(
+                        preedit.as_str(),
+                        &mut snap.candidates,
+                        &mut snap.sources,
+                        &mut aligned_weights,
+                        &history,
+                        synth_phrases,
+                    );
                 }
             });
         }
@@ -3484,29 +3474,6 @@ pub fn is_prediction() -> bool {
 pub fn set_context_predictions(words: Vec<String>) {
     let next: Vec<String> = words.into_iter().filter(|w| !w.is_empty()).collect();
     let changed = CONTEXT_PREDICTIONS.with(|cell| {
-        let mut cur = cell.borrow_mut();
-        if *cur == next {
-            false
-        } else {
-            *cur = next;
-            true
-        }
-    });
-    if changed {
-        ENGINE.with(|cell| {
-            if let Some(engine) = cell.borrow_mut().as_mut() {
-                engine.snapshot_valid = false;
-                engine.sentence_pending = false;
-            }
-        });
-    }
-}
-
-/// setHiddenWords(words)：同步用户的「不再推荐」隐藏词集合（v0.9.148 迁入 Rust 候选策略层）。
-/// 集合变化时作废当前展示快照，保证下次刷新重新生成候选并应用新的过滤规则。
-pub fn set_hidden_words(words: Vec<String>) {
-    let next: HashSet<String> = words.into_iter().filter(|w| !w.is_empty()).collect();
-    let changed = HIDDEN_WORDS.with(|cell| {
         let mut cur = cell.borrow_mut();
         if *cur == next {
             false

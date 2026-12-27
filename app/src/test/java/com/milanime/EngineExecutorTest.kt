@@ -10,7 +10,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 有界队列/背压不变量：引擎命令绝不丢弃、严格 FIFO、绝不在调用线程执行；模型队列满直接拒绝。 */
+/** 有界队列不变量：队列满短时等待后超时拒绝、释放后照常入队、严格 FIFO、绝不在调用线程执行；模型队列满直接拒绝。 */
 class EngineExecutorTest {
     @Test fun engineQueueIsBoundedWithBackpressureAndPreservesFifoOnEngineThread() {
         val executor = EngineExecutor.newEngineExecutor("test-engine")
@@ -50,6 +50,41 @@ class EngineExecutorTest {
         assertTrue("释放空位后提交方应返回", !submitter.isAlive)
         assertTrue("引擎任务只能在引擎线程执行", !wrongThread.get())
         assertEquals("FIFO 顺序不得改变", (1..EngineExecutor.ENGINE_QUEUE_CAPACITY + 1).toList(), order.toList())
+        executor.shutdownNow()
+    }
+
+    @Test fun engineQueueRejectsAfterTimeoutAndAcceptsAgainOnceSpaceFrees() {
+        val executor = EngineExecutor.newEngineExecutor("test-timeout-engine")
+        val blocker = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        executor.execute {
+            started.countDown()
+            blocker.await(5, TimeUnit.SECONDS)
+        }
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        repeat(EngineExecutor.ENGINE_QUEUE_CAPACITY) { executor.execute {} }
+
+        val startNs = System.nanoTime()
+        try {
+            executor.execute {}
+            fail("队列满且等待超时后应放弃提交，不得无限阻塞或降级到调用线程")
+        } catch (_: RejectedExecutionException) {
+            // expected
+        }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+        assertTrue("超时等待应符合配置上限（实际 ${elapsedMs}ms）", elapsedMs >= EngineExecutor.ENGINE_ENQUEUE_TIMEOUT_MS - 20)
+        assertTrue("超时后应立即返回（实际 ${elapsedMs}ms）", elapsedMs < EngineExecutor.ENGINE_ENQUEUE_TIMEOUT_MS + 1500)
+
+        // 释放阻塞任务后引擎仍可继续接受并执行新任务
+        blocker.countDown()
+        val afterTimeout = CountDownLatch(1)
+        val ranOnEngineThread = AtomicBoolean(false)
+        executor.execute {
+            ranOnEngineThread.set(Thread.currentThread().name == "test-timeout-engine")
+            afterTimeout.countDown()
+        }
+        assertTrue("超时放弃后引擎仍应可用", afterTimeout.await(10, TimeUnit.SECONDS))
+        assertTrue("后续任务必须在引擎线程执行", ranOnEngineThread.get())
         executor.shutdownNow()
     }
 

@@ -15,8 +15,9 @@ import java.security.MessageDigest
 /**
  * 词典安装器：把 assets/dict 下的运行时文件首次拷贝到 filesDir/dict，之后直接复用。
  *
- * 完成判定：filesDir/dict/.ready 文件内容等于 DATA_VERSION，且全部运行时资产的大小与
- * SHA-256 与内置清单一致。这样只有首次启动（或换数据版本/资产损坏后）才会拷贝，二次启动零拷贝。
+ * 完成判定（启动热路径）：filesDir/dict/.ready 内容等于 DATA_VERSION、全部运行时资产精确大小一致、
+ * 拼音索引长度与魔数正确（[isInstalledFast]）。不再在每次启动时对约 53 MB 资产做全量 SHA-256。
+ * 安装/重装流程内仍逐文件流式比对 SHA-256，并在落盘后全量复核一次；全量 [verifyInstalled] 仅供显式校验。
  *
  * 健壮性：
  * - 每个文件先写 .tmp，flush + fsync 落盘后再原子替换目标文件，避免断电/闪退留下半截词典；
@@ -46,8 +47,8 @@ object DictInstaller {
 
     /**
      * 拼音词典（msime-pinyin.qj）的格式与体积指纹：青简 `.qj` Dictionary v1（19,208,188 B，零拷贝 mmap；slot 为定点对数概率）。
-     * isInstalled 会核对精确长度、魔数与 SHA-256，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
-     * 旧代次索引副本或实验格式索引）时跳过重装——旧 Rust 读端与新索引不匹配会导致单键候选为空。
+     * 安装/重装与完整校验会核对精确长度、魔数与 SHA-256，避免 DATA_VERSION 相同但内容已被替换（例如设备上残留的
+     * 旧代次索引副本或实验格式索引）时跳过重装——旧 Rust 读端与新索引不匹配会导致单键候选为空；启动轻量校验只核对长度/魔数。
      * 换索引资产时必须同步更新 [DATA_VERSION] 与本常量。
      */
     private const val PINYIN_INDEX_FILE = "msime-pinyin.qj"
@@ -87,10 +88,10 @@ object DictInstaller {
     fun targetDir(context: Context): File = File(context.filesDir, ASSET_DIR)
 
     /**
-     * 完整校验：.ready 版本匹配 + 全部运行时资产精确大小与 SHA-256。
-     * 需要读取约 40 MB 文件，只能在后台线程调用。
+     * 完整校验（约 53 MB 全量 SHA-256）：.ready 版本匹配 + 全部运行时资产精确大小与 SHA-256。
+     * 仅供显式完整性检查/诊断使用，禁止放入启动热路径；需要读取约 53 MB 文件，只能在后台线程调用。
      */
-    fun isInstalled(context: Context): Boolean {
+    fun verifyInstalled(context: Context): Boolean {
         val dir = targetDir(context)
         if (!isMarkerCurrent(dir)) return false
         if (!hasExpectedSizes(dir, RUNTIME_FINGERPRINTS)) return false
@@ -103,8 +104,8 @@ object DictInstaller {
     }
 
     /**
-     * 轻量校验（可在主线程调用）：版本标记 + 精确文件大小 + 拼音索引魔数，不做全量哈希。
-     * 仅用于设置页状态展示；引擎启动/重置路径仍必须调用完整 [isInstalled]。
+     * 轻量校验（可在主线程调用，毫秒级）：版本标记 + 精确文件大小 + 拼音索引魔数，不做全量哈希。
+     * 用于引擎启动、设置页状态展示与独立重置路径；资产内容完整性由安装期 SHA-256 保证。
      */
     fun isInstalledFast(context: Context): Boolean {
         val dir = targetDir(context)

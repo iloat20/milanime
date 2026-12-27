@@ -5,7 +5,7 @@
 
 use crate::candidate_ranker::{DYNAMIC, layer_of};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// 与 Kotlin `TypedHistory.normalizeKey` 等价：trim + 小写；已是规范小写且无首尾空白时零分配。
 pub fn normalize_key(preedit: &str) -> Cow<'_, str> {
@@ -57,9 +57,9 @@ fn is_pure_initial_preedit(preedit: &str) -> bool {
 }
 
 /// 对应 Kotlin `TypedHistory.isPromotable`：
-/// 记忆词非空且未隐藏；非纯 ASCII 直接允许；纯 ASCII 必须与去掉撇号的 preedit 忽略大小写一致。
-pub fn is_promotable(preedit: &str, remembered: &str, hidden: &HashSet<String>) -> bool {
-    if remembered.is_empty() || hidden.contains(remembered) {
+/// 记忆词非空；非纯 ASCII 直接允许；纯 ASCII 必须与去掉撇号的 preedit 忽略大小写一致。
+pub fn is_promotable(preedit: &str, remembered: &str) -> bool {
+    if remembered.is_empty() {
         return false;
     }
     if !is_pure_ascii(remembered) {
@@ -79,7 +79,6 @@ pub fn promote_in_place_with_weights(
     sources: &mut Vec<u8>,
     weights: &mut Vec<i64>,
     history: &HashMap<String, String>,
-    hidden: &HashSet<String>,
     synth_phrases: &mut Vec<String>,
 ) -> bool {
     if preedit.is_empty() || words.is_empty() {
@@ -88,7 +87,7 @@ pub fn promote_in_place_with_weights(
     let Some(remembered) = lookup(history, preedit) else {
         return false;
     };
-    if !is_promotable(preedit, remembered, hidden) {
+    if !is_promotable(preedit, remembered) {
         return false;
     }
     let n = words.len();
@@ -160,11 +159,10 @@ pub fn promote_in_place(
     words: &mut Vec<String>,
     sources: &mut Vec<u8>,
     history: &HashMap<String, String>,
-    hidden: &HashSet<String>,
     synth_phrases: &mut Vec<String>,
 ) -> bool {
     let mut weights = vec![0i64; words.len()];
-    promote_in_place_with_weights(preedit, words, sources, &mut weights, history, hidden, synth_phrases)
+    promote_in_place_with_weights(preedit, words, sources, &mut weights, history, synth_phrases)
 }
 
 #[cfg(test)]
@@ -201,41 +199,36 @@ mod tests {
 
     #[test]
     fn promotable_rules() {
-        let hidden = HashSet::new();
-        assert!(is_promotable("nihao", "拟好", &hidden));
-        assert!(is_promotable("ni'hao", "你好", &hidden)); // 非纯 ASCII 词（汉字）允许
-        assert!(!is_promotable("nih'kao", "nihao", &hidden)); // 纯 ASCII 词必须等于去撇号 raw
-        assert!(is_promotable("nihao", "nihao", &hidden));
-        assert!(is_promotable("ni'hao", "NIHAO", &hidden));
-        let hidden: HashSet<String> = ["拟好".to_owned()].into_iter().collect();
-        assert!(!is_promotable("nihao", "拟好", &hidden));
-        assert!(!is_promotable("nihao", "", &hidden));
+        assert!(is_promotable("nihao", "拟好"));
+        assert!(is_promotable("ni'hao", "你好")); // 非纯 ASCII 词（汉字）允许
+        assert!(!is_promotable("nih'kao", "nihao")); // 纯 ASCII 词必须等于去撇号 raw
+        assert!(is_promotable("nihao", "nihao"));
+        assert!(is_promotable("ni'hao", "NIHAO"));
+        assert!(!is_promotable("nihao", ""));
     }
 
     #[test]
     fn promotes_existing_word_preserving_source_and_dedup() {
         let h = history(&[("nihao", "拟好")]);
-        let hidden = HashSet::new();
         let mut words = s(&["你好", "拟好", "你好像"]);
         let mut sources = vec![EXACT, EXACT, EXACT];
         let mut synth = Vec::new();
-        assert!(promote_in_place("nihao", &mut words, &mut sources, &h, &hidden, &mut synth));
+        assert!(promote_in_place("nihao", &mut words, &mut sources, &h, &mut synth));
         assert_eq!(words, s(&["拟好", "你好", "你好像"]));
         assert_eq!(sources, vec![EXACT, EXACT, EXACT]);
         assert!(synth.is_empty());
         // 已在首位：无改动
-        assert!(!promote_in_place("nihao", &mut words, &mut sources, &h, &hidden, &mut synth));
+        assert!(!promote_in_place("nihao", &mut words, &mut sources, &h, &mut synth));
     }
 
     #[test]
     fn missing_remembered_is_inserted_as_synthetic_front() {
         let h = history(&[("yice", "一坡测")]);
-        let hidden = HashSet::new();
         // 与 Kotlin TypedHistory.promote 一致：idx < 0 时补成合成候选（来源 DYNAMIC）置顶
         let mut words = s(&["一次", "预测"]);
         let mut sources = vec![EXACT, EXACT];
         let mut synth = Vec::new();
-        assert!(promote_in_place("yice", &mut words, &mut sources, &h, &hidden, &mut synth));
+        assert!(promote_in_place("yice", &mut words, &mut sources, &h, &mut synth));
         assert_eq!(words, s(&["一坡测", "一次", "预测"]));
         assert_eq!(sources, vec![DYNAMIC, EXACT, EXACT]);
         assert_eq!(synth, s(&["一坡测"]));
@@ -244,20 +237,18 @@ mod tests {
     #[test]
     fn promoted_lower_layer_existing_skips_higher_layer() {
         let h = history(&[("ce", "测")]);
-        let hidden = HashSet::new();
         let mut words = s(&["次", "测"]);
         let mut sources = vec![EXACT, CORRECTION];
         let mut synth = Vec::new();
-        assert!(!promote_in_place("ce", &mut words, &mut sources, &h, &hidden, &mut synth));
+        assert!(!promote_in_place("ce", &mut words, &mut sources, &h, &mut synth));
     }
     #[test]
     fn pure_initial_does_not_insert_missing_remembered_phrase() {
         let h = history(&[("h'h'x'x", "和回学校")]);
-        let hidden = HashSet::new();
         let mut words = s(&["好好学习", "好好休息"]);
         let mut sources = vec![JIANPIN, JIANPIN];
         let mut synth = Vec::new();
-        assert!(!promote_in_place("h'h'x'x", &mut words, &mut sources, &h, &hidden, &mut synth));
+        assert!(!promote_in_place("h'h'x'x", &mut words, &mut sources, &h, &mut synth));
         assert_eq!(words, s(&["好好学习", "好好休息"]));
         assert!(synth.is_empty());
         // 普通全拼仍保持记忆词置顶能力（由现有用例覆盖）。

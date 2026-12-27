@@ -51,7 +51,7 @@ if grep -q "ViewTreeObserver.WindowInsetsAnimationListener" app/src/main/java/co
 else
   bad "缺少 Android 17 QPR2 Insets 动画接入"
 fi
-if grep -q "supportsInlineSuggestions" app/src/main/res/xml/method.xml && \
+if grep -q "supportsInlineSuggestions" app/src/main/res/xml-v30/method.xml && \
    grep -q "onCreateInlineSuggestionsRequest" app/src/main/java/com/milanime/ImeService.kt && \
    grep -q "onInlineSuggestionsResponse" app/src/main/java/com/milanime/ImeService.kt && \
    grep -q "InlineSuggestionCompat" app/src/main/java/com/milanime/InlineSuggestionCompat.kt; then

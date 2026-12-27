@@ -371,14 +371,13 @@ class CandidateSpacingTest {
 
     @Test fun swipeGestureDecisionAndNoSelectionOnUp() {
         // 候选 > 可见槽位 + 横向位移 > 纵向 → 进入横滑
-        assertTrue(CandidateSpacing.shouldBeginRowSwipe(false, true, false, 10, 5, 20f, 5f))
+        assertTrue(CandidateSpacing.shouldBeginRowSwipe(false, true, 10, 5, 20f, 5f))
         // 候选 ≤ 可见槽位 → 不横滑
-        assertFalse(CandidateSpacing.shouldBeginRowSwipe(false, true, false, 5, 5, 20f, 5f))
-        // 展开态不横滑；长按已触发保留滑选；按在箭头等非候选上不横滑；纵向为主不横滑
-        assertFalse(CandidateSpacing.shouldBeginRowSwipe(true, true, false, 10, 5, 20f, 5f))
-        assertFalse(CandidateSpacing.shouldBeginRowSwipe(false, true, true, 10, 5, 20f, 5f))
-        assertFalse(CandidateSpacing.shouldBeginRowSwipe(false, false, false, 10, 5, 20f, 5f))
-        assertFalse(CandidateSpacing.shouldBeginRowSwipe(false, true, false, 10, 5, 5f, 20f))
+        assertFalse(CandidateSpacing.shouldBeginRowSwipe(false, true, 5, 5, 20f, 5f))
+        // 展开态不横滑；按在箭头等非候选上不横滑；纵向为主不横滑
+        assertFalse(CandidateSpacing.shouldBeginRowSwipe(true, true, 10, 5, 20f, 5f))
+        assertFalse(CandidateSpacing.shouldBeginRowSwipe(false, false, 10, 5, 20f, 5f))
+        assertFalse(CandidateSpacing.shouldBeginRowSwipe(false, true, 10, 5, 5f, 20f))
         // 横滑手势抬手不触发选词上屏
         assertTrue(CandidateSpacing.swipeSuppressesSelection(true))
         assertFalse(CandidateSpacing.swipeSuppressesSelection(false))
@@ -389,13 +388,13 @@ class CandidateSpacingTest {
         val start = CandidateSpacing.ROW_SWIPE_START_DP * 3f
         assertTrue(start <= 24f)
         assertFalse("轻微抖动不算横滑",
-            CandidateSpacing.shouldBeginRowSwipe(false, true, false, 80, 5, 7.5f * 3f, 7f * 3f, swipeSlopPx = CandidateSpacing.ROW_SWIPE_START_DP * 3f))
+            CandidateSpacing.shouldBeginRowSwipe(false, true, 80, 5, 7.5f * 3f, 7f * 3f, swipeSlopPx = CandidateSpacing.ROW_SWIPE_START_DP * 3f))
         assertTrue("超过 8dp 水平位移即进入横滑",
-            CandidateSpacing.shouldBeginRowSwipe(false, true, false, 80, 5, 20f * 3f, 1f * 3f, swipeSlopPx = CandidateSpacing.ROW_SWIPE_START_DP * 3f))
+            CandidateSpacing.shouldBeginRowSwipe(false, true, 80, 5, 20f * 3f, 1f * 3f, swipeSlopPx = CandidateSpacing.ROW_SWIPE_START_DP * 3f))
         assertTrue("横向略占优的斜滑也触发",
-            CandidateSpacing.shouldBeginRowSwipe(false, true, false, 80, 5, 30f * 3f, 25f * 3f, swipeSlopPx = CandidateSpacing.ROW_SWIPE_START_DP * 3f))
+            CandidateSpacing.shouldBeginRowSwipe(false, true, 80, 5, 30f * 3f, 25f * 3f, swipeSlopPx = CandidateSpacing.ROW_SWIPE_START_DP * 3f))
         assertFalse("纵向为主不触发",
-            CandidateSpacing.shouldBeginRowSwipe(false, true, false, 80, 5, 25f * 3f, 30f * 3f, swipeSlopPx = CandidateSpacing.ROW_SWIPE_START_DP * 3f))
+            CandidateSpacing.shouldBeginRowSwipe(false, true, 80, 5, 25f * 3f, 30f * 3f, swipeSlopPx = CandidateSpacing.ROW_SWIPE_START_DP * 3f))
     }
 
     @Test fun windowGlobalIndexAddsRowOffsetForHitAfterSwipe() {
@@ -573,8 +572,8 @@ class CandidateSpacingTest {
     }
 
     @Test fun rowSwipeTriggersAt8dpAndSlightDiagonal() {
-        assertTrue(CandidateSpacing.shouldBeginRowSwipe(false, true, false, 10, 8, 24f, 20f, 24f))
-        assertFalse("上滑纵向为主不进入横滑", CandidateSpacing.shouldBeginRowSwipe(false, true, false, 10, 8, 24f, 30f, 24f))
+        assertTrue(CandidateSpacing.shouldBeginRowSwipe(false, true, 10, 8, 24f, 20f, 24f))
+        assertFalse("上滑纵向为主不进入横滑", CandidateSpacing.shouldBeginRowSwipe(false, true, 10, 8, 24f, 30f, 24f))
         assertEquals(8f, CandidateSpacing.ROW_SWIPE_START_DP, 0.001f)
     }
     @Test fun predictionAndComposingShareSameRigidSpacing() {
@@ -898,7 +897,7 @@ class CandidateSpacingTest {
         val slots = CandidateSpacing.predictionSlotCount(widths, usable, gap, 8)
         assertTrue("联想可见槽位数应小于总数", slots in 1..7)
         assertTrue("联想态有更多候选时必须允许横滑",
-            CandidateSpacing.shouldBeginRowSwipe(false, true, false, widths.size, slots, 28f, 5f, 28f))
+            CandidateSpacing.shouldBeginRowSwipe(false, true, widths.size, slots, 28f, 5f, 28f))
         // 旧 bug：predictionSlots 忽略 rowOffset，永远从候选 0 起画；修复后 offset=slots 应真实换到后续联想词，
         // 且每个槽仍以 leftBase 起排、点选 index 是全局候选下标（映射不串位）。
         val shifted = CandidateSpacing.predictionWindowSlots(widths, slots, slots, leftBase, rightLimit, gap, dragging = false)

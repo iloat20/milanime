@@ -139,7 +139,7 @@ class SafeInputView(context: Context) : ImeInputView(context) {
         val engine = if (NativeBridge.isLoaded) "native已载" else "native未载"
         val mode = "安全兜底模式"
         val stage = runCatching { CrashJournal.stageLine(context) }.getOrDefault("")
-        statusBar.text = "米兰键盘 v${appVersion()} · $mode · $engine · $stage"
+        statusBar.text = context.getString(R.string.safe_mode_status, appVersion(), mode, engine, stage)
     }
 
     // ---------------- 候选栏 ----------------
