@@ -1,5 +1,7 @@
 //! 诊断/AB 评测：走生产同一全局引擎路径（含 mixed_candidates、第一页 4 行、msime-rerank 重排开关），
-//! 用于对比 rerank on/off 与定位失败样例。参数：<dict_dir> <dataset> <report> <rerank:on|off> [detail:1]
+//! 用于对比 rerank on/off 与定位失败样例。参数：<dict_dir> <dataset> <report> <rerank:on|off> [detail:1] [idle:1]
+//! 传 idle=1 时在最后一次按键后按真机防抖/轮询调用 poll_rescoring()，统计停顿后整句重排的最终候选；
+//! 不传时统计最后一次按键的即时快照（快速回归基线）。
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -10,6 +12,7 @@ fn main() {
     let report_path = args.get(3).expect("report");
     let rerank_on = args.get(4).map(|s| s != "off").unwrap_or(true);
     let detail = args.get(5).map(|s| s == "1").unwrap_or(false);
+    let idle = args.get(6).map(|s| s == "1").unwrap_or(false);
     let text = std::fs::read_to_string(dataset).expect("read dataset");
     let mut cases = Vec::new();
     for raw in text.lines() {
@@ -40,6 +43,19 @@ fn main() {
             snap = milanime::engine::push_key_snapshot(&c.to_string());
         }
         lat.push(t0.elapsed().as_secs_f64() * 1000.0);
+        if idle {
+            // 与 Android 宿主相同：按键后等待 80ms 防抖，再以 20ms 轮询 poll_rescoring()。
+            std::thread::sleep(std::time::Duration::from_millis(85));
+            let deadline = Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let status = milanime::engine::poll_rescoring();
+                if status == 1 || status == -1 || Instant::now() >= deadline {
+                    snap = milanime::engine::snapshot();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
         let words: Vec<String> = snap.candidates.iter().take(8).cloned().collect();
         let hit = |n: usize| words.iter().take(n).any(|w| exp.iter().any(|e| e == w));
         let h1 = hit(1); let h5 = hit(5); let h8 = hit(8);
