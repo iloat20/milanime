@@ -33,7 +33,6 @@
 冗余存储	rong yu cun chu	4000	qwen-v11
 写回策略	xie hui ce lve	4000	qwen-v11
 写时分配	xie shi fen pei	4000	qwen-v11
-冬季用电	dong ji yong dian	4000	qwen-v11
 函数计算	han shu ji suan	4000	qwen-v11
 分区容错	fen qu rong cuo	4000	qwen-v11
 分块策略	fen kuai ce lve	4000	qwen-v11
@@ -47,7 +46,6 @@
 刷新令牌	shua xin ling pai	4000	qwen-v11
 前缀微调	qian zhui wei diao	4000	qwen-v11
 前缀编码	qian zhui bian ma	4000	qwen-v11
-办理值机	ban li zhi ji	4000	qwen-v11
 动态检测	dong tai jian ce	4000	qwen-v11
 半监督	ban jian du	4000	qwen-v11
 协议握手	xie yi wo shou	4000	qwen-v11
@@ -125,7 +123,6 @@
 嵌入模型	qian ru mo xing	4000	qwen-v11
 差分隐私	cha fen yin si	4000	qwen-v11
 布隆过滤	bu long guo lv	4000	qwen-v11
-带件外套	dai jian wai tao	4000	qwen-v11
 带宽估计	dai kuan gu ji	4000	qwen-v11
 序列推荐	xu lie tui jian	4000	qwen-v11
 延迟反馈	yan chi fan kui	4000	qwen-v11
@@ -137,7 +134,6 @@
 心跳保活	xin tiao bao huo	4000	qwen-v11
 快速重传	kuai su zhong chuan	4000	qwen-v11
 意图识别	yi tu shi bie	4000	qwen-v11
-慢请求	man qing qiu	4000	qwen-v11
 成员推断	cheng yuan tui duan	4000	qwen-v11
 成本优化	cheng ben you hua	4000	qwen-v11
 批流一体	pi liu yi ti	4000	qwen-v11
@@ -159,7 +155,6 @@
 提示工程	ti shi gong cheng	4000	qwen-v11
 提示微调	ti shi wei diao	4000	qwen-v11
 提示注入	ti shi zhu ru	4000	qwen-v11
-改走	gai zou	4000	qwen-v11
 故障复盘	gu zhang fu pan	4000	qwen-v11
 故障定位	gu zhang ding wei	4000	qwen-v11
 故障演练	gu zhang yan lian	4000	qwen-v11
@@ -210,7 +205,6 @@
 模型加速	mo xing jia su	4000	qwen-v11
 模型发布	mo xing fa bu	4000	qwen-v11
 模型合并	mo xing he bing	4000	qwen-v11
-模型安全	mo xing an quan	4000	qwen-v11
 模型推理	mo xing tui li	4000	qwen-v11
 模型更新	mo xing geng xin	4000	qwen-v11
 模型检测	mo xing jian ce	4000	qwen-v11
@@ -265,8 +259,6 @@
 竞态条件	jing tai tiao jian	4000	qwen-v11
 端边云	duan bian yun	4000	qwen-v11
 符号执行	fu hao zhi xing	4000	qwen-v11
-算力网络	suan li wang luo	4000	qwen-v11
-算力调度	suan li diao du	4000	qwen-v11
 算术编码	suan shu bian ma	4000	qwen-v11
 粗排精排	cu pai jing pai	4000	qwen-v11
 索引更新	suo yin geng xin	4000	qwen-v11

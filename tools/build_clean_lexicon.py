@@ -41,15 +41,17 @@ try:
     from lexicon_clean import (
         Row, SourceRow, SourceLock, TsvSource, CalibratedSource, CalibratedRow,
         WeightOverrideSource, WeightOverrideRow,
-        load_base_rows, load_calibrated_sources, load_level1, load_source_lock, load_stoplist, load_syllables,
-        load_tsv_sources, load_weight_overrides, normalize_word, is_stopped, strip_tone, project_auto_weight,
+        HotwordBatch, load_base_rows, load_calibrated_sources, load_hotword_batches, load_level1,
+        load_source_lock, load_stoplist, load_syllables, load_tsv_sources, load_weight_overrides,
+        normalize_word, is_stopped, strip_tone, project_auto_weight,
     )
 except ImportError:  # package-style import from repo root
     from tools.lexicon_clean import (
         Row, SourceRow, SourceLock, TsvSource, CalibratedSource, CalibratedRow,
         WeightOverrideSource, WeightOverrideRow,
-        load_base_rows, load_calibrated_sources, load_level1, load_source_lock, load_stoplist, load_syllables,
-        load_tsv_sources, load_weight_overrides, normalize_word, is_stopped, strip_tone, project_auto_weight,
+        HotwordBatch, load_base_rows, load_calibrated_sources, load_hotword_batches, load_level1,
+        load_source_lock, load_stoplist, load_syllables, load_tsv_sources, load_weight_overrides,
+        normalize_word, is_stopped, strip_tone, project_auto_weight,
     )
 
 CORE_MIN = 100_000
@@ -57,6 +59,13 @@ EXTENDED_MAX = 50_000
 SINGLE_BASE = 500_000
 MAX_WEIGHT = 9_000_000
 PROJECT_WEIGHT_CAP = 400_000
+# 白霜「知乎热榜缺词」weight=0 热词的构建期保守策略：
+# - 噪声阈值：wordfreq zh zipf < 2.0 的词条不进入运行时词库；
+# - 权重上限：首版先封顶 2000，避免 短会/小活 之类未经评测验证的映射压过常用词；
+# - 同音首词保护：同键既有非热词 Top1 权重 >=200 时，热词最多为其次 90%。
+HOTWORD_MIN_ZIPF = 2.0
+HOTWORD_MAX_WEIGHT = 2000
+HOTWORD_TOP1_PROTECT_MIN = 200
 
 # 项目词与基础库同词但读音不同（多音字）时，仅保留基础库中达到最低有效权重的
 # 另一个读音，避免像「美的 mei'de」这样的常用读音被品牌词条覆盖；低权噪声读音
@@ -390,6 +399,32 @@ def build_clean_rows(
         add_evidence(key, norm, scale.weight_to_zipf(raw_weight), CALIBRATED_PRECISION)
         bump("calibrated_rows_kept")
 
+    # 白霜热词：来源为基线库 hotword_batches（由 build_rime_frost_base.py 按
+    # others.dict.yaml 注释批次解析），不再依赖外部日期 TSV。权重由 wordfreq zh
+    # 经统一参考尺度映射并施加上限/噪声阈值；最终合并后再做同音首词保护。
+    hotword_pairs: set[tuple[str, str]] = set()
+    for hb in load_hotword_batches(lock.base_db):
+        bump("hotword_rows_input")
+        norm = normalize_word(hb.word)
+        if not norm or not (2 <= len(norm) <= 4):
+            bump("hotword_invalid_skipped")
+            continue
+        if is_stopped(norm, stop_rules):
+            bump("hotword_stop_skipped")
+            continue
+        key = hb.key or pinyin_key_for(norm, None, hb.pinyin, overrides, syllables)
+        if not key or not _project_pinyin_matches(norm, key):
+            bump("hotword_rejected_pinyin")
+            continue
+        z = _zipf(norm)
+        if z < HOTWORD_MIN_ZIPF:
+            bump("hotword_noise_skipped")
+            continue
+        weight = max(1, min(HOTWORD_MAX_WEIGHT, scale.zipf_to_weight(z)))
+        add_evidence(key, norm, scale.weight_to_zipf(weight), CALIBRATED_PRECISION)
+        hotword_pairs.add((key, norm))
+        bump("hotword_rows_kept")
+
     # 人工同音/词频校准表语义是“权重下限（只抬不降）”。先把所有概率型来源在统一参考
     # 尺度池化，再把人工下限作为截断约束（MAP under lower-bound）：只抬到下限，不会
     # 像精确观测那样把高于下限的有效先验拉低（如 混沌工程 类别先验 32k vs 旧下限 3k）。
@@ -480,6 +515,40 @@ def build_clean_rows(
         else:
             bump("weight_override_noop")
 
+    # 白霜热词同键 Top1 保护（在人工 override 之后执行，确保最终结果生效）：
+    # 只补缺词，不抢占既有非热词首选；既有 Top1 权重 <200 视为长尾弱词允许替代，
+    # >=200 则把热词压到既有 Top1 的 90% 以下（防止「家师」压过「驾驶」）。
+    non_hotword_top: dict[str, int] = {}
+    for (key, _word), w in result.items():
+        if (key, _word) in hotword_pairs:
+            continue
+        prev = non_hotword_top.get(key)
+        if prev is None or w > prev:
+            non_hotword_top[key] = w
+    hotword_capped = 0
+    for pair in hotword_pairs:
+        if pair not in result:
+            continue
+        key, _word = pair
+        top = non_hotword_top.get(key, 0)
+        # 既有候选权重 <200 视为长尾弱词，允许热词补缺后成为首选（剪卡/落袋/马血等既有热词）；
+        # >=200 视为有既有排序价值的词，热词不得抢占其 Top1（如 驾驶 3806 vs 家师、小伙 1305 vs 小活）。
+        if top < HOTWORD_TOP1_PROTECT_MIN:
+            continue
+        cap = max(1, top * 9 // 10)
+        if result[pair] > cap:
+            result[pair] = cap
+            hotword_capped += 1
+    hotword_ceiling_capped = 0
+    for pair in hotword_pairs:
+        if pair in result and result[pair] > HOTWORD_MAX_WEIGHT:
+            result[pair] = HOTWORD_MAX_WEIGHT
+            hotword_ceiling_capped += 1
+    if hotword_capped:
+        stats["hotword_capped"] = hotword_capped
+    if hotword_ceiling_capped:
+        stats["hotword_ceiling_capped"] = hotword_ceiling_capped
+
     rows = [Row(key, _jp_of(key), word, weight) for (key, word), weight in result.items()]
     rows.sort(key=lambda r: (r.value, r.key))
     return rows
@@ -531,6 +600,7 @@ def write_full_db(
     quick_parases: Sequence[tuple[str, str, int]],
     out_path: Path,
     data_revision: str,
+    hotword_batches: Sequence[HotwordBatch] | None = None,
 ) -> None:
     out_path = Path(out_path)
     if out_path.exists():
@@ -548,6 +618,20 @@ def write_full_db(
             ("data_revision", data_revision), ("format_version", "1"),
         ])
         con.executemany("INSERT INTO quick_parases VALUES (?,?,?)", list(quick_parases))
+        if hotword_batches is not None:
+            con.execute(
+                "CREATE TABLE hotword_batches ("
+                "batch_date TEXT NOT NULL, key TEXT NOT NULL, jp TEXT NOT NULL, "
+                "value TEXT NOT NULL, pinyin TEXT NOT NULL, weight INTEGER NOT NULL DEFAULT 0)"
+            )
+            con.executemany(
+                "INSERT INTO hotword_batches VALUES (?,?,?,?,?,?)",
+                [
+                    (hb.batch_date, hb.key, "".join(seg[0] for seg in hb.key.split("'") if seg),
+                     hb.word, hb.pinyin, 0)
+                    for hb in hotword_batches
+                ],
+            )
         grouped: dict[str, list[Row]] = collections.defaultdict(list)
         suffixes: dict[str, tuple[str, str]] = {}
         for r in rows:
@@ -619,7 +703,9 @@ def main() -> int:
         f"existing_skipped={stats.get('calibrated_existing_skipped', 0)} "
         f"invalid_skipped={stats.get('calibrated_invalid_skipped', 0)} "
         f"length_skipped={stats.get('calibrated_length_skipped', 0)} "
-        f"pinyin_rejected={stats.get('calibrated_rejected_pinyin', 0)}"
+        f"pinyin_rejected={stats.get('calibrated_rejected_pinyin', 0)} "
+        f"hotword_capped={stats.get('hotword_capped', 0)} "
+        f"hotword_ceiling={stats.get('hotword_ceiling_capped', 0)}"
     )
     return 0
 

@@ -81,6 +81,12 @@ if python3 tools/check_dict_manifest.py; then ok "词典发布单一真源与 SH
 # 3.3) 依赖来源、vendor 引擎基线、JNI 0.22 迁移、NDK API level 与外部词库锁定
 if python3 tools/check_dependency_provenance.py; then ok "依赖来源与外部锁定"; else bad "依赖来源与外部锁定"; fi
 
+# 3.4) Qwen v8~v12 统一管线指纹（脚本/基线/上游资产/产物一致）
+if python3 tools/lexicon/check_qwen_calibration.py; then ok "Qwen 词频管线一致性"; else bad "Qwen 词频管线一致性"; fi
+
+# 3.45) 词库发布回归门禁（热词生存集 + 同音保护集 + 词库质量指标）
+if python3 tools/lexicon/lexicon_regression_gate.py --db tools/lexicon/msime-pinyin.full.db.gz >/tmp/milanime_lex_reg_gate.txt; then ok "词库回归门禁（热词/同音保护/质量指标）"; else bad "词库回归门禁：$(tail -3 /tmp/milanime_lex_reg_gate.txt | tr '\n' ' ')"; fi
+
 # 3.5) 入库预编译 libmilanime.so 必须与当前 Rust 源码指纹一致
 if bash scripts/verify-rust-lib.sh; then ok "Rust 原生库源码指纹"; else bad "Rust 原生库源码指纹"; fi
 
@@ -93,4 +99,7 @@ if [ -d app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/cl
 else
   printf '[SKIP] JVM 自测：尚未编译 release Kotlin classes\n'
 fi
+
+# 6) Python 工具链单测（词库 diff 门禁、清单生成、热词保护等）
+if python3 -m unittest discover -s tools -p 'test_*.py'; then ok "Python 工具链单测"; else bad "Python 工具链单测"; fi
 exit $fail

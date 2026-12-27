@@ -81,5 +81,34 @@ class BuildRimeFrostBaseTest(unittest.TestCase):
             )
 
 
+    def test_parses_hotword_comment_batches(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "others.dict.yaml"
+            write_dict(
+                p,
+                [
+                    "# 2026-12-26 新增：知乎热榜缺词",
+                    "短会\tduan hui\t0",
+                    "小活\txiao huo",
+                    "已有词\tyi you ci\t100",
+                    "# 2026-12-27 新增：腾讯词库清理",
+                    "清理词\tqing li ci\t0",
+                    "# 2026-12-27 新增：知乎热榜缺词",
+                    "家师\tjia shi\t0",
+                    "短会\tduan hui\t0",
+                ],
+            )
+            rows = mod.parse_hotword_batches(p)
+            self.assertEqual(
+                [(r.batch_date, r.key, r.word, r.pinyin) for r in rows],
+                [
+                    ("2026-12-26", "duan'hui", "短会", "duan hui"),
+                    ("2026-12-26", "xiao'huo", "小活", "xiao huo"),
+                    ("2026-12-27", "jia'shi", "家师", "jia shi"),
+                ],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,10 @@
+# 固定「热词生存集」：上游白霜热词进入运行时词库后，必须在对应全拼键保持 Top1。
+# 列：词<TAB>全拼键<TAB>允许最差排名（1=Top1，5=Top5）
+短会	duan'hui	1
+剪卡	jian'ka	1
+落袋	luo'dai	1
+马血	ma'xue	1
+送样	song'yang	1
+玩赖	wan'lai	1
+增粉	zeng'fen	1
+追觅	zhui'mi	1

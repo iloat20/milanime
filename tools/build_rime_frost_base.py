@@ -31,9 +31,11 @@ from pathlib import Path
 
 try:
     from tools.build_clean_lexicon import Row, write_full_db
+    from tools.lexicon_clean import HotwordBatch
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from tools.build_clean_lexicon import Row, write_full_db
+    from tools.lexicon_clean import HotwordBatch
 
 HAN_BASIC = re.compile(r"^[\u4e00-\u9fff]+$")
 
@@ -116,6 +118,53 @@ def parse_dict_file(path: Path) -> list[tuple[str, str, int]]:
     return rows
 
 
+HOTWORD_BLOCK_RE = re.compile(r"^#\s*(\d{4}-\d{2}-\d{2})\s*新增[:：]\s*知乎热榜缺词")
+
+
+def parse_hotword_batches(path: Path) -> list[HotwordBatch]:
+    """按注释批次解析 others.dict.yaml 中 weight=0 的「新增：知乎热榜缺词」。"""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    try:
+        body_start = lines.index("...") + 1
+    except ValueError:
+        return []
+    out: list[HotwordBatch] = []
+    seen: set[tuple[str, str]] = set()
+    active_date: str | None = None
+    for line in lines[body_start:]:
+        m = HOTWORD_BLOCK_RE.match(line)
+        if m:
+            active_date = m.group(1)
+            continue
+        if line.startswith("#"):
+            # 其它批次注释（腾讯词库清理/AIHOT 等）结束当前热词块
+            if "新增" in line:
+                active_date = None
+            continue
+        if active_date is None or not line.strip():
+            continue
+        cols = line.split("\t")
+        if len(cols) < 2:
+            continue
+        word = cols[0].strip()
+        raw_pinyin = cols[1].strip()
+        if not word or not raw_pinyin or not HAN_BASIC.match(word):
+            continue
+        # 只接住上游标为 weight=0 的缺词；weight>0 的词已由 base 层正常进入
+        if len(cols) >= 3 and cols[2].strip() and cols[2].strip() != "0":
+            continue
+        key = normalize_pinyin(raw_pinyin)
+        if not key:
+            continue
+        pair = (key, word)
+        if pair in seen:
+            continue
+        seen.add(pair)
+        pinyin = " ".join(strip_tone(tok) for tok in raw_pinyin.split() if tok)
+        out.append(HotwordBatch(active_date, key, word, pinyin))
+    return out
+
+
 def load_quick_parases(path: Path) -> list[tuple[str, str, int]]:
     rows: list[tuple[str, str, int]] = []
     if not path.exists():
@@ -194,12 +243,13 @@ def main() -> int:
     source_dir = Path(args.source_dir)
     out_gz = Path(args.out_db)
     rows = collect_rows(source_dir)
+    hotword_batches = parse_hotword_batches(source_dir / "cn_dicts/others.dict.yaml")
     quick = load_quick_parases(Path(args.quick_parases))
     revision = args.revision or (f"rime-frost-{args.source_commit[:9]}" if args.source_commit else "rime-frost")
 
     with tempfile.TemporaryDirectory() as td:
         raw_db = Path(td) / "base.db"
-        write_full_db(rows, quick, raw_db, revision)
+        write_full_db(rows, quick, raw_db, revision, hotword_batches)
         con = sqlite3.connect(str(raw_db))
         check = con.execute("PRAGMA integrity_check").fetchone()[0]
         con.close()
@@ -208,7 +258,7 @@ def main() -> int:
         write_gzip_deterministic(raw_db, out_gz)
 
     print(
-        f"rime-frost base rows={len(rows)} quick={len(quick)} "
+        f"rime-frost base rows={len(rows)} hotwords={len(hotword_batches)} quick={len(quick)} "
         f"gz={out_gz.stat().st_size} sha256={sha256_file(out_gz)} -> {out_gz}"
     )
     return 0

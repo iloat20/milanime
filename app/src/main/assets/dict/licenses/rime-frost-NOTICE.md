@@ -22,6 +22,6 @@
 转换仅做格式适配：跳过表头直到 `...`；带调拼音去声调、空格分隔改为单引号、`ü` 转 `v`；仅保留基本区汉字词条；同一 `(拼音编码, 词语)` 按 import 顺序先出现者生效；写入与既有基线一致的 SQLite `tbl_*` 表，并附带项目 `quick_parases.tsv` 快捷短语。随后 `tools/build_clean_lexicon.py` 再用 OpenCC 过滤繁体、用一级字表过滤单字、裁剪多字 `weight<10` 低频长尾、按 rime-frost 权重尺度校准并并入项目 TSV 词表（`common_lexicon.tsv`、`finance_stock_lexicon.tsv`、`supplement_common_v2.tsv`）。
 
 上述相对路径均指上游仓库；数据内容未修改词条文本，仅做格式转换、筛选与权重尺度校准。再分发时请保留本说明及 `GPL-3.0.txt`。
-## v0.9.215 热词补入说明
+## v0.9.216 热词构建流程
 
-上游 `cn_dicts/others.dict.yaml` 中全部「新增：知乎热榜缺词」块（当前 275 条 `weight=0` 热词）会被项目清洗层 `weight<10` 过滤，因此由 `tools/extract_rime_frost_hotwords.py` 按 wordfreq 统一尺度映射权重，生成 `tools/lexicon/rime_frost_hotwords.tsv` 补入运行时词库；该表由 `tools/update_upstream_lexicon.py` 随上游同步自动重生成。词条文本与拼音均来自上游，未改动上游源文件。
+上游 `cn_dicts/others.dict.yaml` 中全部「新增：知乎热榜缺词」块（当前 275 条 `weight=0` 热词）会被项目清洗层 `weight<10` 过滤，因此由 `tools/build_rime_frost_base.py` 按注释批次解析并写入不可变基线库 `hotword_batches` 表（`key`/`jp`/`value`/`pinyin`/`batch_date`/`weight`），再由 `tools/build_clean_lexicon.py` 在构建期自动消费：wordfreq 中文 zipf <2.0 丢弃、单条上限 2000、同键既有非热词 Top1 权重 ≥200 时 cap 到其 90%。不再维护按日期命名的热词 TSV；词条文本与拼音均来自上游，未改动上游源文件。

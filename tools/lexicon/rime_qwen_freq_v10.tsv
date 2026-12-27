@@ -77,7 +77,6 @@
 检索增强	jian suo zeng qiang	4000	qwen-v10
 模型并行	mo xing bing xing	4000	qwen-v10
 模型服务	mo xing fu wu	4000	qwen-v10
-模型蒸馏	mo xing zheng liu	4000	qwen-v10
 模型集成	mo xing ji cheng	4000	qwen-v10
 正排索引	zheng pai suo yin	4000	qwen-v10
 残差块	can cha kuai	4000	qwen-v10
@@ -164,6 +163,5 @@
 环形通信	huan xing tong xin	120	qwen-curated
 键值缓存	jian zhi huan cun	120	qwen-curated
 限流算法	xian liu suan fa	120	qwen-curated
-首字延迟	shou zi yan chi	120	qwen-curated
 余切向量	yu qie xiang liang	73	qwen-curated
 脉码调制	mai ma tiao zhi	69	qwen-curated

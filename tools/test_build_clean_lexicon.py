@@ -11,8 +11,9 @@ def load_module():
     return mod
 
 
-def make_base(td, rows_by_table=None, quick=None):
+def make_base(td, rows_by_table=None, quick=None, hotwords=None):
     rows_by_table = rows_by_table or {}
+    hotwords = hotwords or []
     db = os.path.join(td, "base.db")
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE metadata(name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID")
@@ -23,6 +24,12 @@ def make_base(td, rows_by_table=None, quick=None):
     for table, rows in rows_by_table.items():
         con.execute(f'CREATE TABLE "{table}" (key TEXT, jp TEXT, value TEXT, weight INTEGER)')
         con.executemany(f'INSERT INTO "{table}" VALUES (?,?,?,?)', rows)
+    if hotwords:
+        con.execute(
+            "CREATE TABLE hotword_batches (batch_date TEXT NOT NULL, key TEXT NOT NULL, "
+            "jp TEXT NOT NULL, value TEXT NOT NULL, pinyin TEXT NOT NULL, weight INTEGER NOT NULL DEFAULT 0)"
+        )
+        con.executemany("INSERT INTO hotword_batches VALUES (?,?,?,?,?,?)", hotwords)
     con.commit(); con.close()
     gz = db + ".gz"
     with open(db, "rb") as src, gzip.open(gz, "wb") as dst:
@@ -517,6 +524,56 @@ class BuildCleanLexiconTest(unittest.TestCase):
             self.assertEqual(con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             con.close()
 
+
+    def test_rime_frost_hotwords_are_built_from_base_with_conservative_caps(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as td:
+            base = make_base(
+                td,
+                {
+                    "tbl_2_j": [
+                        ("jia'shi", "js", "驾驶", 3806),
+                        ("bao'hao", "bh", "包好", 322),
+                        ("jian'ka", "jk", "建卡", 32),
+                    ],
+                },
+                hotwords=[
+                    ("2026-12-26", "jia'shi", "js", "家师", "jia shi", 0),
+                    ("2026-12-26", "bao'hao", "bh", "报号", "bao hao", 0),
+                    ("2026-12-26", "jian'ka", "jk", "剪卡", "jian ka", 0),
+                    ("2026-12-26", "di're", "dr", "低热", "di re", 0),
+                ],
+            )
+            lock = mod.SourceLock(base, (), "zh")
+            l1 = Path(td) / "l1.tsv"
+            l1.write_text(
+                "1\t驾\tjia\n2\t驶\tshi\n3\t家\tjia\n4\t师\tshi\n"
+                "5\t包\tbao\n6\t好\thao\n7\t报\tbao\n8\t号\thao\n"
+                "9\t建\tjian\n10\t卡\tka\n11\t剪\tjian\n12\t低\tdi\n13\t热\tre\n",
+                encoding="utf-8",
+            )
+            zipf = {"家师": 4.5, "报号": 4.5, "剪卡": 3.1, "低热": 1.0}
+            stats = {}
+            rows = mod.build_clean_rows(
+                lock, l1, Path("tools/lexicon/stoplist.tsv"),
+                Path("tools/lexicon/syllables_413.txt"), Path(td) / "overrides.tsv",
+                zipf_fn=lambda w: zipf.get(w, 0.0), stats=stats,
+            )
+            by_word = {r.value: r for r in rows}
+            # 既有首选权重 >=200：热词被压到既有 Top1 的 90% 以下，不得抢占 Top1。
+            self.assertGreater(by_word["驾驶"].weight, by_word["家师"].weight)
+            self.assertGreater(by_word["包好"].weight, by_word["报号"].weight)
+            # 绝对上限：热词最终权重不超过保守封顶 2000。
+            self.assertLessEqual(by_word["家师"].weight, mod.HOTWORD_MAX_WEIGHT)
+            self.assertLessEqual(by_word["剪卡"].weight, mod.HOTWORD_MAX_WEIGHT)
+            # 既有首选权重 <200 的长尾弱词：允许热词补缺后成为首选（剪卡 > 建卡）。
+            self.assertGreater(by_word["剪卡"].weight, by_word["建卡"].weight)
+            # 噪声阈值：zipf < 2.0 的热词直接丢弃。
+            self.assertNotIn("低热", by_word)
+            self.assertEqual(stats["hotword_rows_input"], 4)
+            self.assertEqual(stats["hotword_noise_skipped"], 1)
+            self.assertGreaterEqual(stats["hotword_capped"], 1)
+            self.assertLess(by_word["报号"].weight, by_word["包好"].weight)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,33 @@
+{
+  "base_sha256": "1652ec0866e091e87b6ddab2174a71d5e1e2d42e7c7d934a4702ac87d9c46370",
+  "level1_sha256": "6fe45ec54a5daf88fd1bbecfe2ca59eae970512bce2436e9b37ce9871b1f98e1",
+  "outputs": {
+    "v10/audit": "c743223dea8ba6e92c6eae18bdfbe0a3325b245f8f4b83f0a9a1e90c8c88c8b5",
+    "v10/cal": "4e0f70a8fd61d4c1190c3ed92657785a23e08b7fa26669819936a1f22b2faaf4",
+    "v10/tsv": "0d63f32d60f9d86e35cc51e0ecd15c26c3857b074a1760de9e761959d80c2846",
+    "v11/audit": "0ddaf12f6b16a1ff374501805aa9db1aed1a021fa1861e476589140bdcbd573b",
+    "v11/cal": "811bbe8347c933d1fc23a364ebf98ca2a732e56b82d98154695462f13bdf3723",
+    "v11/tsv": "0d57b1502aba251ac7348a827a88a1133e00282676d5057a27bb414038658c84",
+    "v12/audit": "a48541e69487178ac3388ef2d87faa78cbaec6914c688ed3dc71c675744773bd",
+    "v12/cal": "b41363b0b1d97e3c6320765f26938d42d61e70cd58da4267c26e2b43b0cafc0e",
+    "v8/tsv": "2f52282418e763b9b8f89862bf7bf5ce94ac92f886773f830f15d43f3d9df8ea",
+    "v9/tsv": "42688f082f4c1c8c01653781afe34c11987caa602f5f6cb7cf87bb5aa559f931"
+  },
+  "qwen_assets": {
+    "cs_ai": "e507241d396c1f8e0f9bdb81ec5524385ed12a191a45f59684bb31e9f2b35dc5",
+    "moegirl": "7ead0415bcc31d45f327853ceee29dd369e121427e79e6a7e42a01a30c38312e",
+    "web_slang": "0371f8c7d114dcb8b97f087f1c369e539f4e71077326948bd43fad6d40365e8a",
+    "zhwiki": "6507c6ca162edd7e35029225be0319b8e8773d3163991d6510aa8477720e0bbf",
+    "zhwiktionary": "85a2605693d0fd48cfb1627aba1b96ea84c11ff9b9418531f16b9d228ab84802"
+  },
+  "schema": 1,
+  "scripts": {
+    "build_qwen_calibration_v10.py": "0d30a85e4c0ebd566bb0b8ebc799c854234e182ac5a5d2c2e039b49fde77216d",
+    "build_qwen_calibration_v11.py": "10691d7b59b60e0ff6148bea8b749a2e7ce2852ba8530f07d3acef29c7bc4417",
+    "build_qwen_calibration_v12.py": "fe5c6baa430238e3ee4299aed8eac1d30be0d8acf74da16fdbbb90744706ffb3",
+    "build_qwen_pipeline.py": "ed560e8f839f736d0570de909c7bca1d05a79f8776e6a043cacb2f86f8b6a3a4",
+    "build_qwen_supplement_v8.py": "15e372d26d5bbf8a89350fc6b04e30d6f700900d709bde267c349c3946cf6191",
+    "build_qwen_supplement_v9.py": "ece347b4f96e20862b1a3e0d7a5bb1833426e612a54f437f56383e942136d928"
+  },
+  "upstream_qwen_tag": "v0.4.1"
+}

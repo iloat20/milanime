@@ -1,0 +1,10 @@
+# 固定「同音保护集」：左列既有常用词权重 >=200，右列同键热词不得抢占其 Top1。
+# 列：受保护常用词<TAB>同键挑战热词<TAB>全拼键
+驾驶	家师	jia'shi
+加码	家马	jia'ma
+国泰	国台	guo'tai
+包好	报号	bao'hao
+小伙	小活	xiao'huo
+稳步	吻部	wen'bu
+触屏	初平	chu'ping
+表意	表义	biao'yi

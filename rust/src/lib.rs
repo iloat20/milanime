@@ -20,6 +20,7 @@ pub mod context_reranker;
 pub mod correction_merge;
 pub mod engine;
 pub(crate) mod engine_policy;
+pub(crate) mod host_policy;
 pub(crate) mod learning_store;
 pub mod typed_history;
 pub mod place_names;

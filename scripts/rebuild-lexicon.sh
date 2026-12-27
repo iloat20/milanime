@@ -20,6 +20,16 @@ VERSION="$(tr -d '[:space:]' < tools/lexicon/DICT_VERSION)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 FULL="$TMP/full.db"
+OLD_FULL="$TMP/old-full.db.gz"
+# 构建前先校验 Qwen v8~v12 统一管线指纹（若提供 QWEN_DIR 则完整重算比对）
+if [ -n "${QWEN_DIR:-}" ]; then
+  python3 tools/lexicon/check_qwen_calibration.py --qwen-dir "$QWEN_DIR"
+else
+  python3 tools/lexicon/check_qwen_calibration.py
+fi
+if [ -f "$SRC_GZ" ]; then
+  cp "$SRC_GZ" "$OLD_FULL"
+fi
 
 python3 tools/build_clean_lexicon.py \
   --lock tools/lexicon/sources.lock.json \
@@ -48,4 +58,24 @@ if [ -n "${CONTEXT_CHARLM_CORPUS:-}" ]; then
 fi
 python3 tools/generate_dict_manifest.py
 python3 tools/check_dict_manifest.py
+# 词库 diff 门禁：对比重建前后的 full.db，拦截大面积增删/降权/高权重 Top1 被抢占。
+if [ -f "$OLD_FULL" ] && [ -z "${LEXICON_SKIP_DIFF_GATE:-}" ]; then
+  DIFF_REPORT="${LEXICON_DIFF_REPORT:-docs/LEXICON_DIFF_${VERSION}.md}"
+  if [ "$(sha256sum "$OLD_FULL" | awk '{print $1}')" = "$(sha256sum "$SRC_GZ" | awk '{print $1}')" ] && [ -f "$DIFF_REPORT" ]; then
+    echo "词库与旧库一致，跳过 diff 门禁并保留 $DIFF_REPORT"
+  else
+    HOTWORD_BASE="$(python3 -c 'import json; print(json.load(open("tools/lexicon/sources.lock.json", encoding="utf-8"))["base"]["path"])')"
+    python3 tools/lexicon_diff_gate.py --old-db "$OLD_FULL" --new-db "$SRC_GZ" --report "$DIFF_REPORT" \
+      --hotword-base "$HOTWORD_BASE"
+  fi
+fi
+# 词库回归门禁：固定热词生存集 / 同音保护集 / 词库质量评测 Top1/Top5/noise@8/生僻字率/Top1 位移。
+if [ -z "${LEXICON_SKIP_REGRESSION_GATE:-}" ]; then
+  REG_REPORT="${LEXICON_REGRESSION_REPORT:-docs/LEXICON_REGRESSION_${VERSION}.md}"
+  if [ -f "$OLD_FULL" ]; then
+    python3 tools/lexicon/lexicon_regression_gate.py --db "$SRC_GZ" --old-db "$OLD_FULL" --report "$REG_REPORT"
+  else
+    python3 tools/lexicon/lexicon_regression_gate.py --db "$SRC_GZ" --report "$REG_REPORT"
+  fi
+fi
 echo "词典重建完成（revision $VERSION）：已自动刷新 dict_manifest.json 与 DictManifestData.kt；Rust 从 .qj META 读取代次，无需手改版本/指纹。"

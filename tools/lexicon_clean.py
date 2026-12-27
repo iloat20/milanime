@@ -32,6 +32,7 @@ CalibratedSource = collections.namedtuple("CalibratedSource", "id path license")
 CalibratedRow = collections.namedtuple("CalibratedRow", "word pinyin weight source_id")
 WeightOverrideSource = collections.namedtuple("WeightOverrideSource", "id path license")
 WeightOverrideRow = collections.namedtuple("WeightOverrideRow", "word pinyin weight source_id")
+HotwordBatch = collections.namedtuple("HotwordBatch", "batch_date key word pinyin")
 SourceLock = collections.namedtuple(
     "SourceLock", "base_db tsv_sources wordfreq_lang calibrated_sources override_sources", defaults=((), ())
 )
@@ -237,6 +238,46 @@ def load_base_rows(path: Path) -> list[Row]:
                     dst.write(chunk)
             return list(_iter_sqlite_rows(unpacked))
     return list(_iter_sqlite_rows(path))
+
+
+def load_hotword_batches(path: Path) -> list[HotwordBatch]:
+    """读取白霜基线内嵌的「新增：知乎热榜缺词」注释批次（若基线无此表返回空）。
+
+    v0.9.216 起 hotword_batches 随 build_rime_frost_base.py 从 others.dict.yaml
+    注释批次解析后写入基线库，清洗构建阶段直接消费，不再依赖外部日期 TSV。
+    """
+    path = Path(path)
+    tempdir = None
+    db_path = path
+    if path.suffix == ".gz":
+        tempdir = tempfile.TemporaryDirectory()
+        db_path = Path(tempdir.name) / "base.db"
+        with gzip.open(path, "rb") as src, open(db_path, "wb") as dst:
+            while True:
+                chunk = src.read(1 << 20)
+                if not chunk:
+                    break
+                dst.write(chunk)
+    try:
+        con = sqlite3.connect(str(db_path))
+        try:
+            exists = con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='hotword_batches'"
+            ).fetchone()
+            if not exists:
+                return []
+            return [
+                HotwordBatch(str(b), str(k), str(w), str(py))
+                for b, k, w, py in con.execute(
+                    "SELECT batch_date, key, value, pinyin FROM hotword_batches "
+                    "ORDER BY batch_date, key, value"
+                )
+            ]
+        finally:
+            con.close()
+    finally:
+        if tempdir is not None:
+            tempdir.cleanup()
 
 
 def _split_pinyin(raw: str) -> str:

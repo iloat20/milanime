@@ -274,24 +274,20 @@ fn defer_fuzzy_when_exact(snap: &mut UiSnapshot, preedit: &str) {
     let first_fuzzy = snap.sources.iter().position(|&s| s == CAND_SOURCE_FUZZY);
     // 只有精确/补全/纠错原本就排在模糊候选之前时才后置模糊；
     // 若高权重模糊整词（zongguo → 中国）已排在低权精确词之前，保留其主层竞争位置。
-    // 例外：完整整句（≥5 字）的精确读法优先于模糊读法（zhen'hao → 真好 优于 zheng'hao → 正好），
-    // 即使模糊整句因音节合并分数略高，也不让它抢走精确整句首选。
-    let long_exact_sentence = match (first_strong, first_fuzzy) {
-        (Some(s), Some(f)) if f < s => {
-            // 只治理长整句（≥5 字）：4 字完整词库词（如模糊展开的「神火股份」）本身已是词，
-            // 不能因同层有另一个 4 字精确读法就被误当作模糊整句后置。
-            let long = |i: usize| {
-                snap.candidates
-                    .get(i)
-                    .is_some_and(|word| word.chars().count() >= 5)
-            };
-            long(s) && long(f)
-        }
-        _ => false,
-    };
-    if !long_exact_sentence
-        && !matches!((first_strong, first_fuzzy), (Some(s), Some(f)) if s < f)
-    {
+    // 例外：完整整句（≥5 字）的精确读法优先于模糊读法（zhen'hao → 真好 优于 zheng'hao → 正好）。
+    // 判定集中在 host_policy，并标注上游 fuzzy_completion_order 的对应边界。
+    let long_exact_sentence = crate::host_policy::should_defer_fuzzy_when_exact(
+        first_strong,
+        first_fuzzy,
+        |i| {
+            snap.candidates
+                .get(i)
+                .is_some_and(|word| word.chars().count() >= 5)
+        },
+    );
+    let exact_precedes_fuzzy =
+        matches!((first_strong, first_fuzzy), (Some(s), Some(f)) if s < f);
+    if !long_exact_sentence && !exact_precedes_fuzzy {
         return;
     }
     for src in &mut snap.sources {
@@ -1150,41 +1146,6 @@ impl InputShape {
     }
 }
 
-/// 输入是否为“完整音节末尾多打一个相同字母”的笔误（如 zhong'guo'o、shi'jie'e）。
-/// 必须要求最后一段只有单个字母且与前一个字母相同，避免把合法双拼词（如 ha'ha → 哈哈）误判成笔误。
-fn has_doubled_tail_letter(preedit: &str) -> bool {
-    let Some(last_segment) = preedit.rsplit('\'').next() else {
-        return false;
-    };
-    if last_segment.len() != 1 {
-        return false;
-    }
-    let raw: Vec<u8> = preedit
-        .bytes()
-        .filter(|b| b.is_ascii_lowercase())
-        .collect();
-    raw.len() >= 2 && raw[raw.len() - 1] == raw[raw.len() - 2]
-}
-
-/// 读法 `read` 是否等于原串删掉一个“与相邻字母重复”的多打字母（如 zhongguoo → zhongguo）。
-/// 这类候选是多打纠错，只能进纠错桶，不能因为原串恰好还能切成 zhong'guo'o 就伪装成精确/前缀。
-fn is_repeated_extra_letter(raw: &str, read: &str) -> bool {
-    let rb = raw.as_bytes();
-    let cb = read.as_bytes();
-    if rb.len() != cb.len() + 1 {
-        return false;
-    }
-    let mut i = 0usize;
-    while i < cb.len() && rb[i] == cb[i] {
-        i += 1;
-    }
-    if i == cb.len() {
-        return cb.len() > 0 && rb[cb.len()] == cb[cb.len() - 1];
-    }
-    let duplicated = (i > 0 && rb[i] == rb[i - 1]) || (i + 1 < rb.len() && rb[i] == rb[i + 1]);
-    duplicated && rb[i + 1..] == cb[i..]
-}
-
 /// 两个纯字母拼音串是否至多相差一次编辑（增/删/改/相邻换位）。
 /// 用来确认候选“读的是整条输入改一个键”，而不是只读了前面几个音节、把剩余按键丢掉的普通前缀。
 fn within_one_edit(raw: &str, read: &str) -> bool {
@@ -1251,7 +1212,7 @@ fn classify_candidate(
         && source != CandidateSource::Database
         && item.corrected_from.is_empty()
         && !shape.pure_initial
-        && has_doubled_tail_letter(preedit)
+        && crate::host_policy::has_doubled_tail_letter(preedit)
     {
         return CAND_SOURCE_DYNAMIC;
     }
@@ -1297,7 +1258,7 @@ fn classify_candidate(
                 // 重复尾字母笔误（zhong'guo'o →「中国哦」、shi'jie'e →「世界额」）的字面句
                 // 只是把多打的一个零声母音节硬拼成“哦/额”，必须降到动态层，让删去重复字母的
                 // 纠错整词（中国/世界）在纠错桶中居首；长整句（≥4 字）与词库成词仍保持精确来源。
-                if has_doubled_tail_letter(preedit) && source != CandidateSource::Database {
+                if crate::host_policy::has_doubled_tail_letter(preedit) && source != CandidateSource::Database {
                     return CAND_SOURCE_DYNAMIC;
                 }
                 if word.chars().count() >= 4 || source == CandidateSource::Database {
@@ -1388,7 +1349,7 @@ fn classify_candidate(
         let whole_input_correction = canon_fits
             && word_chars >= 2
             && (!shape.complete || shape.has_repeat)
-            && (is_repeated_extra_letter(&shape.raw, canon_letters)
+            && (crate::host_policy::is_repeated_extra_letter(&shape.raw, canon_letters)
                 || within_one_edit(&shape.raw, canon_letters));
         return if whole_input_correction {
             CAND_SOURCE_CORRECTION
@@ -2215,13 +2176,19 @@ fn snapshot_of_into(engine: &mut Engine) {
     // 不能仅因输入含缩写段（shape.complete=false）就后置到纠错整句之后。
     // 但若已有简拼整词（buff → 不丰富），仍让简拼整词优先，模糊词后置。
     let has_jianpin_leader = out.sources[..out_count].contains(&CAND_SOURCE_JIANPIN);
-    let fuzzy_whole_word_can_lead = top_fuzzy_whole_word
-        && top_strong_weight <= top_fuzzy_weight
-        && !has_jianpin_leader;
-    let defer_fuzzy_weighted = top_fuzzy_weight != i64::MIN
-        && !shape.pure_initial
-        && !fuzzy_whole_word_can_lead
-        && (top_strong_weight > top_fuzzy_weight || !shape.complete);
+    let fuzzy_whole_word_can_lead = crate::host_policy::fuzzy_whole_word_can_lead(
+        top_fuzzy_whole_word,
+        top_strong_weight,
+        top_fuzzy_weight,
+        has_jianpin_leader,
+    );
+    let defer_fuzzy_weighted = crate::host_policy::should_defer_fuzzy_weighted(
+        shape.pure_initial,
+        shape.complete,
+        top_fuzzy_weight,
+        top_strong_weight,
+        fuzzy_whole_word_can_lead,
+    );
     if defer_fuzzy_weighted {
         for src in &mut out.sources {
             if *src == CAND_SOURCE_FUZZY {
@@ -3385,7 +3352,8 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
             // 例如 jintian...zhenhao 的「真好」不能被模糊成「正好」后凭略高 LM 分抢走。
             // 排序稳定，只把非模糊候选轻微前置，不改变其余引擎顺序与权重比较。
             let mut ranked: Vec<&msime_engine::WordItem> = probe.candidates.iter().collect();
-            ranked.sort_by_key(|c| u8::from(c.fuzzy));
+            // 稳定排序：只把非模糊轻微前置，不改其余引擎顺序（策略集中在 host_policy）。
+            crate::host_policy::sort_probe_nonfuzzy_first(&mut ranked, |c| c.fuzzy);
             let top = ranked
                 .iter()
                 .copied()
