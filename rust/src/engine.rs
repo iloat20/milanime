@@ -2308,6 +2308,26 @@ fn sentence_async_disabled() -> bool {
     *DISABLED.get_or_init(|| std::env::var_os("MILANIME_NO_ASYNC_SENTENCE").is_some())
 }
 
+fn sentence_rerank_margin(syllables: usize) -> f32 {
+    if syllables <= 3 {
+        0.02
+    } else if syllables <= 6 {
+        0.22
+    } else {
+        0.20
+    }
+}
+
+fn sentence_margin_override() -> Option<f32> {
+    static MARGIN: OnceLock<Option<f32>> = OnceLock::new();
+    *MARGIN.get_or_init(|| {
+        std::env::var("MILANIME_SENTENCE_MARGIN")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    })
+}
+
 fn apply_sentence_scores(snap: &mut UiSnapshot, eligible: &[usize], m: usize, scores: &[f32], margin: f32) {
     if scores.len() != m {
         return;
@@ -2423,8 +2443,11 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
     for (slot, &idx) in texts[..m].iter_mut().zip(eligible[..m].iter()) {
         *slot = snap.candidates[idx].as_str();
     }
-    // 4–6 音节存在较多词典强短语，只有模型明显更优时才改首选；长句按低门槛精排。
-    let margin = if syllables <= 3 { 0.02 } else if syllables <= 6 { 0.22 } else { 0.02 };
+    // 4–6 音节存在较多词典强短语，只有模型明显更优时才改首选；v0.9.208 将 7 音节以上
+    // 长句 margin 从 0.02 校准到 0.20：长句集 v1 73→81、v2 8→10、v3 42→44，
+    // 同时避免 0.02 下「找回/召回」「掩饰/演示」等近似候选被轻微分数差翻转。
+    // MILANIME_SENTENCE_MARGIN 仅供离线 A/B 扫描覆盖，未设置时保持默认阈值。
+    let margin = sentence_margin_override().unwrap_or_else(|| sentence_rerank_margin(syllables));
     if sentence_async_disabled() {
         // A/B 与一键回滚路径：v0.9.97 同步推理语义（仅用于同机对照基准，默认不走此处）。
         let Some(reranker) = sentence_reranker.as_mut() else {
@@ -3917,6 +3940,15 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sentence_rerank_margins_are_calibrated_per_length() {
+        assert_eq!(super::sentence_rerank_margin(1), 0.02);
+        assert_eq!(super::sentence_rerank_margin(3), 0.02);
+        assert_eq!(super::sentence_rerank_margin(6), 0.22);
+        assert_eq!(super::sentence_rerank_margin(7), 0.20);
+        assert_eq!(super::sentence_rerank_margin(24), 0.20);
+    }
+
     #[test]
     fn pure_initial_long_inputs_skip_neural_rerank() {
         assert!(super::pure_initial_long_skip_rerank("h'h'x'x"));
