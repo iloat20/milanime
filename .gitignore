@@ -17,6 +17,7 @@ mtmp/
 perf/.cache/
 eval/eval_report_zh.txt
 eval/eval_report_engine_*.txt
+eval/eval_report_msime_*.txt
 eval/eval_short_phrases_*.txt
 tools/lexicon/backup/
 scripts/__pycache__/

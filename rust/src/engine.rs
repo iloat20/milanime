@@ -220,11 +220,18 @@ fn defer_fuzzy_when_exact(snap: &mut UiSnapshot, preedit: &str) {
     if !shape.complete {
         return;
     }
+    let suspect_correction = !shape.pure_initial
+        && shape.raw.len() >= 3
+        && (!shape.complete || shape.has_repeat);
     let first_strong = snap.sources.iter().position(|&s| {
-        s == CAND_SOURCE_EXACT || s == CAND_SOURCE_COMPLETION || s == CAND_SOURCE_CORRECTION
+        s == CAND_SOURCE_EXACT
+            || s == CAND_SOURCE_COMPLETION
+            || (s == CAND_SOURCE_CORRECTION && suspect_correction)
     });
     let first_fuzzy = snap.sources.iter().position(|&s| s == CAND_SOURCE_FUZZY);
-    // 只有精确/补全/纠错原本就排在模糊候选之前时才后置模糊；
+    // 完整合法拼音下，只有精确/补全原本就排在模糊候选之前时才后置模糊；纠错候选（CORRECTION）
+    // 只表示改写过输入，不能代表输入读法已精确，不能压掉模糊整词（水杉 0.11.0 #12598 同类边界）。
+    // 输入本身像错拼（不完整/重复字母）时，纠错候选仍是强候选，避免 sahng 之类被模糊垃圾词淹没。
     // 若高权重模糊整词（zongguo → 中国）已排在低权精确词之前，保留其主层竞争位置。
     // 例外：完整整句（≥5 字）的精确读法优先于模糊读法（zhen'hao → 真好 优于 zheng'hao → 正好）。
     // 判定集中在 host_policy，并标注上游 fuzzy_completion_order 的对应边界。
@@ -2033,13 +2040,15 @@ fn snapshot_of_into(engine: &mut Engine) {
                 top_fuzzy_whole_word = src == CandidateSource::Database
                     && !item.sentence_association;
             }
-        } else if matches!(
-            src_code,
-            CAND_SOURCE_EXACT | CAND_SOURCE_COMPLETION | CAND_SOURCE_CORRECTION
-        ) && !item.sentence_association
+        } else if (matches!(src_code, CAND_SOURCE_EXACT | CAND_SOURCE_COMPLETION)
+            || (src_code == CAND_SOURCE_CORRECTION && suspect_correction))
+            && !item.sentence_association
         {
-            // 只有真实词库词才配把模糊整词后置；Generated 合成整句（如 sen'huo'gu'fen 的
-            // 「森或股份 / 文火股份」）即使权重略高，也不能把高权词库整词「神火股份」压到补全层。
+            // 读法精确/补全的真实词库词才配把模糊整词后置；完整合法输入下的纠错候选（CORRECTION，
+            // 如 xinqiyi 的辛弃疾）不能凭静态词频压掉覆盖全部输入的模糊整词（水杉 0.11.0 #12598 同类）；
+            // 输入本身像错拼（不完整/重复字母）时保留纠错候选的强候选资格，避免 sahng → 上 被模糊词淹没。
+            // Generated 合成整句（如 sen'huo'gu'fen 的「森或股份 / 文火股份」）即使权重略高，
+            // 也不能把高权词库整词「神火股份」压到补全层。
             top_strong_weight = top_strong_weight.max(item.weight);
         }
         if src_code == CAND_SOURCE_EXACT && !item.sentence_association {
@@ -3887,6 +3896,33 @@ mod tests {
         assert!(PINYIN_SYLLABLES.binary_search(&"zhangsan").is_err());
         assert!(PINYIN_SYLLABLES.binary_search(&"zhang").is_ok());
         assert!(PINYIN_SYLLABLES.binary_search(&"shuang").is_ok());
+    }
+
+    #[test]
+    fn fuzzy_whole_word_is_not_deferred_by_correction_only() {
+        // 完整多音节输入：只有 CORRECTION 排在 FUZZY 前时，不得把模糊整词降级；
+        // 只有 EXACT/COMPLETION 才是真正的强候选，才允许后置模糊。
+        let mut correction_first = UiSnapshot {
+            composing: true,
+            prediction: false,
+            preedit: "xing'qi'yi".to_owned(),
+            candidates: vec!["辛弃疾".into(), "星期一".into()],
+            sources: vec![CAND_SOURCE_CORRECTION, CAND_SOURCE_FUZZY],
+            exact_dict_leader: false,
+        };
+        defer_fuzzy_when_exact(&mut correction_first, "xing'qi'yi");
+        assert_eq!(correction_first.sources[1], CAND_SOURCE_FUZZY, "纠错候选不能后置模糊整词");
+
+        let mut exact_first = UiSnapshot {
+            composing: true,
+            prediction: false,
+            preedit: "xing'qi'yi".to_owned(),
+            candidates: vec!["星期一".into(), "星期姨".into()],
+            sources: vec![CAND_SOURCE_EXACT, CAND_SOURCE_FUZZY],
+            exact_dict_leader: false,
+        };
+        defer_fuzzy_when_exact(&mut exact_first, "xing'qi'yi");
+        assert_eq!(exact_first.sources[1], CAND_SOURCE_FUZZY_DEFERRED, "精确全拼仍优先于模糊");
     }
 
     #[test]

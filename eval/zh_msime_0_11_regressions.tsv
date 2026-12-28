@@ -1,0 +1,14 @@
+# category	preedit	expected(pipe separated)
+# v0.9.231 水杉 0.11.0 回归样本：模糊整词不被纠错候选压后 + 已覆盖的简拼邻键纠错
+fuzzy_ring	xinqiyi	星期一
+fuzzy_ring	xinqisan	星期三
+fuzzy_ring	xinqisi	星期四
+fuzzy_ring	xinqiliu	星期六
+fuzzy_ring	xinqitian	星期天
+fuzzy_ring	xinqiri	星期日
+fuzzy_ring	xinqier	星期二
+fuzzy_ring	xinqiwu	星期五
+fuzzy_common	woyijin	我已经
+jianpin_neighbor	sgis	事实
+jianpin_neighbor	xhif	吃饭
+jianpin_neighbor	vunz	存在

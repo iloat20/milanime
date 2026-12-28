@@ -280,6 +280,18 @@ fn ensure_usage_table(conn: &Connection) -> bool {
              ON candidate_usage_counts(context);",
     )
     .is_ok()
+        && ensure_usage_index(conn)
+}
+
+/// v0.9.231：启动载入按 `use_count DESC, updated_at DESC LIMIT N` 取热集；
+/// 该部分索引让旧库/新库都不必在启动期全表扫描排序（水杉 0.11.0 #12600 同原则）。
+fn ensure_usage_index(conn: &Connection) -> bool {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_candidate_usage_counts_use\n\
+             ON candidate_usage_counts(use_count DESC, updated_at DESC)\n\
+             WHERE use_count > 0;",
+    )
+    .is_ok()
 }
 
 /// 初始化时一次性把累计次数表载入内存（仅此刻开 SQLite；之后按键/选词/排序均零 SQLite 访问）。
@@ -298,6 +310,8 @@ fn load_usage_cache_limited(
         return (cache, false);
     };
     let _ = conn.busy_timeout(Duration::from_millis(300));
+    // 旧版本库只有 context 索引：首次升级启动时补建 use_count 部分索引（之后 IF NOT EXISTS 仅查 schema）。
+    let _ = ensure_usage_index(&conn);
     // 按次数从高到低载入，内存只保留高频子集；表本身不需要为了启动常驻全量。
     let Ok(mut stmt) = conn.prepare(
         "SELECT context, word, use_count, updated_at FROM candidate_usage_counts \
@@ -763,6 +777,45 @@ mod tests {
         assert!(cache.len() <= 2, "loaded contexts bounded: {}", cache.len());
         assert!(cache.contains_key("ctx3"), "highest-count context retained");
         assert!(cache["ctx3"].values().all(|e| e.count >= 16));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.to_string_lossy(), suffix));
+        }
+    }
+
+    #[test]
+    fn usage_cache_load_migrates_old_table_to_use_count_index() {
+        let path = std::env::temp_dir().join(format!("milanime-usage-index-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            // 模拟 v0.9.230 旧库：只有 context 索引，没有 use_count 部分索引。
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE candidate_usage_counts (\n\
+                     context TEXT NOT NULL, word TEXT NOT NULL,\n\
+                     use_count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0,\n\
+                     PRIMARY KEY (context, word));\n\
+                 CREATE INDEX idx_candidate_usage_counts_context ON candidate_usage_counts(context);",
+            ).unwrap();
+            for i in 1..=20i64 {
+                conn.execute(
+                    "INSERT INTO candidate_usage_counts(context, word, use_count, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![format!("ctx{}", i % 4), format!("w{i}"), i * 10, i],
+                ).unwrap();
+            }
+        }
+        let (cache, any) = load_usage_cache_limited(&path, 5, 4);
+        assert!(any);
+        assert_eq!(cache.values().map(HashMap::len).sum::<usize>(), 5, "只载入最高次数热集");
+        let conn = Connection::open(&path).unwrap();
+        let has_index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_candidate_usage_counts_use'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_index, 1, "旧库启动载入时必须自动补建 use_count 索引");
+        drop(conn);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.to_string_lossy(), suffix));
         }

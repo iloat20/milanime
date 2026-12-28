@@ -31,6 +31,12 @@ for mode in on off; do
   echo "[rerank=$mode] $(grep '^latency' "$ROOT/eval/eval_report_engine_$mode.txt")"
 done
 echo
+echo "== 水杉 0.11.0 回归样本（星期X / 简拼邻键）=="
+mkdir -p "$TMPROOT/reg/dict"
+cp -r "$DICT/." "$TMPROOT/reg/dict/"
+"$ROOT/rust/target/release/examples/eval_engine" "$TMPROOT/reg/dict" "$ROOT/eval/zh_msime_0_11_regressions.tsv" "$ROOT/eval/eval_report_msime_regressions.txt" on 1 1 > "$ROOT/eval/eval_report_msime_regressions_detail.txt"
+grep -E "^category|^fuzzy|^jianpin|^OVERALL" "$ROOT/eval/eval_report_msime_regressions.txt"
+echo
 echo "== 中文产品路径：生成 Rust 快照（原标签/复核/留出集）=="
 "$ROOT/rust/target/release/examples/eval_snapshots" "$TMPROOT/snap/dict" "$ROOT/eval/zh_eval.tsv" "$ROOT/eval/zh_product_snapshots.tsv" >/dev/null
 "$ROOT/rust/target/release/examples/eval_snapshots" "$TMPROOT/snap/dict" "$ROOT/eval/zh_eval_reviewed.tsv" "$ROOT/eval/zh_product_snapshots_reviewed.tsv" >/dev/null

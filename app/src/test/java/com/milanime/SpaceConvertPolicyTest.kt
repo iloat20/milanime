@@ -18,26 +18,31 @@ class SpaceConvertPolicyTest {
         )
         for ((mark, ascii) in expected) {
             assertEquals(ascii, SpaceConvertPolicy.asciiFor(mark))
-            assertTrue("$ascii 应补空格", SpaceConvertPolicy.trailsSpace(ascii))
-            assertEquals("$ascii ", SpaceConvertPolicy.replacementText(ascii))
+            assertTrue("$ascii 应补空格", SpaceConvertPolicy.trailsSpace(mark, ascii))
+            assertEquals("$ascii ", SpaceConvertPolicy.replacementText(mark, ascii))
         }
     }
 
-    @Test fun bracketsAndQuotesMapWithoutTrailingSpace() {
+    @Test fun bracketsQuotesAndEnumerationCommaMapWithoutTrailingSpace() {
         val expected = mapOf(
             '“' to '"', '”' to '"', '‘' to '\'', '’' to '\'',
+            '「' to '\'', '」' to '\'', '『' to '"', '』' to '"',
             '（' to '(', '）' to ')', '《' to '<', '》' to '>',
-            '【' to '[', '】' to ']',
+            '〈' to '<', '〉' to '>',
+            '【' to '[', '】' to ']', '〖' to '[', '〗' to ']',
+            '、' to ',',
         )
         for ((mark, ascii) in expected) {
             assertEquals(ascii, SpaceConvertPolicy.asciiFor(mark))
-            assertFalse("$ascii 不补空格", SpaceConvertPolicy.trailsSpace(ascii))
-            assertEquals(ascii.toString(), SpaceConvertPolicy.replacementText(ascii))
+            assertFalse("$mark→$ascii 不补空格", SpaceConvertPolicy.trailsSpace(mark, ascii))
+            assertEquals(ascii.toString(), SpaceConvertPolicy.replacementText(mark, ascii))
         }
+        assertEquals(", ", SpaceConvertPolicy.replacementText('，', ','))
+        assertEquals(",", SpaceConvertPolicy.replacementText('、', ','))
     }
 
     @Test fun unmappedMarksAndNonMarksDoNotConvert() {
-        for (ch in listOf('、', '～', '…', '—', '。'.code.plus(1).toChar(), 'a', ' ', ',')) {
+        for (ch in listOf('～', '…', '—', '。'.code.plus(1).toChar(), 'a', ' ', ',')) {
             assertNull("$ch 不应转换", SpaceConvertPolicy.asciiFor(ch))
         }
     }
@@ -52,6 +57,7 @@ class SpaceConvertPolicyTest {
             )
         }
         assertEquals(", ", base('，', ','))
+        assertEquals(",", base('、', ','))
         assertEquals(". ", base('。', '.'))
         assertEquals("\"", base('“', '"'))
         assertEquals("(", base('（', '('))

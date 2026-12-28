@@ -340,6 +340,19 @@ class SettingsActivity : Activity() {
 
         // ---- 标点 ----
         root.addView(sectionTitle("标点"))
+        val smartPunctSw = Switch(this).apply {
+            text = "智能标点（数字或英文后保持半角）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.smartPunctuationEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setSmartPunctuationEnabled(this@SettingsActivity, checked)
+            }
+        }
+        root.addView(smartPunctSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        root.addView(hintText("默认开启。中文模式下光标紧跟在 ASCII 数字或字母后面时，输入「,」「.」「:」保持半角（如 3.14、12:30、v1.2、gmail.com）；中文后面以及「!」「?」「;」仍输出中文标点。2 秒内对同一键再按一次，会把刚输出的半角标点改回中文「，」「。」「：」。关闭后全部按中文标点映射。"))
+
         val spaceConvertSw = Switch(this).apply {
             text = "中文标点后按空格转换"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -351,7 +364,33 @@ class SettingsActivity : Activity() {
         root.addView(spaceConvertSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(6)
         })
-        root.addView(hintText("打开后，中文模式下输入「，」「。」「！」「？」「；」「：」等中文标点后紧接按空格，会改写成对应英文标点并自动补一个空格；括号、引号和书名号只转成对应 ASCII 标点，不补空格。只在光标前仍是刚上屏的那个标点时改写，组字中、切换输入框或光标移走后不触发。默认关闭，返回键盘后生效。"))
+        root.addView(hintText("打开后，中文模式下输入「，」「。」「！」「？」「；」「：」等中文标点后紧接按空格，会改写成对应英文标点并自动补一个空格；括号、引号、书名号和顿号只转成对应 ASCII 标点，不补空格。只在光标前仍是刚上屏的那个标点时改写，组字中、切换输入框或光标移走后不触发。默认关闭，返回键盘后生效。"))
+
+        val doubleSpaceSw = Switch(this).apply {
+            text = "中文双击空格补句号（实验）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.doubleSpacePeriodEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setDoubleSpacePeriodEnabled(this@SettingsActivity, checked)
+            }
+        }
+        root.addView(doubleSpaceSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        root.addView(hintText("默认关闭。打开后，中文模式空闲时 500 毫秒内连续按两次空格，若前文不是空白或行首，会把前一个空格替换为「。」；组字、空格转换和联想选词优先，不触发。英文模式的双击空格句号始终启用。"))
+
+        val pairedSw = Switch(this).apply {
+            text = "成对标点自动补全（实验）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.pairedPunctuationEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setPairedPunctuationEnabled(this@SettingsActivity, checked)
+            }
+        }
+        root.addView(pairedSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        root.addView(hintText("默认关闭。打开后，中文模式输入左括号/左书名号/左引号（如「（」「《」「“」）会自动补对应右半边，光标停在中间；再按对应的右半边键（如「）」「》」「”」）会跨过已补的右半，不重复输入。仅在光标后文确实仍是刚补的符号时跨过，读不到后文、移动光标、退格删除或切换输入框会清空记录，照常输入。"))
 
         // ---- 联想与学习 ----
         root.addView(sectionTitle("联想与学习"))

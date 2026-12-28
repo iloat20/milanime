@@ -29,6 +29,9 @@ object Prefs {
     private const val KEY_FUZZY = "fuzzy_pinyin_enabled"
     private const val KEY_AUTOCORRECT = "autocorrect_enabled"
     private const val KEY_SPACE_CONVERT = "space_convert_enabled"
+    private const val KEY_SMART_PUNCTUATION = "smart_punctuation_enabled"
+    private const val KEY_DOUBLE_SPACE_PERIOD = "double_space_period_enabled"
+    private const val KEY_PAIRED_PUNCTUATION = "paired_punctuation_enabled"
     private const val KEY_NEURAL_RERANK = "neural_rerank_enabled"
     private const val KEY_DIAG_TOAST = "diag_toast"
     private const val KEY_DIAG_TOAST_COUNT = "diag_toast_count"
@@ -211,5 +214,32 @@ object Prefs {
 
     fun setSpaceConvertEnabled(ctx: Context, v: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_SPACE_CONVERT, v).apply()
+    }
+
+    /**
+     * 智能标点上下文（学习水杉 0.11.0，默认开启）：
+     * 中文模式空闲时，ASCII 数字或字母后输入 `,` `.` `:` 保持半角（`3.14`、`12:30`、`v1.2`）。
+     */
+    fun smartPunctuationEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_SMART_PUNCTUATION, true)
+
+    fun setSmartPunctuationEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_SMART_PUNCTUATION, v).apply()
+    }
+
+    /** 中文空闲时双击空格补句号（默认关闭，500 ms 内且前文非空白）。 */
+    fun doubleSpacePeriodEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_DOUBLE_SPACE_PERIOD, false)
+
+    fun setDoubleSpacePeriodEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_DOUBLE_SPACE_PERIOD, v).apply()
+    }
+
+    /** 成对标点自动补全 + 跨过（默认关闭灰度，涉及编辑器光标兼容性）。 */
+    fun pairedPunctuationEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_PAIRED_PUNCTUATION, false)
+
+    fun setPairedPunctuationEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_PAIRED_PUNCTUATION, v).apply()
     }
 }
