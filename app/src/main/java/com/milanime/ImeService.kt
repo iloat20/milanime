@@ -699,6 +699,7 @@ class ImeService : InputMethodService() {
         contextHistory.setLength(0)
         lastCommittedToken = ""
         localWordsByDisplay = null
+        clearSpaceConvert()
         pendingEngineKeys.clear()
         cancelPredictionRefill()
         cancelPendingAction()
@@ -744,6 +745,7 @@ class ImeService : InputMethodService() {
         lastSelStart = -1
         selectionEchoTracker.reset()
         composingNow = false
+        clearSpaceConvert()
         pendingEngineKeys.clear()
         clearPresentation()
         if (localPredictorInitialized) localPredictor.flush()
@@ -910,6 +912,8 @@ class ImeService : InputMethodService() {
         if (newSelStart == newSelEnd) lastSelStart = newSelStart
         // 命中预期回声：这是输入法自己编辑的迟到回报，直接忽略，绝不能让它取消刚开始的新组字
         if (echo) return
+        // 用户真实移动了光标（非输入法提交后的回声）：刚上屏标点不再位于空格触发位置
+        if (newSelStart != prevSelStart) clearSpaceConvert()
         if (chineseMode) {
             // 只有系统给出有效组字范围、且光标明确落到范围之外，才认为是用户真正移动光标并取消组字
             if (composingNow && selectionEchoTracker.isCursorOutsideRange(newSelStart, candidatesStart, candidatesEnd)) {
@@ -1552,7 +1556,11 @@ class ImeService : InputMethodService() {
         logv { "onKey len=${key.length}" }
         clearInlineSuggestions()
         val wasSpace = key == KeyboardUi.KEY_SPACE
-        if (!wasSpace) lastSpaceAt = 0L
+        if (!wasSpace) {
+            lastSpaceAt = 0L
+            // 任何非空格按键都会让「刚上屏的中文标点」不再是最后一个动作；标点键会在上屏后重新 arm
+            clearSpaceConvert()
+        }
         if (clipboardOpen) closeClipboard()
 
         // 中/英切换（不依赖引擎，冷启动期间也立即生效）
@@ -1576,13 +1584,18 @@ class ImeService : InputMethodService() {
             }
             return
         }
-        // 空格：中文且组字中 = 首选上屏；英文已移除候选，直接上屏半角空格，
-        // 连续两次空格（700ms 内）补英文句号，中文无组字时同样上屏空格
+        // 空格：中文且组字中 = 首选上屏；中文空闲且刚上屏中文标点 = 空格转换（需设置开启）；
+        // 英文已移除候选，直接上屏半角空格，连续两次空格（700ms 内）补英文句号；中文无组字时同样上屏空格
         if (key == KeyboardUi.KEY_SPACE) {
             if (chineseMode && composingNow) {
                 lastSpaceAt = 0L
                 selectCandidate(0)
             } else {
+                val converted = convertArmedPunctuationOnSpace()
+                if (converted != null) {
+                    logv { "空格转换 ${converted.length} chars" }
+                    return
+                }
                 val now = SystemClock.uptimeMillis()
                 val before = if (!chineseMode && lastSpaceAt > 0L && now - lastSpaceAt <= 700L)
                     currentInputConnection?.getTextBeforeCursor(1, 0) else null
@@ -1664,7 +1677,7 @@ class ImeService : InputMethodService() {
      * 上屏标点 / 数字 / 符号等辅助文本：若中文模式正在组字，先一次 JNI 选中首选上屏并收拢组字，
      * 再提交辅助文本，避免「标点跑到首选词前面」或拼音组字一直悬挂。
      */
-    private fun commitAuxiliaryText(text: String) {
+    private fun commitAuxiliaryText(text: String, armSpaceConvert: Boolean = false) {
         if (chineseMode && composingNow) {
             val preeditBefore = currentPreedit
             val session = inputSessionToken
@@ -1701,6 +1714,7 @@ class ImeService : InputMethodService() {
                 }
                 composingNow = false
                 commitText(text)
+                if (armSpaceConvert) armSpaceConvertIfPunctuation(text, session)
             }) {
                 val s = NativeBridge.selectSnapshot(first)
                 if (s.size > 1 && s[1] == "1") {
@@ -1712,12 +1726,13 @@ class ImeService : InputMethodService() {
             return
         }
         commitText(text)
+        if (armSpaceConvert) armSpaceConvertIfPunctuation(text, inputSessionToken)
     }
 
     /** 提交数字 / 标点 / 符号：中文模式半角→全角，英文模式全角→半角（符号页的键在英文下也顺手） */
     private fun commitPunctuation(key: String) {
         val text = if (chineseMode) mapChinesePunctuation(key) else mapEnglishPunctuation(key)
-        commitAuxiliaryText(text)
+        commitAuxiliaryText(text, armSpaceConvert = chineseMode)
     }
 
     private fun mapEnglishPunctuation(key: String): String = when (key) {
@@ -2424,6 +2439,73 @@ class ImeService : InputMethodService() {
     /** 英文模式下上一次空格键的按下时刻（用于双击空格补句号） */
     private var lastSpaceAt = 0L
 
+    /**
+     * v0.9.230：中文标点后按空格转换的快照（学习水杉 0.11.0）。
+     * 只记录刚通过标点键上屏的单个中文标点及其 ASCII 目标与输入会话 token；
+     * 任何其他按键、上屏、切换输入框或真实光标移动都会清掉，空格时还要校验编辑器光标前真实字符。
+     */
+    private var spaceConvertMark: Char = '\u0000'
+    private var spaceConvertAscii: Char = '\u0000'
+    private var spaceConvertSession: Long = -1L
+
+    private fun clearSpaceConvert() {
+        spaceConvertMark = '\u0000'
+        spaceConvertAscii = '\u0000'
+        spaceConvertSession = -1L
+    }
+
+    /** 标点真正上屏后再 arm，确保只有「刚上屏的单个中文标点」能触发空格转换。 */
+    private fun armSpaceConvertIfPunctuation(text: String, session: Long) {
+        clearSpaceConvert()
+        if (!chineseMode || session != inputSessionToken) return
+        if (!Prefs.spaceConvertEnabled(this)) return
+        if (text.length != 1) return
+        val mark = text[0]
+        val ascii = SpaceConvertPolicy.asciiFor(mark) ?: return
+        spaceConvertMark = mark
+        spaceConvertAscii = ascii
+        spaceConvertSession = session
+    }
+
+    /**
+     * 空格键触发中文标点转换：删除刚上屏的中文标点并写回 ASCII 标点（句读后带一个空格）。
+     * 若即将编辑的输入框读不到真实前字符，或光标前已不是那个标点，则放弃转换，按普通空格处理。
+     */
+    private fun convertArmedPunctuationOnSpace(): String? {
+        val mark = spaceConvertMark
+        val ascii = spaceConvertAscii
+        val session = spaceConvertSession
+        clearSpaceConvert()
+        if (mark == '\u0000' || ascii == '\u0000') return null
+        if (composingNow || !Prefs.spaceConvertEnabled(this)) return null
+        val ic = currentInputConnection ?: return null
+        val before = try {
+            ic.getTextBeforeCursor(1, 0)?.toString()
+        } catch (_: Throwable) {
+            null
+        }
+        val replacement = SpaceConvertPolicy.replacement(
+            mark = mark,
+            ascii = ascii,
+            armedSession = session,
+            currentSession = inputSessionToken,
+            enabled = true,
+            chineseMode = chineseMode,
+            composing = composingNow,
+            beforeCursor = before,
+        ) ?: return null
+        if (!ic.deleteSurroundingText(1, 0)) return null
+        // 删除标点后光标前移 1 格，同步修正上次记录的选区位置，避免 commitText 的预期回声错位
+        if (lastSelStart > 0) lastSelStart--
+        if (!privateInput && contextHistory.isNotEmpty() &&
+            contextHistory[contextHistory.length - 1] == mark) {
+            contextHistory.setLength(contextHistory.length - 1)
+        }
+        lastSpaceAt = 0L
+        commitText(replacement)
+        return replacement
+    }
+
     /** 候选重排已迁入 Rust；引擎就绪时把当前上下文预测候选同步给 native */
     private fun syncContextPredictionsToEngine() {
         if (!NativeBridge.isLoaded || !engineReady) return
@@ -2456,6 +2538,7 @@ class ImeService : InputMethodService() {
 
     /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
     private fun commitText(text: String) {
+        clearSpaceConvert()
         HidePolicy.onUserInteraction()
         val ic = currentInputConnection ?: return
         // 录制本次提交的预期光标：编辑器里的光标只受 commitText 影响（拼音显示在候选栏，不写入编辑器）

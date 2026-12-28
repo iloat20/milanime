@@ -28,6 +28,7 @@ object Prefs {
     private const val KEY_LEARNING = "learning_enabled"
     private const val KEY_FUZZY = "fuzzy_pinyin_enabled"
     private const val KEY_AUTOCORRECT = "autocorrect_enabled"
+    private const val KEY_SPACE_CONVERT = "space_convert_enabled"
     private const val KEY_NEURAL_RERANK = "neural_rerank_enabled"
     private const val KEY_DIAG_TOAST = "diag_toast"
     private const val KEY_DIAG_TOAST_COUNT = "diag_toast_count"
@@ -199,5 +200,16 @@ object Prefs {
 
     fun setAutocorrectEnabled(ctx: Context, v: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_AUTOCORRECT, v).apply()
+    }
+
+    /**
+     * 中文标点后按空格转英文标点（学习水杉 0.11.0 的「空格转换」），默认关闭。
+     * 打开后 `，`+空格 → `, `、`。`+空格 → `. `；括号/引号只转 ASCII 不补空格。
+     */
+    fun spaceConvertEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_SPACE_CONVERT, false)
+
+    fun setSpaceConvertEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_SPACE_CONVERT, v).apply()
     }
 }

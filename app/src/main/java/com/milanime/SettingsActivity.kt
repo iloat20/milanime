@@ -338,6 +338,21 @@ class SettingsActivity : Activity() {
             topMargin = dp(8)
         })
 
+        // ---- 标点 ----
+        root.addView(sectionTitle("标点"))
+        val spaceConvertSw = Switch(this).apply {
+            text = "中文标点后按空格转换"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.spaceConvertEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setSpaceConvertEnabled(this@SettingsActivity, checked)
+            }
+        }
+        root.addView(spaceConvertSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        root.addView(hintText("打开后，中文模式下输入「，」「。」「！」「？」「；」「：」等中文标点后紧接按空格，会改写成对应英文标点并自动补一个空格；括号、引号和书名号只转成对应 ASCII 标点，不补空格。只在光标前仍是刚上屏的那个标点时改写，组字中、切换输入框或光标移走后不触发。默认关闭，返回键盘后生效。"))
+
         // ---- 联想与学习 ----
         root.addView(sectionTitle("联想与学习"))
         root.addView(hintText("输入法会自动学习你的用词习惯，上屏后给出下一词联想；学习数据只保存在本机，可随时重置。关闭自动学习后不再记录词频、新词与搭配（仅保留仍可用的已有学习数据）。"))
