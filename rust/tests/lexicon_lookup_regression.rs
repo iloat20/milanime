@@ -145,6 +145,13 @@ fn common_spoken_phrases_are_direct_top1_candidates() {
         ("en'en", "嗯嗯"),
         ("en'ne", "嗯呢"),
         ("en'na", "嗯呐"),
+        ("za'gao'de", "咋搞的"),
+        ("zui'jin'za'yang", "最近咋样"),
+        ("bu'yao'nao'le", "不要闹了"),
+        ("da'shi'pin", "打视频"),
+        ("zhuan'wen'zi", "转文字"),
+        ("qu'bing", "去冰"),
+        ("re'dian'ming'cheng", "热点名称"),
     ] {
         let snap = type_keys(input);
         assert_eq!(
