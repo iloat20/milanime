@@ -128,3 +128,30 @@ fn near_pinyin_whole_word_fallback_enters_top40_as_correction() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
+#[test]
+fn common_spoken_phrases_are_direct_top1_candidates() {
+    let (work, dict) = setup_dict("daily-spoken");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // v0.9.224：补齐高频聊天口语短语后，全拼输入应直接命中整句首选。
+    for (input, expected) in [
+        ("zai'ma", "在吗"),
+        ("ying'gai'de", "应该的"),
+        ("mei'shi'ya", "没事呀"),
+        ("hao'hao'hao", "好好好"),
+        ("xie'xie'xie'xie", "谢谢谢谢"),
+        ("wan'dian'jian", "晚点见"),
+        ("wo'zai'ne", "我在呢"),
+    ] {
+        let snap = type_keys(input);
+        assert_eq!(
+            snap.candidates.first().map(String::as_str),
+            Some(expected),
+            "{input} 首选应为 {expected}，实际前 8={:?}",
+            snap.candidates.iter().take(8).collect::<Vec<_>>()
+        );
+    }
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(&work);
+}
