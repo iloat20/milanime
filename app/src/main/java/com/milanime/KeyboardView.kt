@@ -218,6 +218,12 @@ class KeyboardView(context: Context) : View(context) {
     /** 键盘高度倍率（设置里可调）与按键放大预览开关 */
     private var heightScale = PreferenceRules.HEIGHT_DEFAULT
     private var previewEnabled = true
+    /** v0.9.233：按键即时高亮 + 短涟漪动画（系统关闭动画时只保留静态高亮） */
+    private var pressAnimationEnabled = true
+    private var systemAnimationsAllowed = true
+    /** v0.9.233：字母键上滑输入键顶符号/数字；组字中自动禁用 */
+    private var swipeSymbolsEnabled = true
+    private var composing = false
 
     /** 屏幕左右留白：7.8dp（参考图 27px @density3.5） */
     private val sidePad = SIDE_PAD_DP
@@ -281,6 +287,21 @@ class KeyboardView(context: Context) : View(context) {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    // v0.9.233：按下即时高亮 + 短涟漪（Canvas 键帽实现，不改 baked layer）
+    private val pressedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pressedClipPath = Path()
+    private val commaMenuPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val commaMenuSelectedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val commaMenuTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val commaMenuSelectedTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val pressAnimRunnable = Runnable { invalidatePressedRippleAreas() }
 
     // ---- Liquid Glass 光照层（软件位图缓存：每颗键的投影/玻璃体/镜面边缘/斜向光泽/高光斑一次烘焙） ----
     private var glassLayer: Bitmap? = null
@@ -322,6 +343,8 @@ class KeyboardView(context: Context) : View(context) {
     // 局部重绘缓冲：按下/抬起/滑键只 invalidate 涉及按键的小矩形（含放大气泡覆盖区），
     // 热路径不整键面刷新；RectF 为成员复用，触摸事件里不产生新对象。
     private val dirtyRect = RectF()
+    private val commaMenuTmpRect = RectF()
+    private val commaMenuCellRect = RectF()
     // v0.9.131：字母/退格抬起后先记住待清理的旧按键区域，等候选栏异步快照落到主线程时一起 invalidate；
     // 若下一帧前快照还没到，用 postOnAnimation 兜底清高亮，最多只多等一帧，不会出现按键粘住。
     private val pendingReleaseRect = RectF()
@@ -341,10 +364,14 @@ class KeyboardView(context: Context) : View(context) {
     private fun shouldShowPreview(key: Key): Boolean =
         KeyPreviewPolicy.shouldShow(previewEnabled, key.style == KeyStyle.LETTER, key.label.isNotEmpty(), page)
 
-    /** 把按键矩形（及其字母键放大气泡可能覆盖的上方区域）并入脏矩形 r */
+    /** 把按键矩形（及其字母键放大气泡/逗号长按浮层可能覆盖的上方区域）并入脏矩形 r */
     private fun unionKeyArea(r: RectF, key: Key?) {
         if (key == null || key.rect.width() <= 0f) return
         r.union(key.rect)
+        if (CommaLongPressPolicy.isCommaKey(key.value)) {
+            commaMenuBounds(key, commaMenuTmpRect)
+            r.union(commaMenuTmpRect)
+        }
         if (!shouldShowPreview(key)) return
         val keyH = key.rect.height()
         val w = maxOf(key.rect.width() * 1.12f, 48f * density)
@@ -353,6 +380,17 @@ class KeyboardView(context: Context) : View(context) {
         if (top < 2f * density) top = key.rect.top + 2f * density
         val cx = key.rect.centerX().coerceIn(w / 2f + 4f * density, width - w / 2f - 4f * density)
         r.union(cx - w / 2f, top, cx + w / 2f, top + h)
+    }
+
+    /** 逗号长按常用标点浮层的几何：水平排在逗号键上方，默认宽度足够放 6 个标点 */
+    private fun commaMenuBounds(key: Key, out: RectF) {
+        val cellW = 30f * density
+        val w = cellW * CommaLongPressPolicy.OPTIONS.size + 10f * density
+        val h = 38f * density
+        val cx = key.rect.centerX().coerceIn(w / 2f + 4f * density, (width - w / 2f - 4f * density).coerceAtLeast(w / 2f + 4f * density))
+        var top = key.rect.top - h - 6f * density
+        if (top < 2f * density) top = key.rect.top + 2f * density
+        out.set(cx - w / 2f, top, cx + w / 2f, top + h)
     }
 
     /** 只刷新给定按键（含气泡）所在区域；两个键都为 null 时回退整屏刷新 */
@@ -466,6 +504,13 @@ class KeyboardView(context: Context) : View(context) {
     private val ptrConsumed = BooleanArray(MAX_POINTERS)
     private val ptrSpaceMoved = BooleanArray(MAX_POINTERS)
     private val ptrBackspaceQuick = BooleanArray(MAX_POINTERS)
+    /** v0.9.233：上滑命中键顶符号（抬手时输出 longSub） */
+    private val ptrSwipeSymbol = BooleanArray(MAX_POINTERS)
+    /** v0.9.233：逗号长按标点浮层状态；菜单打开时按水平位移切换选中项 */
+    private val ptrCommaMenu = BooleanArray(MAX_POINTERS)
+    private val ptrCommaIndex = IntArray(MAX_POINTERS)
+    /** 每根手指按下时刻（uptimeMillis），用于按下涟漪进度；0 表示静态高亮不跑动画 */
+    private val ptrPressStart = LongArray(MAX_POINTERS)
     /** 最近落下/滑动的那根手指的槽位：用于按键放大预览与弹簧提亮 */
     private var primarySlot = -1
     // 最近按下手指的当前键（绘制高亮和预览用）
@@ -511,8 +556,17 @@ class KeyboardView(context: Context) : View(context) {
                 invalidateKeyArea(key)
                 onLongPressListener?.invoke()
             }
+            CommaLongPressPolicy.isCommaKey(key.value) -> {
+                // v0.9.233：长按逗号不立即上屏，而是打开常用标点浮层，默认「。」，右滑切换后松手上屏
+                ptrConsumed[slot] = true
+                ptrCommaMenu[slot] = true
+                ptrCommaIndex[slot] = 0
+                ptrKeys[slot] = key
+                if (slot == primarySlot) pressedKey = key
+                invalidateKeyArea(key)
+            }
             key.longSub != null -> {
-                // 长按字母出键顶的符号/数字，长按逗号出句号
+                // 长按字母出键顶的符号/数字
                 ptrConsumed[slot] = true
                 onKeyListener?.onKey(key.longSub)
                 invalidateKeyArea(key)
@@ -574,6 +628,10 @@ class KeyboardView(context: Context) : View(context) {
         ptrConsumed[slot] = false
         ptrSpaceMoved[slot] = false
         ptrBackspaceQuick[slot] = false
+        ptrSwipeSymbol[slot] = false
+        ptrCommaMenu[slot] = false
+        ptrCommaIndex[slot] = 0
+        ptrPressStart[slot] = 0L
         ptrRepeatCount[slot] = 0
     }
 
@@ -585,6 +643,7 @@ class KeyboardView(context: Context) : View(context) {
         }
         primarySlot = -1
         pressedKey = null
+        removeCallbacks(pressAnimRunnable)
         cancelPendingReleaseClear()
         if (any) invalidate()
     }
@@ -599,6 +658,7 @@ class KeyboardView(context: Context) : View(context) {
         primarySlot = -1
         if (pressedKey != null) any = true
         pressedKey = null
+        removeCallbacks(pressAnimRunnable)
         cancelPendingReleaseClear()
         if (any) invalidate()
     }
@@ -628,16 +688,48 @@ class KeyboardView(context: Context) : View(context) {
 
     // ---------- 对外状态 API ----------
 
-    /** 读取偏好（键盘高度、按键预览），在创建与每次弹出键盘时调用 */
+    /** 读取偏好（键盘高度、按键预览、按压动画、上滑符号），在创建与每次弹出键盘时调用 */
     fun applyPrefs() {
         val newScale = Prefs.heightScale(appCtx)
         val newPreview = Prefs.keyPreview(appCtx)
+        val newPressAnim = Prefs.keyPressAnimation(appCtx)
+        val newSwipeSymbols = Prefs.swipeSymbols(appCtx)
+        val allowed = readSystemAnimationsAllowed()
         // 每次弹出键盘都会调用：参数没变就不触发整键盘重新测量/重绘，加快键盘弹出
-        if (newScale == heightScale && newPreview == previewEnabled) return
+        if (newScale == heightScale && newPreview == previewEnabled &&
+            newPressAnim == pressAnimationEnabled && newSwipeSymbols == swipeSymbolsEnabled &&
+            allowed == systemAnimationsAllowed) return
         heightScale = newScale
         previewEnabled = newPreview
+        pressAnimationEnabled = newPressAnim
+        swipeSymbolsEnabled = newSwipeSymbols
+        systemAnimationsAllowed = allowed
         requestLayout()
         invalidate()
+    }
+
+    /** 系统 Animator Duration Scale 为 0 时不跑逐帧动画（Canvas 自绘不会自动跟随系统） */
+    private fun readSystemAnimationsAllowed(): Boolean = try {
+        KeyPressAnimationPolicy.animationsAllowed(
+            android.provider.Settings.Global.getFloat(
+                appCtx.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        )
+    } catch (_: Throwable) {
+        true
+    }
+
+    /** v0.9.233：候选栏状态变化时同步“是否正在组字”，组字中禁用字母上滑符号避免误触 */
+    fun setComposing(on: Boolean) {
+        if (composing == on) return
+        composing = on
+    }
+
+    /** v0.9.233：上滑符号开关（立即生效，无需重建视图） */
+    fun setSwipeSymbolsEnabled(on: Boolean) {
+        swipeSymbolsEnabled = on
     }
 
     /** 切换页面：0 字母 / 1 九宫格数字 / 2 符号 */
@@ -881,11 +973,11 @@ class KeyboardView(context: Context) : View(context) {
                     if (key.rect.width() > 0f && intersectsClip(key.rect, clip)) drawKey(canvas, key, staticBake = true)
                 }
             }
-            // 按键按下不改键帽颜色（无灰色按下态），只保留可选的按键放大预览。
+            // v0.9.233：静态键帽不改色，按下反馈（按压底色 + 短涟漪）统一叠画在静态层之上。
         } else {
             val base = ensureBaseLayer()
             if (base != null) {
-                // 静态键帽/文字直接复用底图；按下不改键帽颜色，也不再重画键帽叠出暗色。
+                // 静态键帽/文字直接复用底图；按下反馈由 drawPressedFeedback 叠画在脏区内。
                 drawLayerClipped(canvas, base, clip)
             } else {
                 rows.forEach { row -> row.forEach { key ->
@@ -893,7 +985,8 @@ class KeyboardView(context: Context) : View(context) {
                 } }
             }
         }
-        drawPressedPreview(canvas)
+        drawPressedFeedback(canvas, clip)
+        if (commaMenuActiveSlot() >= 0) drawCommaMenu(canvas) else drawPressedPreview(canvas)
     }
 
     private fun intersectsClip(rect: RectF, clip: Rect): Boolean = DrawCullingPolicy.intersects(
@@ -953,6 +1046,96 @@ class KeyboardView(context: Context) : View(context) {
         return bmp
     }
 
+    /** 当前是否有手指打开逗号长按标点浮层；返回对应槽位，没有则 -1 */
+    private fun commaMenuActiveSlot(): Int {
+        for (i in 0 until MAX_POINTERS) {
+            if (ptrIds[i] >= 0 && ptrCommaMenu[i]) return i
+        }
+        return -1
+    }
+
+    /**
+     * v0.9.233：所有按下的按键立即叠一层按压底色（多指各自独立），并在按住前 140ms 画一次
+     * 中心扩散涟漪。只重绘按键脏区；系统关闭动画或设置关闭时退化为静态按压底色。
+     */
+    private fun drawPressedFeedback(canvas: Canvas, clip: Rect) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val radius = (if (glassMode) keyGlassRadiusDp else keyRadiusDp) * density
+        var animating = false
+        for (row in rows) {
+            for (key in row) {
+                val r = key.rect
+                if (r.width() <= 0f || !isKeyPressed(key) || !intersectsClip(r, clip)) continue
+                pressedPaint.color = KeyPressAnimationPolicy.pressedFillColor(glassMode)
+                canvas.drawRoundRect(r, radius, radius, pressedPaint)
+                var start = 0L
+                for (i in 0 until MAX_POINTERS) {
+                    if (ptrIds[i] >= 0 && ptrKeys[i] === key) {
+                        val s = ptrPressStart[i]
+                        if (s > 0L && (start == 0L || s < start)) start = s
+                    }
+                }
+                if (start <= 0L || !pressAnimationEnabled || !systemAnimationsAllowed) continue
+                val progress = KeyPressAnimationPolicy.progress(start, now)
+                if (progress >= 1f) continue
+                animating = true
+                ripplePaint.color = KeyPressAnimationPolicy.rippleColor(progress, glassMode)
+                val rippleRadius = KeyPressAnimationPolicy.rippleRadius(r.width(), r.height(), progress)
+                canvas.save()
+                pressedClipPath.reset()
+                pressedClipPath.addRoundRect(r, radius, radius, Path.Direction.CW)
+                canvas.clipPath(pressedClipPath)
+                canvas.drawCircle(r.centerX(), r.centerY(), rippleRadius, ripplePaint)
+                canvas.restore()
+            }
+        }
+        if (animating) postOnAnimation(pressAnimRunnable)
+    }
+
+    /** 涟漪动画每帧只重绘仍在按下的按键脏区，避免整键盘刷新 */
+    private fun invalidatePressedRippleAreas() {
+        for (i in 0 until MAX_POINTERS) {
+            val key = ptrKeys[i]
+            if (ptrIds[i] >= 0 && key != null) invalidateKeyArea(key)
+        }
+    }
+
+    /** v0.9.233：逗号长按标点浮层（默认「。」，手指右滑切换，松手上屏） */
+    private fun drawCommaMenu(canvas: Canvas) {
+        val slot = commaMenuActiveSlot()
+        if (slot < 0) return
+        val key = ptrKeys[slot] ?: ptrDownKeys[slot] ?: return
+        commaMenuBounds(key, commaMenuTmpRect)
+        val menu = commaMenuTmpRect
+        val radius = 10f * density
+        commaMenuPaint.color = if (glassMode) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
+        canvas.drawRoundRect(menu, radius, radius, commaMenuPaint)
+        val pad = 5f * density
+        val cellW = (menu.width() - pad * 2f) / CommaLongPressPolicy.OPTIONS.size
+        val selected = ptrCommaIndex[slot].coerceIn(0, CommaLongPressPolicy.OPTIONS.lastIndex)
+        val textSize = minOf(key.rect.height() * 0.46f, 22f * density).coerceAtLeast(12f * density)
+        val normalText = if (glassMode) colorGlassText else 0xFFECECEC.toInt()
+        val selectedBg = if (glassMode) 0xFFDCE8FF.toInt() else 0xFF4A6585.toInt()
+        val selectedText = if (glassMode) 0xFF10284A.toInt() else 0xFFFFFFFF.toInt()
+        commaMenuTextPaint.textSize = textSize
+        commaMenuTextPaint.color = normalText
+        commaMenuSelectedTextPaint.textSize = textSize
+        commaMenuSelectedTextPaint.color = selectedText
+        val cellH = menu.height() - pad * 2f
+        val baseline = menu.centerY() - (commaMenuTextPaint.descent() + commaMenuTextPaint.ascent()) / 2f
+        for (i in CommaLongPressPolicy.OPTIONS.indices) {
+            val left = menu.left + pad + i * cellW
+            val right = left + cellW
+            if (i == selected) {
+                commaMenuSelectedPaint.color = selectedBg
+                commaMenuCellRect.set(left + 2f * density, menu.top + pad, right - 2f * density, menu.top + pad + cellH)
+                canvas.drawRoundRect(commaMenuCellRect, 7f * density, 7f * density, commaMenuSelectedPaint)
+            }
+            val paint = if (i == selected) commaMenuSelectedTextPaint else commaMenuTextPaint
+            canvas.drawText(CommaLongPressPolicy.OPTIONS[i], (left + right) / 2f, baseline, paint)
+        }
+    }
+
     /**
      * 按下按键时的放大预览（浮在键上方的小圆角气泡，可在设置里关闭）。
      * v0.9.130：按键预览直接按成品尺寸出现，不再逐帧做 80ms 缩放/位移动画——
@@ -972,6 +1155,8 @@ class KeyboardView(context: Context) : View(context) {
         val cx = rect.centerX().coerceIn(w / 2f + 4f * density, width - w / 2f - 4f * density)
         var top = rect.top - h - 6f * density
         if (top < 2f * density) top = rect.top + 2f * density
+        val swipeArmed = primarySlot >= 0 && ptrSwipeSymbol[primarySlot]
+        val previewLabel = if (swipeArmed) pk.longSub ?: pk.label else pk.label
         previewBgPaint.color = if (glassMode) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
         previewTextPaint.color = if (glassMode) colorGlassText else 0xFFECECEC.toInt()
         previewTextPaint.textSize = keyH * 0.52f
@@ -979,7 +1164,7 @@ class KeyboardView(context: Context) : View(context) {
         canvas.translate(cx, top + h / 2f)
         canvas.drawRoundRect(-w / 2f, -h / 2f, w / 2f, h / 2f, 9f * density, 9f * density, previewBgPaint)
         val baseline = -(previewTextPaint.descent() + previewTextPaint.ascent()) / 2f
-        canvas.drawText(pk.label, 0f, baseline, previewTextPaint)
+        canvas.drawText(previewLabel, 0f, baseline, previewTextPaint)
         canvas.restore()
     }
 
@@ -1332,6 +1517,12 @@ class KeyboardView(context: Context) : View(context) {
         ptrConsumed[slot] = false
         ptrSpaceMoved[slot] = false
         ptrBackspaceQuick[slot] = false
+        ptrSwipeSymbol[slot] = false
+        ptrCommaMenu[slot] = false
+        ptrCommaIndex[slot] = 0
+        ptrPressStart[slot] = if (pressAnimationEnabled && systemAnimationsAllowed) {
+            android.os.SystemClock.uptimeMillis()
+        } else 0L
         // 只有按到键的手指才接管高亮/预览；第二根手指落在空白处时不抢走正在按的键
         val oldPrimary = pressedKey
         if (key != null || primarySlot < 0 || ptrIds[primarySlot] < 0) {
@@ -1355,6 +1546,40 @@ class KeyboardView(context: Context) : View(context) {
             val current = if (heldKey != null && heldKey.rect.contains(x, y)) heldKey else findKey(x, y)
             // 退格键手势：上滑 8dp 进入快删待命（松手清空光标前），左滑每 14dp 删一个字符
             val downKey = ptrDownKeys[slot]
+            // v0.9.233：逗号长按标点浮层打开时，按住手指左右滑动切换选中项，不让邻键抢走
+            if (downKey != null && ptrCommaMenu[slot]) {
+                val idx = CommaLongPressPolicy.indexForDxPx(x - ptrDownX[slot], density)
+                if (idx != ptrCommaIndex[slot]) {
+                    ptrCommaIndex[slot] = idx
+                    invalidateKeyArea(downKey)
+                }
+                continue
+            }
+            // v0.9.233：字母键上滑过阈值后锁定原键，抬手输出键顶符号/数字；组字中不触发
+            if (downKey != null && downKey.style == KeyStyle.LETTER && downKey.longSub != null &&
+                !ptrConsumed[slot]
+            ) {
+                val armed = SwipeSymbolPolicy.shouldArm(
+                    swipeEnabled = swipeSymbolsEnabled,
+                    composing = composing,
+                    isLetterKey = true,
+                    longSub = downKey.longSub,
+                    downYDp = ptrDownY[slot] / density,
+                    currentYDp = y / density,
+                )
+                if (armed != ptrSwipeSymbol[slot]) {
+                    ptrSwipeSymbol[slot] = armed
+                    if (armed) {
+                        removeCallbacks(longPressRunnables[slot])
+                        ptrKeys[slot] = downKey
+                        if (slot == primarySlot) pressedKey = downKey
+                    } else {
+                        scheduleKeyHold(slot, downKey)
+                    }
+                    invalidateKeyArea(downKey)
+                }
+                if (armed) continue
+            }
             if (downKey?.value == KEY_BACKSPACE) {
                 val dyDp = (y - ptrDownY[slot]) / density
                 if (ptrBackspaceQuick[slot]) {
@@ -1463,8 +1688,12 @@ class KeyboardView(context: Context) : View(context) {
         val dy = y - downY
         val nearDown = dx * dx + dy * dy <= tapSlop * tapSlop
         val quickDelete = ptrBackspaceQuick[slot]
+        val commaMenu = ptrCommaMenu[slot]
+        val commaOption = if (commaMenu) CommaLongPressPolicy.optionAt(ptrCommaIndex[slot]) else null
+        val swipeArmed = ptrSwipeSymbol[slot]
+        val swipeText = if (swipeArmed) downKey?.longSub else null
         var toDispatch: Key? = null
-        if (!consumed) {
+        if (!consumed && !swipeArmed) {
             val chosen = when {
                 // 从退格键向左滑（未达到删除步长）：仍按退格处理，避免落到左侧邻键
                 downKey != null && downKey.value == KEY_BACKSPACE && dx < 0f -> downKey
@@ -1495,6 +1724,18 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
             pressedKey = if (primarySlot >= 0) ptrKeys[primarySlot] else null
+        }
+        if (commaMenu) {
+            // 逗号长按标点浮层：松手上屏当前选中项（默认「。」）
+            invalidateKeyArea(releasedKey, oldPrimary)
+            if (commaOption != null) onKeyListener?.onKey(commaOption)
+            return
+        }
+        if (swipeArmed) {
+            // 字母上滑符号：抬手输出键顶提示字符/数字
+            invalidateKeyArea(releasedKey, oldPrimary)
+            if (swipeText != null) onKeyListener?.onKey(swipeText)
+            return
         }
         if (quickDelete) {
             // 上滑快删：手势已消费，不额外触发普通退格
@@ -1590,8 +1831,13 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun keyLabelForAccessibility(key: Key): String {
         return when (key.value) {
-            KEY_SPACE -> if (onLongPressListener != null) "空格，长按打开设置" else "空格"
-            KEY_BACKSPACE -> "删除"
+            KEY_SPACE -> when {
+                onLongPressListener != null && onCursorMoveListener != null -> "空格，左右滑动移动光标，长按打开设置"
+                onLongPressListener != null -> "空格，长按打开设置"
+                onCursorMoveListener != null -> "空格，左右滑动移动光标"
+                else -> "空格"
+            }
+            KEY_BACKSPACE -> "删除，按住连删，向左滑删除，上滑快速删除"
             KEY_SHIFT -> if (capsLocked) "大写锁定已开启" else "大写"
             KEY_LANG -> if (chineseMode) "切换英文" else "切换中文"
             KEY_ACTION -> key.label.ifEmpty { "完成" }
@@ -1599,12 +1845,17 @@ class KeyboardView(context: Context) : View(context) {
             KEY_NUM -> "数字键盘"
             KEY_SYMBOL -> "符号键盘"
             KEY_LETTERS -> "返回字母键盘"
+            "," -> "逗号，长按选择常用标点"
             else -> {
                 val base = when {
                     key.label.isNotEmpty() -> key.label
                     else -> key.value
                 }
-                val extra = key.longSub?.let { "，长按输入$it" } ?: ""
+                val extra = when {
+                    key.longSub == null -> ""
+                    key.style == KeyStyle.LETTER -> "，长按或上滑输入${key.longSub}"
+                    else -> "，长按输入${key.longSub}"
+                }
                 base + extra
             }
         }

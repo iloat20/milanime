@@ -292,6 +292,26 @@ class SettingsActivity : Activity() {
             topMargin = dp(18)
             bottomMargin = dp(8)
         })
+        val pressAnimSw = Switch(this).apply {
+            text = "按键按下动画（即时高亮 + 短涟漪）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.keyPressAnimation(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked -> Prefs.setKeyPressAnimation(this@SettingsActivity, checked) }
+        }
+        root.addView(pressAnimSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(4)
+        })
+        root.addView(hintText("默认开启。所有键（含 Shift、退格、空格、标点等功能键）按下即出现按压底色，并在按住前 140ms 从键心扩散一次短涟漪；每帧只重绘被按下的按键区域。关闭后只保留静态按压底色，不跑动画；系统若关闭了动画时长缩放也会自动退化为静态高亮。"))
+        val swipeSymbolSw = Switch(this).apply {
+            text = "字母键上滑输入键顶符号/数字"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.swipeSymbols(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked -> Prefs.setSwipeSymbols(this@SettingsActivity, checked) }
+        }
+        root.addView(swipeSymbolSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
+        root.addView(hintText("默认开启。26 键字母键按住向上滑过 14dp 后松手，输入键顶提示的符号/数字（q→1、a→-、z→@ 等），预览气泡同步显示将输入的字符；组字中（候选栏可见）自动关闭上滑，避免选词时手指纵向漂移误触。长按字母仍输出键顶字符。返回键盘后生效。"))
 
         // ---- 通透质感与透明度调节 ----
         root.addView(sectionTitle("通透质感与透明度调节"))

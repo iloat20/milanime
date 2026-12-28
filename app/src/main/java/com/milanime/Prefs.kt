@@ -20,6 +20,8 @@ object Prefs {
     private const val KEY_HEIGHT = "kb_height_scale"
     private const val KEY_CAND_MAX = "cand_max"
     private const val KEY_PREVIEW = "key_preview"
+    private const val KEY_PRESS_ANIMATION = "key_press_animation"
+    private const val KEY_SWIPE_SYMBOLS = "key_swipe_symbols"
     private const val KEY_BG_OPACITY = "bg_opacity"
     private const val KEY_BLUR_PX = "blur_strength_px"
     private const val KEY_BLUR_DP_LEGACY = "blur_strength_dp"
@@ -191,6 +193,22 @@ object Prefs {
 
     fun setKeyPreview(ctx: Context, v: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_PREVIEW, v).apply()
+    }
+
+    /** 按键按下即时高亮 + 短涟漪动画（v0.9.233 默认开启；关闭后仍保留静态按压高亮） */
+    fun keyPressAnimation(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_PRESS_ANIMATION, true)
+
+    fun setKeyPressAnimation(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_PRESS_ANIMATION, v).apply()
+    }
+
+    /** 字母键上滑输入键顶符号/数字（v0.9.233 默认开启；组字中自动禁用避免选词误触） */
+    fun swipeSymbols(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_SWIPE_SYMBOLS, true)
+
+    fun setSwipeSymbols(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_SWIPE_SYMBOLS, v).apply()
     }
 
     /** 模糊音开关（zh/z、ch/c、sh/s、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 取消 n/l，v0.9.229 取消 f/h），默认全开并覆盖全拼/简拼/混合简拼 */
