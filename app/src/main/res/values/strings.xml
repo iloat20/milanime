@@ -8,7 +8,7 @@
     <string name="settings_subtitle">milanime</string>
     <string name="about_name_en">英文名：milanime</string>
     <string name="about_privacy">完全离线、零权限：不申请麦克风、网络、存储等任何权限，不采集或上传任何输入数据，也不做输入行为统计。</string>
-    <string name="about_behavior">全拼输入，内置常见模糊音（zh/z、ch/c、sh/s、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong，不含 n/l）；按键无震动、无音效；固定简体。</string>
+    <string name="about_behavior">全拼输入，内置常见模糊音（zh/z、ch/c、sh/s、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong，不含 n/l、f/h）；按键无震动、无音效；固定简体。</string>
     <!-- 键盘右下角动作键文案 -->
     <string name="action_send">发送</string>
     <string name="action_search">搜索</string>
@@ -33,5 +33,5 @@
     <string name="ime_status_system_missing">⚠️ 系统输入法列表里找不到米兰键盘（可能是安装不完整或 Android 版本不兼容）</string>
     <string name="ime_status_template">%1$s\n\n%2$s</string>
     <string name="settings_preview_ok">✅ 键盘视图构建成功（NativeInputView 可正常初始化）</string>
-    <string name="settings_fuzzy_all_on">模糊音全部开启（zh/z、ch/c、sh/s、f/h、r/l、un/ong 等，不含 n/l）</string>
+    <string name="settings_fuzzy_all_on">模糊音全部开启（zh/z、ch/c、sh/s、r/l、un/ong 等，不含 n/l、f/h）</string>
 </resources>

@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.228` / `versionCode 269`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.229` / `versionCode 270`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -21,7 +21,7 @@
 
 | 能力 | 说明 |
 |---|---|
-| 全拼输入 | 26 键全键盘 + 11 组模糊音默认开启（zh/z、ch/c、sh/s、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 起取消 n/l；设置页可整体开关）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
+| 全拼输入 | 26 键全键盘 + 10 组模糊音默认开启（zh/z、ch/c、sh/s、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 取消 n/l，v0.9.229 取消 f/h；设置页可整体开关）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
 | 候选栏 | 固定高度两行（上拼音/下候选），字号固定 19.0sp 不压缩；折叠态最多显示设置所选个数（默认 8，可选 4~8），按候选实际文字宽度 + 固定间距分配槽位，长词时自然减少本行可见数、可横滑查看后续候选；首选高亮块 + 展开网格（最多 40 个，首行沿用折叠态原位槽位，第 2 行起同列锚定首行、最多 8 列，首行固定、下方滚动，高度按行数自适应） |
 | 候选重排 | 生产候选卫生过滤、排序/来源配额、纠错合并与已上屏记忆提升全部由 Rust `candidate_ranker`/`engine` 管线执行：精确匹配置顶、末尾重复字母纠错（`zhong'guoo`/`shijiee` → 中国/世界）、本地搭配前置、重复去重；来源标签贯穿快照并在排序/配额层隔离；英文混输补全/英文尾词合成已移除（`wo'yao'meeting` 不再合成 `我要meeting`） |
 | 拼音纠错（Seq2Seq） | 内置 `models/pinyin_seq2seq.tflite`（271 KB，动态范围 int8，约 5.3M MACs）：Encoder 自注意力 + 每字符 3 槽位的交叉注意力 Decoder，对切不成合法全拼的含噪串（如 `zhonngguo` → `zhongguo`、`nihoa` → `nihao`）在拼音层做序列转录；输出串作为提示交给 Rust `correction`/引擎与规则纠错变体合并后结合词频/上下文试算，模型不可用时静默降级；TFLite 推理放到按键之外的单线程后台预计算并缓存结果，按键路径只查内存，完成后回主线程刷新候选；不联网、不记录输入内容 |
@@ -124,6 +124,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.229 | 取消 f/h 模糊音：`engine_policy.rs` 默认模糊音位掩码移除 `F_H`（11 组→10 组，保留 zh/z、ch/c、sh/s、r/l、前后鼻音、uan/uang、un/ong），宿主纠错 `FUZZY_SINGLE` 同步移除 f/h（仅保留 r/l）；`fang` 不再召回 `航/行`；设置页文案、README 与回归测试同步；无词库变更（DICT_VERSION 2.4.33）；`docs/AUDIT_v0.9.229.md` |
 | v0.9.228 | 取消 n/l 模糊音：`engine_policy.rs` 默认模糊音位掩码移除 `N_L`（12 组→11 组，保留 zh/z、ch/c、sh/s、f/h、r/l、前后鼻音、uan/uang、un/ong），宿主纠错 `FUZZY_SINGLE` 同步移除 n/l；`ne` 不再召回 `了`、`ni` 不再召回 `里/理`；设置页文案、README 与回归测试同步；无词库变更（DICT_VERSION 2.4.33）；`docs/AUDIT_v0.9.228.md` |
 | v0.9.227 | 混合末声母候选修复：`deng'ji'l` 只给「登记了」、`deng'ji'le` 中「等急了」排第三；① `engine.rs` 的混合末声母 raw 50 权重门槛仅对二字节词生效，三字及以上同键整词按配额保留；② `daily_common_v3.tsv` 补入「等急了」提升口语权重，`deng'ji'le` 首选「等急了」、`deng'ji'l` 前三为 等急了/登记了/登机了；DATA_VERSION 2.4.33（词条数 415,040 不变，1 条提权、1 处 Top1 变更）；`docs/AUDIT_v0.9.227.md` |
 | v0.9.226 | 常用词与口语词扩展：新增 167 条（124 条聊天口语 + 43 条常用生活/数码/出行词），包括 咋搞的/最近咋样/不要闹了/打视频/转文字/去冰/热点名称 等；回归测试 `common_spoken_phrases_are_direct_top1_candidates` 补充覆盖；移除会抢占「写个」的「谢咯」；DATA_VERSION 2.4.32（414,873→415,042，新增 167、删除 0、既有权重零变化，Top1 变化 5 处）；`docs/AUDIT_v0.9.226.md` |

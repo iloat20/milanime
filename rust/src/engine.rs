@@ -670,7 +670,7 @@ fn configured_fuzzy_rules() -> u32 {
     let diag = |name: &str| std::env::var(name).map(|v| v == "1").unwrap_or(false);
     let mut fuzzy = if FUZZY_ENABLED.with(|c| c.get()) { FUZZY_RULES } else { 0 };
     if diag("MILANIME_NO_EXTENDED_FUZZY") {
-        fuzzy &= !(fuzzy_rule::F_H | fuzzy_rule::R_L);
+        fuzzy &= !fuzzy_rule::R_L;
     }
     if diag("MILANIME_NO_FUZZY") {
         fuzzy = 0;
@@ -3849,11 +3849,11 @@ mod tests {
     #[test]
     fn fuzzy_rules_cover_all_expected_pairs_and_switch_threads_preference() {
         let expected = fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH
-            | fuzzy_rule::F_H | fuzzy_rule::R_L | fuzzy_rule::AN_ANG | fuzzy_rule::EN_ENG
+            | fuzzy_rule::R_L | fuzzy_rule::AN_ANG | fuzzy_rule::EN_ENG
             | fuzzy_rule::IN_ING | fuzzy_rule::IAN_IANG | fuzzy_rule::UAN_UANG
             | fuzzy_rule::UN_ONG;
-        assert_eq!(FUZZY_RULES, expected, "默认必须精确包含 11 组模糊音（v0.9.228 起取消 n/l；仍含 f/h、r/l、un/ong，不含 k/g）");
-        assert_eq!(FUZZY_RULES, fuzzy_rule::ALL & !fuzzy_rule::N_L);
+        assert_eq!(FUZZY_RULES, expected, "默认必须精确包含 10 组模糊音（v0.9.228 取消 n/l、v0.9.229 取消 f/h；仍含 r/l、un/ong，不含 k/g）");
+        assert_eq!(FUZZY_RULES, fuzzy_rule::ALL & !fuzzy_rule::N_L & !fuzzy_rule::F_H);
         assert!(FUZZY_ENABLED.with(|c| c.get()));
         assert!(set_fuzzy_enabled(false));
         assert!(!FUZZY_ENABLED.with(|c| c.get()));

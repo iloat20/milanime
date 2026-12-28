@@ -1,6 +1,6 @@
 //! 全拼模糊音开启/关闭对照回归（真实词典、真实引擎 Session）：
-//! - 开启：zongguo 出「中国」(zh/z)，sou 出「手」(sh/s)，fang 出 h 声母模糊词，j't'b 简拼仍出「津贴表」；
-//! - n/l 已取消：ni 不召回 li 声母「里/理」，ne 不召回 le「了」；
+//! - 开启：zongguo 出「中国」(zh/z)，sou 出「手」(sh/s)，j't'b 简拼仍出「津贴表」；
+//! - n/l 已取消：ni 不召回 li 声母「里/理」，ne 不召回 le「了」；f/h 已取消：fang 不召回 h 声母「航/行」；
 //! - 关闭：上述非字面拼音不得出现模糊命中（zongguo 无「中国」、sinan 无「石栏」），gao 字面候选仍正常。
 use std::path::{Path, PathBuf};
 use msime_engine::{
@@ -11,7 +11,6 @@ use msime_engine::{
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::C_CH
     | fuzzy_rule::S_SH
-    | fuzzy_rule::F_H
     | fuzzy_rule::R_L
     | fuzzy_rule::AN_ANG
     | fuzzy_rule::EN_ENG
@@ -67,9 +66,9 @@ fn fuzzy_enabled_matches_and_disabled_is_strict() {
     assert!(has(&on_sou, "手"), "sou 应模糊匹配 sh 声母 (sh/s): {:?}", on_sou.iter().take(12).collect::<Vec<_>>());
     let on_fang = query(&mut on, "fang");
     assert!(
-        has(&on_fang, "航") || has(&on_fang, "行"),
-        "fang 应模糊匹配 h 声母 (f/h), got top={:?}",
-        on_fang.iter().take(10).collect::<Vec<_>>()
+        !has(&on_fang, "航") && !has(&on_fang, "行"),
+        "f/h 模糊音已取消，fang 不得召回 h 声母候选: {:?}",
+        on_fang.iter().take(12).collect::<Vec<_>>()
     );
     let on_abbr = query(&mut on, "j't'b");
     assert!(has(&on_abbr, "津贴表"), "开启模糊音后 j't'b 简拼仍应出「津贴表」");

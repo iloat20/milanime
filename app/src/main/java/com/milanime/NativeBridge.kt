@@ -120,7 +120,7 @@ object NativeBridge {
     external fun setLearningEnabled(enabled: Boolean): Boolean
 
     /**
-     * 全拼模糊音开关（zh/z、ch/c、sh/s、f/h、r/l、前后鼻音等；v0.9.228 起取消 n/l）。
+     * 全拼模糊音开关（zh/z、ch/c、sh/s、r/l、前后鼻音等；v0.9.228 取消 n/l，v0.9.229 取消 f/h）。
      * 引擎会重建会话；返回最终是否成功处于目标状态。
      */
     external fun setFuzzyEnabled(enabled: Boolean): Boolean

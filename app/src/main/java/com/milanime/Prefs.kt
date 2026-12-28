@@ -185,7 +185,7 @@ object Prefs {
         prefs(ctx).edit().putBoolean(KEY_PREVIEW, v).apply()
     }
 
-    /** 模糊音开关（zh/z、ch/c、sh/s、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 起取消 n/l），默认全开并覆盖全拼/简拼/混合简拼 */
+    /** 模糊音开关（zh/z、ch/c、sh/s、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 取消 n/l，v0.9.229 取消 f/h），默认全开并覆盖全拼/简拼/混合简拼 */
     fun fuzzyPinyinEnabled(ctx: Context): Boolean =
         prefs(ctx).getBoolean(KEY_FUZZY, true)
 

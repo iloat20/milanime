@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use msime_engine::{Command, DictionaryAccess, FuzzyPinyinOptions, Session, SessionOptions, fuzzy_rule, prepare_runtime_paths_without_english, request_autocorrect_mask};
 
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH
-    | fuzzy_rule::F_H | fuzzy_rule::R_L | fuzzy_rule::AN_ANG | fuzzy_rule::EN_ENG
+    | fuzzy_rule::R_L | fuzzy_rule::AN_ANG | fuzzy_rule::EN_ENG
     | fuzzy_rule::IN_ING | fuzzy_rule::IAN_IANG | fuzzy_rule::UAN_UANG
     | fuzzy_rule::UN_ONG;
 
