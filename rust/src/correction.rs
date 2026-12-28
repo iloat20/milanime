@@ -53,7 +53,8 @@ const FUZZY_MULTI: &[(&str, &str)] = &[
     ("iang", "ian"), ("uang", "uan"), ("ang", "an"),
     ("eng", "en"), ("ing", "in"), ("ong", "un"),
 ];
-const FUZZY_SINGLE: &[(char, char)] = &[('n', 'l'), ('f', 'h'), ('r', 'l')];
+// v0.9.228 起取消 n/l 模糊音；其余单字母模糊对继续生效。
+const FUZZY_SINGLE: &[(char, char)] = &[('f', 'h'), ('r', 'l')];
 
 fn is_valid(raw: &str) -> bool {
     msime_engine::is_complete_pinyin_input(raw)

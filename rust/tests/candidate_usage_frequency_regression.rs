@@ -71,7 +71,9 @@ fn cumulative_usage_orders_a3_before_b1_across_restart_and_reset_clears_counts()
     assert!(milanime::engine::init(dict_dir), "engine init failed");
 
     let base = candidates_for("ni");
-    assert_eq!(base.candidates.len(), 40, "普通整句/词组候选应按 40 上限展示");
+    // v0.9.228 取消 n/l 模糊音后，ni 只剩精确同音单字（不再由 li 声母补到 40 个），但候选上限仍不超过 40。
+    assert_eq!(base.candidates.len(), 10, "ni 精确同音候选应为 10 个（不再含 n/l 模糊词）");
+    assert!(base.candidates.len() <= 40, "候选不得超出 40 上限");
     let top = base.candidates[0].clone();
     let a = base.candidates[3].clone(); // 拟（1346）与相邻尼/逆/泥同量级
     let b = base.candidates[5].clone(); // 腻（946），权重低于 A
@@ -90,7 +92,7 @@ fn cumulative_usage_orders_a3_before_b1_across_restart_and_reset_clears_counts()
 
     assert_eq!(pick_word("ni", &b), b, "展示下标选词必须上屏同一词");
     let learned = candidates_for("ni");
-    assert_eq!(learned.candidates.len(), 40);
+    assert_eq!(learned.candidates.len(), base.candidates.len());
     assert_eq!(learned.candidates[0], a, "A(3次) 应保持首位");
     let pos_a = learned.candidates.iter().position(|w| *w == a).unwrap();
     let pos_b = learned.candidates.iter().position(|w| *w == b).unwrap();
@@ -133,7 +135,7 @@ fn single_letter_expansion_uses_forty_cap_and_learned_char_rises_to_front() {
     }
     // 单字母再次按键仍走展开路径（expand_single_letter_from_buf），快照须保持 40 上限并应用累计排序。
     let learned = candidates_for("n");
-    assert_eq!(learned.candidates.len(), 40);
+    assert_eq!(learned.candidates.len(), base.candidates.len());
     assert_eq!(learned.candidates[0], a, "单字母展开快照里相邻权重词选 2 次后应排第 1");
 
     // 重复读取当前快照（不按键）保持同一累计排序，不被重新展开打回原顺序。

@@ -2597,7 +2597,8 @@ pub fn poll_rescoring() -> i32 {
     })
 }
 
-/// v0.9.221：完整单音节下保护高置信精确首选，避免不同音节的模糊高频单字（n/l → le「了」）
+/// v0.9.221：完整单音节下保护高置信精确首选，避免不同音节的模糊高频单字接管
+/// （v0.9.221 的典型场景为 n/l → le「了」；v0.9.228 已取消 n/l，保护逻辑对其他模糊音仍生效）
 /// 压过精确同音首选（ne →「呢」）。只在主候选为模糊单字、存在精确单字且模糊权重未达到
 /// 精确一个数量级时把首个精确单字稳定移到首位；保留 si → 是 等低置信精确字的既有模糊接管。
 fn promote_confident_exact_single_syllable(
@@ -3847,12 +3848,12 @@ mod tests {
 
     #[test]
     fn fuzzy_rules_cover_all_expected_pairs_and_switch_threads_preference() {
-        let expected = fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH | fuzzy_rule::N_L
+        let expected = fuzzy_rule::Z_ZH | fuzzy_rule::C_CH | fuzzy_rule::S_SH
             | fuzzy_rule::F_H | fuzzy_rule::R_L | fuzzy_rule::AN_ANG | fuzzy_rule::EN_ENG
             | fuzzy_rule::IN_ING | fuzzy_rule::IAN_IANG | fuzzy_rule::UAN_UANG
             | fuzzy_rule::UN_ONG;
-        assert_eq!(FUZZY_RULES, expected, "默认必须精确包含 12 组模糊音（含 f/h、r/l、un/ong，不含 k/g）");
-        assert_eq!(FUZZY_RULES, fuzzy_rule::ALL);
+        assert_eq!(FUZZY_RULES, expected, "默认必须精确包含 11 组模糊音（v0.9.228 起取消 n/l；仍含 f/h、r/l、un/ong，不含 k/g）");
+        assert_eq!(FUZZY_RULES, fuzzy_rule::ALL & !fuzzy_rule::N_L);
         assert!(FUZZY_ENABLED.with(|c| c.get()));
         assert!(set_fuzzy_enabled(false));
         assert!(!FUZZY_ENABLED.with(|c| c.get()));

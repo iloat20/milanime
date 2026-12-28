@@ -372,7 +372,7 @@ class SettingsActivity : Activity() {
         root.addView(fuzzySw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(6)
         })
-        root.addView(hintText("开启后全部 12 组模糊音在完整拼音、简拼、混合简拼中生效（如 zongguo→中国、senhuogf→神火股份、un/ong、前后鼻音等）；关闭后严格按所打拼音匹配。返回键盘后生效。"))
+        root.addView(hintText("开启后 11 组模糊音在完整拼音、简拼、混合简拼中生效（如 zongguo→中国、senhuogf→神火股份、un/ong、前后鼻音等；不含 n/l，n/l 已取消）；关闭后严格按所打拼音匹配。返回键盘后生效。"))
         val autocorrectSw = Switch(this).apply {
             text = "自动纠正拼音笔误（相邻键误触、字母颠倒、漏打/多打）"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)

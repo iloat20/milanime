@@ -23,7 +23,7 @@ pub(crate) struct CandidatePolicy {
     pub min_full_dictionary_hit_weight: i64,
     /// 当前策略阈值对应的 `.qj` 静态权重编码版本，必须与引擎/构建脚本一致
     pub weight_encoding_version: u32,
-    /// 默认全拼模糊音位掩码：默认 12 组全开（zh/z、ch/c、sh/s、n/l、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong）
+    /// 默认全拼模糊音位掩码：默认 11 组开启（zh/z、ch/c、sh/s、f/h、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 起取消 n/l）
     pub fuzzy_rules: u32,
 }
 
@@ -44,7 +44,6 @@ pub(crate) const PRODUCTION_POLICY: CandidatePolicy = CandidatePolicy {
     fuzzy_rules: fuzzy_rule::Z_ZH
         | fuzzy_rule::C_CH
         | fuzzy_rule::S_SH
-        | fuzzy_rule::N_L
         | fuzzy_rule::F_H
         | fuzzy_rule::R_L
         | fuzzy_rule::AN_ANG
@@ -97,7 +96,11 @@ mod tests {
         assert_eq!(p.min_mixed_initial_completion_weight, q(600));
         assert_eq!(p.min_mixed_initial_two_char_weight, q(50));
         assert_eq!(p.min_full_dictionary_hit_weight, q(1_000));
-        assert_eq!(p.fuzzy_rules, fuzzy_rule::ALL, "默认必须全开 12 组模糊音");
+        assert_eq!(
+            p.fuzzy_rules,
+            fuzzy_rule::ALL & !fuzzy_rule::N_L,
+            "默认必须精确开启 11 组模糊音（v0.9.228 起取消 n/l）",
+        );
         assert!(RESCORE_DEBOUNCE_MS > 0);
         assert!(RESCORE_POLL_INTERVAL_MS < RESCORE_DEBOUNCE_MS);
         assert!(RESCORE_MAX_WAIT_MS > RESCORE_DEBOUNCE_MS);

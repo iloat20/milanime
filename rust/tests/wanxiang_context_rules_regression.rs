@@ -102,15 +102,14 @@ fn pronoun_context_keeps_lexicon_leader_for_single_char_homophones() {
 }
 
 #[test]
-fn confident_exact_single_syllable_stays_first_over_fuzzy_neighbor() {
+fn n_l_fuzzy_disabled_keeps_exact_ne_first_without_le() {
     let (work, dict) = setup_dict("ne-fuzzy-guard");
     assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
-    // ne 的精确单字「呢」词频 262461，模糊 n/l 召回的「了」(le) 词频 1758342，约 6.7 倍；
-    // 未达到一个数量级的模糊接管门槛，应保留精确「呢」首选（si → 是 等低置信精确仍可被接管）。
+    // v0.9.228 起取消 n/l 模糊音：ne 只保留精确音节候选「呢」等，不再召回 le 声母的「了」。
     milanime::engine::set_rescoring_context("");
     let base = type_snapshot("ne");
     assert_eq!(base.candidates.first().map(String::as_str), Some("呢"), "无上下文 ne 首选应为呢: {:?}", base.candidates.iter().take(8).collect::<Vec<_>>());
-    assert!(base.candidates.iter().take(8).any(|w| w == "了"), "ne 仍应召回 n/l 模糊候选「了」: {:?}", base.candidates.iter().take(8).collect::<Vec<_>>());
+    assert!(!base.candidates.iter().any(|w| w == "了"), "n/l 模糊音已取消，ne 不得召回「了」: {:?}", base.candidates.iter().take(12).collect::<Vec<_>>());
     milanime::engine::set_rescoring_context("你自己");
     let ctx = type_snapshot("ne");
     assert_eq!(ctx.candidates.first().map(String::as_str), Some("呢"), "你自己 + ne 首选应为呢: {:?}", ctx.candidates.iter().take(8).collect::<Vec<_>>());

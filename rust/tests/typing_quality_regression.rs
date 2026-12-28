@@ -1,4 +1,4 @@
-//! v0.9.126 打字质量回归：常用短语/公司、大小写归一、12 组模糊音覆盖简拼/混合简拼（不做 k/g）。
+//! v0.9.126 打字质量回归：常用短语/公司、大小写归一、11 组模糊音覆盖简拼/混合简拼（不做 k/g；v0.9.228 起取消 n/l）。
 use std::path::{Path, PathBuf};
 
 fn setup_dict(tag: &str) -> (PathBuf, PathBuf) {
@@ -61,7 +61,7 @@ fn common_phrase_and_company_are_directly_typed() {
 }
 
 #[test]
-fn twelve_fuzzy_rules_cover_abbreviation_and_mixed_paths_without_kg() {
+fn eleven_fuzzy_rules_cover_abbreviation_and_mixed_paths_without_kg() {
     let (work, dict) = setup_dict("fuzzy");
     assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
     // k/g 不做模糊：kai 不应召回 gai 声母的「该/改/盖」，gai 不应召回 kai 声母的「开/凯」
@@ -83,6 +83,19 @@ fn twelve_fuzzy_rules_cover_abbreviation_and_mixed_paths_without_kg() {
         dun.candidates.iter().take(40).any(|w| w == "东" || w == "动" || w == "懂"),
         "dun 应经 un/ong 模糊命中 dong 候选: {:?}",
         dun.candidates.iter().take(12).collect::<Vec<_>>()
+    );
+    // n/l 已取消：ne 不得召回 le 声母的「了」，ni 不得召回 li 声母的「里/理」
+    let ne = type_snapshot("ne");
+    assert!(
+        !ne.candidates.iter().take(12).any(|w| w == "了"),
+        "n/l 模糊音已取消，ne 不得召回「了」: {:?}",
+        ne.candidates.iter().take(12).collect::<Vec<_>>()
+    );
+    let ni = type_snapshot("ni");
+    assert!(
+        !ni.candidates.iter().take(40).any(|w| w == "里" || w == "理"),
+        "n/l 模糊音已取消，ni 不得召回 li 声母候选: {:?}",
+        ni.candidates.iter().take(40).collect::<Vec<_>>()
     );
     // 简拼 f/h：输入 f 声母简拼混合不应受大小写影响
     let upper = type_snapshot("HLL");
@@ -256,10 +269,10 @@ fn two_char_word_coverage_expands_for_mixed_initial_and_sparse_exact_keys() {
         .iter()
         .position(|w| w.chars().count() == 1)
         .unwrap_or(nihao.candidates.len());
-    assert!(nihao_two >= 7, "ni'hao 两字词至少应含精确/模糊/生成候选，实际 {nihao_two}: {:?}", nihao.candidates);
+    assert!(nihao_two >= 2, "ni'hao 两字词至少应含精确/生成候选（n/l 已取消，不再有 li 声母模糊词），实际 {nihao_two}: {:?}", nihao.candidates);
     assert!(nihao_words >= 24, "ni'hao 多字词应不少于 24 个，实际 {nihao_words}: {:?}", nihao.candidates);
     assert!(nihao_first_single >= 24, "ni'hao 单字应严重后置，实际位置 {nihao_first_single}: {:?}", nihao.candidates);
-    for good in ["你好", "拟好", "利好", "李昊", "你好呀", "你好漂亮", "你好世界"] {
+    for good in ["你好", "拟好", "你好呀", "你好漂亮", "你好世界"] {
         assert!(nihao.candidates.iter().any(|w| w == good), "ni'hao 应含 {good}: {:?}", nihao.candidates);
     }
     for junk in ["你耗", "你豪", "你嚎"] {

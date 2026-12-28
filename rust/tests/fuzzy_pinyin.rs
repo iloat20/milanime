@@ -1,5 +1,6 @@
 //! 全拼模糊音开启/关闭对照回归（真实词典、真实引擎 Session）：
-//! - 开启：zongguo 出「中国」(zh/z)，sinan 出「石栏」(sh/s)，fang 出 h 声母模糊词，j't'b 简拼仍出「津贴表」；
+//! - 开启：zongguo 出「中国」(zh/z)，sou 出「手」(sh/s)，fang 出 h 声母模糊词，j't'b 简拼仍出「津贴表」；
+//! - n/l 已取消：ni 不召回 li 声母「里/理」，ne 不召回 le「了」；
 //! - 关闭：上述非字面拼音不得出现模糊命中（zongguo 无「中国」、sinan 无「石栏」），gao 字面候选仍正常。
 use std::path::{Path, PathBuf};
 use msime_engine::{
@@ -10,7 +11,6 @@ use msime_engine::{
 const FUZZY_RULES: u32 = fuzzy_rule::Z_ZH
     | fuzzy_rule::C_CH
     | fuzzy_rule::S_SH
-    | fuzzy_rule::N_L
     | fuzzy_rule::F_H
     | fuzzy_rule::R_L
     | fuzzy_rule::AN_ANG
@@ -63,8 +63,8 @@ fn fuzzy_enabled_matches_and_disabled_is_strict() {
     let (mut on, work_on) = make_session("on", FUZZY_RULES);
     let on_zongguo = query(&mut on, "zongguo");
     assert!(has(&on_zongguo, "中国"), "zongguo 应模糊匹配「中国」(zh/z)");
-    let on_sinan = query(&mut on, "sinan");
-    assert!(has(&on_sinan, "石栏") || has(&on_sinan, "侍郎"), "sinan 应模糊匹配 sh 声母 (sh/s)");
+    let on_sou = query(&mut on, "sou");
+    assert!(has(&on_sou, "手"), "sou 应模糊匹配 sh 声母 (sh/s): {:?}", on_sou.iter().take(12).collect::<Vec<_>>());
     let on_fang = query(&mut on, "fang");
     assert!(
         has(&on_fang, "航") || has(&on_fang, "行"),
@@ -73,6 +73,10 @@ fn fuzzy_enabled_matches_and_disabled_is_strict() {
     );
     let on_abbr = query(&mut on, "j't'b");
     assert!(has(&on_abbr, "津贴表"), "开启模糊音后 j't'b 简拼仍应出「津贴表」");
+    let on_ni = query(&mut on, "ni");
+    assert!(!has(&on_ni, "里") && !has(&on_ni, "理"), "n/l 模糊音已取消，ni 不得召回 li 声母候选: {:?}", on_ni.iter().take(12).collect::<Vec<_>>());
+    let on_ne = query(&mut on, "ne");
+    assert!(!has(&on_ne, "了"), "n/l 模糊音已取消，ne 不得召回 le「了」: {:?}", on_ne.iter().take(12).collect::<Vec<_>>());
     let on_gao = query(&mut on, "gao");
     assert!(has(&on_gao, "高") && has(&on_gao, "搞"), "gao 首选区应有 高/搞");
     assert!(!has(&on_gao, "gaol"), "gao 合法拼音不得混入 gaol");
@@ -80,8 +84,8 @@ fn fuzzy_enabled_matches_and_disabled_is_strict() {
     let (mut off, work_off) = make_session("off", 0);
     let off_zongguo = query(&mut off, "zongguo");
     assert!(!has(&off_zongguo, "中国"), "关闭模糊音后 zongguo 不得出「中国」");
-    let off_sinan = query(&mut off, "sinan");
-    assert!(!has(&off_sinan, "石栏"), "关闭模糊音后 sinan 不得出「石栏」");
+    let off_sou = query(&mut off, "sou");
+    assert!(!has(&off_sou, "手"), "关闭模糊音后 sou 不得出「手」");
     let off_gao = query(&mut off, "gao");
     assert!(has(&off_gao, "高") && has(&off_gao, "搞"), "关闭模糊音后 gao 字面候选仍正常");
     let off_abbr = query(&mut off, "j't'b");
