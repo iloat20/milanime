@@ -130,12 +130,13 @@ class BuildCleanLexiconTest(unittest.TestCase):
     def test_common_lexicon_pinyin_matches_char_readings(self):
         mod = load_module()
         lock = mod.load_source_lock(Path("tools/lexicon/sources.lock.json"))
+        overrides = mod.load_overrides(Path("tools/lexicon/polyphone_overrides.tsv"))
         bad = []
         for r in mod.load_tsv_sources(lock):
             if any(not mod._is_han_char(ch) for ch in r.word):
                 continue
             key = mod._normalize_key(r.pinyin)
-            if not mod._project_pinyin_matches(r.word, key):
+            if not mod._project_pinyin_matches(r.word, key, overrides):
                 bad.append((r.word, r.pinyin, r.category))
         self.assertEqual(bad, [])
 

@@ -191,8 +191,14 @@ def _is_han_char(ch: str) -> bool:
     return "\u4e00" <= ch <= "\u9fff"
 
 
-def _project_pinyin_matches(word: str, key: str) -> bool:
-    """项目 TSV 拼音逐字校验：汉字读音必须属于该字，非汉字（如 A股 的 A）跳过。"""
+def _project_pinyin_matches(word: str, key: str, overrides: Mapping[str, str] | None = None) -> bool:
+    """项目 TSV 拼音逐字校验：汉字读音必须属于该字，非汉字（如 A股 的 A）跳过。
+
+    词级审定读音覆盖（polyphone_overrides.tsv）优先：允许 pypinyin 读法不在
+    413 音节表、但输入法实际使用的约定读音（如「嗯」用 en）。
+    """
+    if overrides and word in overrides and key == _normalize_key(overrides[word]):
+        return True
     segs = key.split("'")
     if len(segs) != len(word):
         return False
@@ -290,7 +296,7 @@ def build_clean_rows(
     project_key_by_word: dict[str, str] = {}
     for word, pr in project_by_word.items():
         key = pinyin_key_for(word, None, pr.pinyin, overrides, syllables)
-        if key and _project_pinyin_matches(word, key):
+        if key and _project_pinyin_matches(word, key, overrides):
             project_key_by_word[word] = key
 
     project_global_prior = category_ref.global_median()
@@ -383,7 +389,7 @@ def build_clean_rows(
             bump("project_short_skipped")
             continue
         key = pinyin_key_for(word, None, pr.pinyin, overrides, syllables)
-        if not key or not _project_pinyin_matches(word, key):
+        if not key or not _project_pinyin_matches(word, key, overrides):
             bump("project_rejected_pinyin")
             continue
         pair = (key, word)
@@ -409,7 +415,7 @@ def build_clean_rows(
             bump("calibrated_low_confidence_skipped")
             continue
         key = pinyin_key_for(norm, None, cr.pinyin, overrides, syllables)
-        if not key or not _project_pinyin_matches(norm, key):
+        if not key or not _project_pinyin_matches(norm, key, overrides):
             bump("calibrated_rejected_pinyin")
             continue
         raw_weight = max(1, min(MAX_WEIGHT, int(cr.weight)))
@@ -433,7 +439,7 @@ def build_clean_rows(
             bump("hotword_stop_skipped")
             continue
         key = hb.key or pinyin_key_for(norm, None, hb.pinyin, overrides, syllables)
-        if not key or not _project_pinyin_matches(norm, key):
+        if not key or not _project_pinyin_matches(norm, key, overrides):
             bump("hotword_rejected_pinyin")
             continue
         qs = qwen_signals.get(norm) if qwen_signals is not None else None
@@ -476,7 +482,7 @@ def build_clean_rows(
             bump("weight_override_invalid_skipped")
             continue
         key = pinyin_key_for(norm, None, wr.pinyin, overrides, syllables)
-        if not key or not _project_pinyin_matches(norm, key):
+        if not key or not _project_pinyin_matches(norm, key, overrides):
             bump("weight_override_rejected_pinyin")
             continue
         target = max(1, min(MAX_WEIGHT, int(wr.weight)))

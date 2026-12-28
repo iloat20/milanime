@@ -142,6 +142,9 @@ fn common_spoken_phrases_are_direct_top1_candidates() {
         ("xie'xie'xie'xie", "谢谢谢谢"),
         ("wan'dian'jian", "晚点见"),
         ("wo'zai'ne", "我在呢"),
+        ("en'en", "嗯嗯"),
+        ("en'ne", "嗯呢"),
+        ("en'na", "嗯呐"),
     ] {
         let snap = type_keys(input);
         assert_eq!(
