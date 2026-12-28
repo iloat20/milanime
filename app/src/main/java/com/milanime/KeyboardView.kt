@@ -204,6 +204,8 @@ class KeyboardView(context: Context) : View(context) {
 
     /** 空格左右滑动移光标 */
     var onCursorMoveListener: ((Int) -> Unit)? = null
+    /** v0.9.232：退格按住上滑后松手，快速清空光标前文本（由 ImeService 执行，不读内容）。 */
+    var onQuickDeleteListener: (() -> Unit)? = null
 
     /** 是否中文模式（仅用于底部「拼/英」键的显示） */
     private var chineseMode = true
@@ -463,6 +465,7 @@ class KeyboardView(context: Context) : View(context) {
     private val ptrAnchorX = FloatArray(MAX_POINTERS)
     private val ptrConsumed = BooleanArray(MAX_POINTERS)
     private val ptrSpaceMoved = BooleanArray(MAX_POINTERS)
+    private val ptrBackspaceQuick = BooleanArray(MAX_POINTERS)
     /** 最近落下/滑动的那根手指的槽位：用于按键放大预览与弹簧提亮 */
     private var primarySlot = -1
     // 最近按下手指的当前键（绘制高亮和预览用）
@@ -522,8 +525,8 @@ class KeyboardView(context: Context) : View(context) {
         // 标记已长按：抬手时不再重复上报，修掉「松手多删一个字」
         ptrConsumed[slot] = true
         onKeyListener?.onKey(KEY_BACKSPACE)
-        val step = ptrRepeatCount[slot]++
-        val delay = (repeatInterval - step * 2L).coerceAtLeast(26L)
+        // v0.9.232：8×70ms → 12×45ms → 每 30ms 三段加速
+        val delay = BackspacePolicy.repeatDelayMs(ptrRepeatCount[slot]++)
         postDelayed(repeatRunnables[slot], delay)
     }
 
@@ -533,7 +536,7 @@ class KeyboardView(context: Context) : View(context) {
         when {
             key.value == KEY_SPACE && onLongPressListener != null ->
                 postDelayed(longPressRunnables[slot], longPressDelay)
-            key.value == KEY_BACKSPACE -> postDelayed(repeatRunnables[slot], repeatStartDelay)
+            key.value == KEY_BACKSPACE -> postDelayed(repeatRunnables[slot], BackspacePolicy.HOLD_DELAY_MS)
             key.longSub != null -> postDelayed(longPressRunnables[slot], longPressDelay)
         }
     }
@@ -570,6 +573,7 @@ class KeyboardView(context: Context) : View(context) {
         ptrDownKeys[slot] = null
         ptrConsumed[slot] = false
         ptrSpaceMoved[slot] = false
+        ptrBackspaceQuick[slot] = false
         ptrRepeatCount[slot] = 0
     }
 
@@ -1327,6 +1331,7 @@ class KeyboardView(context: Context) : View(context) {
         ptrAnchorX[slot] = x
         ptrConsumed[slot] = false
         ptrSpaceMoved[slot] = false
+        ptrBackspaceQuick[slot] = false
         // 只有按到键的手指才接管高亮/预览；第二根手指落在空白处时不抢走正在按的键
         val oldPrimary = pressedKey
         if (key != null || primarySlot < 0 || ptrIds[primarySlot] < 0) {
@@ -1348,9 +1353,28 @@ class KeyboardView(context: Context) : View(context) {
             // 热路径：指尖仍在当前键帽内就不必遍历整页键位做命中测试
             val heldKey = ptrKeys[slot]
             val current = if (heldKey != null && heldKey.rect.contains(x, y)) heldKey else findKey(x, y)
-            // 退格键左滑删除：按住退格向左滑，每 14dp 删一个字符（组字时删一个拼音字母）
+            // 退格键手势：上滑 8dp 进入快删待命（松手清空光标前），左滑每 14dp 删一个字符
             val downKey = ptrDownKeys[slot]
             if (downKey?.value == KEY_BACKSPACE) {
+                val dyDp = (y - ptrDownY[slot]) / density
+                if (ptrBackspaceQuick[slot]) {
+                    if (BackspacePolicy.shouldCancelQuickDelete(dyDp)) {
+                        // 滑回原处：取消快删，避免误删整段（本次抬手不再触发普通退格）
+                        ptrBackspaceQuick[slot] = false
+                        ptrConsumed[slot] = true
+                        invalidateKeyArea(downKey)
+                    }
+                    continue
+                }
+                if (!ptrConsumed[slot] && BackspacePolicy.shouldArmQuickDelete(dyDp)) {
+                    cancelSlotTimers(slot)
+                    ptrConsumed[slot] = true
+                    ptrBackspaceQuick[slot] = true
+                    ptrKeys[slot] = downKey
+                    if (slot == primarySlot) pressedKey = downKey
+                    invalidateKeyArea(downKey)
+                    continue
+                }
                 val step = 14f * density
                 var dx = x - ptrAnchorX[slot]
                 if (!ptrConsumed[slot]) {
@@ -1438,6 +1462,7 @@ class KeyboardView(context: Context) : View(context) {
         val dx = x - downX
         val dy = y - downY
         val nearDown = dx * dx + dy * dy <= tapSlop * tapSlop
+        val quickDelete = ptrBackspaceQuick[slot]
         var toDispatch: Key? = null
         if (!consumed) {
             val chosen = when {
@@ -1470,6 +1495,12 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
             pressedKey = if (primarySlot >= 0) ptrKeys[primarySlot] else null
+        }
+        if (quickDelete) {
+            // 上滑快删：手势已消费，不额外触发普通退格
+            invalidateKeyArea(releasedKey, oldPrimary)
+            onQuickDeleteListener?.invoke()
+            return
         }
         if (toDispatch != null && KeyReleaseRedrawPolicy.shouldCoalesceWithCandidateUpdate(toDispatch.value)) {
             // v0.9.131：字母/退格先不单独刷一帧去高亮，等异步候选快照回来一起重绘（最多延迟一帧兜底）

@@ -29,6 +29,7 @@ class NativeInputView(context: Context) : ImeInputView(context) {
         candidateBar.onSettingsClick = { onSettingsClick?.invoke() }
         candidateBar.onClipboardClick = { onClipboardClick?.invoke() }
         candidateBar.onHideClick = { onHideClick?.invoke() }
+        candidateBar.onToolsClick = { onToolsClick?.invoke() }
     }
 
     private val keyboard = KeyboardView(context).also { kb ->
@@ -36,6 +37,7 @@ class NativeInputView(context: Context) : ImeInputView(context) {
         kb.onKeyTouchListener = { key, dx, dy -> onKeyTouchListener?.invoke(key, dx, dy) }
         kb.onLongPressListener = { onLongPressListener?.invoke() }
         kb.onCursorMoveListener = { dir -> onCursorMoveListener?.invoke(dir) }
+        kb.onQuickDeleteListener = { onQuickDeleteListener?.invoke() }
     }
 
     /** 覆盖层宿主：打开剪贴板时从顶边 0 铺满整块键盘区域（含原候选栏折叠区），默认 GONE */

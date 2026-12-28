@@ -201,6 +201,14 @@ class ImeService : InputMethodService() {
     private var clipLoaded = false
     private var clipboardOpen = false
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    /** v0.9.232 本地工具/文本编辑覆盖层（与剪贴板互斥，共用 overlayHost） */
+    private var toolsPanel: ToolsPanel? = null
+    private var toolsOpen = false
+    /** 空闲态本地助手：0 无 / 1 邮箱后缀 / 2 算式结果 */
+    private var auxMode = 0
+    private var auxEmailMatch: EmailSuffixPolicy.Match? = null
+    private var auxArith: ArithmeticResultPolicy.Result? = null
+    private val auxRefreshRunnable = Runnable { guarded("aux.refresh") { refreshIdleAssist() } }
 
     /** 发送键异步动作门控：commitText(原文) 之后、performEditorAction 之前的等待窗口内，旧引擎快照/光标回报不得冲掉预编辑态 */
     private var actionCommitPending = false
@@ -705,6 +713,7 @@ class ImeService : InputMethodService() {
         pendingEngineKeys.clear()
         cancelPredictionRefill()
         cancelPendingAction()
+        clearAuxState()
         // 已初始化时只做轻量版本检查；首次加载已放到 initWorker 预热，避免 onStartInput 主线程读盘。
         if (localPredictorInitialized) localPredictor.reload()
         if (typedHistoryInitialized) typedHistoryStore.reload()
@@ -735,6 +744,7 @@ class ImeService : InputMethodService() {
         // 根据输入框的 imeOptions 决定右下角动作键的文字与动作
         applyEditorAction(attribute)
         refreshCandidateBar()
+        scheduleIdleAssistRefresh()
         logv { "onStartInput restarting=$restarting action=$actionId" }
     }
 
@@ -771,6 +781,7 @@ class ImeService : InputMethodService() {
             }
         }
         clearInlineSuggestions()
+        clearAuxState()
         refreshCandidateBar()
         logv { "onFinishInput" }
     }
@@ -878,6 +889,7 @@ class ImeService : InputMethodService() {
             applyInputType(info?.inputType)
             updateAutoCaps()
             updateActionEnabled()
+            scheduleIdleAssistRefresh()
             if (!engineReady && !engineStarting) containerRef?.let { scheduleEngineStart(it) }
         }
     }
@@ -924,6 +936,9 @@ class ImeService : InputMethodService() {
             clearSpaceConvert()
             clearRepeatPunctuation()
             clearPairedPunctuation()
+            // 光标移动后刷新邮箱/算式空闲候选（无组字时；密码框内部会跳过）
+            if (!composingNow && auxMode != 0) clearAuxState()
+            if (!composingNow) scheduleIdleAssistRefresh()
         }
         if (chineseMode) {
             // 只有系统给出有效组字范围、且光标明确落到范围之外，才认为是用户真正移动光标并取消组字
@@ -1122,6 +1137,8 @@ class ImeService : InputMethodService() {
         input.onSettingsClick = { guarded("input.onSettingsClick") { openSettings() } }
         input.onClipboardClick = { guarded("input.onClipboardClick") { toggleClipboard() } }
         input.onHideClick = { guarded("input.onHideClick") { hideKeyboard() } }
+        input.onToolsClick = { guarded("input.onToolsClick") { toggleTools() } }
+        input.onQuickDeleteListener = { guarded("input.onQuickDelete") { quickDeleteBeforeCursor() } }
         input.setChineseMode(chineseMode)
         input.setActionLabel(resolveActionLabel(actionId))
         input.applyPrefs()
@@ -1173,6 +1190,9 @@ class ImeService : InputMethodService() {
         // 输入视图可能因主题/配置变化重建：丢弃旧面板引用与旧 decor 监听，避免新面板挂到已脱离的旧容器
         clipboardPanel = null
         clipboardOpen = false
+        toolsPanel = null
+        toolsOpen = false
+        clearAuxState()
         clearInlineSuggestions()
         decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
         decorBoundView = null
@@ -1566,6 +1586,9 @@ class ImeService : InputMethodService() {
         HidePolicy.onUserInteraction()
         logv { "onKey len=${key.length}" }
         clearInlineSuggestions()
+        if (toolsOpen) closeTools()
+        // 任何按键都退出空闲助手候选；若输入后仍满足条件（如继续打邮箱域名），commit/快照后再刷新
+        clearAuxState()
         val wasSpace = key == KeyboardUi.KEY_SPACE
         val smartPunctuationKey = PunctuationPolicy.isSmartKey(key)
         if (!wasSpace) {
@@ -1929,19 +1952,9 @@ class ImeService : InputMethodService() {
         else -> key
     }
 
-    /** 常见半角标点到中文全角标点的映射（中文模式） */
-    private fun mapChinesePunctuation(key: String): String = when (key) {
-        "," -> "，"
-        "." -> "。"
-        "?" -> "？"
-        "!" -> "！"
-        ":" -> "："
-        ";" -> "；"
-        "(" -> "（"
-        ")" -> "）"
-        "~" -> "～"
-        else -> key
-    }
+    /** 常见半角标点到中文全角标点的映射（中文模式）；v0.9.232 支持可选直角引号样式。 */
+    private fun mapChinesePunctuation(key: String): String =
+        PunctuationStylePolicy.mapChinese(key, Prefs.cornerQuotesEnabled(this))
 
     /** 中/英切换：切换时丢弃未完成的拼音，避免中文拼音串带进英文模式 */
     private fun toggleLanguage() {
@@ -1953,6 +1966,7 @@ class ImeService : InputMethodService() {
         clearSpaceConvert()
         clearRepeatPunctuation()
         clearPairedPunctuation()
+        clearAuxState()
         if (NativeBridge.isLoaded) {
             invalidateEngineSnapshots()
             val predictionWant = predictionAllowed()
@@ -1964,6 +1978,8 @@ class ImeService : InputMethodService() {
                 } catch (t: Throwable) { Log.w(TAG, "切换语言 reset 失败", t) }
             }
         }
+        mainHandler.removeCallbacks(auxRefreshRunnable)
+        mainHandler.post { if (!destroyed) { if (auxMode != 0) clearAuxState(); restoreIdleCandidateBar() } }
         inputView?.setChineseMode(chineseMode)
         lastSelStart = -1
         updateAutoCaps()
@@ -2105,6 +2121,10 @@ class ImeService : InputMethodService() {
     /** CandidateBar 的点击回调：选中第 index 个候选并上屏 */
     private fun onSelect(index: Int) {
         if (clipboardOpen) closeClipboard()
+        if (toolsOpen) closeTools()
+        // v0.9.232：空闲助手候选（邮箱后缀 / 算式结果）先于中文引擎候选处理
+        if (auxMode == AUX_EMAIL) { selectAuxEmail(index); return }
+        if (auxMode == AUX_ARITH) { selectAuxArithmetic(index); return }
         // v0.9.97：英文模式无候选栏，仅直上屏，不接受英文候选选择。
         if (!chineseMode) return
         if (!NativeBridge.isLoaded || !engineReady) return
@@ -2258,7 +2278,7 @@ class ImeService : InputMethodService() {
     private fun refreshCandidateBar() {
         val bar = inputView ?: return
         if (!chineseMode) {
-            bar.setState("", emptyList(), false)
+            if (auxMode == 0) bar.setState("", emptyList(), false)
             updateActionEnabled()
             return
         }
@@ -2385,6 +2405,8 @@ class ImeService : InputMethodService() {
             clearPresentation()
             bar.setState("", emptyList())
             updateActionEnabled()
+            if (auxMode != 0) clearAuxState()
+            scheduleIdleAssistRefresh()
             return
         }
         // v0.9.149：候选卫生过滤、候选重排、来源配额、纠错合并、已上屏记忆提升全部迁入 Rust
@@ -2402,6 +2424,7 @@ class ImeService : InputMethodService() {
             localWordsByDisplay = merged.localWords
             bar.setState("", merged.words, true)
             updateActionEnabled()
+            scheduleIdleAssistRefresh()
             return
         }
         if (composing) {
@@ -2416,6 +2439,7 @@ class ImeService : InputMethodService() {
             bar.setState("", list, (predicting || localPreds.isNotEmpty()) && !composing)
             updateActionEnabled()
         }
+        if (!composing) scheduleIdleAssistRefresh()
     }
 
     /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
@@ -2757,6 +2781,8 @@ class ImeService : InputMethodService() {
             syncRescoringContextToEngine()
         }
         logv { "上屏 chars=${text.length}" }
+        // 空闲态重新判断邮箱后缀/算式结果；组字中由选词后的快照刷新接管
+        if (!composingNow) scheduleIdleAssistRefresh()
     }
 
     /** 追加光标前上下文并裁剪到 64 个 UTF-16 单元（不切开代理对）。 */
@@ -2823,6 +2849,302 @@ class ImeService : InputMethodService() {
                 syncContextPredictionsToEngine()
             }
         }
+        if (!composingNow) scheduleIdleAssistRefresh()
+    }
+
+    // ---------- 本地助手与本地工具 / 文本编辑面板（v0.9.232） ----------
+
+    private fun clearAuxState() {
+        auxMode = 0
+        auxEmailMatch = null
+        auxArith = null
+    }
+
+    private fun scheduleIdleAssistRefresh() {
+        mainHandler.removeCallbacks(auxRefreshRunnable)
+        mainHandler.post(auxRefreshRunnable)
+    }
+
+    /**
+     * 空闲态本地助手：只读光标前 ≤64 字符，纯 Kotlin 策略计算邮箱后缀 / 算式结果；
+     * 命中时把候选栏临时切到辅助候选，点选由 [onSelect] 拦截；不写盘、不联网，密码框不触发。
+     * 未命中且当前不是辅助态时绝不触碰候选栏，保留原本的联想候选。
+     */
+    private fun refreshIdleAssist() {
+        val bar = inputView ?: return
+        if (destroyed || actionCommitPending || composingNow || clipboardOpen || toolsOpen) {
+            if (auxMode != 0) { clearAuxState(); restoreIdleCandidateBar() }
+            return
+        }
+        if (privateInput) {
+            if (auxMode != 0) { clearAuxState(); restoreIdleCandidateBar() }
+            return
+        }
+        val before = readTextBeforeCursor(EmailSuffixPolicy.MAX_CONTEXT)
+        if (Prefs.emailSuffixEnabled(this)) {
+            val match = EmailSuffixPolicy.match(before)
+            if (match != null) {
+                auxMode = AUX_EMAIL
+                auxEmailMatch = match
+                auxArith = null
+                displayMap = null
+                localWordsByDisplay = null
+                currentPreedit = ""
+                clearPresentation()
+                bar.setState("", match.suffixes, false)
+                updateActionEnabled()
+                return
+            }
+        }
+        if (Prefs.arithmeticResultEnabled(this)) {
+            val result = ArithmeticResultPolicy.evaluate(before)
+            if (result != null) {
+                auxMode = AUX_ARITH
+                auxArith = result
+                auxEmailMatch = null
+                displayMap = null
+                localWordsByDisplay = null
+                currentPreedit = ""
+                clearPresentation()
+                bar.setState("", listOf(result.label()), false)
+                updateActionEnabled()
+                return
+            }
+        }
+        if (auxMode != 0) {
+            clearAuxState()
+            restoreIdleCandidateBar()
+        }
+    }
+
+    private fun restoreIdleCandidateBar() {
+        if (chineseMode) {
+            refreshCandidateBar()
+        } else {
+            inputView?.setState("", emptyList(), false)
+            updateActionEnabled()
+        }
+    }
+
+    private fun selectAuxEmail(index: Int) {
+        val match = auxEmailMatch ?: return
+        val suffix = match.suffixes.getOrNull(index) ?: return
+        val rep = EmailSuffixPolicy.replacement(match, suffix) ?: return
+        val ic = currentInputConnection ?: return
+        clearAuxState()
+        try {
+            if (rep.deleteCount > 0) ic.deleteSurroundingText(rep.deleteCount, 0)
+        } catch (_: Throwable) {}
+        trimContextHistory(rep.deleteCount)
+        commitText(rep.insert)
+        scheduleIdleAssistRefresh()
+        logv { "邮箱后缀上屏 suffix=$suffix delete=${rep.deleteCount}" }
+    }
+
+    private fun selectAuxArithmetic(index: Int) {
+        val result = auxArith ?: return
+        if (index != 0) return
+        clearAuxState()
+        commitText(result.commitText())
+        scheduleIdleAssistRefresh()
+        logv { "算式结果上屏 len=${result.value.length}" }
+    }
+
+    private fun trimContextHistory(count: Int) {
+        if (privateInput || count <= 0 || contextHistory.isEmpty()) return
+        var n = count.coerceAtMost(contextHistory.length)
+        // 避免把代理对切成孤立高位
+        if (n < contextHistory.length && n > 0 && Character.isHighSurrogate(contextHistory[n - 1])) n++
+        contextHistory.setLength(contextHistory.length - n)
+    }
+
+    /** 退格上滑快删：不读文本内容，只按 4096 字符一批删除光标前文本，最多 256 轮。 */
+    private fun quickDeleteBeforeCursor() {
+        if (!Prefs.quickDeleteEnabled(this)) return
+        val ic = currentInputConnection ?: return
+        HidePolicy.onUserInteraction()
+        if (composingNow) {
+            invalidateEngineSnapshots()
+            enginePost { try { NativeBridge.reset() } catch (_: Throwable) {} }
+            composingNow = false
+            currentPreedit = ""
+        }
+        clearAuxState()
+        lastSpaceAt = 0L
+        clearSpaceConvert()
+        clearRepeatPunctuation()
+        clearPairedPunctuation()
+        var deletedAny = false
+        try {
+            for (round in 0 until 256) {
+                val probe = try { ic.getTextBeforeCursor(1, 0) } catch (_: Throwable) { null }
+                if (probe == null || probe.isEmpty()) break
+                val beforeLen = try { ic.getTextBeforeCursor(4096, 0)?.length ?: 0 } catch (_: Throwable) { 0 }
+                if (beforeLen <= 0) break
+                ic.deleteSurroundingText(beforeLen, 0)
+                deletedAny = true
+                if (beforeLen < 4096) break
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "上滑快删失败", t)
+        }
+        if (deletedAny) {
+            contextHistory.setLength(0)
+            lastCommittedToken = ""
+            lastSelStart = -1
+            if (actionNeedsText) scheduleActionState()
+            if (NativeBridge.isLoaded && engineReady && !privateInput) {
+                enginePost {
+                    try { NativeBridge.noteBackspace() } catch (_: Throwable) {}
+                }
+            }
+            scheduleRescoringContext("")
+            logv { "上滑快删完成" }
+        }
+        restoreIdleCandidateBar()
+    }
+
+    private fun scheduleRescoringContext(ctx: String) {
+        if (!NativeBridge.isLoaded || !engineReady) return
+        enginePost {
+            try { NativeBridge.setRescoringContext(ctx) } catch (_: Throwable) {}
+        }
+    }
+
+    /** 文本编辑面板动作：只通过 InputConnection 执行，不读取/不保存编辑器文本。 */
+    private fun performTextEditAction(action: String) {
+        val ic = currentInputConnection ?: return
+        HidePolicy.onUserInteraction()
+        // 敏感框禁止把内容复制/剪切到系统剪贴板
+        if (privateInput && (action == "copy" || action == "cut" || action == "select_all")) {
+            Toast.makeText(this, "当前输入框限制复制/剪切", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            when (action) {
+                "left" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+                "right" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+                "up" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP)
+                "down" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN)
+                "select_left" -> sendSelectKey(KeyEvent.KEYCODE_DPAD_LEFT)
+                "select_right" -> sendSelectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+                "select_up" -> sendSelectKey(KeyEvent.KEYCODE_DPAD_UP)
+                "select_down" -> sendSelectKey(KeyEvent.KEYCODE_DPAD_DOWN)
+                "home" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME)
+                "end" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END)
+                "backspace" -> {
+                    if (composingNow) {
+                        onKey(KeyboardUi.KEY_BACKSPACE)
+                    } else {
+                        deleteBackward()
+                    }
+                }
+                "delete" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_FORWARD_DEL)
+                "select_all" -> ic.performContextMenuAction(android.R.id.selectAll)
+                "copy" -> ic.performContextMenuAction(android.R.id.copy)
+                "cut" -> {
+                    ic.performContextMenuAction(android.R.id.cut)
+                    collapseSelection(ic)
+                }
+                "paste" -> {
+                    ic.performContextMenuAction(android.R.id.paste)
+                    collapseSelection(ic)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "文本编辑动作失败 action=$action", t)
+        }
+        updateActionEnabled()
+    }
+
+    private fun sendSelectKey(keyCode: Int) {
+        val ic = currentInputConnection ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, KeyEvent.META_SHIFT_ON)
+        val up = KeyEvent(now, now + 1, KeyEvent.ACTION_UP, keyCode, 0, KeyEvent.META_SHIFT_ON)
+        ic.sendKeyEvent(down)
+        ic.sendKeyEvent(up)
+    }
+
+    private fun collapseSelection(ic: android.view.inputmethod.InputConnection) {
+        try {
+            val now = android.os.SystemClock.uptimeMillis()
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 0))
+            ic.sendKeyEvent(KeyEvent(now, now + 1, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT, 0))
+        } catch (_: Throwable) {}
+    }
+
+    private fun toggleTools() {
+        if (toolsOpen) closeTools() else openTools()
+    }
+
+    private fun ensureToolsPanel(): ToolsPanel? {
+        toolsPanel?.let { return it }
+        val input = inputView ?: return null
+        val panel = ToolsPanel(this).apply {
+            visibility = View.GONE
+            onClose = { closeTools() }
+            onCommitText = { text ->
+                if (currentInputConnection != null) {
+                    if (composingNow) {
+                        invalidateEngineSnapshots()
+                        enginePost { try { NativeBridge.reset() } catch (_: Throwable) {} }
+                        composingNow = false
+                        currentPreedit = ""
+                        clearAuxState()
+                    }
+                    commitText(text)
+                    scheduleIdleAssistRefresh()
+                }
+            }
+            onEditAction = { action -> performTextEditAction(action) }
+        }
+        toolsPanel = panel
+        input.attachOverlay(panel)
+        return panel
+    }
+
+    private fun openTools() {
+        HidePolicy.onUserInteraction()
+        val input = inputView ?: return
+        if (clipboardOpen) closeClipboard()
+        val panel = try { ensureToolsPanel() } catch (t: Throwable) {
+            Log.e(TAG, "工具面板创建失败", t)
+            null
+        } ?: return
+        try {
+            panel.setDarkMode(darkTheme)
+            input.attachOverlay(panel)
+            panel.onPanelShown()
+            panel.visibility = View.VISIBLE
+            panel.bringToFront()
+            input.setKeyboardHiddenForClipboard(true)
+            panel.requestLayout()
+            panel.invalidate()
+            input.requestLayout()
+            mainHandler.post {
+                panel.requestLayout()
+                panel.invalidate()
+                input.requestLayout()
+                input.invalidate()
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "工具面板显示失败", t)
+            return
+        }
+        toolsOpen = true
+        clearAuxState()
+        mainHandler.post { syncGlassBlur() }
+    }
+
+    private fun closeTools() {
+        val panel = toolsPanel ?: return
+        if (!toolsOpen) return
+        toolsOpen = false
+        panel.visibility = View.GONE
+        inputView?.setKeyboardHiddenForClipboard(false)
+        scheduleIdleAssistRefresh()
+        mainHandler.post { syncGlassBlur() }
     }
 
     // ---------- 剪贴板 ----------
@@ -2838,7 +3160,7 @@ class ImeService : InputMethodService() {
             val clip = cm.primaryClip ?: return
             if (clip.itemCount <= 0) return
             val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
-            if (text.isEmpty() || text.length > 20000) return
+            if (text.isEmpty() || !ClipboardStore.isStorable(text)) return
             // 已在首条：每次弹键盘都重复写入同一条只会徒增 SharedPreferences 写盘与 generation 变更
             if (clipHistory.firstOrNull()?.text == text) return
             if (ClipboardStore.add(clipHistory, text, System.currentTimeMillis())) {
@@ -2907,6 +3229,8 @@ class ImeService : InputMethodService() {
 
     private fun openClipboard() {
         HidePolicy.onUserInteraction()
+        if (toolsOpen) closeTools()
+        clearAuxState()
         val input = inputView ?: run {
             Log.e(TAG, "openClipboard 失败：inputView 为空")
             return
@@ -2952,6 +3276,7 @@ class ImeService : InputMethodService() {
         clipboardOpen = false
         panel.visibility = View.GONE
         inputView?.setKeyboardHiddenForClipboard(false)
+        scheduleIdleAssistRefresh()
         mainHandler.post { syncGlassBlur() }
     }
 
@@ -3001,6 +3326,7 @@ class ImeService : InputMethodService() {
         HidePolicy.onUserHide()
         guarded("hideKeyboard") {
             if (clipboardOpen) closeClipboard()
+            if (toolsOpen) closeTools()
             val ic = currentInputConnection
             try { ic?.finishComposingText() } catch (_: Throwable) { }
             requestHideSelf(0)
@@ -3162,6 +3488,9 @@ class ImeService : InputMethodService() {
     companion object {
         private const val TAG = "milanime"
         const val ACTION_GLASS_PREFS_CHANGED = "com.milanime.ACTION_GLASS_PREFS_CHANGED"
+        private const val AUX_NONE = 0
+        private const val AUX_EMAIL = 1
+        private const val AUX_ARITH = 2
 
         /** 同进程内当前存活的输入法服务实例；设置页重置学习数据只允许路由到它的引擎线程。 */
         @Volatile

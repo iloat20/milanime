@@ -33,6 +33,10 @@ object Prefs {
     private const val KEY_DOUBLE_SPACE_PERIOD = "double_space_period_enabled"
     private const val KEY_PAIRED_PUNCTUATION = "paired_punctuation_enabled"
     private const val KEY_NEURAL_RERANK = "neural_rerank_enabled"
+    private const val KEY_EMAIL_SUFFIX = "email_suffix_enabled"
+    private const val KEY_ARITHMETIC_RESULT = "arithmetic_result_enabled"
+    private const val KEY_QUICK_DELETE = "backspace_quick_delete_enabled"
+    private const val KEY_CORNER_QUOTES = "corner_quotes_enabled"
     private const val KEY_DIAG_TOAST = "diag_toast"
     private const val KEY_DIAG_TOAST_COUNT = "diag_toast_count"
     private const val KEY_FAIL_TOAST_COUNT = "fail_toast_count"
@@ -241,5 +245,37 @@ object Prefs {
 
     fun setPairedPunctuationEnabled(ctx: Context, v: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_PAIRED_PUNCTUATION, v).apply()
+    }
+
+    /** 本地助手：光标在邮箱地址里的 `@` 后显示常驻邮箱后缀候选，默认开启（离线，只读光标前 ≤64 字符）。 */
+    fun emailSuffixEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_EMAIL_SUFFIX, true)
+
+    fun setEmailSuffixEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_EMAIL_SUFFIX, v).apply()
+    }
+
+    /** 本地助手：光标前完整四则算式在候选栏显示 `=结果`，点按上屏，默认开启（离线，密码框不触发）。 */
+    fun arithmeticResultEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_ARITHMETIC_RESULT, true)
+
+    fun setArithmeticResultEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_ARITHMETIC_RESULT, v).apply()
+    }
+
+    /** 退格按住上滑快速删除光标前文本，默认开启。 */
+    fun quickDeleteEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_QUICK_DELETE, true)
+
+    fun setQuickDeleteEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_QUICK_DELETE, v).apply()
+    }
+
+    /** 中文符号页引号键输出直角引号『』「」（默认关闭，仍输出“”‘’）。 */
+    fun cornerQuotesEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_CORNER_QUOTES, false)
+
+    fun setCornerQuotesEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_CORNER_QUOTES, v).apply()
     }
 }

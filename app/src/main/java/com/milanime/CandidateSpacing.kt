@@ -491,14 +491,18 @@ object CandidateSpacing {
     fun toolbarHideCenterX(widthPx: Float, density: Float): Float = widthPx - TOOLBAR_EDGE_RIGHT_DP * density
     fun toolbarClipboardCenterX(widthPx: Float, density: Float): Float =
         widthPx - (TOOLBAR_EDGE_RIGHT_DP + TOOLBAR_GAP_CLIPBOARD_TO_HIDE_DP) * density
+    /** v0.9.232：右侧多一个「本地工具/文本编辑」入口（TOOL_TOOLS=3），与剪贴板同距 42.6dp。 */
+    fun toolbarToolsCenterX(widthPx: Float, density: Float): Float =
+        widthPx - (TOOLBAR_EDGE_RIGHT_DP + TOOLBAR_GAP_CLIPBOARD_TO_HIDE_DP * 2f) * density
 
-    /** 按与 CandidateBar.toolbarSlots 相同的中心/半径判定工具栏命中，供全链路单测锁定（TOOL_SETTINGS=0,CLIPBOARD=1,HIDE=2）。 */
+    /** 按与 CandidateBar.toolbarSlots 相同的中心/半径判定工具栏命中，供全链路单测锁定（TOOL_SETTINGS=0,CLIPBOARD=1,HIDE=2,TOOLS=3）。 */
     fun toolbarToolAt(x: Float, y: Float, widthPx: Float, density: Float): Int {
         val cy = toolbarCenterYAt(density)
         val half = (15.7f + 4f) * density // toolSize/2 + 4dp，与 CandidateBar.toolbarSlots 一致
         fun inside(cx: Float) = kotlin.math.abs(x - cx) <= half && kotlin.math.abs(y - cy) <= half
         if (inside(toolbarClipboardCenterX(widthPx, density))) return 1
         if (inside(toolbarHideCenterX(widthPx, density))) return 2
+        if (inside(toolbarToolsCenterX(widthPx, density))) return 3
         if (inside(toolbarSettingsCenterX(widthPx, density))) return 0
         return -1
     }
@@ -507,8 +511,9 @@ object CandidateSpacing {
     fun toolbarToolNearest(x: Float, y: Float, widthPx: Float, density: Float): Int {
         val cy = toolbarCenterYAt(density)
         if (kotlin.math.abs(y - cy) > 24f * density) return -1
-        val centers = intArrayOf(0, 1, 2) to floatArrayOf(
+        val centers = intArrayOf(0, 3, 1, 2) to floatArrayOf(
             toolbarSettingsCenterX(widthPx, density),
+            toolbarToolsCenterX(widthPx, density),
             toolbarClipboardCenterX(widthPx, density),
             toolbarHideCenterX(widthPx, density)
         )

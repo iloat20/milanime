@@ -24,7 +24,12 @@ data class ClipEntry(
  */
 object ClipboardStore {
 
-    const val MAX_ITEMS = 30
+    /** v0.9.232：容量由 30 提到 100 条，固定项保留；旧历史直接兼容。 */
+    const val MAX_ITEMS = 100
+    /** 单条最多 10,000 UTF-16 单元（与上游同量级），避免剪贴板历史把共享偏好撑爆。 */
+    const val MAX_ITEM_CHARS = 10_000
+    /** 单条 UTF-8 字节上限 100,000（防止 4 字节 emoji 等长文本占用过大）。 */
+    const val MAX_ITEM_BYTES = 100_000
 
     // 兼容旧版剪贴板历史的 prefs 文件名：保留 "milanime_clipboard"
     private const val PREFS = "milanime_clipboard"
@@ -65,7 +70,7 @@ object ClipboardStore {
 
     /**
      * 加入一条剪贴板内容。
-     * - trim 后为空 → 返回 false；
+     * - trim 后为空、超过单条字数/字节上限 → 返回 false；
      * - 已是首条且内容、时间都相同 → 返回 false（避免每次弹键盘重复写盘）；
      * - 已存在 → 移到对应区块最前并更新时间，保留 pinned 标记；
      * - 新条插到固定区块之后；截断到 [MAX_ITEMS]，优先丢未固定最旧；
@@ -97,13 +102,57 @@ object ClipboardStore {
         return true
     }
 
+    /** 修改指定条目文本（保持固定状态与顺序语义：更新时间后重排）；空/超长/越界返回 false。 */
+    fun updateAt(items: MutableList<ClipEntry>, index: Int, text: String, nowMs: Long): Boolean {
+        if (index !in items.indices) return false
+        val t = text.trim()
+        if (!isStorable(t)) return false
+        val old = items[index]
+        items[index] = old.copy(text = t, timeMs = nowMs)
+        normalize(items)
+        truncate(items)
+        return true
+    }
+
+    /** 搜索：大小写不敏感的子串匹配；空查询返回全部（保持原顺序）。 */
+    fun filter(items: List<ClipEntry>, query: String): List<ClipEntry> {
+        val q = query.trim()
+        if (q.isEmpty()) return items
+        return items.filter { it.text.contains(q, ignoreCase = true) }
+    }
+
+    /** 单条是否可入库：trim 后非空且不超过 UTF-16 字数 / UTF-8 字节上限。 */
+    fun isStorable(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        if (t.length > MAX_ITEM_CHARS) return false
+        return utf8Length(t) <= MAX_ITEM_BYTES
+    }
+
+    /** 不分配字节数组的 UTF-8 字节数估算（替换字符按 3 字节，与标准编码器一致）。 */
+    internal fun utf8Length(text: String): Int {
+        var bytes = 0
+        var i = 0
+        while (i < text.length) {
+            val cp = Character.codePointAt(text, i)
+            bytes += when {
+                cp <= 0x7F -> 1
+                cp <= 0x7FF -> 2
+                cp <= 0xFFFF -> 3
+                else -> 4
+            }
+            i += Character.charCount(cp)
+        }
+        return bytes
+    }
+
     // ------------------------------------------------------------------
     // 纯函数内部实现（供 JVM 单测直接调用）
     // ------------------------------------------------------------------
 
     internal fun addImpl(items: MutableList<ClipEntry>, text: String, nowMs: Long): Boolean {
         val t = text.trim()
-        if (t.isEmpty()) return false
+        if (!isStorable(t)) return false
 
         // 已是最新一条且时间/内容相同：不重排、不写盘
         val first = items.firstOrNull()
@@ -177,11 +226,12 @@ object ClipboardStore {
                     when (el) {
                         is Map<*, *> -> {
                             val t = (el["t"] as? String) ?: return@forEach
+                            if (!isStorable(t)) return@forEach
                             val ts = (el["ts"] as? Number)?.toLong() ?: 0L
                             val p = el["p"] as? Boolean ?: false
                             out.add(ClipEntry(t, ts, p))
                         }
-                        is String -> out.add(ClipEntry(el, 0L, false))
+                        is String -> if (isStorable(el)) out.add(ClipEntry(el, 0L, false))
                         else -> {}
                     }
                 }

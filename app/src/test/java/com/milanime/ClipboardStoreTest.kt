@@ -108,22 +108,22 @@ class ClipboardStoreTest {
 
     @Test fun truncateDropsOldestUnpinnedFirst() {
         val items = mutableListOf<ClipEntry>()
-        // 32 条：前 2 条固定，其余未固定
+        // MAX_ITEMS + 2 条：前 2 条固定，其余未固定
         items.add(ClipEntry("pin1", t0 + 100, pinned = true))
         items.add(ClipEntry("pin2", t0 + 90, pinned = true))
-        for (i in 0 until 30) {
+        for (i in 0 until ClipboardStore.MAX_ITEMS) {
             items.add(ClipEntry("u$i", t0 + i.toLong()))
         }
         ClipboardStore.normalize(items)
         ClipboardStore.truncate(items)
 
         assertEquals(ClipboardStore.MAX_ITEMS, items.size)
-        // 固定两条全部保留；未固定只留时间最新的 28 条，最旧的 u0 / u1 被丢
+        // 固定两条全部保留；未固定只留时间最新的 MAX_ITEMS-2 条，最旧的 u0 / u1 被丢
         assertTrue(items.any { it.text == "pin1" })
         assertTrue(items.any { it.text == "pin2" })
         assertFalse(items.any { it.text == "u0" })
         assertFalse(items.any { it.text == "u1" })
-        assertTrue(items.any { it.text == "u29" })
+        assertTrue(items.any { it.text == "u${ClipboardStore.MAX_ITEMS - 1}" })
     }
 
     @Test fun truncateKeepsAllPinnedWhenOverflowing() {

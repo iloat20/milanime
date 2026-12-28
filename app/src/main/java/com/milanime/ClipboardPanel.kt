@@ -27,7 +27,8 @@ import android.widget.TextView
  * 第二行：居中 `N/99999` 条数计数（管理态右侧出现「清空全部」）；
  * 列表：圆角卡片（浅色白卡 / 深色半透明玻璃卡 + 细描边），2 行截断预览 + 右侧展开箭头，
  *       首屏最多 5 张（槽位高度按可用高度均分），超出上下滑动，底部提示「↓ 还有 N 条，下滑查看」；
- * 交互：点击卡片上屏（管理态点击切换固定），点箭头展开/收起全文，长按弹出操作面板（固定/删除）。
+ * 交互：点击卡片上屏（管理态点击切换固定），点箭头展开/收起全文，长按弹出操作面板（固定/删除）；
+ *       v0.9.232 右上角放大镜进入搜索态，面板内 26 字母小键盘输入关键词实时过滤，无需系统软键盘。
  * 隐私：本类不接触系统剪贴板，仅展示 [refresh] 传入的历史；privateInput 不采集由 ImeService 负责。
  */
 class ClipboardPanel(context: Context) : FrameLayout(context) {
@@ -48,6 +49,10 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
     private var manage = false
     private var expandedClip = -1
     private var items: List<ClipEntry> = emptyList()
+    /** v0.9.232：搜索态 + 内置小键盘（IME 面板覆盖键盘，不能依赖系统软键盘）；可见项保存原始下标 */
+    private var searchActive = false
+    private var searchQuery = ""
+    private var visible: List<Int> = emptyList()
 
     private var listHeightPx = 0
     private var lastCardHeightPx = 0
@@ -73,6 +78,12 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
     private val row2 = FrameLayout(context)
     private val countView = TextView(context)
     private val actionView = TextView(context)
+
+    // ---- v0.9.232 搜索行 + 面板内小键盘 ----
+    private val searchRow = FrameLayout(context)
+    private val searchDisplay = TextView(context)
+    private val miniKeyboard = LinearLayout(context)
+    private var searchButton: IconView? = null
 
     // ---- 列表 ----
     private val scroll = ScrollView(context)
@@ -103,8 +114,11 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
         row1.addView(titleView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
         listIcon = iconButton(ICON_LIST, "批量管理") { toggleManage() }
+        val sBtn = iconButton(ICON_SEARCH, "搜索剪贴板") { toggleSearch() }
+        searchButton = sBtn
         rightActions.orientation = LinearLayout.HORIZONTAL
         rightActions.gravity = Gravity.CENTER_VERTICAL
+        rightActions.addView(sBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
         rightActions.addView(listIcon, LinearLayout.LayoutParams(dp(40f), dp(40f)))
         row1.addView(rightActions, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
             Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(4f) })
@@ -143,12 +157,29 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
         sheetHost.visibility = GONE
         sheetHost.setOnClickListener { hideSheet() }
 
+        // 搜索展示行 + 内置小键盘（点按输入，不依赖系统软键盘）
+        searchRow.visibility = GONE
+        searchDisplay.apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(10f), 0, dp(10f), 0)
+            contentDescription = "剪贴板搜索关键词"
+        }
+        searchRow.addView(searchDisplay, LayoutParams(LayoutParams.MATCH_PARENT, dp(34f)))
+        miniKeyboard.orientation = LinearLayout.VERTICAL
+        miniKeyboard.visibility = GONE
+        searchRow.setOnClickListener { }
         addView(row1, LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)))
         addView(row2, LayoutParams(LayoutParams.MATCH_PARENT, dp(22f)))
+        addView(searchRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(34f)))
+        addView(miniKeyboard, LayoutParams(LayoutParams.MATCH_PARENT, dp(112f)))
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(footer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(sheetHost, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
+        rebuildSearchKeyboard()
         applyPalette()
         rebuildList()
     }
@@ -211,6 +242,12 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
                         canvas.drawLine(left + r * 0.42f, y, right, y, paint)
                     }
                 }
+                ICON_SEARCH -> {
+                    val cx0 = cx - r * 0.28f
+                    val cy0 = cy - r * 0.28f
+                    canvas.drawCircle(cx0, cy0, r * 0.58f, paint)
+                    canvas.drawLine(cx0 + r * 0.42f, cy0 + r * 0.42f, cx + r * 0.9f, cy + r * 0.9f, paint)
+                }
                 ICON_CHEVRON_DOWN, ICON_CHEVRON_UP -> {
                     val down = kind == ICON_CHEVRON_DOWN
                     path.reset()
@@ -267,6 +304,108 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
         countView.setTextColor(textSecondary)
         actionView.setTextColor(danger)
         footer.setTextColor(textSecondary)
+        searchDisplay.setTextColor(if (searchQuery.isEmpty()) textSecondary else textPrimary)
+        searchDisplay.background = rounded(if (dark) 0x1FFFFFFF else 0xFFFFFFFF.toInt(), 12f, colors.cardStroke)
+        searchButton?.setIconColor(if (searchActive) accent else textPrimary)
+        for (b in searchKeyButtons) {
+            val isAction = (b.tag as? String) == "action"
+            b.setTextColor(if (isAction) accent else textPrimary)
+            b.background = rounded(if (isAction) 0x14FFFFFF else if (dark) 0x1FFFFFFF else 0xFFFFFFFF.toInt(), 8f, colors.cardStroke)
+        }
+    }
+
+    // ---- 搜索：内置 26 字母小键盘 ----
+    private val searchKeyButtons = ArrayList<TextView>()
+
+    private fun rebuildSearchKeyboard() {
+        miniKeyboard.removeAllViews()
+        searchKeyButtons.clear()
+        val rows = listOf("abcdefghi", "jklmnopqr", "stuvwxyz")
+        for ((ri, letters) in rows.withIndex()) {
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((ci, ch) in letters.withIndex()) {
+                val b = makeSearchKey(ch.toString(), "搜索字母 $ch") { appendSearchChar(ch) }
+                row.addView(b, LinearLayout.LayoutParams(0, dp(26f), 1f).apply {
+                    marginEnd = if (ci < letters.length - 1) dp(2f) else 0
+                    bottomMargin = dp(2f)
+                })
+            }
+            if (ri == 2) {
+                row.addView(makeSearchKey("⌫", "删除搜索字母", "action") { deleteSearchChar() },
+                    LinearLayout.LayoutParams(0, dp(26f), 1f).apply { bottomMargin = dp(2f) })
+            } else {
+                row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            miniKeyboard.addView(row)
+        }
+        val bottom = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        bottom.addView(makeSearchKey("空格", "搜索加空格", "action") { appendSearchChar(' ') },
+            LinearLayout.LayoutParams(0, dp(26f), 1.5f).apply { marginEnd = dp(2f) })
+        bottom.addView(makeSearchKey("清空", "清空搜索词", "action") { clearSearchQuery() },
+            LinearLayout.LayoutParams(0, dp(26f), 1f).apply { marginEnd = dp(2f) })
+        bottom.addView(makeSearchKey("完成", "结束搜索", "action") { toggleSearch(false) },
+            LinearLayout.LayoutParams(0, dp(26f), 1f))
+        miniKeyboard.addView(bottom)
+    }
+
+    private fun makeSearchKey(label: String, desc: String, tag: String = "letter", click: () -> Unit): TextView =
+        TextView(context).apply {
+            text = label
+            contentDescription = desc
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (label.length > 1) 12.5f else 15f)
+            setTypeface(mediumFont)
+            this.tag = tag
+            isClickable = true
+            setOnClickListener { click() }
+            searchKeyButtons.add(this)
+        }
+
+    private fun toggleSearch(force: Boolean? = null) {
+        val next = force ?: !searchActive
+        if (next == searchActive) return
+        searchActive = next
+        if (!searchActive) searchQuery = ""
+        searchRow.visibility = if (searchActive) VISIBLE else GONE
+        miniKeyboard.visibility = if (searchActive) VISIBLE else GONE
+        row2.visibility = if (searchActive) GONE else VISIBLE
+        hideSheet()
+        applyPalette()
+        rebuildList()
+        requestLayout()
+        invalidate()
+    }
+
+    private fun appendSearchChar(ch: Char) {
+        if (searchQuery.length >= 32) return
+        searchQuery += ch
+        refreshSearchDisplay()
+        rebuildList()
+        requestLayout()
+        invalidate()
+    }
+
+    private fun deleteSearchChar() {
+        if (searchQuery.isEmpty()) return
+        searchQuery = searchQuery.dropLast(1)
+        refreshSearchDisplay()
+        rebuildList()
+        requestLayout()
+        invalidate()
+    }
+
+    private fun clearSearchQuery() {
+        if (searchQuery.isEmpty()) return
+        searchQuery = ""
+        refreshSearchDisplay()
+        rebuildList()
+        requestLayout()
+        invalidate()
+    }
+
+    private fun refreshSearchDisplay() {
+        searchDisplay.text = if (searchQuery.isEmpty()) "输入关键词搜索剪贴板…" else "搜索：$searchQuery"
+        searchDisplay.setTextColor(if (searchQuery.isEmpty()) textSecondary else textPrimary)
     }
 
     private fun toggleManage() {
@@ -283,33 +422,73 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
 
     private fun rebuildList() {
         val total = items.size
-        countView.text = ClipPanelPolicy.countLabel(total)
+        val q = searchQuery.trim()
+        val filtered = if (q.isEmpty()) items.indices.toList() else items.indices.filter {
+            items[it].text.contains(q, ignoreCase = true)
+        }
+        visible = filtered
+        countView.text = if (searchActive && q.isNotEmpty()) {
+            "找到 ${filtered.size} / $total 条"
+        } else {
+            ClipPanelPolicy.countLabel(total)
+        }
         actionView.text = "清空全部"
         actionView.visibility = if (manage) VISIBLE else GONE
+        searchDisplay.text = if (searchActive && q.isNotEmpty()) "搜索：$q" else if (searchActive) "输入关键词搜索剪贴板…" else ""
         listContainer.removeAllViews()
         if (total == 0) {
             listContainer.addView(makeEmptyState(),
                 LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             footer.visibility = GONE
             footer.text = ""
+        } else if (filtered.isEmpty()) {
+            listContainer.addView(makeNoMatchState(q),
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            footer.visibility = GONE
+            footer.text = ""
         } else {
             val now = System.currentTimeMillis()
-            items.forEachIndexed { i, entry ->
+            for (orig in filtered) {
                 listContainer.addView(
-                    makeClipCard(i, entry, now),
-                    LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    makeClipCard(orig, items[orig], now),
+                    LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                         bottomMargin = dp(ClipPanelPolicy.CARD_GAP_DP.toFloat())
                     }
                 )
             }
-            if (ClipPanelPolicy.hasMore(total)) {
-                footer.text = context.getString(R.string.clipboard_more_footer, ClipPanelPolicy.moreLabel(total))
+            val maxRows = if (searchActive) 2 else ClipPanelPolicy.MAX_VISIBLE_ROWS
+            if (ClipPanelPolicy.hasMore(filtered.size, maxRows)) {
+                footer.text = context.getString(R.string.clipboard_more_footer, ClipPanelPolicy.moreLabel(filtered.size, maxRows))
                 footer.visibility = VISIBLE
             } else {
                 footer.visibility = GONE
                 footer.text = ""
             }
         }
+    }
+
+    private fun makeNoMatchState(query: String): View {
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = cardBackground()
+            setPadding(dp(20f), dp(26f), dp(20f), dp(26f))
+        }
+        box.addView(TextView(context).apply {
+            text = "没有匹配「$query」的剪贴板内容"
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            setTypeface(mediumFont)
+            gravity = Gravity.CENTER
+        })
+        box.addView(TextView(context).apply {
+            text = "可点小键盘「清空」后重新输入，或「完成」退出搜索"
+            setTextColor(textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6f), 0, 0)
+        })
+        return box
     }
 
     private fun makeClipCard(index: Int, entry: ClipEntry, now: Long): View {
@@ -399,7 +578,7 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
             gravity = Gravity.CENTER
         })
         box.addView(TextView(context).apply {
-            text = "复制文字后会自动出现在这里"
+            text = "仅在本机保存最近 ${ClipboardStore.MAX_ITEMS} 条，单条上限 ${ClipboardStore.MAX_ITEM_CHARS} 字；密码/验证码等敏感输入框不采集，复制文字后会自动出现在这里"
             setTextColor(textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             gravity = Gravity.CENTER
@@ -479,12 +658,16 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val ws = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
         val row1H = dp(48f)
-        val row2H = dp(22f)
+        val row2H = if (searchActive) 0 else dp(22f)
         row1.measure(ws, MeasureSpec.makeMeasureSpec(row1H, MeasureSpec.EXACTLY))
-        row2.measure(ws, MeasureSpec.makeMeasureSpec(row2H, MeasureSpec.EXACTLY))
+        if (row2H > 0) row2.measure(ws, MeasureSpec.makeMeasureSpec(row2H, MeasureSpec.EXACTLY))
+        val searchH = if (searchActive) dp(34f) else 0
+        if (searchActive) searchRow.measure(ws, MeasureSpec.makeMeasureSpec(searchH, MeasureSpec.EXACTLY))
+        val kbH = if (searchActive) dp(112f) else 0
+        if (searchActive) miniKeyboard.measure(ws, MeasureSpec.makeMeasureSpec(kbH, MeasureSpec.EXACTLY))
         footer.measure(ws, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         val footerH = if (footer.visibility == VISIBLE) footer.measuredHeight else 0
-        val headerH = row1H + row2H
+        val headerH = row1H + row2H + searchH + kbH
 
         val hMode = MeasureSpec.getMode(heightMeasureSpec)
         val hSize = MeasureSpec.getSize(heightMeasureSpec)
@@ -492,13 +675,14 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
         val panelH = if (hMode == MeasureSpec.EXACTLY) hSize else fallbackH
 
         val available = (panelH - headerH - footerH).coerceAtLeast(1)
-        val total = items.size
-        val slot = ClipPanelPolicy.cardSlotPx(available)
+        val total = if (searchActive && searchQuery.isNotEmpty()) visible.size else items.size
+        val maxRows = if (searchActive) 2 else ClipPanelPolicy.MAX_VISIBLE_ROWS
+        val slot = ClipPanelPolicy.cardSlotPx(available, maxRows)
         val stride = slot.coerceAtLeast(1)
         val listH = if (total == 0) {
             available
         } else {
-            ClipPanelPolicy.scrollHeightPx(available, stride, total).let {
+            ClipPanelPolicy.scrollHeightPx(available, stride, total, maxRows).let {
                 if (it > 0) it else minOf(available, stride)
             }
         }
@@ -531,8 +715,16 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
         var y = 0
         row1.layout(0, y, w, y + row1.measuredHeight)
         y += row1.measuredHeight
-        row2.layout(0, y, w, y + row2.measuredHeight)
-        y += row2.measuredHeight
+        if (!searchActive) {
+            row2.layout(0, y, w, y + row2.measuredHeight)
+            y += row2.measuredHeight
+        }
+        if (searchActive) {
+            searchRow.layout(0, y, w, y + searchRow.measuredHeight)
+            y += searchRow.measuredHeight
+            miniKeyboard.layout(0, y, w, y + miniKeyboard.measuredHeight)
+            y += miniKeyboard.measuredHeight
+        }
         val lh = listHeightPx
         scroll.layout(0, y, w, y + lh)
         y += lh
@@ -553,6 +745,7 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
         hideSheet()
         items = list
         if (expandedClip !in list.indices) expandedClip = -1
+        if (manage && list.isEmpty()) manage = false
         rebuildList()
         requestLayout()
         invalidate()
@@ -574,6 +767,12 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
     /** 首屏可见卡片数（最多 5） */
     fun visibleRowCount(): Int = ClipPanelPolicy.visibleRows(items.size)
 
+    /** 当前是否处于搜索态（测试/宿主检查用） */
+    fun isSearchActive(): Boolean = searchActive
+
+    /** 搜索态是否命中可展示项 */
+    fun visibleCount(): Int = if (searchActive && searchQuery.isNotEmpty()) visible.size else items.size
+
     private fun safePreview(raw: String, max: Int): String {
         val single = raw.replace('\n', ' ').replace('\r', ' ')
         return if (single.length > max) single.substring(0, max) + "…" else single
@@ -582,6 +781,7 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
     private companion object {
         const val ICON_BACK = 0
         const val ICON_LIST = 1
+        const val ICON_SEARCH = 2
         const val ICON_CHEVRON_DOWN = 3
         const val ICON_CHEVRON_UP = 4
         const val ICON_CLOSE = 5

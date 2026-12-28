@@ -103,6 +103,24 @@ pub use punctuation::{
     BracketMarks, PreservedEnglish, PunctuationMarks, QuoteMarks, PRESERVABLE_ENGLISH,
 };
 pub use session::{Clock, HelpcodeTrigger, Session, SessionOptions, SessionSnapshot};
+/// 拆字反查（C 模式）的宿主友好包装：按部件拼音找字，返回 `字` 或 `字\t读音`。
+/// 不依赖会话状态、不读磁盘（表已编入引擎），供本地工具面板直接调用。
+pub fn chaizi_rows(code: &str) -> Vec<String> {
+    let profile = shuangpin::profile::default_profile();
+    local::chaizi::query_chaizi(code, SchemeType::Quanpin, profile, false)
+        .into_iter()
+        .map(|item| {
+            let word = item.word.to_string();
+            let reading = local::chaizi::reading(&word);
+            if reading.is_empty() {
+                word
+            } else {
+                format!("{word}\t{reading}")
+            }
+        })
+        .collect()
+}
+
 pub use types::{
     autocorrect_type, fuzzy_rule, request_autocorrect_mask, request_autocorrect_mask_for,
     request_autocorrect_mask_with_missing_extra, CandidateEdge, CandidateSource,

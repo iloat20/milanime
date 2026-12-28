@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.WindowInsets
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -106,6 +107,11 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private var settingsScroll: ScrollView? = null
+    private var searchEntries: List<Pair<View, String>> = emptyList()
+    private var pendingZip: ByteArray? = null
+    private var pendingZipName: String = ""
+
     private fun buildSettingsUi() {
         title = getString(R.string.settings_title)
 
@@ -133,6 +139,37 @@ class SettingsActivity : Activity() {
             setTextColor(0xFF8A8A8A.toInt())
             setTypeface(Typeface.create("sans-serif", Typeface.NORMAL))
             setPadding(0, 0, 0, dp(8))
+        })
+
+        // ---- 设置搜索（v0.9.232）：输入关键词定位到第一条匹配项，匹配含折叠的说明文本 ----
+        val searchBox = android.widget.EditText(this).apply {
+            hint = "搜索设置（如 剪贴板 / 模糊 / 高度 / 邮箱）"
+            setSingleLine(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(0xFFECECEC.toInt())
+            setHintTextColor(0xFF8A8A8A.toInt())
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(0xFF1A1A1A.toInt())
+                setStroke(dp(1), 0xFF333333.toInt())
+            }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    locateSettingQuery(s?.toString().orEmpty())
+                }
+            })
+        }
+        root.addView(searchBox, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(4) })
+        root.addView(TextView(this).apply {
+            text = "每项下方的「ⓘ 说明」可点开查看完整解释；搜索只定位，不改任何设置。"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextColor(0xFF777777.toInt())
+            setPadding(0, dp(2), 0, dp(6))
         })
 
         // ---- 启用状态与试打 ----
@@ -315,6 +352,10 @@ class SettingsActivity : Activity() {
 
         root.addView(actionButton("复制现场诊断信息") { copyDiagnostics() })
         root.addView(hintText("把设备信息、启动阶段与最近一次异常拼成一段文本放进剪贴板，可直接粘贴发给我，用于定位「键盘弹不出来」这类无法连 adb 的问题。"))
+        root.addView(actionButton("导出诊断 ZIP（不含输入内容）") { exportDiagnosticsZip() }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) })
+        root.addView(hintText("把诊断文本与摘要打成 ZIP，通过系统文件选择器保存到你自己选的位置。压缩包只含版本、设备信息、启动阶段与异常摘要，不包含输入内容、剪贴板正文、词频或任何凭据。"))
         val diagSw = Switch(this).apply {
             text = "启动时显示诊断气泡（排查用）"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -392,6 +433,45 @@ class SettingsActivity : Activity() {
         })
         root.addView(hintText("默认关闭。打开后，中文模式输入左括号/左书名号/左引号（如「（」「《」「“」）会自动补对应右半边，光标停在中间；再按对应的右半边键（如「）」「》」「”」）会跨过已补的右半，不重复输入。仅在光标后文确实仍是刚补的符号时跨过，读不到后文、移动光标、退格删除或切换输入框会清空记录，照常输入。"))
 
+        val cornerQuoteSw = Switch(this).apply {
+            text = "直角引号样式（双引号→『』，单引号→「」）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.cornerQuotesEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked -> Prefs.setCornerQuotesEnabled(this@SettingsActivity, checked) }
+        }
+        root.addView(cornerQuoteSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        root.addView(hintText("默认关闭（输出弯引号 “”‘’）。打开后，中文模式符号页的双引号键输出『』、单引号键输出「」；配合「成对标点自动补全」可按左半边自动补右半边并跨过。只改输出字符，不改按键标签。"))
+
+        // ---- 本地工具（v0.9.232）----
+        root.addView(sectionTitle("本地工具"))
+        root.addView(hintText("本地工具入口位于候选栏右侧的「工具」按钮（剪贴板按钮左边）：提供日期/时间/星期快捷上屏、拆字反查和 4×4 文本编辑面板。全部离线运行，不联网、不申请新权限、不读剪贴板正文。拆字表随引擎编入安装包；文本编辑只发方向/选区/剪切复制粘贴动作，密码框禁用复制/剪切。"))
+        val emailSw = Switch(this).apply {
+            text = "邮箱后缀候选（@ 后提示 @qq.com 等）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.emailSuffixEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked -> Prefs.setEmailSuffixEnabled(this@SettingsActivity, checked) }
+        }
+        root.addView(emailSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        root.addView(hintText("默认开启。光标在某段邮箱地址的 @ 后时，候选栏显示匹配的常用邮箱后缀（已打域名按前缀过滤，不区分大小写；已是完整后缀时不再提示）。只读光标前最多 64 个 ASCII 字符，不联网、不落盘；密码/验证码框不触发。点按候选会替换 @ 后已打域名并补全后缀。"))
+        val arithSw = Switch(this).apply {
+            text = "算式结果候选（12*12 → =144）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.arithmeticResultEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked -> Prefs.setArithmeticResultEnabled(this@SettingsActivity, checked) }
+        }
+        root.addView(arithSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        root.addView(hintText("默认开启。光标前末尾是完整四则算式（+ - × ÷、括号、小数、全角数字/运算符）时，候选栏显示 =结果，点按上屏；算式后已有 = 时只上屏结果。日期 2026-10-08、电话号码等数字串不会触发；除零或结果过大不显示。只读光标前最多 64 个字符，密码框不触发。"))
+        val quickDelSw = Switch(this).apply {
+            text = "退格上滑快速删除光标前文本"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.quickDeleteEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked -> Prefs.setQuickDeleteEnabled(this@SettingsActivity, checked) }
+        }
+        root.addView(quickDelSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        root.addView(hintText("默认开启。按住退格向上滑出 8dp 进入「快删待命」，松手清空光标前文本（最多 256 轮 × 4096 字符）；滑回 3dp 内取消。只做删除，不读取、不保存输入内容。按住退格仍会连删：420ms 后 8×70ms → 12×45ms → 30ms 三段加速。"))
+
         // ---- 联想与学习 ----
         root.addView(sectionTitle("联想与学习"))
         root.addView(hintText("输入法会自动学习你的用词习惯，上屏后给出下一词联想；学习数据只保存在本机，可随时重置。关闭自动学习后不再记录词频、新词与搭配（仅保留仍可用的已有学习数据）。"))
@@ -451,7 +531,7 @@ class SettingsActivity : Activity() {
             topMargin = dp(6)
         })
         root.addView(hintText("本地 mmap int8 权重对候选尾部重排，完全离线，默认开启；关闭或权重缺失时自动使用 n-gram 排序。切换在返回键盘后生效。"))
-        val sizeText = hintText("学习数据占用：统计中…")
+        val sizeText = statusText("学习数据占用：统计中…")
         root.addView(sizeText)
         refreshLearningSize(sizeText)
         root.addView(actionButton("重置学习数据") {
@@ -518,20 +598,21 @@ class SettingsActivity : Activity() {
             bottomMargin = dp(20)
         })
 
-        // ---- 说明 ----
+        // ---- 说明与开源许可（v0.9.232：折叠为一条可点开的说明，页尾不再堆长文）----
         val installed = DictInstaller.isInstalledFast(this)
-        root.addView(bodyText(getString(R.string.about_name_en)))
-        root.addView(bodyText(getString(R.string.about_privacy)))
-        root.addView(bodyText(getString(R.string.about_behavior)))
-        root.addView(bodyText(
-            getString(
-                R.string.about_dict,
-                DictInstaller.DATA_VERSION,
-                getString(if (installed) R.string.about_dict_ready else R.string.about_dict_pending)
-            )
-        ))
-        root.addView(bodyText(getString(R.string.about_license)))
-        root.addView(hintText(CrashJournal.summary(this)))
+        val aboutText = buildString {
+            append(getString(R.string.about_name_en)).append("\n\n")
+            append(getString(R.string.about_privacy)).append("\n\n")
+            append(getString(R.string.about_behavior)).append("\n\n")
+            append(getString(R.string.about_dict, DictInstaller.DATA_VERSION,
+                getString(if (installed) R.string.about_dict_ready else R.string.about_dict_pending))).append("\n\n")
+            append(getString(R.string.about_license))
+            append("\n\n第三方/上游边界：核心引擎 msime-engine 以其原有 MPL-2.0 许可随包分发；Android 宿主壳层为米兰键盘自有实现，未复制上游 GPL-3.0 Java 代码。词库/模型来源与哈希见 docs/ 下审计记录。")
+        }
+        root.addView(actionButton("关于与开源许可") { showInfoDialog("关于与开源许可", aboutText) }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
+        root.addView(hintText("本机状态摘要：\n" + CrashJournal.summary(this)))
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(0xFF050505.toInt())
@@ -549,9 +630,108 @@ class SettingsActivity : Activity() {
                 insets
             }
         }
+        settingsScroll = scroll
+        searchEntries = root.children().map { v -> v to collectSearchText(v) }
         setContentView(scroll)
         scroll.requestApplyInsets()
         refreshChips()
+    }
+
+    private fun LinearLayout.children(): List<View> = (0 until childCount).map { getChildAt(it) }
+
+    /** 收集一个设置项内所有可见文字、contentDescription 和折叠说明（tag=search:...）供搜索。 */
+    private fun collectSearchText(v: View): String {
+        val sb = StringBuilder()
+        fun walk(view: View) {
+            if (view is TextView) {
+                view.text?.let { if (it.isNotEmpty()) sb.append(it).append(' ') }
+            }
+            if (view is android.widget.EditText) {
+                view.hint?.let { if (it.isNotEmpty()) sb.append(it).append(' ') }
+            }
+            (view.tag as? String)?.let { if (it.startsWith("search:")) sb.append(it.removePrefix("search:")).append(' ') }
+            if (view.contentDescription != null) sb.append(view.contentDescription).append(' ')
+            if (view is android.view.ViewGroup) {
+                for (i in 0 until view.childCount) walk(view.getChildAt(i))
+            }
+        }
+        walk(v)
+        return sb.toString()
+    }
+
+    private fun locateSettingQuery(query: String) {
+        if (SettingsSearchPolicy.tokens(query).isEmpty()) return
+        val texts = searchEntries.map { it.second }
+        val idx = SettingsSearchPolicy.firstMatch(query, texts)
+        if (idx < 0) {
+            Toast.makeText(this, "未找到「$query」", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val target = searchEntries[idx].first
+        val scroll = settingsScroll ?: return
+        scroll.post {
+            // smoothScroll 到该项顶部，留一点上方呼吸空间
+            val y = (target.top - (10 * resources.displayMetrics.density).toInt()).coerceAtLeast(0)
+            scroll.smoothScrollTo(0, y)
+        }
+    }
+
+    private fun showInfoDialog(titleText: String, message: String) {
+        val b = AlertDialog.Builder(this).setTitle(titleText).setMessage(message)
+            .setPositiveButton("知道了", null)
+        showManagedDialog(b)
+    }
+
+    /** 通过系统文件选择器导出诊断 ZIP；只含固定诊断文本，不含输入内容/剪贴板/词频/凭据。 */
+    private fun exportDiagnosticsZip() {
+        try {
+            val diag = CrashJournal.diagText(this)
+            val summary = CrashJournal.summary(this)
+            val readme = "米兰键盘诊断包（v0.9.232）\n\n内容：diagnostics.txt（设备信息、启动阶段、最近异常摘要）、summary.txt（本机状态摘要）。\n不包含：输入内容、剪贴板正文、个人词频、账号/凭据或任何聊天记录。\n"
+            val bytes = DiagnosticsZipBuilder.build(linkedMapOf(
+                "README.txt" to readme,
+                "diagnostics.txt" to (diag + "\n\n" + summary),
+                "summary.txt" to summary,
+            ))
+            pendingZip = bytes
+            pendingZipName = "milanime-diagnostics-" +
+                java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(java.util.Date()) + ".zip"
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_TITLE, pendingZipName)
+            }
+            startActivityForResult(intent, REQ_DIAG_ZIP)
+        } catch (t: Throwable) {
+            pendingZip = null
+            Toast.makeText(this, "导出失败：" + t.javaClass.simpleName, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_DIAG_ZIP) return
+        val bytes = pendingZip
+        val uri = data?.data
+        pendingZip = null
+        if (resultCode != RESULT_OK || bytes == null || uri == null) {
+            Toast.makeText(this, "已取消导出", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: throw IllegalStateException("无法打开输出流")
+            Toast.makeText(this, "诊断 ZIP 已导出", Toast.LENGTH_LONG).show()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "写入失败：" + t.javaClass.simpleName, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun statusText(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextColor(0xFF999999.toInt())
+        setPadding(0, (4 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
     }
 
     private fun showFallbackError(t: Throwable) {
@@ -667,11 +847,19 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /**
+     * v0.9.232：原先整段常驻灰字说明改为紧凑「ⓘ 说明」入口，点开弹窗看完整解释（TalkBack 读完整内容），
+     * 让设置页首屏密度接近水杉 0.11.0；全文仍保存在 tag 里供搜索定位。
+     */
     private fun hintText(text: String): TextView = TextView(this).apply {
-        this.text = text
+        this.text = "ⓘ 说明"
+        contentDescription = "查看说明：$text"
+        tag = "search:$text"
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(0xFF999999.toInt())
-        setPadding(0, (4 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
+        setTextColor(0xFF8FB6F0.toInt())
+        setPadding(0, (3 * resources.displayMetrics.density).toInt(), 0, (9 * resources.displayMetrics.density).toInt())
+        isClickable = true
+        setOnClickListener { showInfoDialog("说明", text) }
     }
 
     private fun sectionTitle(text: String): TextView = TextView(this).apply {
@@ -702,5 +890,6 @@ class SettingsActivity : Activity() {
     }
 
 
-}
 
+    private companion object { const val REQ_DIAG_ZIP = 4132 }
+}

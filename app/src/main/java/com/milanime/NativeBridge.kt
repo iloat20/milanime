@@ -70,6 +70,12 @@ object NativeBridge {
      */
     external fun pollRescoring(): Int
 
+    /**
+     * v0.9.232：拆字反查（本地工具面板）。传入部件拼音（如 huohuohuo / nvzi），
+     * 返回 `字` 或 `字\t读音`；表已编入引擎，不读磁盘、不联网、不依赖当前会话。
+     */
+    external fun queryChaizi(code: String): Array<String>
+
     /** 清空组合状态 */
     external fun reset()
 

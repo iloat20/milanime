@@ -509,3 +509,34 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setRescoringContext<'local
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
+
+
+/// queryChaizi(code) -> Array<String>：拆字反查（本地工具面板）。
+/// 输入部件拼音（如 huohuohuo / nvzi / shouchi），返回 `字` 或 `字\t读音`；
+/// 表已编入引擎，不读磁盘、不联网、不依赖当前会话，可任意线程调用。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_queryChaizi<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    code: JString<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let c = code.try_to_string(env)?;
+            let rows = msime_engine::chaizi_rows(&c);
+            to_string_array(env, &rows)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[cfg(test)]
+mod chaizi_bridge_tests {
+    #[test]
+    fn queries_common_chaizi_codes() {
+        let hao = msime_engine::chaizi_rows("nvzi");
+        assert!(hao.iter().any(|r| r.starts_with('好')), "nvzi should find 好: {hao:?}");
+        let yan = msime_engine::chaizi_rows("huohuohuo");
+        assert!(yan.iter().any(|r| r.starts_with('焱')), "huohuohuo should find 焱: {yan:?}");
+        assert!(msime_engine::chaizi_rows("").is_empty());
+    }
+}

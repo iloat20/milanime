@@ -1019,4 +1019,24 @@ class CandidateSpacingTest {
             for (cell in gl.cells) assertTrue(cell.right <= anchor.dividerX + 0.01f)
         }
     }
+
+    @Test fun toolbarToolsCenterSitsBetweenSettingsAndClipboard() {
+        val density = 3.5f
+        val width = 1256f
+        val settings = com.milanime.CandidateSpacing.toolbarSettingsCenterX(width, density)
+        val tools = com.milanime.CandidateSpacing.toolbarToolsCenterX(width, density)
+        val clip = com.milanime.CandidateSpacing.toolbarClipboardCenterX(width, density)
+        val hide = com.milanime.CandidateSpacing.toolbarHideCenterX(width, density)
+        assertTrue(tools > settings)
+        assertTrue(tools < clip)
+        // 右侧三个按钮（工具/剪贴板/隐藏）中心间距一致（42.6dp），且命中区不重叠
+        assertTrue((tools - settings) / density > 60f)
+        assertEquals(42.6f, (clip - tools) / density, 0.05f)
+        assertEquals(42.6f, (hide - clip) / density, 0.05f)
+        val cy = com.milanime.CandidateSpacing.toolbarCenterYAt(density)
+        assertEquals(3, com.milanime.CandidateSpacing.toolbarToolAt(tools, cy, width, density))
+        assertEquals(1, com.milanime.CandidateSpacing.toolbarToolAt(clip, cy, width, density))
+        assertEquals(2, com.milanime.CandidateSpacing.toolbarToolAt(hide, cy, width, density))
+        assertEquals(0, com.milanime.CandidateSpacing.toolbarToolAt(settings, cy, width, density))
+    }
 }
