@@ -152,6 +152,7 @@ fn common_spoken_phrases_are_direct_top1_candidates() {
         ("zhuan'wen'zi", "转文字"),
         ("qu'bing", "去冰"),
         ("re'dian'ming'cheng", "热点名称"),
+        ("deng'ji'le", "等急了"),
     ] {
         let snap = type_keys(input);
         assert_eq!(
@@ -161,6 +162,15 @@ fn common_spoken_phrases_are_direct_top1_candidates() {
             snap.candidates.iter().take(8).collect::<Vec<_>>()
         );
     }
+
+    // v0.9.227：混合末声母输入也应给出同键的多个三字整词，不能只留权重最高的一条。
+    let abbrev = type_keys("deng'ji'l");
+    assert_eq!(
+        abbrev.candidates.iter().take(3).map(String::as_str).collect::<Vec<_>>(),
+        ["等急了", "登记了", "登机了"],
+        "deng'ji'l 前 3 应为同键三字整词，实际={:?}",
+        &abbrev.candidates.iter().take(8).collect::<Vec<_>>()
+    );
 
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);

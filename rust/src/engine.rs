@@ -1989,9 +1989,12 @@ fn snapshot_of_into(engine: &mut Engine) {
                     .chars()
                     .all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
                 if pure_han_word && word_chars == input_segments {
-                    // 完整音节 + 末声母：同一音节数的二字节词是主力候选，按词频取前 24 个，
-                    // 不再用 600 高门槛把它们砍到只剩几个；超配额的低频尾部仍按 600 兜底。
-                    if item.weight < MIN_MIXED_INITIAL_TWO_CHAR_WEIGHT {
+                    // 完整音节 + 末声母：同一音节数的主力候选按词频取前 24 个，超配额的低频尾部
+                    // 仍按 600 兜底。
+                    // v0.9.227：raw 50 的高门槛只适用于二字节词；三字及以上整词同键候选本身
+                    // 稀疏（如 deng'ji'l 的 登记了/登机了/等急了），套用二字节门槛会把低频但
+                    // 常用的口语词整批筛掉，这里仅对二字节词保留 raw 50 门槛。
+                    if word_chars == 2 && item.weight < MIN_MIXED_INITIAL_TWO_CHAR_WEIGHT {
                         continue;
                     }
                     if mixed_initial_two_char_kept >= MIXED_INITIAL_TWO_CHAR_QUOTA

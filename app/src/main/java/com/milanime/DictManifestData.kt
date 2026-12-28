@@ -7,8 +7,8 @@ internal data class AssetFingerprint(val name: String, val bytes: Long, val sha2
 
 internal object DictManifestData {
     const val SCHEMA = 1
-    const val DATA_VERSION = "2.4.32"
-    const val CONTENT_ID = "dict-v2_4_32"
+    const val DATA_VERSION = "2.4.33"
+    const val CONTENT_ID = "dict-v2_4_33"
     const val SENTENCE_MODEL_FILE = "sentence-model.safetensors"
     const val RERANK_FILE = "msime-rerank.bin"
     const val MANIFEST_FILE = "dict_manifest.json"
@@ -17,12 +17,12 @@ internal object DictManifestData {
         AssetFingerprint("msime-bigram.bin", 6_000_016L, "66dc9b78392fbc0bc9724ba43424b30d69eea8ec667875adf719d2adddcc9504"),
         AssetFingerprint("msime-contextlm.bin", 921_440L, "8e80bf80a6d50667481be869f199e3d78c1ef258d068adf6ae0425e286795f8c"),
         AssetFingerprint("msime-nextword.bin", 11_416_356L, "10e02d748bd2e23393f90d65b6b6f9a655799d535871b6d008c4cd0c3495c632"),
-        AssetFingerprint("msime-pinyin.db", 2_338_816L, "1f8701c615e83b4b608b1fdebcb006e1544ee5b3b54557d2e0124a93cd2656e2"),
-        AssetFingerprint("msime-pinyin.qj", 19_229_752L, "3f897f99726079c1368bd7a94e1f317f5a0e4efceb7a9ea6c7215f8e2d5af7a5"),
+        AssetFingerprint("msime-pinyin.db", 2_338_816L, "b6ea6e2e153a4848b0a62e7580492b97cde2e8631d5163f44f84e89ee5733797"),
+        AssetFingerprint("msime-pinyin.qj", 19_229_752L, "6913bb494ffdda4730564a8af724fec1cac81b30808b59365089d44ab85b7e3a"),
         AssetFingerprint("msime-trigram.bin", 6_000_016L, "8e5a6df381dd1f33721ff77bd488132b19655c4a91a39d0966241b34803c3511"),
         AssetFingerprint("qwen14b-zh-hans.gram", 11_935_788L, "386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d"),
         AssetFingerprint("sentence-model.safetensors", 4_486_280L, "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"),
     )
     val RERANK_FINGERPRINT = AssetFingerprint("msime-rerank.bin", 36_944L, "4c326243b1c04d37e037199ddbeb5506caba110ed574cb5de93bbb86212e7bee")
-    val MANIFEST_FINGERPRINT = AssetFingerprint("dict_manifest.json", 1_499L, "640a22827576c0a6bf8e623a910b2b2ea335abf72b186da1f0485d920a039701")
+    val MANIFEST_FINGERPRINT = AssetFingerprint("dict_manifest.json", 1_499L, "6f9ca0f8a2ea56766d59af5ea73aaf006583849f2071dc08569b89d762393f27")
 }
