@@ -515,28 +515,43 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setRescoringContext<'local
 /// schemeReset()：输入框切换/语言切换/完成输入时清空输入方案状态机全部状态。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_schemeReset<'local>(
-    _unowned_env: EnvUnowned<'local>,
+    mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
-    scheme::reset_global();
+    unowned_env
+        .with_env(|_env| -> JniResult<()> {
+            scheme::reset_global();
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
 }
 
 /// schemeExternalCommit()：宿主完成一次外部上屏（候选/剪贴板/动作键）后清掉临时方案状态。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_schemeExternalCommit<'local>(
-    _unowned_env: EnvUnowned<'local>,
+    mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
-    scheme::external_commit_global();
+    unowned_env
+        .with_env(|_env| -> JniResult<()> {
+            scheme::external_commit_global();
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
 }
 
 /// schemeCursorMoved()：光标/选区真实移动时清空空格转换/重复标点/成对栈。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_schemeCursorMoved<'local>(
-    _unowned_env: EnvUnowned<'local>,
+    mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
-    scheme::cursor_moved_global();
+    unowned_env
+        .with_env(|_env| -> JniResult<()> {
+            scheme::cursor_moved_global();
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
 }
 
 /// schemeKey(key, flags, before, after, nowMs, session) -> Array<String>

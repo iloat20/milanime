@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.234` / `versionCode 275`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.235` / `versionCode 276`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -135,6 +135,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.235 | 修复 CI 门禁：三个无返回值输入方案 JNI 入口（`schemeReset`/`schemeExternalCommit`/`schemeCursorMoved`）统一走 `EnvUnowned.with_env(...).resolve::<ThrowRuntimeExAndDefault>()`，JNI 依赖来源校验 28/28 通过；纯壳层对齐，无功能/词库/权限/依赖变化 |
 | v0.9.234 | 引擎方案化、宿主薄壳化：新增 Rust `scheme.rs` 输入方案状态机（`schemeKey/schemeReset/schemeExternalCommit/schemeCursorMoved` JNI），全拼按键路由/标点映射/空格转换/重复标点/成对补全跨过/双击空格从 Kotlin 迁入 Rust（16 项 Rust 单测），Kotlin 只执行返回命令；移除本地工具面板、工具栏工具按钮、日期/拆字 JNI/文本编辑，恢复三按钮工具栏；修复 `ClipboardPanel` `searchKeyButtons` 在 `init` 后初始化导致的剪贴板打不开 NPE；新增 JUnit 源码回归；`DICT_VERSION` 仍 2.4.33，无新增权限/依赖 |
 | v0.9.233 | 对照水杉 0.11.0 深挖触控/无障碍/词格与重排（`docs/RESEARCH_MSIME_TOUCH_ENGINE_2026-12-29.md`、`docs/AUDIT_v0.9.233.md`）：所有键按下即时按压底色 + 140ms 短涟漪脏区动画（可关，跟随系统动画缩放）；字母键上滑 14dp 输入键顶符号/数字（组字中禁用，预览同步）；逗号长按常用标点浮层（右滑选择、默认句号）；补全空格/退格/逗号/字母 TalkBack 手势描述；新增 Rust 回归锁定词格整句、bigram/trigram、octagram `.gram`、safetensors 神经重排与粗口后备表资产；`DICT_VERSION` 仍 2.4.33，无新增权限/依赖 |
 | v0.9.232 | 按《水杉输入法全模块对比》只做全拼、其余可做项首批落地（`docs/RESEARCH_MSIME_FULL_MODULES_2026-12-28.md`、`docs/AUDIT_v0.9.232.md`）：本地工具面板（日期/时间/星期、拆字 JNI `queryChaizi`、4×4 文本编辑）+ 工具栏第 4 按钮；邮箱后缀与算式结果空闲候选；退格三段加速 + 上滑快删；剪贴板 100 条 / 单条 10k 字上限 / 内置小键盘搜索 / 空态隐私说明；设置页折叠说明、关键词定位、关于与开源许可、诊断 ZIP 导出；直角引号样式；`DICT_VERSION` 仍为 2.4.33，零新增权限 |
