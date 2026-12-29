@@ -42,7 +42,7 @@ use crate::pinyin::segment::{
     cut_pinyin_by_mode, is_complete_pinyin_input, join_segments, split_segments, CutMode,
 };
 use crate::pinyin::syllables::{
-    has_only_complete_pinyin_segments, is_intact, normalize_umlaut_aliases,
+    has_only_complete_pinyin_segments, is_intact, is_prefix, normalize_umlaut_aliases,
     sparse_pinyin_fallback_segments,
 };
 use crate::shared_string::SharedString;
@@ -506,6 +506,7 @@ impl QuanpinDictionary {
         // 整词命中按权重前置，避免被切分后的前缀候选遮住。
         let direct_jianpin = self.direct_jianpin_items(raw, fuzzy);
         merge_direct_jianpin_prefix(&mut result, direct_jianpin);
+        lead_incomplete_single_syllable_prefix(&mut result, raw);
         // Marking runs after every change, including the fuzzy merge, so every row the caller sees carries its mark.
         mark_autocorrect_candidates(
             &mut result,
@@ -599,6 +600,7 @@ impl QuanpinDictionary {
         }
         let direct_jianpin = self.direct_jianpin_items(raw, fuzzy);
         merge_direct_jianpin_prefix(out, direct_jianpin);
+        lead_incomplete_single_syllable_prefix(out, raw);
         mark_autocorrect_candidates(
             out,
             raw,
@@ -3938,6 +3940,23 @@ fn merge_single_syllable_fuzzy_by_weight_borrowed(result: &mut Vec<WordItem>, su
     result.extend_from_slice(supplemental);
     result.sort_by(|a, b| b.weight.cmp(&a.weight));
     dedup_word_rows(result);
+}
+
+/// 未打完韵母的单音节输入（如 chon → chong/cong）：本键前缀直接补全的词条（canonical 以键入串
+/// 开头）稳定前置，再保留模糊展开/纠错备选原有的权重顺序。否则「从」这类超高词频模糊字会把
+/// 直接前缀补全的「冲/重/充」挤出首屏。
+fn lead_incomplete_single_syllable_prefix(result: &mut [WordItem], raw: &str) {
+    if raw.len() < 2
+        || raw.contains('\'')
+        || !raw.bytes().all(|b| b.is_ascii_lowercase())
+        || !is_prefix(raw)
+        || is_intact(raw)
+    {
+        return;
+    }
+    if result.iter().any(|item| item.canonical_pinyin.starts_with(raw)) {
+        result.sort_by_key(|item| !item.canonical_pinyin.starts_with(raw));
+    }
 }
 
 /// Letters of a row's matched code, what the fuzzy merge sorts by.

@@ -90,3 +90,11 @@ fn incomplete_final_completion_beats_fuzzy_whole_word_when_nl_fh_enabled() {
     assert_eq!(niha[0], "你好", "ni'ha → ni'hao 你好应压过模糊整词: {niha:?}");
     assert!(seat(&niha, "你好") < seat(&niha, "历法"), "你好应排在模糊替换前: {niha:?}");
 }
+
+#[test]
+fn incomplete_single_syllable_prefix_leads_fuzzy_expansions() {
+    let (mut session, _work) = make_session("single-prefix", PRODUCT_FUZZY);
+    let chon = query(&mut session, "chon");
+    assert!(seat(&chon, "充") < 5, "直接前缀补全的「充」应进前 5: {chon:?}");
+    assert!(seat(&chon, "充") < seat(&chon, "从"), "直接前缀补全应先于模糊展开的「从」: {chon:?}");
+}
