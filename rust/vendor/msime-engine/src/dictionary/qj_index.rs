@@ -808,7 +808,9 @@ impl QjIndex {
             || path_set.len() != paths.len()
             || path_set.len() != expected_product
         {
-            return None;
+            // v0.9.243：物理误触/漏元音会给出稀疏路径集合，逐完整键二分仍走零拷贝 mmap，
+            // 避免整批回退 SQLite 造成 20~30ms 长尾。
+            return self.lookup_exact_paths_linear(paths, limit);
         }
         let positions: Vec<Vec<QjPattern<'_>>> = columns
             .iter()
@@ -824,6 +826,17 @@ impl QjIndex {
             })
             .collect();
         Self::sort_canonical_rows(&mut rows);
+        rows.truncate(limit);
+        Some(rows)
+    }
+
+    fn lookup_exact_paths_linear(&self, paths: &[Vec<String>], limit: usize) -> Option<Vec<DictRow>> {
+        let mut rows: Vec<DictRow> = Vec::new();
+        for path in paths {
+            rows.extend(self.exact(&path.join("'")));
+        }
+        Self::sort_canonical_rows(&mut rows);
+        rows.dedup_by(|a, b| a.key == b.key && a.value == b.value);
         rows.truncate(limit);
         Some(rows)
     }

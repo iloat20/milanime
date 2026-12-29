@@ -1,6 +1,7 @@
 //! The pinyin tables `tbl_<n>_<initial>` (quanpin.md §9). A missing file or a missing table is an empty answer, never an error: `i`, `u` and `v` name tables that do not exist, and the reference treated a failed prepare as no rows.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::OnceLock;
 use std::sync::Mutex;
 use std::path::Path;
 use std::time::Duration;
@@ -280,23 +281,8 @@ impl PinyinDatabase {
                     continue;
                 }
                 let chunk = &raw[pos..pos + k];
-                let matches: Vec<(&'static str, bool)> = syllables
-                    .iter()
-                    .copied()
-                    .filter_map(|syllable| {
-                        if syllable.starts_with(chunk) {
-                            Some((syllable, false))
-                        } else if k >= 2
-                            && !is_intact(chunk)
-                            && syllable_matches_vowel_elision(syllable, chunk)
-                        {
-                            Some((syllable, true))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                for (syllable, elided) in matches {
+                let matches: &[(&'static str, bool)] = PinyinDatabase::vowel_elision_matches(chunk);
+                for &(syllable, elided) in matches {
                     stack.push(syllable);
                     walk(
                         raw,
@@ -331,7 +317,79 @@ impl PinyinDatabase {
         self.query_exact_segmentations_keyed_flat(&paths, limit)
     }
 
-    /// 物理单键误触救援：对每个「与原文只差一个 QWERTY 相邻键」的候选串，枚举完整音节切分
+    
+/// 每个可能的前缀/漏元音 chunk 到匹配音节列表的静态表（音节顺序保持 intact_pinyin_list 顺序）。
+/// 漏元音路径搜索每次按键最多访问数千个节点，旧实现每个节点都线性扫描全部 400 个音节；
+/// 查表把单节点成本降到一次哈希查找。生成结果与原 `starts_with || syllable_matches_vowel_elision` 完全一致。
+fn vowel_elision_match_table() -> &'static HashMap<String, Vec<(&'static str, bool)>> {
+    static TABLE: OnceLock<HashMap<String, Vec<(&'static str, bool)>>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let syllables = intact_pinyin_list();
+        let mut table: HashMap<String, Vec<(&'static str, bool)>> = HashMap::new();
+        for &syllable in syllables {
+            let bytes = syllable.as_bytes();
+            for k in 1..=bytes.len().min(6) {
+                let chunk = &syllable[..k];
+                let bucket = table.entry(chunk.to_owned()).or_default();
+                if !bucket.iter().any(|(s, elided)| *s == syllable && !*elided) {
+                    bucket.push((syllable, false));
+                }
+            }
+            // 去掉 1~2 个元音得到漏元音写法；完整音节本身不走漏元音分支。
+            let vowel_positions: Vec<usize> = syllable
+                .bytes()
+                .enumerate()
+                .filter_map(|(i, b)| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'v').then_some(i))
+                .collect();
+            for a in 0..vowel_positions.len() {
+                let mut removed = vec![vowel_positions[a]];
+                let mut variants = vec![removed.clone()];
+                for b in (a + 1)..vowel_positions.len() {
+                    removed.push(vowel_positions[b]);
+                    variants.push(removed.clone());
+                    removed.pop();
+                }
+                for remove in variants {
+                    if syllable.len() <= remove.len() {
+                        continue;
+                    }
+                    let mut chunk = String::with_capacity(syllable.len() - remove.len());
+                    for (i, ch) in syllable.chars().enumerate() {
+                        if !remove.contains(&i) {
+                            chunk.push(ch);
+                        }
+                    }
+                    if chunk.len() < 2 || chunk.len() > 6 || is_intact(&chunk) {
+                        continue;
+                    }
+                    let bucket = table.entry(chunk).or_default();
+                    if !bucket.iter().any(|(s, _)| *s == syllable) {
+                        bucket.push((syllable, true));
+                    }
+                }
+            }
+        }
+        // 每个桶内按原始音节顺序排序，保证路径枚举顺序与旧线性过滤一致。
+        let order: HashMap<&'static str, usize> = syllables
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| (s, i))
+            .collect();
+        for bucket in table.values_mut() {
+            bucket.sort_by_key(|(s, _)| order.get(s).copied().unwrap_or(usize::MAX));
+        }
+        table
+    })
+}
+
+fn vowel_elision_matches(chunk: &str) -> &'static [(&'static str, bool)] {
+    Self::vowel_elision_match_table()
+        .get(chunk)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+/// 物理单键误触救援：对每个「与原文只差一个 QWERTY 相邻键」的候选串，枚举完整音节切分
     /// （2~4 段、每段为完整音节）并一次批量精确查整词。只用于原文不是合法完整拼音的输入；
     /// 路径上限 256，不递归进入模糊音/整句/联想。
     pub fn query_complete_pinyin_variants_exact_rows(

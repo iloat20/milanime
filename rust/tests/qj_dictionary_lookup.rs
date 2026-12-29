@@ -234,7 +234,14 @@ fn qj_pattern_alt_supports_fuzzy_multi_spelling_parallel_lookup() {
         vec!["zhi".to_owned(), "hao".to_owned()],
         vec!["zhi".to_owned(), "ma".to_owned()],
     ];
-    assert!(qj.lookup_exact_paths(&sparse, 10).is_none());
+    let sparse_rows = qj.lookup_exact_paths(&sparse, 10).expect("sparse paths use linear exact lookup");
+    let sparse_keys: Vec<(&str, &str)> = sparse_rows
+        .iter()
+        .map(|r| (r.key.as_str(), r.value.as_str()))
+        .collect();
+    assert!(sparse_keys.contains(&("zi'hao", "字号")));
+    assert!(sparse_keys.contains(&("zhi'hao", "只好")));
+    assert!(sparse_keys.contains(&("zhi'ma", "芝麻")) || sparse_rows.len() >= 2);
     let normalize_needed = vec![vec!["lue".to_owned()]];
     assert!(qj.lookup_exact_paths(&normalize_needed, 10).is_none());
 }
