@@ -106,4 +106,44 @@ fn multi_syllable_incomplete_finals_complete_to_whole_word() {
         let rows = query(&mut session, input);
         assert_eq!(rows.first().map(String::as_str), Some("中国"), "{input}: {rows:?}");
     }
+    let niho = query(&mut session, "niho");
+    assert_eq!(niho.first().map(String::as_str), Some("你好"), "niho 漏中间元音应补齐: {niho:?}");
+    for (input, expected) in [
+        ("zhnggu", "中国"),
+        ("shanghi", "上海"),
+        ("zhng", "中"),
+        ("zhngg", "中国"),
+        ("shng", "上"),
+        ("chng", "成"),
+    ] {
+        let rows = query(&mut session, input);
+        assert_eq!(
+            rows.first().map(String::as_str),
+            Some(expected),
+            "{input} 漏元音恢复应得到 {expected}: {rows:?}"
+        );
+    }
+    // 本身是合法全拼/前缀补全的输入仍保持原首选，不被漏元音猜测抢走。
+    let jinti = query(&mut session, "jinti");
+    assert_eq!(jinti.first().map(String::as_str), Some("浸提"), "jinti 精确首位保持: {jinti:?}");
+    assert!(seat(&jinti, "今天") < 8, "jinti 的今天仍应进首屏: {jinti:?}");
+    let gongyu = query(&mut session, "gongyu");
+    assert!(seat(&gongyu, "公域") < 8, "gongyu 的公域仍应进首屏: {gongyu:?}");
+}
+
+#[test]
+fn single_initial_sh_keeps_whole_word_candidates() {
+    let (mut session, _work) = make_session("sh-protect", PRODUCT_FUZZY);
+    let rows = query(&mut session, "sh");
+    assert!(seat(&rows, "生活") < 8, "sh 首屏应保留 生活: {rows:?}");
+    assert!(seat(&rows, "上海") < 8, "sh 首屏应保留 上海: {rows:?}");
+}
+
+#[test]
+fn incomplete_prefix_elision_does_not_steal_exact_leader() {
+    let (mut session, _work) = make_session("elision-protect", PRODUCT_FUZZY);
+    for input in ["zengzong", "zengzon"] {
+        let rows = query(&mut session, input);
+        assert_eq!(rows.first().map(String::as_str), Some("曾总"), "{input}: {rows:?}");
+    }
 }

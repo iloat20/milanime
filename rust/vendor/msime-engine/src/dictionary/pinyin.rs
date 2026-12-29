@@ -26,6 +26,7 @@ use crate::pinyin::segment::{join_segments, segments_to_jianpin};
 use crate::pinyin::syllables::{
     canonical_lattice_syllable, has_only_complete_pinyin_segments, intact_pinyin_list,
     intact_pinyin_set, is_intact, is_prefix, prefix_pinyin_set,
+    syllable_matches_incomplete_prefix, syllable_matches_vowel_elision,
 };
 
 mod nine_key_completions;
@@ -220,7 +221,123 @@ impl PinyinDatabase {
     /// 多音节输入里各段都是合法音节前缀、但至少有一段没打完韵母（zhon'gu → zhong'guo）：
     /// 每段展开为以该段开头的完整音节，枚举少量组合后按完整键精确查库。仅在组合数 ≤64 时启用，
     /// 避免单字母简拼段触发组合爆炸。返回行保留完整 canonical key，由调用方按词频并入。
-    pub fn query_incomplete_prefix_exact_rows(&self, segments: &[String], limit: usize) -> Vec<DictRow> {
+    /// 漏元音整词恢复：把无撇号的键入串切成 1~4 段，每段可以是完整音节/前缀补全，
+    /// 也可以是漏 1~2 个元音的子序列（zhng→zhong/zhang、hi→hai）。末段允许单字母声母补全
+    /// （zhngg→zhong'guo）。只查精确整词行，返回按词频排序的候选，组合上限 128。
+    pub fn query_vowel_elided_path_exact_rows(&self, raw: &str, limit: usize) -> Vec<DictRow> {
+        if self.connection.is_none()
+            || limit == 0
+            || raw.len() < 3
+            || raw.len() > 12
+            || !raw.bytes().all(|b| b.is_ascii_lowercase())
+        {
+            return Vec::new();
+        }
+        let syllables = intact_pinyin_list();
+        let bytes = raw.as_bytes();
+        let mut paths: Vec<Vec<String>> = Vec::new();
+        let mut stack: Vec<&'static str> = Vec::new();
+        let mut visited = 0usize;
+        #[allow(clippy::too_many_arguments)]
+        fn walk(
+            raw: &str,
+            bytes: &[u8],
+            pos: usize,
+            syllables: &'static [&'static str],
+            stack: &mut Vec<&'static str>,
+            used_elision: bool,
+            paths: &mut Vec<Vec<String>>,
+            visited: &mut usize,
+        ) {
+            if paths.len() >= 128 || *visited >= 4096 {
+                return;
+            }
+            *visited += 1;
+            let remaining = bytes.len() - pos;
+            if remaining == 0 {
+                if used_elision && !stack.is_empty() && stack.len() <= 4 {
+                    let path: Vec<String> = stack.iter().map(|s| (*s).to_owned()).collect();
+                    if !paths.contains(&path) {
+                        paths.push(path);
+                    }
+                }
+                return;
+            }
+            if stack.len() >= 4 {
+                return;
+            }
+            let max_k = remaining.min(6);
+            for k in (1..=max_k).rev() {
+                // 单字母只允许作为最后一段声母（zhngg 的 g），避免把任意首字母拆成多段。
+                if k == 1 && !(k == remaining && !stack.is_empty()) {
+                    continue;
+                }
+                let next_remaining = remaining - k;
+                let used_after = stack.len() + 1;
+                if next_remaining > 0
+                    && (used_after >= 4 || next_remaining > 6 * (4 - used_after))
+                {
+                    continue;
+                }
+                let chunk = &raw[pos..pos + k];
+                let matches: Vec<(&'static str, bool)> = syllables
+                    .iter()
+                    .copied()
+                    .filter_map(|syllable| {
+                        if syllable.starts_with(chunk) {
+                            Some((syllable, false))
+                        } else if k >= 2
+                            && !is_intact(chunk)
+                            && syllable_matches_vowel_elision(syllable, chunk)
+                        {
+                            Some((syllable, true))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                for (syllable, elided) in matches {
+                    stack.push(syllable);
+                    walk(
+                        raw,
+                        bytes,
+                        pos + k,
+                        syllables,
+                        stack,
+                        used_elision || elided,
+                        paths,
+                        visited,
+                    );
+                    stack.pop();
+                    if paths.len() >= 128 || *visited >= 4096 {
+                        return;
+                    }
+                }
+            }
+        }
+        walk(
+            raw,
+            bytes,
+            0,
+            syllables,
+            &mut stack,
+            false,
+            &mut paths,
+            &mut visited,
+        );
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        self.query_exact_segmentations_keyed_flat(&paths, limit)
+    }
+
+    pub fn query_incomplete_prefix_exact_rows(
+        &self,
+        segments: &[String],
+        canonical_hint: &[String],
+        expand_complete_segments: bool,
+        limit: usize,
+    ) -> Vec<DictRow> {
         if self.connection.is_none()
             || limit == 0
             || segments.len() < 2
@@ -231,13 +348,41 @@ impl PinyinDatabase {
             return Vec::new();
         }
         let syllables = intact_pinyin_list();
+        let hint = if canonical_hint.len() == segments.len()
+            && has_only_complete_pinyin_segments(canonical_hint)
+        {
+            Some(canonical_hint)
+        } else {
+            None
+        };
         let mut paths: Vec<Vec<String>> = vec![Vec::new()];
-        for segment in segments {
-            let choices: Vec<&str> = syllables
-                .iter()
-                .copied()
-                .filter(|syllable| syllable.starts_with(segment.as_str()))
-                .collect();
+        for (index, segment) in segments.iter().enumerate() {
+            let complete = is_intact(segment);
+            let choices: Vec<&str> = if complete && !expand_complete_segments {
+                // 未完成前缀由 canonical 已完整推出时（如 niho 的 ni），完整音节不再泛化，
+                // 避免 ni 展开成 nian/ning 把组合数撑爆；只有从原始键入显式还原出未完成段时
+                // （zhon'gu 的 gu 可能还想补成 guo），才允许完整段继续做前缀补全。
+                let hinted = hint
+                    .and_then(|list| list.get(index))
+                    .map(String::as_str)
+                    .filter(|syllable| syllable.starts_with(segment.as_str()));
+                match hinted {
+                    Some(syllable) if syllable != segment => vec![segment.as_str(), syllable],
+                    _ => vec![segment.as_str()],
+                }
+            } else if complete {
+                syllables
+                    .iter()
+                    .copied()
+                    .filter(|syllable| syllable.starts_with(segment.as_str()))
+                    .collect()
+            } else {
+                syllables
+                    .iter()
+                    .copied()
+                    .filter(|syllable| syllable_matches_incomplete_prefix(syllable, segment))
+                    .collect()
+            };
             if choices.is_empty() || paths.len().saturating_mul(choices.len()) > 64 {
                 return Vec::new();
             }

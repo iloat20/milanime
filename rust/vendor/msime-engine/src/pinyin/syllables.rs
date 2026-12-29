@@ -75,6 +75,38 @@ pub fn is_prefix(piece: &str) -> bool {
     prefix_pinyin_set().contains(piece)
 }
 
+/// 未打完韵母的键入前缀匹配完整音节：直接前缀（ho→hong）或漏掉 1~2 个元音字母的
+/// 子序列（ho→hao/huo）。只允许漏元音、漏辅音不算，避免 zon 误配 zhong 这类跨声韵母猜测。
+pub fn syllable_matches_incomplete_prefix(canonical: &str, typed: &str) -> bool {
+    canonical.starts_with(typed) || syllable_matches_vowel_elision(canonical, typed)
+}
+
+/// 漏元音匹配：typed 是 canonical 的子序列、缺失的字符全是元音（a/e/i/o/u/v），
+/// 缺失 1~2 个，且首字母相同。用于 zhng→zhong/zhang、shanghi 的 hi→hai 这类
+/// 中途漏打韵母的完整词恢复；不把辅音缺失或错位放进来。
+pub fn syllable_matches_vowel_elision(canonical: &str, typed: &str) -> bool {
+    if typed.len() < 2
+        || canonical.len() <= typed.len()
+        || canonical.len() - typed.len() > 2
+        || !canonical.as_bytes().starts_with(&typed.as_bytes()[..1])
+    {
+        return false;
+    }
+    let mut typed_chars = typed.chars();
+    let mut next = typed_chars.next();
+    let mut missing = 0usize;
+    for ch in canonical.chars() {
+        if Some(ch) == next {
+            next = typed_chars.next();
+        } else if matches!(ch, 'a' | 'e' | 'i' | 'o' | 'u' | 'v') {
+            missing += 1;
+        } else {
+            return false;
+        }
+    }
+    next.is_none() && missing >= 1
+}
+
 /// The interned intact syllable equal to `bytes`, if any. Segmenters index by byte like the C++; a piece that is not valid UTF-8 (a split multi-byte character) cannot be a syllable, so it simply does not match.
 pub(crate) fn intact_piece(bytes: &[u8]) -> Option<&'static str> {
     let piece = std::str::from_utf8(bytes).ok()?;

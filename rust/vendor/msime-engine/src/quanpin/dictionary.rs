@@ -43,7 +43,7 @@ use crate::pinyin::segment::{
 };
 use crate::pinyin::syllables::{
     has_only_complete_pinyin_segments, is_intact, is_prefix, normalize_umlaut_aliases,
-    sparse_pinyin_fallback_segments,
+    sparse_pinyin_fallback_segments, syllable_matches_incomplete_prefix,
 };
 use crate::shared_string::SharedString;
 use crate::text::{count_han_chars, last_characters};
@@ -537,8 +537,58 @@ impl QuanpinDictionary {
         if self.corrected_rows_deferred {
             defer_corrected_rows(&mut result, self.first_page_rows.get());
         }
+        self.prepend_vowel_elided_path_candidates(&mut result, raw);
         if result.len() > HOT_RESULT_LIMIT { result.truncate(HOT_RESULT_LIMIT); }
         result
+    }
+
+    /// 用漏元音整词恢复补入高频整词（zhnggu→中国、shanghi→上海、zhng→中、zhngg→中国）。
+    /// 查询端要求至少一段真正漏了元音（不是普通前缀补全），只在找到比当前首位
+    /// 更重的词时前置，不改已有强首选。
+    fn prepend_vowel_elided_path_candidates(&mut self, result: &mut Vec<WordItem>, raw: &str) {
+        if raw.len() < 3
+            || raw.len() > 12
+            || raw.contains('\'')
+            || !raw.bytes().all(|b| b.is_ascii_lowercase())
+        {
+            return;
+        }
+        // 照原文字母读出的真实拼音（gong'yu、jin'ti、qin）已有完整/前缀补全首位，
+        // 不再用漏元音去抢；只有首位是把原文拆成一串单字母声明的简拼（zh'n'g）时才继续。
+        if result.first().is_some_and(|item| {
+            item.pinyin
+                .bytes()
+                .filter(|b| b.is_ascii_lowercase())
+                .eq(raw.bytes())
+                && !item
+                    .pinyin
+                    .split('\'')
+                    .filter(|part| !part.is_empty())
+                    .all(|part| {
+                        part.len() == 1 || matches!(part, "zh" | "ch" | "sh")
+                    })
+        }) {
+            return;
+        }
+        let top_weight = result.first().map(|item| item.weight).unwrap_or(i64::MIN);
+        let rows = self.database.query_vowel_elided_path_exact_rows(raw, 96);
+        if rows.is_empty() {
+            return;
+        }
+        let mut fresh: Vec<WordItem> = initial_items(rows)
+            .into_iter()
+            .filter(|item| item.weight > top_weight)
+            .collect();
+        if fresh.is_empty() {
+            return;
+        }
+        fresh.sort_by_key(|item| std::cmp::Reverse(item.weight));
+        let mut seen = HashSet::new();
+        fresh.retain(|item| seen.insert(item.word.to_string()));
+        fresh.truncate(16);
+        let fresh_words: HashSet<String> = fresh.iter().map(|item| item.word.to_string()).collect();
+        result.retain(|item| !fresh_words.contains(&item.word.to_string()));
+        result.splice(0..0, fresh);
     }
 
     /// v0.9.101：与 [query] 语义逐项一致，但把候选写入调用方复用缓冲 `out`，
@@ -624,6 +674,7 @@ impl QuanpinDictionary {
             let at = out.len().min(2);
             out.splice(at..at, fresh);
         }
+        self.prepend_vowel_elided_path_candidates(out, raw);
         let t3 = pd.then(std::time::Instant::now);
         if out.len() > HOT_RESULT_LIMIT { out.truncate(HOT_RESULT_LIMIT); }
         if let (true, Some(t0), Some(t1), Some(tf), Some(tm), Some(ts), Some(tc), Some(t2), Some(t3)) = (pd,t0,t1,tf,tm,ts,tc,t2,t3) {
@@ -2330,8 +2381,26 @@ impl QuanpinDictionary {
                 // 未完成前缀（zhon、gu），枚举完整音节组合精确查词，把补齐后的整词加入当前行池
                 // 按词频竞争。至少一段漏韵母、各段 ≥2 字母（无单字母简拼段）且组合数受限才触发。
                 let mut incomplete_prefix_extras = 0usize;
-                if let Some(typed_incomplete) = typed_incomplete_segments(raw, partial) {
-                    let extras = self.database.query_incomplete_prefix_exact_rows(&typed_incomplete, 96);
+                let restored = typed_incomplete_segments(raw, partial);
+                let expand_complete_segments = restored.is_some();
+                let typed_incomplete = restored.or_else(|| {
+                    if !has_only_complete_pinyin_segments(partial)
+                        && partial.len() >= 2
+                        && partial.len() <= 4
+                        && partial.iter().all(|segment| segment.len() >= 2 && is_prefix(segment))
+                    {
+                        Some(partial.to_vec())
+                    } else {
+                        None
+                    }
+                });
+                if let Some(typed_incomplete) = typed_incomplete {
+                    let extras = self.database.query_incomplete_prefix_exact_rows(
+                        &typed_incomplete,
+                        &partial,
+                        expand_complete_segments,
+                        96,
+                    );
                     if !extras.is_empty() {
                         let mut seen: std::collections::HashSet<String> =
                             rows.iter().map(|item| item.word.to_string()).collect();
@@ -4050,7 +4119,17 @@ fn lead_incomplete_multi_syllable_prefix(result: &mut [WordItem], raw: &str, seg
         .filter(|part| !part.is_empty())
         .map(str::to_owned)
         .collect();
-    let Some(typed) = typed_incomplete_segments(raw, &canonical) else {
+    let typed = typed_incomplete_segments(raw, &canonical).or_else(|| {
+        if canonical.len() >= 2
+            && !has_only_complete_pinyin_segments(&canonical)
+            && canonical.iter().all(|segment| segment.len() >= 2 && is_prefix(segment))
+        {
+            Some(canonical.clone())
+        } else {
+            None
+        }
+    });
+    let Some(typed) = typed else {
         return;
     };
     let qualifies = |item: &WordItem| -> bool {
@@ -4063,7 +4142,9 @@ fn lead_incomplete_multi_syllable_prefix(result: &mut [WordItem], raw: &str, seg
             && syllables
                 .iter()
                 .zip(typed.iter())
-                .all(|(syllable, typed_segment)| syllable.starts_with(typed_segment.as_str()))
+                .all(|(syllable, typed_segment)| {
+                    syllable_matches_incomplete_prefix(syllable, typed_segment.as_str())
+                })
     };
     if !result.iter().any(qualifies) {
         return;
