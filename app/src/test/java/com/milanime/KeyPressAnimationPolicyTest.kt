@@ -32,8 +32,7 @@ class KeyPressAnimationPolicyTest {
         assertEquals(0f, KeyPressAnimationPolicy.maxRippleRadius(0f, 60f), 0.0001f)
     }
 
-    @Test fun pressedFillAndRippleColorsDifferByThemeAndFadeOut() {
-        assertTrue(KeyPressAnimationPolicy.pressedFillColor(true) != KeyPressAnimationPolicy.pressedFillColor(false))
+    @Test fun rippleColorsDifferByThemeAndFadeOut() {
         val glassStart = KeyPressAnimationPolicy.rippleColor(0f, true)
         val flatStart = KeyPressAnimationPolicy.rippleColor(0f, false)
         val end = KeyPressAnimationPolicy.rippleColor(1f, true)

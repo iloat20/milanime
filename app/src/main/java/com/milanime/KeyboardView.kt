@@ -287,8 +287,7 @@ class KeyboardView(context: Context) : View(context) {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    // v0.9.233：按下即时高亮 + 短涟漪（Canvas 键帽实现，不改 baked layer）
-    private val pressedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    // v0.9.236：按下只保留短涟漪，不再叠灰色按压底色（Canvas 键帽实现，不改 baked layer）
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pressedClipPath = Path()
     private val commaMenuPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -973,7 +972,7 @@ class KeyboardView(context: Context) : View(context) {
                     if (key.rect.width() > 0f && intersectsClip(key.rect, clip)) drawKey(canvas, key, staticBake = true)
                 }
             }
-            // v0.9.233：静态键帽不改色，按下反馈（按压底色 + 短涟漪）统一叠画在静态层之上。
+            // v0.9.236：静态键帽不改色，按下反馈只叠画短涟漪，不再出现灰色底色。
         } else {
             val base = ensureBaseLayer()
             if (base != null) {
@@ -1055,8 +1054,8 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     /**
-     * v0.9.233：所有按下的按键立即叠一层按压底色（多指各自独立），并在按住前 140ms 画一次
-     * 中心扩散涟漪。只重绘按键脏区；系统关闭动画或设置关闭时退化为静态按压底色。
+     * v0.9.236：所有按下的按键不再叠灰色按压底色，仅在按住前 140ms 画一次中心扩散涟漪
+     * （多指各自独立，只重绘按键脏区）；系统关闭动画或设置关闭时不画任何底色。
      */
     private fun drawPressedFeedback(canvas: Canvas, clip: Rect) {
         val now = android.os.SystemClock.uptimeMillis()
@@ -1066,8 +1065,6 @@ class KeyboardView(context: Context) : View(context) {
             for (key in row) {
                 val r = key.rect
                 if (r.width() <= 0f || !isKeyPressed(key) || !intersectsClip(r, clip)) continue
-                pressedPaint.color = KeyPressAnimationPolicy.pressedFillColor(glassMode)
-                canvas.drawRoundRect(r, radius, radius, pressedPaint)
                 var start = 0L
                 for (i in 0 until MAX_POINTERS) {
                     if (ptrIds[i] >= 0 && ptrKeys[i] === key) {

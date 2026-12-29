@@ -2,13 +2,13 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.235` / `versionCode 276`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.236` / `versionCode 277`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
 - **零业务权限**：不声明麦克风/`RECORD_AUDIO`、INTERNET、网络状态、存储、震动等任何业务权限（仅保留输入法服务必需的 `BIND_INPUT_METHOD` 保护）；`allowBackup=false`、`usesCleartextTraffic=false`
 - **完全离线**：中文词库、bigram/trigram 整句模型、11.4 MiB octagram `.gram` 搭配模型（v0.9.186 起，只读 mmap 静态查表）、4.5 MiB 本地整句重排模型（默认开启，v0.9.97 起后台异步评分 + 结果缓存，按键线程不等待长推理）、36.9 KB int8 神经重排（默认开启，可手动关闭）、纯 Kotlin 端侧拼音校对、下一词联想、自学习与已上屏记忆全部在本机运行；无账号、无遥测、无广告 SDK
-- **无障碍与跟手性**：按键抬手容错、多指独立跟踪、点按/长按连删/空格滑动移光标/字母上滑键顶符号/逗号长按常用标点浮层均原生自绘手势实现（v0.9.84 起已移除滑行输入）；所有按键按下即出现按压底色 + 140ms 短涟漪动画（可关、跟随系统动画缩放）；候选栏与键盘均提供 TalkBack 虚拟节点与手势描述
+- **无障碍与跟手性**：按键抬手容错、多指独立跟踪、点按/长按连删/空格滑动移光标/字母上滑键顶符号/逗号长按常用标点浮层均原生自绘手势实现（v0.9.84 起已移除滑行输入）；所有按键按下只出现 140ms 短涟漪动画，不叠灰色按压底色（可关、跟随系统动画缩放）；候选栏与键盘均提供 TalkBack 虚拟节点与手势描述
 - **原生 Backdrop 液态玻璃**：编译目标升级到 Android 17 QPR2（SDK 37.2），候选栏展开网格使用 `View.setBackdropRenderEffect()` 实时模糊下方键帽并提升饱和度，叠加半透明磨砂底；旧系统自动回退实色底。键盘背后的其他 App 仍由跨窗口背景模糊（`setBackgroundBlurRadius`）处理
 - **Insets 驱动的显隐动效**：Android 17 QPR2 使用 `ViewTreeObserver.WindowInsetsAnimationListener`（仅 `onPrepare`/`onEnd`，无逐帧回调）观察键盘过渡，并通过 `InputMethodManager.setImeShow/HideAnimationDurationOverrideMillis()` 请求 220ms/180ms 显隐时长；API 30–36 回退到 `View.setWindowInsetsAnimationCallback`，`onProgress` 只透传 Insets 不触发布局
 - **内联自动填充建议**：`res/xml-v30/method.xml` 开启 `supportsInlineSuggestions`（API 26–29 使用不带该属性的 `res/xml/method.xml`）；Android 11+ 通过 `onCreateInlineSuggestionsRequest()` 请求最多 5 枚轻量芯片，`onInlineSuggestionsResponse()` 把系统自动填充服务返回的 `InlineContentView` 承载在候选栏位置，不新增权限、不读取/记录建议内容；开始输入、切换输入框或隐藏键盘时自动清空
@@ -40,7 +40,7 @@
 | 渲染优化 | `CandidateBar` / `KeyboardView` 使用原生 Canvas 自绘与槽位/宽度缓存，主线程提交帧；按键预览层与键盘分层绘制，展开候选网格仅覆盖键区且不自增高窗口；液态玻璃模糊走原生 Backdrop 或 `TYPE_APPLICATION_MEDIA` 子窗口，不支持时自动回退实色/半透明底 |
 | 外观 | 深色扁平键盘 + 浅色/深色液态玻璃（原生 Canvas 自绘 + 窗口模糊子窗口 `TYPE_APPLICATION_MEDIA`，不支持模糊自动回退清晰半透明）；可选圆角、背景不透明度、模糊强度、键盘高度 0.92/1.00/1.14/1.28、候选字号固定 19.0sp、按键预览 |
 | 触摸韧性 | 画布级多点触控；按键间隙/行间距由最近键命中兜底（16dp 容差内按最近矩形边），抬手仍在容差内时始终按初始按下键生效，消除布局 margin 死区；多指独立跟踪，不依赖 View pressed 状态 |
-| 按键反馈与动效（v0.9.233） | 所有键（字母/功能/数字/标点/动作）按下立即叠圆角按压底色，多指各自独立；按住前 140ms 从键心扩散短涟漪（只重绘按键脏区）；系统 `ANIMATOR_DURATION_SCALE=0` 或设置关闭时保留静态按压底色、不跑动画；不发声、不震动 |
+| 按键反馈与动效（v0.9.233 / v0.9.236） | 所有键（字母/功能/数字/标点/动作）按下只播放前 140ms 从键心扩散的短涟漪（多指各自独立、只重绘按键脏区），v0.9.236 起不再叠灰色/白色按压底色；系统 `ANIMATOR_DURATION_SCALE=0` 或设置关闭时不绘制反馈；不发声、不震动 |
 | 字母上滑符号与逗号标点层（v0.9.233） | 字母键按住向上滑过 14dp 输出键顶符号/数字（预览气泡同步显示将输入字符），组字中自动禁用避免选词误触；长按逗号 450ms 弹 `。！？、；：` 浮层，默认 `。`，手指右滑每 18dp 切换、松手上屏；TalkBack 描述同步补充新手势 |
 | 按键/解码线程 | 所有 `NativeBridge` 引擎调用串行到专用 `milanime-engine` 线程（Rust `thread_local` 会话固定归属该线程）；按键热路径异步提交并只应用最新一代快照，主线程零 JNI（v0.9.219 起错音提示由 Rust 快照携带）；`SelectionEchoTracker` 忽略自己提交后的迟到选区回声，只有光标明确移出有效组字范围才取消组字；键间空隙由 `KeyboardView` 最近键命中兜底 |
 | 性能基线 | 端侧 `PerformanceMetrics` 内存环形缓冲记录每键延迟、引擎解码耗时与 `FrameMetrics` 帧总耗时，输出 P50/P99 与 jank 比例（不写盘、不记录输入内容）；`scripts/perf-baseline.sh` 提供 adb FrameTimeline/Perfetto 真机采集流程（无设备输出 BLOCKED）；`scripts/perf-regression.sh` 跑主机确定性 FrameTimeline 夹具 + 重排 held-out 评估并对照 `perf/host-frame-baseline.json` 做 P50/P99/掉帧回归门禁 |
@@ -135,6 +135,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.236 | 按键按下不再叠灰色按压底色，只保留 140ms 短涟漪；同步更新 `KeyPressAnimationPolicy` 与单测；`DICT_VERSION` 仍 2.4.33，无新增权限/依赖 |
 | v0.9.235 | 修复 CI 门禁：三个无返回值输入方案 JNI 入口（`schemeReset`/`schemeExternalCommit`/`schemeCursorMoved`）统一走 `EnvUnowned.with_env(...).resolve::<ThrowRuntimeExAndDefault>()`，JNI 依赖来源校验 28/28 通过；纯壳层对齐，无功能/词库/权限/依赖变化 |
 | v0.9.234 | 引擎方案化、宿主薄壳化：新增 Rust `scheme.rs` 输入方案状态机（`schemeKey/schemeReset/schemeExternalCommit/schemeCursorMoved` JNI），全拼按键路由/标点映射/空格转换/重复标点/成对补全跨过/双击空格从 Kotlin 迁入 Rust（16 项 Rust 单测），Kotlin 只执行返回命令；移除本地工具面板、工具栏工具按钮、日期/拆字 JNI/文本编辑，恢复三按钮工具栏；修复 `ClipboardPanel` `searchKeyButtons` 在 `init` 后初始化导致的剪贴板打不开 NPE；新增 JUnit 源码回归；`DICT_VERSION` 仍 2.4.33，无新增权限/依赖 |
 | v0.9.233 | 对照水杉 0.11.0 深挖触控/无障碍/词格与重排（`docs/RESEARCH_MSIME_TOUCH_ENGINE_2026-12-29.md`、`docs/AUDIT_v0.9.233.md`）：所有键按下即时按压底色 + 140ms 短涟漪脏区动画（可关，跟随系统动画缩放）；字母键上滑 14dp 输入键顶符号/数字（组字中禁用，预览同步）；逗号长按常用标点浮层（右滑选择、默认句号）；补全空格/退格/逗号/字母 TalkBack 手势描述；新增 Rust 回归锁定词格整句、bigram/trigram、octagram `.gram`、safetensors 神经重排与粗口后备表资产；`DICT_VERSION` 仍 2.4.33，无新增权限/依赖 |
