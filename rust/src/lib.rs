@@ -25,6 +25,7 @@ pub(crate) mod learning_store;
 pub mod typed_history;
 pub mod place_names;
 pub mod rerank;
+pub mod scheme;
 
 use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
 use jni::objects::{JClass, JObjectArray, JString};
@@ -511,32 +512,53 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setRescoringContext<'local
 }
 
 
-/// queryChaizi(code) -> Array<String>：拆字反查（本地工具面板）。
-/// 输入部件拼音（如 huohuohuo / nvzi / shouchi），返回 `字` 或 `字\t读音`；
-/// 表已编入引擎，不读磁盘、不联网、不依赖当前会话，可任意线程调用。
+/// schemeReset()：输入框切换/语言切换/完成输入时清空输入方案状态机全部状态。
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_milanime_NativeBridge_queryChaizi<'local>(
+pub extern "system" fn Java_com_milanime_NativeBridge_schemeReset<'local>(
+    _unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    scheme::reset_global();
+}
+
+/// schemeExternalCommit()：宿主完成一次外部上屏（候选/剪贴板/动作键）后清掉临时方案状态。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_schemeExternalCommit<'local>(
+    _unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    scheme::external_commit_global();
+}
+
+/// schemeCursorMoved()：光标/选区真实移动时清空空格转换/重复标点/成对栈。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_schemeCursorMoved<'local>(
+    _unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    scheme::cursor_moved_global();
+}
+
+/// schemeKey(key, flags, before, after, nowMs, session) -> Array<String>
+/// 输入方案状态机（全拼键路由/标点/空格转换/成对/重复/双击空格），返回宿主需顺序执行的命令。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_schemeKey<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
-    code: JString<'local>,
+    key: JString<'local>,
+    flags: jint,
+    before: JString<'local>,
+    after: JString<'local>,
+    now_ms: jlong,
+    session: jlong,
 ) -> jobjectArray {
     unowned_env
         .with_env(|env| -> JniResult<jobjectArray> {
-            let c = code.try_to_string(env)?;
-            let rows = msime_engine::chaizi_rows(&c);
-            to_string_array(env, &rows)
+            let k = key.try_to_string(env)?;
+            let b = before.try_to_string(env)?;
+            let a = after.try_to_string(env)?;
+            let cmds = scheme::key_global(&k, flags as u32, &b, &a, now_ms, session);
+            to_string_array(env, &cmds)
         })
         .resolve::<ThrowRuntimeExAndDefault>()
-}
-
-#[cfg(test)]
-mod chaizi_bridge_tests {
-    #[test]
-    fn queries_common_chaizi_codes() {
-        let hao = msime_engine::chaizi_rows("nvzi");
-        assert!(hao.iter().any(|r| r.starts_with('好')), "nvzi should find 好: {hao:?}");
-        let yan = msime_engine::chaizi_rows("huohuohuo");
-        assert!(yan.iter().any(|r| r.starts_with('焱')), "huohuohuo should find 焱: {yan:?}");
-        assert!(msime_engine::chaizi_rows("").is_empty());
-    }
 }

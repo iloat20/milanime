@@ -464,9 +464,8 @@ class SettingsActivity : Activity() {
         })
         root.addView(hintText("默认关闭（输出弯引号 “”‘’）。打开后，中文模式符号页的双引号键输出『』、单引号键输出「」；配合「成对标点自动补全」可按左半边自动补右半边并跨过。只改输出字符，不改按键标签。"))
 
-        // ---- 本地工具（v0.9.232）----
-        root.addView(sectionTitle("本地工具"))
-        root.addView(hintText("本地工具入口位于候选栏右侧的「工具」按钮（剪贴板按钮左边）：提供日期/时间/星期快捷上屏、拆字反查和 4×4 文本编辑面板。全部离线运行，不联网、不申请新权限、不读剪贴板正文。拆字表随引擎编入安装包；文本编辑只发方向/选区/剪切复制粘贴动作，密码框禁用复制/剪切。"))
+        // ---- 输入辅助（v0.9.232，v0.9.234 移除本地工具面板后保留候选/退格辅助）----
+        root.addView(sectionTitle("输入辅助"))
         val emailSw = Switch(this).apply {
             text = "邮箱后缀候选（@ 后提示 @qq.com 等）"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)

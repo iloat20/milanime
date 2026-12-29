@@ -84,6 +84,8 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
     private val searchDisplay = TextView(context)
     private val miniKeyboard = LinearLayout(context)
     private var searchButton: IconView? = null
+    /** 必须在 init 块之前初始化：init 里会调用 rebuildSearchKeyboard()/applyPalette() 访问该列表。 */
+    private val searchKeyButtons = ArrayList<TextView>()
 
     // ---- 列表 ----
     private val scroll = ScrollView(context)
@@ -315,8 +317,6 @@ class ClipboardPanel(context: Context) : FrameLayout(context) {
     }
 
     // ---- 搜索：内置 26 字母小键盘 ----
-    private val searchKeyButtons = ArrayList<TextView>()
-
     private fun rebuildSearchKeyboard() {
         miniKeyboard.removeAllViews()
         searchKeyButtons.clear()

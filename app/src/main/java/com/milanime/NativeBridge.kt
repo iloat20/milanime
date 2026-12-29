@@ -70,11 +70,18 @@ object NativeBridge {
      */
     external fun pollRescoring(): Int
 
-    /**
-     * v0.9.232：拆字反查（本地工具面板）。传入部件拼音（如 huohuohuo / nvzi），
-     * 返回 `字` 或 `字\t读音`；表已编入引擎，不读磁盘、不联网、不依赖当前会话。
-     */
-    external fun queryChaizi(code: String): Array<String>
+    // ---- v0.9.234 输入方案状态机（全部按键路由/标点/空格状态在 Rust） ----
+    external fun schemeReset()
+    external fun schemeExternalCommit()
+    external fun schemeCursorMoved()
+    external fun schemeKey(
+        key: String,
+        flags: Int,
+        before: String,
+        after: String,
+        nowMs: Long,
+        session: Long,
+    ): Array<String>
 
     /** 清空组合状态 */
     external fun reset()

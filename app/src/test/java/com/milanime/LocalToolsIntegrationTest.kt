@@ -1,5 +1,6 @@
 package com.milanime
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -27,24 +28,32 @@ class LocalToolsIntegrationTest {
         assertTrue(s.contains("bar.setState(\"\", listOf(result.label()), false)"))
     }
 
-    @Test fun toolsPanelAndTextEditWiringPresent() {
+    @Test fun toolsPanelRemovedAndSchemeWired() {
         val svc = src("ImeService.kt")
-        assertTrue(svc.contains("input.onToolsClick"))
+        assertFalse(svc.contains("input.onToolsClick"))
+        assertFalse(svc.contains("ToolsPanel"))
+        assertFalse(svc.contains("performTextEditAction"))
         assertTrue(svc.contains("input.onQuickDeleteListener"))
         assertTrue(svc.contains("private fun quickDeleteBeforeCursor()"))
-        assertTrue(svc.contains("private fun performTextEditAction(action: String)"))
-        assertTrue(svc.contains("privateInput && (action == \"copy\" || action == \"cut\" || action == \"select_all\")"))
-        assertTrue(svc.contains("ToolsPanel(this)"))
+        // v0.9.234：按键方案状态机全部在 Rust，宿主只执行返回命令
+        assertTrue(svc.contains("NativeBridge.schemeKey("))
+        assertTrue(svc.contains("private fun executeSchemeCommands(commands: Array<String>)"))
+        assertTrue(svc.contains("NativeBridge.schemeReset()"))
+        assertTrue(svc.contains("NativeBridge.schemeCursorMoved()"))
+        assertFalse(svc.contains("lastSpaceAt"))
+        assertFalse(svc.contains("spaceConvertMark"))
+        assertFalse(svc.contains("pairedPunctuationStack"))
         val kb = src("KeyboardView.kt")
         assertTrue(kb.contains("BackspacePolicy.repeatDelayMs(ptrRepeatCount[slot]++)"))
         assertTrue(kb.contains("BackspacePolicy.shouldArmQuickDelete(dyDp)"))
         assertTrue(kb.contains("onQuickDeleteListener?.invoke()"))
         val native = src("NativeInputView.kt")
-        assertTrue(native.contains("candidateBar.onToolsClick"))
+        assertFalse(native.contains("onToolsClick"))
         assertTrue(native.contains("kb.onQuickDeleteListener"))
         val bar = src("CandidateBar.kt")
-        assertTrue(bar.contains("var onToolsClick"))
-        assertTrue(bar.contains("TOOL_TOOLS -> onToolsClick?.invoke()"))
+        assertFalse(bar.contains("onToolsClick"))
+        assertFalse(bar.contains("TOOL_TOOLS"))
+        assertFalse(File("src/main/java/com/milanime/ToolsPanel.kt").exists() || File("app/src/main/java/com/milanime/ToolsPanel.kt").exists())
     }
 
     @Test fun settingsAndClipboardEnhancementsPresent() {
@@ -58,6 +67,10 @@ class LocalToolsIntegrationTest {
         assertTrue(st.contains("Prefs.setCornerQuotesEnabled"))
         assertTrue(st.contains("aboutText"))
         val cp = src("ClipboardPanel.kt")
+        // 剪贴板打不开的根因回归：searchKeyButtons 必须在 init 块之前初始化
+        val initIdx = cp.indexOf("    init {")
+        val buttonsFieldIdx = cp.indexOf("private val searchKeyButtons")
+        assertTrue(initIdx > 0 && buttonsFieldIdx in 0 until initIdx)
         assertTrue(cp.contains("toggleSearch"))
         assertTrue(cp.contains("rebuildSearchKeyboard"))
         assertTrue(cp.contains("没有匹配"))

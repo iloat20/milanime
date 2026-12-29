@@ -23,7 +23,6 @@ abstract class ImeInputView(context: Context) : FrameLayout(context) {
     var onSettingsClick: (() -> Unit)? = null
     var onClipboardClick: (() -> Unit)? = null
     var onHideClick: (() -> Unit)? = null
-    var onToolsClick: (() -> Unit)? = null
     var onQuickDeleteListener: (() -> Unit)? = null
 
     open fun applyPrefs() {}

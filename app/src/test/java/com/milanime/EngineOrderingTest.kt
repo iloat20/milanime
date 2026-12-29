@@ -27,7 +27,7 @@ class EngineOrderingTest {
         assertTrue(select.contains("NativeBridge.selectSnapshot(index)"))
         assertTrue("连点防重复", select.contains("selectInFlight"))
         assertTrue("输入框切换丢弃旧会话结果", select.contains("session != inputSessionToken"))
-        val aux = ime.substringAfter("private fun commitAuxiliaryText").substringBefore("private fun commitPunctuation")
+        val aux = ime.substringAfter("private fun commitAuxiliaryText").substringBefore("private fun appendPairedClosing")
         assertTrue(aux.contains("enginePostResult"))
         assertTrue(aux.contains("NativeBridge.selectSnapshot(first)"))
         assertTrue(aux.contains("NativeBridge.reset()"))

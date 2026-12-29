@@ -44,13 +44,11 @@ class CandidateBar(context: Context) : View(context) {
     var onSettingsClick: (() -> Unit)? = null
     var onClipboardClick: (() -> Unit)? = null
     var onHideClick: (() -> Unit)? = null
-    var onToolsClick: (() -> Unit)? = null
     private fun dispatchTool(tool: Int) {
         when (tool) {
             TOOL_SETTINGS -> onSettingsClick?.invoke()
             TOOL_CLIPBOARD -> onClipboardClick?.invoke()
             TOOL_HIDE -> onHideClick?.invoke()
-            TOOL_TOOLS -> onToolsClick?.invoke()
             else -> Log.w("MilanimeBar", "未知工具按钮 tool=$tool，忽略")
         }
     }
@@ -750,8 +748,6 @@ class CandidateBar(context: Context) : View(context) {
         out += Slot(KIND_TOOL_BASE, TOOL_HIDE, RectF(hideCx - half, cy - half, hideCx + half, cy + half))
         val clipCx = CandidateSpacing.toolbarClipboardCenterX(width.toFloat(), density)
         out += Slot(KIND_TOOL_BASE, TOOL_CLIPBOARD, RectF(clipCx - half, cy - half, clipCx + half, cy + half))
-        val toolsCx = CandidateSpacing.toolbarToolsCenterX(width.toFloat(), density)
-        out += Slot(KIND_TOOL_BASE, TOOL_TOOLS, RectF(toolsCx - half, cy - half, toolsCx + half, cy + half))
         cachedToolbarSlots = out
         cachedToolbarW = width
         cachedToolbarH = height
@@ -1260,9 +1256,7 @@ class CandidateBar(context: Context) : View(context) {
         val settingsCx = toolEdgeLeft * density
         val hideCx = width - toolEdgeRight * density
         val clipCx = hideCx - toolGapClipboardToHide * density
-        val toolsCx = CandidateSpacing.toolbarToolsCenterX(width.toFloat(), density)
         drawToolIcon(canvas, TOOL_SETTINGS, settingsCx, cy, false)
-        drawToolIcon(canvas, TOOL_TOOLS, toolsCx, cy, false)
         drawToolIcon(canvas, TOOL_CLIPBOARD, clipCx, cy, false)
         drawToolIcon(canvas, TOOL_HIDE, hideCx, cy, false)
     }
@@ -1291,31 +1285,7 @@ class CandidateBar(context: Context) : View(context) {
             TOOL_SETTINGS -> drawToolbox(canvas, cx, cy)
             TOOL_CLIPBOARD -> drawClipboard(canvas, cx, cy)
             TOOL_HIDE -> drawHideChevron(canvas, cx, cy)
-            TOOL_TOOLS -> drawToolsIcon(canvas, cx, cy)
         }
-    }
-
-    /** v0.9.232 本地工具：斜向扳手 + 小闪光点，与左侧设置工具箱区分。 */
-    private fun drawToolsIcon(canvas: Canvas, cx: Float, cy: Float) {
-        val d = density
-        val sa = -0.7853982f
-        val cos = kotlin.math.cos(sa)
-        val sin = kotlin.math.sin(sa)
-        fun rot(x: Float, y: Float): Pair<Float, Float> =
-            (cx + x * cos - y * sin) to (cy + x * sin + y * cos)
-        val handleA = rot(-5.4f * d, 0f)
-        val handleB = rot(2.2f * d, 0f)
-        canvas.drawLine(handleA.first, handleA.second, handleB.first, handleB.second, toolStrokePaint)
-        val head = rot(3.8f * d, 0f)
-        canvas.drawCircle(head.first, head.second, 2.6f * d, toolStrokePaint)
-        val notchA = rot(1.4f * d, -1.4f * d)
-        val notchB = rot(4.8f * d, 1.4f * d)
-        canvas.drawLine(notchA.first, notchA.second, notchB.first, notchB.second, toolStrokePaint)
-        val sparkA = rot(0.8f * d, -4.3f * d)
-        val sparkX = sparkA.first
-        val sparkY = sparkA.second
-        canvas.drawLine(sparkX - 1.2f * d, sparkY, sparkX + 1.2f * d, sparkY, toolStrokePaint)
-        canvas.drawLine(sparkX, sparkY - 1.2f * d, sparkX, sparkY + 1.2f * d, toolStrokePaint)
     }
 
     /** 剪贴板：参考图 48×56px @density3.5 ≈ 13.7×16dp，粗线稿 */
@@ -1828,7 +1798,6 @@ class CandidateBar(context: Context) : View(context) {
             TOOL_SETTINGS -> "设置"
             TOOL_CLIPBOARD -> "剪贴板"
             TOOL_HIDE -> "隐藏键盘"
-            TOOL_TOOLS -> "本地工具与文本编辑"
             else -> "工具"
         }
         else -> ""
@@ -1995,7 +1964,6 @@ class CandidateBar(context: Context) : View(context) {
         const val TOOL_SETTINGS = 0
         const val TOOL_CLIPBOARD = 1
         const val TOOL_HIDE = 2
-        const val TOOL_TOOLS = 3
     }
 }
 

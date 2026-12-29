@@ -132,6 +132,11 @@ class ImeService : InputMethodService() {
     @Volatile private var cachedLearning = true
     @Volatile private var cachedPrediction = true
     @Volatile private var cachedAutocorrect = true
+    @Volatile private var cachedSmartPunct = true
+    @Volatile private var cachedPairedPunct = false
+    @Volatile private var cachedCornerQuotes = false
+    @Volatile private var cachedSpaceConvert = false
+    @Volatile private var cachedDoubleSpace = false
 
     /** 当前输入框期望的动作（发送/搜索/完成…），由 onStartInput 的 EditorInfo 决定 */
     private var actionId: Int = EditorInfo.IME_ACTION_DONE
@@ -201,9 +206,6 @@ class ImeService : InputMethodService() {
     private var clipLoaded = false
     private var clipboardOpen = false
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
-    /** v0.9.232 本地工具/文本编辑覆盖层（与剪贴板互斥，共用 overlayHost） */
-    private var toolsPanel: ToolsPanel? = null
-    private var toolsOpen = false
     /** 空闲态本地助手：0 无 / 1 邮箱后缀 / 2 算式结果 */
     private var auxMode = 0
     private var auxEmailMatch: EmailSuffixPolicy.Match? = null
@@ -660,6 +662,11 @@ class ImeService : InputMethodService() {
         cachedLearning = Prefs.learningEnabled(this)
         cachedPrediction = Prefs.predictionEnabled(this)
         cachedAutocorrect = Prefs.autocorrectEnabled(this)
+        cachedSmartPunct = Prefs.smartPunctuationEnabled(this)
+        cachedPairedPunct = Prefs.pairedPunctuationEnabled(this)
+        cachedCornerQuotes = Prefs.cornerQuotesEnabled(this)
+        cachedSpaceConvert = Prefs.spaceConvertEnabled(this)
+        cachedDoubleSpace = Prefs.doubleSpacePeriodEnabled(this)
     }
 
     /** 当前是否允许学习：非敏感输入框 + 设置页未关闭「自动学习」 */
@@ -707,9 +714,6 @@ class ImeService : InputMethodService() {
         contextHistory.setLength(0)
         lastCommittedToken = ""
         localWordsByDisplay = null
-        clearSpaceConvert()
-        clearRepeatPunctuation()
-        clearPairedPunctuation()
         pendingEngineKeys.clear()
         cancelPredictionRefill()
         cancelPendingAction()
@@ -718,13 +722,13 @@ class ImeService : InputMethodService() {
         if (localPredictorInitialized) localPredictor.reload()
         if (typedHistoryInitialized) typedHistoryStore.reload()
         lastSelStart = -1
-        lastSpaceAt = 0L
         selectionEchoTracker.reset()
         composingNow = false
         clearRecentTouches()
         clearPresentation()
         if (NativeBridge.isLoaded) {
             inputSessionToken++
+            resetSchemeState()
             selectInFlight = false
             invalidateEngineSnapshots()
             enginePost {
@@ -756,12 +760,9 @@ class ImeService : InputMethodService() {
         contextHistory.setLength(0)
         lastCommittedToken = ""
         lastSelStart = -1
-        lastSpaceAt = 0L
         selectionEchoTracker.reset()
         composingNow = false
-        clearSpaceConvert()
-        clearRepeatPunctuation()
-        clearPairedPunctuation()
+        resetSchemeState()
         pendingEngineKeys.clear()
         clearPresentation()
         if (localPredictorInitialized) localPredictor.flush()
@@ -932,10 +933,7 @@ class ImeService : InputMethodService() {
         if (echo) return
         // 用户真实移动了光标（非输入法提交后的回声）：刚上屏标点不再位于空格触发位置
         if (newSelStart != prevSelStart) {
-            lastSpaceAt = 0L
-            clearSpaceConvert()
-            clearRepeatPunctuation()
-            clearPairedPunctuation()
+            schemeCursorMovedState()
             // 光标移动后刷新邮箱/算式空闲候选（无组字时；密码框内部会跳过）
             if (!composingNow && auxMode != 0) clearAuxState()
             if (!composingNow) scheduleIdleAssistRefresh()
@@ -1137,7 +1135,6 @@ class ImeService : InputMethodService() {
         input.onSettingsClick = { guarded("input.onSettingsClick") { openSettings() } }
         input.onClipboardClick = { guarded("input.onClipboardClick") { toggleClipboard() } }
         input.onHideClick = { guarded("input.onHideClick") { hideKeyboard() } }
-        input.onToolsClick = { guarded("input.onToolsClick") { toggleTools() } }
         input.onQuickDeleteListener = { guarded("input.onQuickDelete") { quickDeleteBeforeCursor() } }
         input.setChineseMode(chineseMode)
         input.setActionLabel(resolveActionLabel(actionId))
@@ -1190,8 +1187,6 @@ class ImeService : InputMethodService() {
         // 输入视图可能因主题/配置变化重建：丢弃旧面板引用与旧 decor 监听，避免新面板挂到已脱离的旧容器
         clipboardPanel = null
         clipboardOpen = false
-        toolsPanel = null
-        toolsOpen = false
         clearAuxState()
         clearInlineSuggestions()
         decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
@@ -1450,6 +1445,7 @@ class ImeService : InputMethodService() {
         // 兜底纠正：窗口刚显示时再确认一次不是 MATCH_PARENT 全屏高度
         enforceBottomWrapWindow("onWindowShown")
         // 每次呼出键盘都重读透明度/模糊并刷新面板（跨进程设置改动即时生效，无需重开键盘）
+        refreshCachedPrefs()
         applyAppearance()
         inputView?.setWindowVisible(true)
         attachFrameMetrics()
@@ -1586,18 +1582,8 @@ class ImeService : InputMethodService() {
         HidePolicy.onUserInteraction()
         logv { "onKey len=${key.length}" }
         clearInlineSuggestions()
-        if (toolsOpen) closeTools()
         // 任何按键都退出空闲助手候选；若输入后仍满足条件（如继续打邮箱域名），commit/快照后再刷新
         clearAuxState()
-        val wasSpace = key == KeyboardUi.KEY_SPACE
-        val smartPunctuationKey = PunctuationPolicy.isSmartKey(key)
-        if (!wasSpace) {
-            lastSpaceAt = 0L
-            // 任何非空格按键都会让「刚上屏的中文标点」不再是最后一个动作；标点键会在上屏后重新 arm
-            clearSpaceConvert()
-            // 重复标点只对紧接着再次按下的同一个 `, . :` 生效；候选键留给下方 tryRepeatPunctuation 判断
-            if (!smartPunctuationKey) clearRepeatPunctuation()
-        }
         if (clipboardOpen) closeClipboard()
 
         // 中/英切换（不依赖引擎，冷启动期间也立即生效）
@@ -1621,109 +1607,118 @@ class ImeService : InputMethodService() {
             }
             return
         }
-        // 重复标点转中文：2 秒内再次按同一个 `, . :`，且光标前仍是上次输出的半角标点
-        if (smartPunctuationKey) {
-            if (tryRepeatPunctuation(key[0])) return
-            clearRepeatPunctuation()
-        }
-        // 空格：中文且组字中 = 首选上屏；中文空闲且刚上屏中文标点 = 空格转换（需设置开启）；
-        // 空闲时 500ms 内双击空格：英文始终补 `. `，中文需设置开启补 `。`；否则上屏半角空格
-        if (key == KeyboardUi.KEY_SPACE) {
-            clearRepeatPunctuation()
-            if (chineseMode && composingNow) {
-                lastSpaceAt = 0L
-                selectCandidate(0)
-            } else {
-                val converted = convertArmedPunctuationOnSpace()
-                if (converted != null) {
-                    lastSpaceAt = 0L
-                    logv { "空格转换 ${converted.length} chars" }
-                    return
-                }
-                val now = SystemClock.uptimeMillis()
-                if (lastSpaceAt > 0L) {
-                    val before = readTextBeforeCursor(2)
-                    val replaceable = DoubleSpacePolicy.isReplaceableSpaceContext(before)
-                    val enabled = !chineseMode || Prefs.doubleSpacePeriodEnabled(this)
-                    val replacement = DoubleSpacePolicy.replacement(
-                        enabled = enabled,
-                        nowMs = now,
-                        armedAtMs = lastSpaceAt,
-                        replaceableContext = replaceable,
-                        english = !chineseMode,
-                    )
-                    if (replacement != null) {
-                        val ic = currentInputConnection
-                        if (ic != null && ic.deleteSurroundingText(1, 0)) {
-                            lastSpaceAt = 0L
-                            if (lastSelStart > 0) lastSelStart--
-                            if (!privateInput && contextHistory.isNotEmpty() && contextHistory.last() == ' ') {
-                                contextHistory.setLength(contextHistory.length - 1)
-                            }
-                            commitText(replacement)
-                            logv { "双击空格补句号" }
-                            return
-                        }
-                    }
-                }
-                lastSpaceAt = 0L
-                commitText(" ")
-                lastSpaceAt = if (DoubleSpacePolicy.canArm(" ")) now else 0L
-            }
+        // v0.9.234：按键方案状态机（全拼路由/标点映射/空格转换/成对/重复/双击空格）全部在 Rust。
+        // 宿主只收集光标上下文与偏好标志、送键、顺序执行返回命令。
+        val single = key.length == 1
+        val letter = single && (key[0] in 'a'..'z' || key[0] in 'A'..'Z')
+        val needContext = key == KeyboardUi.KEY_SPACE || (single && !letter)
+        val before = if (needContext) readTextBeforeCursor(2)?.toString().orEmpty() else ""
+        val after = if (needContext) readTextAfterCursor(1)?.toString().orEmpty() else ""
+        val commands = try {
+            NativeBridge.schemeKey(
+                key = key,
+                flags = schemeFlags(),
+                before = before,
+                after = after,
+                nowMs = SystemClock.uptimeMillis(),
+                session = inputSessionToken,
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "输入方案状态机失败 key.len=${key.length}", t)
+            schemeFallback(key)
             return
         }
-        // 退格：中文且组字中 = 交给引擎删拼音；否则删光标前一个字符
-        if (key == KeyboardUi.KEY_BACKSPACE) {
-            if (PredictionMergePolicy.shouldDismissPredictionOnBackspace(
-                    chineseMode, inputView?.isPredictionShowing() == true, composingNow)) {
-                // 联想态首次退格：仅退出联想、不删输入框已有文字；第二次退格才走正常删字
-                inputView?.dismissPrediction()
-                lastCommittedToken = ""
-                return
-            }
-            if (chineseMode && composingNow) {
-                popRecentTouch()
-                pushSnapshotAsync(key)
-            } else {
-                deleteBackward()
-            }
-            return
-        }
-
-        // 以下只处理单字符（字母 / 数字 / 标点 / 符号）
-        if (key.length != 1) {
-            if (VERBOSE) Log.w(TAG, "未知按键（长度 ${key.length}）")
-            return
-        }
-        val c = key[0]
-
-        // 字母键
-        if (c in 'a'..'z' || c in 'A'..'Z') {
-            if (!chineseMode) {
-                // v0.9.97 精简英文核心：英文模式仅字母直上屏（Shift 保留大写），无候选/纠错/自动替换。
-                commitText(key)
-                return
-            }
-            if (c in 'A'..'Z') {
-                // 中文模式下按了 Shift：
-                // - 没有组字：作为大写字母直接上屏（如 Wi-Fi 的 W）
-                // - 正在组字：忽略 Shift，按小写字母继续拼拼音，避免把拼音打断
-                if (!composingNow) {
-                    commitText(key)
-                    return
-                }
-                pushLetter(c.lowercaseChar())
-            } else {
-                pushLetter(c)
-            }
-            return
-        }
-
-        // 数字 / 标点 / 符号：中文模式映射全角中文标点；英文模式直接提交最基础字符。
-        commitPunctuation(key)
+        executeSchemeCommands(commands)
     }
 
-    /** 把一个字母推给引擎，并刷新候选栏与日志 */
+    /** 组装 Rust 输入方案状态机所需的上下文位：模式/偏好/组字/联想态。 */
+    private fun schemeFlags(): Int {
+        var f = 0
+        if (chineseMode) f = f or 1
+        if (cachedSmartPunct) f = f or 2
+        if (cachedPairedPunct) f = f or 4
+        if (cachedCornerQuotes) f = f or 8
+        if (cachedSpaceConvert) f = f or 16
+        if (!chineseMode || cachedDoubleSpace) f = f or 32
+        if (composingNow) f = f or 64
+        if (inputView?.isPredictionShowing() == true) f = f or 128
+        return f
+    }
+
+    /** 极简兜底：仅当 JNI 调用异常（不应发生）时保证字母/空格/退格仍可用。 */
+    private fun schemeFallback(key: String) {
+        when {
+            key == KeyboardUi.KEY_SPACE -> commitText(" ", fromScheme = true)
+            key == KeyboardUi.KEY_BACKSPACE -> {
+                if (chineseMode && composingNow) pushSnapshotAsync(KeyboardUi.KEY_BACKSPACE) else deleteBackward()
+            }
+            key.length == 1 && key[0] in 'a'..'z' -> if (chineseMode) pushLetter(key[0]) else commitText(key, fromScheme = true)
+            key.length == 1 -> commitText(key, fromScheme = true)
+        }
+    }
+
+    /** 顺序执行 Rust 方案状态机返回的动作脚本。 */
+    private fun executeSchemeCommands(commands: Array<String>) {
+        for (cmd in commands) {
+            val tab = cmd.indexOf('\t')
+            val op = if (tab < 0) cmd else cmd.substring(0, tab)
+            val rest = if (tab < 0) "" else cmd.substring(tab + 1)
+            when (op) {
+                "push_letter" -> if (rest.isNotEmpty()) pushLetter(rest[0])
+                "push_backspace" -> {
+                    popRecentTouch()
+                    pushSnapshotAsync(KeyboardUi.KEY_BACKSPACE)
+                }
+                "select_first" -> selectCandidate(0)
+                "commit" -> commitText(rest, fromScheme = true)
+                "commit_aux" -> {
+                    val sep = rest.indexOf('\t')
+                    if (sep < 0) commitAuxiliaryText(rest, null)
+                    else commitAuxiliaryText(rest.substring(0, sep), rest.substring(sep + 1).takeIf { it.isNotEmpty() })
+                }
+                "replace_before" -> {
+                    val a = rest.split('\t', limit = 3)
+                    replaceBeforeForScheme(a.getOrNull(0).orEmpty(), a.getOrNull(1).orEmpty(), a.getOrNull(2).orEmpty().firstOrNull())
+                }
+                "delete_backward" -> deleteBackward()
+                "dismiss_prediction" -> {
+                    inputView?.dismissPrediction()
+                    lastCommittedToken = ""
+                }
+                "step_over" -> stepOverPairedClosing(rest)
+                else -> Log.w(TAG, "未知方案命令 op=$op")
+            }
+        }
+    }
+
+    /** 删除光标前 1 个字符并写回 text；删除失败时写回 fallback（空格转换/双击空格的普通空格兜底）。 */
+    private fun replaceBeforeForScheme(text: String, fallback: String, expected: Char?) {
+        val ic = currentInputConnection
+        val deleted = if (ic == null) false else try { ic.deleteSurroundingText(1, 0) } catch (_: Throwable) { false }
+        if (!deleted) {
+            if (fallback.isNotEmpty()) commitText(fallback, fromScheme = true)
+            return
+        }
+        if (lastSelStart > 0) lastSelStart--
+        if (!privateInput && contextHistory.isNotEmpty()) {
+            val last = contextHistory[contextHistory.length - 1]
+            if (expected == null || last == expected) contextHistory.setLength(contextHistory.length - 1)
+        }
+        commitText(text, fromScheme = true)
+    }
+
+    /** 重置 Rust 输入方案状态机（输入框切换/语言切换/完成输入）。 */
+    private fun resetSchemeState() {
+        if (!NativeBridge.isLoaded) return
+        try { NativeBridge.schemeReset() } catch (t: Throwable) { Log.w(TAG, "schemeReset 失败", t) }
+    }
+
+    /** 光标真实移动：清空空格转换/重复标点/成对栈。 */
+    private fun schemeCursorMovedState() {
+        if (!NativeBridge.isLoaded) return
+        try { NativeBridge.schemeCursorMoved() } catch (t: Throwable) { Log.w(TAG, "schemeCursorMoved 失败", t) }
+    }
+
     /** 把一个字母推给引擎：词典查询/解码在 milanime-engine 线程异步完成，主线程不等待 */
     private fun pushLetter(c: Char) {
         // 乐观标记组字态，保证紧接着的空格/退格/标点按键能按组字语义进入引擎队列（顺序由单线程队列保证）
@@ -1734,12 +1729,9 @@ class ImeService : InputMethodService() {
     /**
      * 上屏标点 / 数字 / 符号等辅助文本：若中文模式正在组字，先一次 JNI 选中首选上屏并收拢组字，
      * 再提交辅助文本，避免「标点跑到首选词前面」或拼音组字一直悬挂。
+     * v0.9.234：空格转换/成对压栈状态由 Rust scheme 预先记好，这里只执行实际输入连接操作。
      */
-    private fun commitAuxiliaryText(
-        text: String,
-        armSpaceConvert: Boolean = false,
-        pairedClosing: String? = null,
-    ) {
+    private fun commitAuxiliaryText(text: String, pairedClosing: String? = null) {
         if (chineseMode && composingNow) {
             val preeditBefore = currentPreedit
             val session = inputSessionToken
@@ -1753,7 +1745,7 @@ class ImeService : InputMethodService() {
                     if (s.isNotEmpty()) {
                         if (s[0].isNotEmpty()) {
                             rememberTyped(preeditBefore, s[0])
-                            commitText(s[0])
+                            commitText(s[0], fromScheme = true)
                         }
                         // s[1]=="1" 表示选首选后仍有剩余字母，引擎已在任务内 reset 丢弃；
                         // 此时旧快照仍带剩余组字，不能回写到候选栏，否则标点之后会残留过期拼音候选
@@ -1775,9 +1767,8 @@ class ImeService : InputMethodService() {
                     updateActionEnabled()
                 }
                 composingNow = false
-                commitText(text)
+                commitText(text, fromScheme = true)
                 if (pairedClosing != null) appendPairedClosing(pairedClosing, session)
-                else if (armSpaceConvert) armSpaceConvertIfPunctuation(text, session)
             }) {
                 val s = NativeBridge.selectSnapshot(first)
                 if (s.size > 1 && s[1] == "1") {
@@ -1788,91 +1779,11 @@ class ImeService : InputMethodService() {
             }
             return
         }
-        commitText(text)
+        commitText(text, fromScheme = true)
         if (pairedClosing != null) appendPairedClosing(pairedClosing, inputSessionToken)
-        else if (armSpaceConvert) armSpaceConvertIfPunctuation(text, inputSessionToken)
     }
 
-    /**
-     * v0.9.231：智能标点上下文（水杉 0.11.0）与成对标点、重复标点的统一入口。
-     * 优先级：成对闭合跨过 → 智能半角 `, . :` → 成对打开自动补后半 → 普通标点映射。
-     */
-    private fun commitPunctuation(key: String) {
-        val pairedEnabled = chineseMode && Prefs.pairedPunctuationEnabled(this)
-        if (!pairedEnabled) pairedPunctuationStack.clear()
-        val mapped = if (chineseMode) mapChinesePunctuation(key) else mapEnglishPunctuation(key)
-        // 1) 成对：空闲时按闭合符号，尝试跨过光标右侧刚补的后半个
-        if (pairedEnabled && !composingNow && PairedPunctuationPolicy.isClosingSymbol(mapped)) {
-            if (stepOverPairedClosing(mapped)) return
-        }
-        // 2) 智能标点：中文空闲、ASCII 数字/字母后 `, . :` 保持半角（3.14 / 12:30 / v1.2）
-        if (chineseMode && !composingNow && PunctuationPolicy.isSmartKey(key) &&
-            Prefs.smartPunctuationEnabled(this) &&
-            PunctuationPolicy.shouldUseAscii(
-                chineseMode = true,
-                smartPunctuation = true,
-                composing = false,
-                key = key,
-                beforeCursor = readTextBeforeCursor(2),
-            )
-        ) {
-            commitSmartAsciiPunctuation(key)
-            return
-        }
-        // 3) 成对：输入前半个后补后半个，光标停在两半之间；自动闭合时不 arm 空格转换
-        val completion = if (pairedEnabled) {
-            PairedPunctuationPolicy.completion(mapped, enabled = true)
-        } else {
-            null
-        }
-        if (completion != null) {
-            commitAuxiliaryText(mapped, armSpaceConvert = false, pairedClosing = completion.closing)
-        } else {
-            commitAuxiliaryText(mapped, armSpaceConvert = chineseMode)
-        }
-    }
-
-    /** 智能标点成功输出半角 `, . :` 后立即 arm 2 秒重复标点快照。 */
-    private fun commitSmartAsciiPunctuation(key: String) {
-        if (currentInputConnection == null) return
-        val session = inputSessionToken
-        commitText(key)
-        repeatPunctuation = RepeatPunctuationPolicy.arm(
-            key = key[0],
-            committedText = key,
-            session = session,
-            nowMs = SystemClock.uptimeMillis(),
-        )
-    }
-
-    /** 2 秒内再次按同一键且光标前仍是上次半角标点：删掉它并改回中文标点。 */
-    private fun tryRepeatPunctuation(ascii: Char): Boolean {
-        val snapshot = repeatPunctuation ?: return false
-        val ic = currentInputConnection ?: return false
-        val before = try { ic.getTextBeforeCursor(1, 0)?.toString() } catch (_: Throwable) { null }
-        val chinese = RepeatPunctuationPolicy.replacement(
-            snapshot = snapshot,
-            key = ascii,
-            session = inputSessionToken,
-            nowMs = SystemClock.uptimeMillis(),
-            enabled = Prefs.smartPunctuationEnabled(this),
-            chineseMode = chineseMode,
-            composing = composingNow,
-            candidatesVisible = inputView?.isPredictionShowing() == true,
-            beforeCursor = before,
-        ) ?: return false
-        clearRepeatPunctuation()
-        if (!ic.deleteSurroundingText(1, 0)) return false
-        if (lastSelStart > 0) lastSelStart--
-        if (!privateInput && contextHistory.isNotEmpty() && contextHistory.last() == ascii) {
-            contextHistory.setLength(contextHistory.length - 1)
-        }
-        commitText(chinese.toString())
-        logv { "重复标点转中文" }
-        return true
-    }
-
-    /** 成对：自动补上后半个。newCursorPosition=0 让光标留在刚上屏的前半个后面。 */
+    /** 成对：自动补上后半个（Rust 已压栈）。newCursorPosition=0 让光标留在刚上屏的前半个后面。 */
     private fun appendPairedClosing(closing: String, session: Long) {
         if (session != inputSessionToken || !chineseMode) return
         val ic = currentInputConnection ?: return
@@ -1882,18 +1793,15 @@ class ImeService : InputMethodService() {
             false
         }
         if (!committed) return
-        // 后半个在光标右侧，不影响光标前上下文，不写入 contextHistory；跨过时才补记。
-        pairedPunctuationStack.push(closing, session)
         HidePolicy.onUserInteraction()
         logv { "成对标点自动补后半" }
     }
 
-    /** 成对：光标后仍是最内层后半个时，删后重写一次让光标跨过去（不改变可见文本）。 */
+    /** 成对：光标后仍是最内层后半个时，删后重写一次让光标跨过去（Rust 已核对并弹栈）。 */
     private fun stepOverPairedClosing(closing: String): Boolean {
-        if (pairedPunctuationStack.isEmpty()) return false
         val ic = currentInputConnection ?: return false
         val following = readTextAfterCursor(closing.length)
-        if (!pairedPunctuationStack.stepOver(closing, inputSessionToken, following)) return false
+        if (following == null || !following.toString().startsWith(closing)) return false
         val previousCursor = lastSelStart
         try {
             ic.beginBatchEdit()
@@ -1930,42 +1838,13 @@ class ImeService : InputMethodService() {
         return try { ic.getTextAfterCursor(maxChars, 0) } catch (_: Throwable) { null }
     }
 
-    private fun mapEnglishPunctuation(key: String): String = when (key) {
-        "，" -> ","
-        "。" -> "."
-        "？" -> "?"
-        "！" -> "!"
-        "、" -> ","
-        "：" -> ":"
-        "；" -> ";"
-        "（" -> "("
-        "）" -> ")"
-        "《" -> "<"
-        "》" -> ">"
-        "〈" -> "<"
-        "〉" -> ">"
-        "【", "〖" -> "["
-        "】", "〗" -> "]"
-        "“", "”", "『", "』" -> "\""
-        "‘", "’", "「", "」" -> "'"
-        "￥" -> "¥"
-        else -> key
-    }
-
-    /** 常见半角标点到中文全角标点的映射（中文模式）；v0.9.232 支持可选直角引号样式。 */
-    private fun mapChinesePunctuation(key: String): String =
-        PunctuationStylePolicy.mapChinese(key, Prefs.cornerQuotesEnabled(this))
-
     /** 中/英切换：切换时丢弃未完成的拼音，避免中文拼音串带进英文模式 */
     private fun toggleLanguage() {
         chineseMode = !chineseMode
         lastAppliedSnapshotDigestValid = false
         composingNow = false
         lastCommittedToken = ""
-        lastSpaceAt = 0L
-        clearSpaceConvert()
-        clearRepeatPunctuation()
-        clearPairedPunctuation()
+        resetSchemeState()
         clearAuxState()
         if (NativeBridge.isLoaded) {
             invalidateEngineSnapshots()
@@ -2121,7 +2000,6 @@ class ImeService : InputMethodService() {
     /** CandidateBar 的点击回调：选中第 index 个候选并上屏 */
     private fun onSelect(index: Int) {
         if (clipboardOpen) closeClipboard()
-        if (toolsOpen) closeTools()
         // v0.9.232：空闲助手候选（邮箱后缀 / 算式结果）先于中文引擎候选处理
         if (auxMode == AUX_EMAIL) { selectAuxEmail(index); return }
         if (auxMode == AUX_ARITH) { selectAuxArithmetic(index); return }
@@ -2640,90 +2518,6 @@ class ImeService : InputMethodService() {
     /** 最近上屏的汉语词（用于本地联想查找）；遇到标点/空格/英文或切换输入框时清空 */
     private var lastCommittedToken = "" 
 
-    /** 上一次空格键的按下时刻（英文/中文双击空格补句号） */
-    private var lastSpaceAt = 0L
-
-    /**
-     * v0.9.230：中文标点后按空格转换的快照（学习水杉 0.11.0）。
-     * 只记录刚通过标点键上屏的单个中文标点及其 ASCII 目标与输入会话 token；
-     * 任何其他按键、上屏、切换输入框或真实光标移动都会清掉，空格时还要校验编辑器光标前真实字符。
-     */
-    private var spaceConvertMark: Char = '\u0000'
-    private var spaceConvertAscii: Char = '\u0000'
-    private var spaceConvertSession: Long = -1L
-
-    /** v0.9.231：智能标点输出半角 `, . :` 后的 2 秒重复标点转中文快照。 */
-    private var repeatPunctuation: RepeatPunctuationPolicy.Snapshot? = null
-
-    /** v0.9.231：成对标点补在光标右侧的后半个栈（按输入会话隔离，最多 16 层）。 */
-    private val pairedPunctuationStack = PairedPunctuationPolicy.Stack()
-
-    private fun clearSpaceConvert() {
-        spaceConvertMark = '\u0000'
-        spaceConvertAscii = '\u0000'
-        spaceConvertSession = -1L
-    }
-
-    private fun clearRepeatPunctuation() {
-        repeatPunctuation = null
-    }
-
-    private fun clearPairedPunctuation() {
-        pairedPunctuationStack.clear()
-    }
-
-    /** 标点真正上屏后再 arm，确保只有「刚上屏的单个中文标点」能触发空格转换。 */
-    private fun armSpaceConvertIfPunctuation(text: String, session: Long) {
-        clearSpaceConvert()
-        if (!chineseMode || session != inputSessionToken) return
-        if (!Prefs.spaceConvertEnabled(this)) return
-        if (text.length != 1) return
-        val mark = text[0]
-        val ascii = SpaceConvertPolicy.asciiFor(mark) ?: return
-        spaceConvertMark = mark
-        spaceConvertAscii = ascii
-        spaceConvertSession = session
-    }
-
-    /**
-     * 空格键触发中文标点转换：删除刚上屏的中文标点并写回 ASCII 标点（句读后带一个空格）。
-     * 若即将编辑的输入框读不到真实前字符，或光标前已不是那个标点，则放弃转换，按普通空格处理。
-     */
-    private fun convertArmedPunctuationOnSpace(): String? {
-        val mark = spaceConvertMark
-        val ascii = spaceConvertAscii
-        val session = spaceConvertSession
-        clearSpaceConvert()
-        if (mark == '\u0000' || ascii == '\u0000') return null
-        if (composingNow || !Prefs.spaceConvertEnabled(this)) return null
-        val ic = currentInputConnection ?: return null
-        val before = try {
-            ic.getTextBeforeCursor(1, 0)?.toString()
-        } catch (_: Throwable) {
-            null
-        }
-        val replacement = SpaceConvertPolicy.replacement(
-            mark = mark,
-            ascii = ascii,
-            armedSession = session,
-            currentSession = inputSessionToken,
-            enabled = true,
-            chineseMode = chineseMode,
-            composing = composingNow,
-            beforeCursor = before,
-        ) ?: return null
-        if (!ic.deleteSurroundingText(1, 0)) return null
-        // 删除标点后光标前移 1 格，同步修正上次记录的选区位置，避免 commitText 的预期回声错位
-        if (lastSelStart > 0) lastSelStart--
-        if (!privateInput && contextHistory.isNotEmpty() &&
-            contextHistory[contextHistory.length - 1] == mark) {
-            contextHistory.setLength(contextHistory.length - 1)
-        }
-        lastSpaceAt = 0L
-        commitText(replacement)
-        return replacement
-    }
-
     /** 候选重排已迁入 Rust；引擎就绪时把当前上下文预测候选同步给 native */
     private fun syncContextPredictionsToEngine() {
         if (!NativeBridge.isLoaded || !engineReady) return
@@ -2754,11 +2548,11 @@ class ImeService : InputMethodService() {
         }
     }
 
-    /** 把文本提交到当前输入框，并同步上屏历史给引擎 */
-    private fun commitText(text: String) {
-        lastSpaceAt = 0L
-        clearSpaceConvert()
-        clearRepeatPunctuation()
+    /** 把文本提交到当前输入框，并同步上屏历史给引擎。fromScheme=true 表示由 Rust 方案脚本驱动，不再重置方案状态。 */
+    private fun commitText(text: String, fromScheme: Boolean = false) {
+        if (!fromScheme && NativeBridge.isLoaded) {
+            try { NativeBridge.schemeExternalCommit() } catch (_: Throwable) {}
+        }
         HidePolicy.onUserInteraction()
         val ic = currentInputConnection ?: return
         // 录制本次提交的预期光标：编辑器里的光标只受 commitText 影响（拼音显示在候选栏，不写入编辑器）
@@ -2807,8 +2601,6 @@ class ImeService : InputMethodService() {
 
     /** 无组字时退格：优先删除光标前 1 个字符，个别编辑器不支持时退回发送 DEL 按键 */
     private fun deleteBackward() {
-        lastSpaceAt = 0L
-        clearPairedPunctuation()
         val ic = currentInputConnection ?: return
         // sendDownUpKeyEvents 是 InputMethodService 自身的方法（不是 InputConnection 的）
         if (!ic.deleteSurroundingText(1, 0)) {
@@ -2852,7 +2644,7 @@ class ImeService : InputMethodService() {
         if (!composingNow) scheduleIdleAssistRefresh()
     }
 
-    // ---------- 本地助手与本地工具 / 文本编辑面板（v0.9.232） ----------
+    // ---------- 空闲态本地助手（邮箱后缀 / 算式结果；v0.9.234 已移除本地工具面板） ----------
 
     private fun clearAuxState() {
         auxMode = 0
@@ -2872,7 +2664,7 @@ class ImeService : InputMethodService() {
      */
     private fun refreshIdleAssist() {
         val bar = inputView ?: return
-        if (destroyed || actionCommitPending || composingNow || clipboardOpen || toolsOpen) {
+        if (destroyed || actionCommitPending || composingNow || clipboardOpen) {
             if (auxMode != 0) { clearAuxState(); restoreIdleCandidateBar() }
             return
         }
@@ -2970,10 +2762,7 @@ class ImeService : InputMethodService() {
             currentPreedit = ""
         }
         clearAuxState()
-        lastSpaceAt = 0L
-        clearSpaceConvert()
-        clearRepeatPunctuation()
-        clearPairedPunctuation()
+        resetSchemeState()
         var deletedAny = false
         try {
             for (round in 0 until 256) {
@@ -3009,142 +2798,6 @@ class ImeService : InputMethodService() {
         enginePost {
             try { NativeBridge.setRescoringContext(ctx) } catch (_: Throwable) {}
         }
-    }
-
-    /** 文本编辑面板动作：只通过 InputConnection 执行，不读取/不保存编辑器文本。 */
-    private fun performTextEditAction(action: String) {
-        val ic = currentInputConnection ?: return
-        HidePolicy.onUserInteraction()
-        // 敏感框禁止把内容复制/剪切到系统剪贴板
-        if (privateInput && (action == "copy" || action == "cut" || action == "select_all")) {
-            Toast.makeText(this, "当前输入框限制复制/剪切", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            when (action) {
-                "left" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
-                "right" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
-                "up" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP)
-                "down" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN)
-                "select_left" -> sendSelectKey(KeyEvent.KEYCODE_DPAD_LEFT)
-                "select_right" -> sendSelectKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-                "select_up" -> sendSelectKey(KeyEvent.KEYCODE_DPAD_UP)
-                "select_down" -> sendSelectKey(KeyEvent.KEYCODE_DPAD_DOWN)
-                "home" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME)
-                "end" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END)
-                "backspace" -> {
-                    if (composingNow) {
-                        onKey(KeyboardUi.KEY_BACKSPACE)
-                    } else {
-                        deleteBackward()
-                    }
-                }
-                "delete" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_FORWARD_DEL)
-                "select_all" -> ic.performContextMenuAction(android.R.id.selectAll)
-                "copy" -> ic.performContextMenuAction(android.R.id.copy)
-                "cut" -> {
-                    ic.performContextMenuAction(android.R.id.cut)
-                    collapseSelection(ic)
-                }
-                "paste" -> {
-                    ic.performContextMenuAction(android.R.id.paste)
-                    collapseSelection(ic)
-                }
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "文本编辑动作失败 action=$action", t)
-        }
-        updateActionEnabled()
-    }
-
-    private fun sendSelectKey(keyCode: Int) {
-        val ic = currentInputConnection ?: return
-        val now = android.os.SystemClock.uptimeMillis()
-        val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, KeyEvent.META_SHIFT_ON)
-        val up = KeyEvent(now, now + 1, KeyEvent.ACTION_UP, keyCode, 0, KeyEvent.META_SHIFT_ON)
-        ic.sendKeyEvent(down)
-        ic.sendKeyEvent(up)
-    }
-
-    private fun collapseSelection(ic: android.view.inputmethod.InputConnection) {
-        try {
-            val now = android.os.SystemClock.uptimeMillis()
-            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 0))
-            ic.sendKeyEvent(KeyEvent(now, now + 1, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT, 0))
-        } catch (_: Throwable) {}
-    }
-
-    private fun toggleTools() {
-        if (toolsOpen) closeTools() else openTools()
-    }
-
-    private fun ensureToolsPanel(): ToolsPanel? {
-        toolsPanel?.let { return it }
-        val input = inputView ?: return null
-        val panel = ToolsPanel(this).apply {
-            visibility = View.GONE
-            onClose = { closeTools() }
-            onCommitText = { text ->
-                if (currentInputConnection != null) {
-                    if (composingNow) {
-                        invalidateEngineSnapshots()
-                        enginePost { try { NativeBridge.reset() } catch (_: Throwable) {} }
-                        composingNow = false
-                        currentPreedit = ""
-                        clearAuxState()
-                    }
-                    commitText(text)
-                    scheduleIdleAssistRefresh()
-                }
-            }
-            onEditAction = { action -> performTextEditAction(action) }
-        }
-        toolsPanel = panel
-        input.attachOverlay(panel)
-        return panel
-    }
-
-    private fun openTools() {
-        HidePolicy.onUserInteraction()
-        val input = inputView ?: return
-        if (clipboardOpen) closeClipboard()
-        val panel = try { ensureToolsPanel() } catch (t: Throwable) {
-            Log.e(TAG, "工具面板创建失败", t)
-            null
-        } ?: return
-        try {
-            panel.setDarkMode(darkTheme)
-            input.attachOverlay(panel)
-            panel.onPanelShown()
-            panel.visibility = View.VISIBLE
-            panel.bringToFront()
-            input.setKeyboardHiddenForClipboard(true)
-            panel.requestLayout()
-            panel.invalidate()
-            input.requestLayout()
-            mainHandler.post {
-                panel.requestLayout()
-                panel.invalidate()
-                input.requestLayout()
-                input.invalidate()
-            }
-        } catch (t: Throwable) {
-            Log.e(TAG, "工具面板显示失败", t)
-            return
-        }
-        toolsOpen = true
-        clearAuxState()
-        mainHandler.post { syncGlassBlur() }
-    }
-
-    private fun closeTools() {
-        val panel = toolsPanel ?: return
-        if (!toolsOpen) return
-        toolsOpen = false
-        panel.visibility = View.GONE
-        inputView?.setKeyboardHiddenForClipboard(false)
-        scheduleIdleAssistRefresh()
-        mainHandler.post { syncGlassBlur() }
     }
 
     // ---------- 剪贴板 ----------
@@ -3229,7 +2882,6 @@ class ImeService : InputMethodService() {
 
     private fun openClipboard() {
         HidePolicy.onUserInteraction()
-        if (toolsOpen) closeTools()
         clearAuxState()
         val input = inputView ?: run {
             Log.e(TAG, "openClipboard 失败：inputView 为空")
@@ -3326,8 +2978,7 @@ class ImeService : InputMethodService() {
         HidePolicy.onUserHide()
         guarded("hideKeyboard") {
             if (clipboardOpen) closeClipboard()
-            if (toolsOpen) closeTools()
-            val ic = currentInputConnection
+                val ic = currentInputConnection
             try { ic?.finishComposingText() } catch (_: Throwable) { }
             requestHideSelf(0)
             try {
