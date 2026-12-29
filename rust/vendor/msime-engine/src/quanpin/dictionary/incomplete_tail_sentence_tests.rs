@@ -304,3 +304,41 @@ fn selecting_retained_prefix_sentence_in_session_preserves_unfinished_tail() {
         );
     }
 }
+
+#[test]
+fn incomplete_final_completion_answers_typed_reading_before_fuzzy_whole_words() {
+    let fixture = Fixture::new();
+    fixture
+        .insert("ni", "你", 600)
+        .insert("ha", "哈", 200)
+        .insert("ni'hao", "你好", 9000)
+        .insert("li'fa", "历法", 8000)
+        .insert("ni'fa", "你发", 5000);
+    let mut dictionary = QuanpinDictionary::new(&fixture.paths);
+    let rules = crate::types::fuzzy_rule::N_L | crate::types::fuzzy_rule::F_H;
+    let rows = dictionary.query("niha", "", 0, FuzzyPinyinOptions { rules });
+    assert_eq!(rows[0].word, "你好", "{:?}", words(&rows));
+    assert_eq!(rows[0].canonical_pinyin, "ni'hao");
+    let seat = |word: &str| rows.iter().position(|row| row.word == word).unwrap();
+    assert!(seat("你好") < seat("历法"), "{:?}", words(&rows));
+}
+
+#[test]
+fn incomplete_final_sibling_competes_after_exact_leader_without_long_words_jumping() {
+    let fixture = Fixture::new();
+    for (key, word, weight) in [
+        ("bei'ji", "北极", 1298),
+        ("bei'ji", "背记", 343),
+        ("bei'jing", "北京", 77645),
+        ("bei'jing", "背景", 31290),
+        ("bei'ji'ta", "贝吉塔", 99999),
+    ] {
+        fixture.insert(key, word, weight);
+    }
+    let mut dictionary = QuanpinDictionary::new(&fixture.paths);
+    let rows = dictionary.query("beiji", "", 0, FuzzyPinyinOptions::default());
+    let top: Vec<&str> = rows.iter().take(4).map(|row| row.word.as_str()).collect();
+    assert_eq!(top, ["北极", "北京", "背景", "背记"], "{:?}", words(&rows));
+    let seat = |word: &str| rows.iter().position(|row| row.word == word).unwrap();
+    assert!(seat("背记") < seat("贝吉塔"), "{:?}", words(&rows));
+}

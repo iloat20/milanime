@@ -2,17 +2,18 @@
 
 现行运行时词典由 `scripts/rebuild-lexicon.sh` 从不可变白霜基线（`sources.lock.json` 登记，当前 `sources/base-rime-frost-bd804bd.db.gz`，上游 `bd804bd`）经 `tools/build_clean_lexicon.py` 统一清洗/校准生成，输入包括基线与 `sources.lock.json` 登记的原创 TSV、Qwen v7/v8~v12 统一管线产物。旧审计/补全脚本（`audit-dict-coverage.py`、`merge-common-lexicon.py`、`merge-rime-ice.py`、`build-english-tail-index.py`、`gen_english_common.py`、`build_english_shell_db.py`）已在 v0.9.219 删除，需溯源请查 git 历史。不引入有版权争议的商业词库（搜狗仅用于缺失词发现，不导入原始权重）。
 
-## 现行产物（DATA_VERSION 2.4.34 / 2026-12-29）
+## 现行产物（DATA_VERSION 2.4.35 / 2026-12-29）
 
 - `surname_place_calibration_v1.tsv`：项目原创多音姓氏/易错地名精确落位表（`exact-surname-place-v1` 来源，不参与 wordfreq 求值）。
+- `modern_common_v9.tsv`：项目原创现代语境补词表（`modern_v9` 来源；团播/深度求索/前置仓/基因编辑/山姆/智谱）。
 
 | 文件 | 规模 | SHA-256 | 说明 |
 | --- | --- | --- | --- |
-| `tools/lexicon/msime-pinyin.full.db.gz` | 13,475,241 B / 414,749 条（单字 3,726 / 多字 411,023） | `d83ccae03349c7e30acb3d3ee36ff6484ba45e3ebbef5560a00e835e10e305b4` | 完整 SQLite 构建源（不进 APK） |
-| `app/src/main/assets/dict/msime-pinyin.qj` | 19,214,852 B / 346,288 keys | `c263feaa437d9f184e2439c4cfafc32f23d8970089a3a3bd98b550ba4a59c6ef` | 青简只读 mmap 词典（META version 2.4.29） |
-| `app/src/main/assets/dict/msime-pinyin.db` | 2,338,816 B | `e4530c6ab5fd43797996642e862c150c62c97b78eaa1e3565619c4a6db0b7f53` | 最小 schema 壳库（含快捷短语表结构） |
-| `app/src/main/assets/dict/dict_manifest.json` | 1,499 B | `4a0f4bd809e0e9e32f21f74e39e0f22d90961e3187e14154d5f25b7b943ea693` | 9 个运行时资产 + manifest 自身指纹（+ `DictManifestData.kt` 自动生成） |
-| `msime-nextword.bin` | 11,413,958 B | `0002a2d2434177a5c432c2f00bbf8e2b21fc94c7056b6ae64ec2cbbdda18b701` | NWX1 下一词索引（本轮不变） |
+| `tools/lexicon/msime-pinyin.full.db.gz` | 13,488,432 B / 415,074 条（单字 3,737 / 多字 411,337） | `7651acaa1456a3c563ffd7f68d23428268f674135a6fede41e44d5787024c3ac` | 完整 SQLite 构建源（不进 APK） |
+| `app/src/main/assets/dict/msime-pinyin.qj` | 19,230,832 B / 346,585 keys | `a229fc33fafe236a602a3642c7e6b69cefc8bac40afdf481343a6599aecc5256` | 青简只读 mmap 词典（META version 2.4.35） |
+| `app/src/main/assets/dict/msime-pinyin.db` | 2,338,816 B | `2411f82b744a153dc827198a947c21453a95702a47b341f7d27ff15d7e632d7b` | 最小 schema 壳库（含快捷短语表结构） |
+| `app/src/main/assets/dict/dict_manifest.json` | 1,499 B | `1b82d254abcd75dd1875e2486380ebfdda08b6ebc1507717e63ed96efd6581c5` | 9 个运行时资产 + manifest 自身指纹（+ `DictManifestData.kt` 自动生成） |
+| `msime-nextword.bin` | 11,416,356 B | `1a2757259a8e510463a2ddaeb033b89754c5ce78ee0cb8a7af3d7acc9c5e0b7b` | NWX1 下一词索引 |
 | `msime-contextlm.bin` | 921,440 B | `8e80bf80a6d50667481be869f199e3d78c1ef258d068adf6ae0425e286795f8c` | 纯 CLM1 字符 bigram 模型（v0.9.222 移除 WFQ1 词频尾段） |
 | `msime-rerank.bin` | 36,944 B | `4c326243b1c04d37e037199ddbeb5506caba110ed574cb5de93bbb86212e7bee` | int8 重排权重（本轮不变） |
 | `sentence-model.safetensors` | 4,486,280 B | `86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1` | 整句重排模型（本轮不变） |

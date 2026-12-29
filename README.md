@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.237` / `versionCode 278`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.238` / `versionCode 279`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -124,7 +124,7 @@ bash scripts/verify-all.sh
 
 ## 离线数据与体积
 
-- 词典来源：白霜拼音 `gaboolic/rime-frost`（上游提交 `bd804bd6bc95c02b3b3dcc6e2018725841f13992`，2026-12-27）核心表（8105/base/ext/others）与 21 个领域细胞词库正权重词条，叠加项目原创 TSV 词表；基线库 `tools/lexicon/sources/base-rime-frost-bd804bd.db.gz` 内嵌 `hotword_batches`（31 个批次共 275 条「知乎热榜缺词」weight=0 热词）与 `hotword_qwen_signals`（Qwen 通用四源 zhwiki/zhwiktionary/moegirl/web_slang 对每条热词的多源信号），构建期自动识别并按保守权重分配/同音保护；Qwen 侧使用 rime-qwen-freq v0.4.1 资产，通过 `tools/lexicon/build_qwen_pipeline.py` 统一可重跑 v8~v12 补充/校准（v12 67 条），`check_qwen_calibration.py` 做指纹/可选重算门禁。当前 `DICT_VERSION` 2.4.34，完整词库 415,071 条（v2.4.34 新增 32 条姓氏/地名读音与称呼词，同键 Top1 仅 9 处调整、其中高权重首选 1 处（`zeng` 增→曾），姓氏/地名/未打完韵母评测集 23/23 进 Top8；v2.4.33 将「等急了」补入日常口语并提升权重，`deng'ji'le` 全拼首选改为「等急了」，`deng'ji'l` 混合末声母输入同时给出 等急了/登记了/登机了；v2.4.32 新增 167 条聊天口语与常用词；v2.4.30/2.4.31 已补入口语与「嗯嗯 / 嗯呢 / 嗯呐」）；版本/指纹/清单由 `tools/lexicon/DICT_VERSION` → `tools/generate_dict_manifest.py` 单一真源生成；上游更新执行 `python3 tools/update_upstream_lexicon.py`（`--check-only` 有更新返回 2、已最新返回 0）。
+- 词典来源：白霜拼音 `gaboolic/rime-frost`（上游提交 `bd804bd6bc95c02b3b3dcc6e2018725841f13992`，2026-12-27）核心表（8105/base/ext/others）与 21 个领域细胞词库正权重词条，叠加项目原创 TSV 词表；基线库 `tools/lexicon/sources/base-rime-frost-bd804bd.db.gz` 内嵌 `hotword_batches`（31 个批次共 275 条「知乎热榜缺词」weight=0 热词）与 `hotword_qwen_signals`（Qwen 通用四源 zhwiki/zhwiktionary/moegirl/web_slang 对每条热词的多源信号），构建期自动识别并按保守权重分配/同音保护；Qwen 侧使用 rime-qwen-freq v0.4.1 资产，通过 `tools/lexicon/build_qwen_pipeline.py` 统一可重跑 v8~v12 补充/校准（v12 67 条），`check_qwen_calibration.py` 做指纹/可选重算门禁。当前 `DICT_VERSION` 2.4.35，完整词库 415,074 条（v2.4.35 补入现代语境词 团播/深度求索/前置仓/基因编辑 并抬升 山姆/智谱，同键 Top1 仅 1 处调整；v2.4.34 新增 32 条姓氏/地名读音与称呼词，同键 Top1 仅 9 处调整、其中高权重首选 1 处（`zeng` 增→曾），姓氏/地名/未打完韵母评测集 23/23 进 Top8；v2.4.33 将「等急了」补入日常口语并提升权重，`deng'ji'le` 全拼首选改为「等急了」，`deng'ji'l` 混合末声母输入同时给出 等急了/登记了/登机了；v2.4.32 新增 167 条聊天口语与常用词；v2.4.30/2.4.31 已补入口语与「嗯嗯 / 嗯呢 / 嗯呐」）；版本/指纹/清单由 `tools/lexicon/DICT_VERSION` → `tools/generate_dict_manifest.py` 单一真源生成；上游更新执行 `python3 tools/update_upstream_lexicon.py`（`--check-only` 有更新返回 2、已最新返回 0）。
 - 整句模型：`msime-bigram.bin` + `msime-trigram.bin`（各 6,000,016 B，中文维基词序列统计，CC BY-SA 4.0）；缺失时引擎自动降级。上下文二级特征 `msime-contextlm.bin`（921,440 B，v0.9.222 起纯 CLM1 字符 bigram，已移除 WFQ1 维基词频先验，中文维基语料 CC BY-SA 4.0）。
 - octagram 搭配模型（v0.9.186）：`qwen14b-zh-hans.gram`（11,935,788 B，SHA-256 `386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d`，Rime octagram Darts 只读 mmap，MIT，许可文本 `licenses/rime-qwen-freq-MIT.txt`）；默认作为 `SentenceAssociationOptions.collocation_model` 注入整句词格，不引入运行时大模型，文件缺失或 `MILANIME_NO_GRAM=1` 自动回退。
 - 整句重排：`sentence-model.safetensors`（4,486,280 B，4.5 MiB，后台异步评分 + 结果记忆化缓存）；`msime-rerank.bin`（36,944 B，VOCAB=1024 / D32 / 1 层 / 2 头，int8 mmap + 前缀 KV 缓存）默认开启（设置页可关闭）。
@@ -135,6 +135,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.238 | 拼音/词库第二批：修复未打完韵母被精确同音词/整词模糊替换压到首屏外的问题（完整消费的多音节输入始终查询末音节前缀补全，首位仍保留读音完全一致的最重同音词，其余按词频竞争；`ni'ha→你好` 压过整词模糊替换与替补整句）；新增 `eval/zh_incomplete_final_v1.tsv`（51 例 Top8 51/51）与 `eval/zh_modern_terms_v1.tsv`（118 例 Top8 118/118）；`modern_common_v9.tsv` 补入 团播/深度求索/前置仓/基因编辑/山姆/智谱，`DICT_VERSION` 2.4.35（415,071→415,074）；新增 `rust/tests/incomplete_final_completion.rs` 与 `tools/test_modern_context_v9.py`；无新增权限/依赖 |
 | v0.9.237 | 拼音/词库第一批：新增 `surname_place_calibration_v1.tsv` 精确落位机制（`exact-*` 来源不参与 wordfreq 求值），补充多音姓氏单字读音、复姓/称呼与易错地名；`polyphone_overrides.tsv` 增补词级读音；`DICT_VERSION` 2.4.34（415,040→415,071，新增 32 / 删除 1 个错误旧键，同键 Top1 变更 9、高权重首选改写 1（`zeng` 增→曾））；新增 `eval/zh_surname_place_v1.tsv`（Top8 23/23）与 Python 词库回归测试；无新增权限/依赖 |
 | v0.9.236 | 按键按下不再叠灰色按压底色，只保留 140ms 短涟漪；同步更新 `KeyPressAnimationPolicy` 与单测；`DICT_VERSION` 仍 2.4.33，无新增权限/依赖 |
 | v0.9.235 | 修复 CI 门禁：三个无返回值输入方案 JNI 入口（`schemeReset`/`schemeExternalCommit`/`schemeCursorMoved`）统一走 `EnvUnowned.with_env(...).resolve::<ThrowRuntimeExAndDefault>()`，JNI 依赖来源校验 28/28 通过；纯壳层对齐，无功能/词库/权限/依赖变化 |

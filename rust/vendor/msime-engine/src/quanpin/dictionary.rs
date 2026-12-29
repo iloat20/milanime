@@ -115,7 +115,6 @@ pub const SENTENCE_DECODE_CACHE_CAPACITY: usize = 96;
 /// `RowCacheBatch` 一段读事务最长持续的时间。词典的忙等待上限 `BUSY_TIMEOUT` 是 250 ms，这一段要远小于它，别的连接提交时才不会因为一次长刷新等到超时。
 const ROW_CACHE_BATCH_SPAN: Duration = Duration::from_millis(20);
 /// A single-letter query returns at most this many rows until `expand_initial_candidates`.
-const SPARSE_EXACT_PREFIX_SIBLING_THRESHOLD: usize = 12;
 pub const INITIAL_CANDIDATE_LIMIT: usize = 24;
 pub const SPARSE_FALLBACK_THRESHOLD: usize = 8;
 /// Twice the series cache's capacity: more keys than that cannot all still be cached.
@@ -2287,16 +2286,18 @@ impl QuanpinDictionary {
                 let complete_exact_key = raw_letters == consumed_letters
                     && partial.len() >= 2
                     && has_only_complete_pinyin_segments(partial);
-                let sparse_exact_key = complete_exact_key
-                    && exact_rows < SPARSE_EXACT_PREFIX_SIBLING_THRESHOLD;
                 let mut sibling_extras = 0usize;
-                if sparse_exact_key {
+                let mut max_sibling_weight = i64::MIN;
+                if complete_exact_key {
+                    // 不论同音词稠密与否都查末音节扩展：hei'ji 这类输入虽然已有多个精确同音词，
+                    // 但未打完韵母的 bei'jing（北京/背景）仍可能以更高词频进入首屏；精确首位不动。
                     let extras = self.database.query_prefix_sibling_rows(partial);
                     if !extras.is_empty() {
                         let mut seen: std::collections::HashSet<String> =
                             rows.iter().map(|item| item.word.to_string()).collect();
                         for item in matched_items(extras, partial_segmentation) {
                             if seen.insert(item.word.to_string()) {
+                                max_sibling_weight = max_sibling_weight.max(item.weight);
                                 rows.push(item);
                                 sibling_extras += 1;
                             }
@@ -2308,9 +2309,6 @@ impl QuanpinDictionary {
                 // （shouji 的 手机上/手机号、youxi 的 游戏里/游戏中 曾因此完全不可见）。
                 let sparse_words = exact_rows;
                 let expand_longer = complete_exact_key && sparse_words < SPARSE_PHRASE_WORD_TARGET;
-                // 与近音补全词合计已够一页（da'yu 28、shouji 40）的键，长词只替换低权近音词，
-                // 不额外增加候选总量，保留原本留给单字兜底的槽位；稀疏键则允许长词填满整页。
-                let dense_before = exact_rows.saturating_add(sibling_extras) >= SPARSE_PHRASE_WORD_TARGET;
                 let longer = if expand_longer {
                     // ni'hao / yi'ge 这类精确与补全词稀疏的完整输入，多给词库已有的真实长词，
                     // 而不是让首音节单字填满剩余候选格。
@@ -2322,35 +2320,41 @@ impl QuanpinDictionary {
                 } else {
                     self.longer_phrase_candidates(partial_segmentation, partial)
                 };
-                if !longer.is_empty() {
-                    // 精确同音词保持原有词频顺序并留在前部；同音节近音补全与长词续接按词频竞争，
-                    // 避免几十个近音词占满 40 个候选槽，把词库里权重更高的续接长词整批挤掉。
-                    let exact_prefix = rows
+                if sibling_extras > 0 || !longer.is_empty() {
+                    let leader_weight = rows
                         .iter()
-                        .take_while(|item| item.canonical_pinyin == partial_segmentation)
-                        .count();
-                    let non_exact_before = rows.len().saturating_sub(exact_prefix);
-                    if dense_before {
-                        // 稠密键先保底 24 个两字词（da'yu 约 14 个近音补全 + 10 个精确词），
-                        // 剩余旧总量槽位再让长词与其余近音词按词频竞争，既补上长词也保留单字兜底。
-                        let two_char_target = 24usize;
-                        let guarantee = sibling_extras
-                            .min(two_char_target.saturating_sub(exact_rows))
-                            .min(rows.len().saturating_sub(exact_prefix));
-                        let mut tail = rows.split_off(exact_prefix);
-                        tail.sort_by_key(|item| std::cmp::Reverse(item.weight));
-                        let mut pool = tail.split_off(guarantee);
-                        pool.extend(longer);
-                        pool.sort_by_key(|item| std::cmp::Reverse(item.weight));
-                        let total_non_exact = non_exact_before.saturating_add(3);
-                        let pool_keep = total_non_exact.saturating_sub(guarantee);
-                        pool.truncate(pool_keep.min(pool.len()));
-                        rows.extend(tail);
-                        rows.extend(pool);
-                    } else {
-                        rows.extend(longer);
-                        if exact_prefix > 0 {
-                            rows[exact_prefix..].sort_by_key(|item| std::cmp::Reverse(item.weight));
+                        .find(|item| item.canonical_pinyin == partial_segmentation)
+                        .map(|item| item.weight);
+                    // 只有末音节补全词里有明显更重的词（词典对数权重高出 500≈1.65 倍，
+                    // 如 bei'ji→北京、shi'jia→时间、zhong'gu→中国）时，才让补全词插到
+                    // 其余精确同音词之前；否则保留精确读音全部分层在前，避免略重的补全词
+                    //（da'yu 的 大约仅高 324）打乱完整全拼的精确优先顺序。
+                    let promote_siblings = sibling_extras > 0
+                        && leader_weight.is_none_or(|leader| max_sibling_weight >= leader.saturating_add(500));
+                    if promote_siblings {
+                        if leader_weight.is_some() {
+                            rows[1..].sort_by_key(|item| std::cmp::Reverse(item.weight));
+                        } else if rows.len() > 1 {
+                            rows.sort_by_key(|item| std::cmp::Reverse(item.weight));
+                        }
+                    }
+                    if !longer.is_empty() {
+                        let dense_before = exact_rows.saturating_add(sibling_extras) >= SPARSE_PHRASE_WORD_TARGET;
+                        if dense_before && rows.len() >= 24 {
+                            // 稠密键保留前 24 个两字词（精确/末音节补全按词频混排），其余两字词与
+                            // 多音节长词按词频竞争少量补充槽位，保持总量只比原块多 3 条，
+                            // 既让 手机上/手机号 等真实长词可见，也不把单字兜底挤出候选上限。
+                            let original_len = rows.len();
+                            let mut rest = rows.split_off(24);
+                            rest.extend(longer);
+                            rest.sort_by_key(|item| std::cmp::Reverse(item.weight));
+                            let pool_keep = original_len.saturating_add(3).saturating_sub(rows.len());
+                            rest.truncate(pool_keep);
+                            rows.extend(rest);
+                        } else {
+                            let mut longer = longer;
+                            longer.sort_by_key(|item| std::cmp::Reverse(item.weight));
+                            rows.extend(longer);
                         }
                     }
                 }
@@ -3957,9 +3961,19 @@ fn yield_stand_in_sentence_to_fuzzy_rows(result: &mut [WordItem]) {
     let typed_reading_answers = result[..bucket].iter().any(|item| {
         !item.fuzzy
             && item.source.is_dictionary()
-            && matched_letters(&item.canonical_pinyin) == letters
+            && (matched_letters(&item.canonical_pinyin) == letters
+                // 未打完韵母的精确补全（如 ni'ha → ni'hao 你好）同样是对键入读法的直接回答：
+                // 末音节继续补几个字母、没有跨到下一个音节，不应被整词模糊替换（历法）压到后面。
+                || item.canonical_pinyin.strip_prefix(item.pinyin.as_str()).is_some_and(|tail| {
+                    !tail.is_empty() && !tail.starts_with('\'')
+                }))
     });
     if typed_reading_answers {
+        // 数据库已有对键入读法的直接回答（精确同音词或末音节补全，如 ni'ha → 你好）时，
+        // 词网格替补整句（如「你哈」）让位到这些真实词条之后；只在确有直接回答时移动。
+        if first.sentence_association {
+            result[..bucket].sort_by_key(|item| item.sentence_association);
+        }
         return;
     }
     // 稳定排序：只把覆盖全输入的模糊词库行挪到替补整句前面，不把低分模糊整句提到高分字面整句前面。
