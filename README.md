@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.239` / `versionCode 280`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.240` / `versionCode 281`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -135,6 +135,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.240 | 拼音/词库第四批：多音节未打完韵母补齐整词（`zhon'gu` / `zhongu` / `zhonguo` → 中国）：从原始键入串还原每段未完成音节前缀，枚举完整音节组合精确查词并按词频前置，解决 `中古/终古` 等同音节短词挡住 `中国`；`zh_incomplete_final_v1.tsv` 扩至 54 例 Top1 43/54、Top5/Top8 54/54（100%）；所有既有评测集与 2.4.36 词库不回退；新增多音节未打完韵母回归；无新增权限/依赖 |
 | v0.9.239 | 拼音/词库第三批：单音节未打完韵母输入（如 `chon`）中，本键前缀直接补全（canonical 以键入串开头）稳定先于模糊展开候选，`chon` 的「冲/重/充」进前三，`zh_incomplete_final_v1.tsv` Top5 50→51（100%）；`modern_common_v10.tsv` 新增 通义千问/胖东来/新型工业化，`modern_domain_calibration_v10.tsv` 抬升 数智化/干饭/风电，`DICT_VERSION` 2.4.36（415,074→415,077，同键 Top1 调整 2 处）；`zh_modern_terms_v1.tsv` Top1 110→112、Top8 118/118；新增 `rust/tests/modern_context_v10.rs`、`tools/test_modern_context_v10.py` 与单音节前缀回归；无新增权限/依赖 |
 | v0.9.238 | 拼音/词库第二批：修复未打完韵母被精确同音词/整词模糊替换压到首屏外的问题（完整消费的多音节输入始终查询末音节前缀补全，首位仍保留读音完全一致的最重同音词，其余按词频竞争；`ni'ha→你好` 压过整词模糊替换与替补整句）；新增 `eval/zh_incomplete_final_v1.tsv`（51 例 Top8 51/51）与 `eval/zh_modern_terms_v1.tsv`（118 例 Top8 118/118）；`modern_common_v9.tsv` 补入 团播/深度求索/前置仓/基因编辑/山姆/智谱，`DICT_VERSION` 2.4.35（415,071→415,074）；新增 `rust/tests/incomplete_final_completion.rs` 与 `tools/test_modern_context_v9.py`；无新增权限/依赖 |
 | v0.9.237 | 拼音/词库第一批：新增 `surname_place_calibration_v1.tsv` 精确落位机制（`exact-*` 来源不参与 wordfreq 求值），补充多音姓氏单字读音、复姓/称呼与易错地名；`polyphone_overrides.tsv` 增补词级读音；`DICT_VERSION` 2.4.34（415,040→415,071，新增 32 / 删除 1 个错误旧键，同键 Top1 变更 9、高权重首选改写 1（`zeng` 增→曾））；新增 `eval/zh_surname_place_v1.tsv`（Top8 23/23）与 Python 词库回归测试；无新增权限/依赖 |

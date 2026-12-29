@@ -217,6 +217,43 @@ impl PinyinDatabase {
         ))
     }
 
+    /// 多音节输入里各段都是合法音节前缀、但至少有一段没打完韵母（zhon'gu → zhong'guo）：
+    /// 每段展开为以该段开头的完整音节，枚举少量组合后按完整键精确查库。仅在组合数 ≤64 时启用，
+    /// 避免单字母简拼段触发组合爆炸。返回行保留完整 canonical key，由调用方按词频并入。
+    pub fn query_incomplete_prefix_exact_rows(&self, segments: &[String], limit: usize) -> Vec<DictRow> {
+        if self.connection.is_none()
+            || limit == 0
+            || segments.len() < 2
+            || segments.len() > 4
+            || has_only_complete_pinyin_segments(segments)
+            || segments.iter().any(|segment| segment.len() < 2 || !is_prefix(segment))
+        {
+            return Vec::new();
+        }
+        let syllables = intact_pinyin_list();
+        let mut paths: Vec<Vec<String>> = vec![Vec::new()];
+        for segment in segments {
+            let choices: Vec<&str> = syllables
+                .iter()
+                .copied()
+                .filter(|syllable| syllable.starts_with(segment.as_str()))
+                .collect();
+            if choices.is_empty() || paths.len().saturating_mul(choices.len()) > 64 {
+                return Vec::new();
+            }
+            let mut next = Vec::with_capacity(paths.len() * choices.len());
+            for path in &paths {
+                for choice in &choices {
+                    let mut extended = path.clone();
+                    extended.push((*choice).to_owned());
+                    next.push(extended);
+                }
+            }
+            paths = next;
+        }
+        self.query_exact_segmentations_keyed_flat(&paths, limit)
+    }
+
     /// 统一音节模式入口：把查询翻译成同一套键前缀/音节数/排除键条件，底层只查 `.qj` 零拷贝索引。
     pub fn query_syllable_pattern(&self, pattern: &SyllablePattern) -> Vec<DictRow> {
         if self.connection.is_none() {

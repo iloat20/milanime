@@ -98,3 +98,12 @@ fn incomplete_single_syllable_prefix_leads_fuzzy_expansions() {
     assert!(seat(&chon, "充") < 5, "直接前缀补全的「充」应进前 5: {chon:?}");
     assert!(seat(&chon, "充") < seat(&chon, "从"), "直接前缀补全应先于模糊展开的「从」: {chon:?}");
 }
+
+#[test]
+fn multi_syllable_incomplete_finals_complete_to_whole_word() {
+    let (mut session, _work) = make_session("multi-prefix", PRODUCT_FUZZY);
+    for input in ["zhon'gu", "zhongu", "zhonguo"] {
+        let rows = query(&mut session, input);
+        assert_eq!(rows.first().map(String::as_str), Some("中国"), "{input}: {rows:?}");
+    }
+}

@@ -507,6 +507,8 @@ impl QuanpinDictionary {
         let direct_jianpin = self.direct_jianpin_items(raw, fuzzy);
         merge_direct_jianpin_prefix(&mut result, direct_jianpin);
         lead_incomplete_single_syllable_prefix(&mut result, raw);
+        let effective_segmentation = if segmentation.is_empty() { self.pinyin_segmentation.as_str() } else { segmentation };
+        lead_incomplete_multi_syllable_prefix(&mut result, raw, effective_segmentation);
         // Marking runs after every change, including the fuzzy merge, so every row the caller sees carries its mark.
         mark_autocorrect_candidates(
             &mut result,
@@ -601,6 +603,8 @@ impl QuanpinDictionary {
         let direct_jianpin = self.direct_jianpin_items(raw, fuzzy);
         merge_direct_jianpin_prefix(out, direct_jianpin);
         lead_incomplete_single_syllable_prefix(out, raw);
+        let effective_segmentation = if segmentation.is_empty() { self.pinyin_segmentation.as_str() } else { segmentation };
+        lead_incomplete_multi_syllable_prefix(out, raw, effective_segmentation);
         mark_autocorrect_candidates(
             out,
             raw,
@@ -2322,6 +2326,26 @@ impl QuanpinDictionary {
                 } else {
                     self.longer_phrase_candidates(partial_segmentation, partial)
                 };
+                // 多音节未打完韵母（zhon'gu / zhongu → zhong'guo 中国）：从原始键入串还原每段
+                // 未完成前缀（zhon、gu），枚举完整音节组合精确查词，把补齐后的整词加入当前行池
+                // 按词频竞争。至少一段漏韵母、各段 ≥2 字母（无单字母简拼段）且组合数受限才触发。
+                let mut incomplete_prefix_extras = 0usize;
+                if let Some(typed_incomplete) = typed_incomplete_segments(raw, partial) {
+                    let extras = self.database.query_incomplete_prefix_exact_rows(&typed_incomplete, 96);
+                    if !extras.is_empty() {
+                        let mut seen: std::collections::HashSet<String> =
+                            rows.iter().map(|item| item.word.to_string()).collect();
+                        for item in matched_items(extras, partial_segmentation) {
+                            if seen.insert(item.word.to_string()) {
+                                rows.push(item);
+                                incomplete_prefix_extras += 1;
+                            }
+                        }
+                        if incomplete_prefix_extras > 0 {
+                            rows.sort_by_key(|item| std::cmp::Reverse(item.weight));
+                        }
+                    }
+                }
                 if sibling_extras > 0 || !longer.is_empty() {
                     let leader_weight = rows
                         .iter()
@@ -3940,6 +3964,117 @@ fn merge_single_syllable_fuzzy_by_weight_borrowed(result: &mut Vec<WordItem>, su
     result.extend_from_slice(supplemental);
     result.sort_by(|a, b| b.weight.cmp(&a.weight));
     dedup_word_rows(result);
+}
+
+/// 多音节未打完韵母（如 zhon'gu / zhongu）：从原始键入串还原每段未完成音节前缀，并要求每段
+/// 都是对应标准音节的合法前缀、至少一段漏了韵母、各段 ≥2 字母（排除单字母简拼与整串纠错），
+/// 且逐段拼接后正好等于原键入字母。返回还原出的前缀段供补齐整词查询/前置使用。
+fn typed_incomplete_segments(raw: &str, canonical: &[String]) -> Option<Vec<String>> {
+    if canonical.len() < 2
+        || canonical.len() > 4
+        || !has_only_complete_pinyin_segments(canonical)
+    {
+        return None;
+    }
+    if raw.contains('\'') {
+        let typed: Vec<String> = raw
+            .split('\'')
+            .filter(|part| !part.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        if typed.len() != canonical.len()
+            || typed.iter().any(|part| part.len() < 2 || !part.bytes().all(|b| b.is_ascii_lowercase()))
+            || !typed.iter().zip(canonical).all(|(part, syllable)| {
+                part.len() <= syllable.len()
+                    && syllable.starts_with(part.as_str())
+                    && is_prefix(part)
+            })
+            || typed.iter().zip(canonical).all(|(part, syllable)| part == syllable)
+        {
+            return None;
+        }
+        return Some(typed);
+    }
+    let letters: String = raw.chars().filter(|c| c.is_ascii_lowercase()).collect();
+    let minimum: usize = canonical.len() * 2;
+    let maximum: usize = canonical.iter().map(String::len).sum();
+    if letters.len() < minimum || letters.len() >= maximum {
+        return None;
+    }
+    fn split_prefixes(
+        letters: &str,
+        canonical: &[String],
+        pos: usize,
+        out: &mut Vec<String>,
+    ) -> bool {
+        if canonical.is_empty() {
+            return pos == letters.len();
+        }
+        let syllable = &canonical[0];
+        let remaining_min: usize = canonical[1..].iter().map(|s| 2.min(s.len())).sum();
+        let max_len = syllable.len().min(letters.len().saturating_sub(pos).saturating_sub(remaining_min));
+        for len in (2..=max_len).rev() {
+            if pos + len > letters.len() {
+                continue;
+            }
+            let part = &letters[pos..pos + len];
+            if syllable.starts_with(part) && is_prefix(part) {
+                out.push(part.to_owned());
+                if split_prefixes(letters, &canonical[1..], pos + len, out) {
+                    return true;
+                }
+                out.pop();
+            }
+        }
+        false
+    }
+    let mut out = Vec::with_capacity(canonical.len());
+    if !split_prefixes(&letters, canonical, 0, &mut out) {
+        return None;
+    }
+    let shorter = out
+        .iter()
+        .zip(canonical)
+        .any(|(part, syllable)| part.len() < syllable.len());
+    shorter.then_some(out)
+}
+
+/// 多音节未打完韵母补齐出的整词（如 中国 canonical zhong'guo 对应键入 zhon'gu / zhongu）：
+/// 与保留精确同音首位的完整拼音不同，这里有漏韵母，使用词频把补齐整词稳定前置。
+fn lead_incomplete_multi_syllable_prefix(result: &mut [WordItem], raw: &str, segmentation: &str) {
+    if result.is_empty() {
+        return;
+    }
+    let canonical: Vec<String> = segmentation
+        .split('\'')
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let Some(typed) = typed_incomplete_segments(raw, &canonical) else {
+        return;
+    };
+    let qualifies = |item: &WordItem| -> bool {
+        let syllables: Vec<&str> = item
+            .canonical_pinyin
+            .split('\'')
+            .filter(|syllable| !syllable.is_empty())
+            .collect();
+        syllables.len() == typed.len()
+            && syllables
+                .iter()
+                .zip(typed.iter())
+                .all(|(syllable, typed_segment)| syllable.starts_with(typed_segment.as_str()))
+    };
+    if !result.iter().any(qualifies) {
+        return;
+    }
+    result.sort_by_key(|item| {
+        if qualifies(item) {
+            (0u8, std::cmp::Reverse(item.weight))
+        } else {
+            (1u8, std::cmp::Reverse(0))
+        }
+    });
 }
 
 /// 未打完韵母的单音节输入（如 chon → chong/cong）：本键前缀直接补全的词条（canonical 以键入串
