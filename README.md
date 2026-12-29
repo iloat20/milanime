@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.241` / `versionCode 282`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.242` / `versionCode 283`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -135,6 +135,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.242 | 拼音/词库第六批：物理单键误触救援（`womeb` → 我们、`yigw` → 一个、`yinweu` → 因为、`dqnshi` → 但是、`supyi` → 所以、`uaishi` → 还是、`yinfi` → 因此、`nave` → 那个）：仅对非合法完整拼音生成 QWERTY 相邻键替换/相邻换位变体，查询完整音节切分整词并按高频权重前置；`zh_typo_physical_v1` 398/579/613 → 551/695/720（neighbor 179/195/196、transpose 169/190/193）；其余评测集与 2.4.36 词库全部持平；新增物理误触回归测试；无新增权限/依赖 |
 | v0.9.241 | 拼音/词库第五批：漏中间元音与整词漏元音恢复（`niho` → 你好、`zhnggu` → 中国、`shanghi` → 上海、`zhng` → 中、`shng` → 上、`chng` → 成）：新增仅漏元音的 1~2 字符子序列匹配与 1~4 段整词路径回溯（要求至少一段真实漏元音），首位仍是原文照读全拼时不抢位；`zh_incomplete_final_v1.tsv` 扩至 61 例 Top1 50/61、Top5/Top8 61/61（100%）；`zh_typo_physical_v1` 398/579/613（+20/+19/+17），其余评测集与 2.4.36 词库全部持平；修复 `sh` 与 `zengzong` 精确首位回归并补回归测试；无新增权限/依赖 |
 | v0.9.240 | 拼音/词库第四批：多音节未打完韵母补齐整词（`zhon'gu` / `zhongu` / `zhonguo` → 中国）：从原始键入串还原每段未完成音节前缀，枚举完整音节组合精确查词并按词频前置，解决 `中古/终古` 等同音节短词挡住 `中国`；`zh_incomplete_final_v1.tsv` 扩至 54 例 Top1 43/54、Top5/Top8 54/54（100%）；所有既有评测集与 2.4.36 词库不回退；新增多音节未打完韵母回归；无新增权限/依赖 |
 | v0.9.239 | 拼音/词库第三批：单音节未打完韵母输入（如 `chon`）中，本键前缀直接补全（canonical 以键入串开头）稳定先于模糊展开候选，`chon` 的「冲/重/充」进前三，`zh_incomplete_final_v1.tsv` Top5 50→51（100%）；`modern_common_v10.tsv` 新增 通义千问/胖东来/新型工业化，`modern_domain_calibration_v10.tsv` 抬升 数智化/干饭/风电，`DICT_VERSION` 2.4.36（415,074→415,077，同键 Top1 调整 2 处）；`zh_modern_terms_v1.tsv` Top1 110→112、Top8 118/118；新增 `rust/tests/modern_context_v10.rs`、`tools/test_modern_context_v10.py` 与单音节前缀回归；无新增权限/依赖 |

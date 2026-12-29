@@ -538,6 +538,7 @@ impl QuanpinDictionary {
             defer_corrected_rows(&mut result, self.first_page_rows.get());
         }
         self.prepend_vowel_elided_path_candidates(&mut result, raw);
+        self.prepend_physical_neighbor_typo_candidates(&mut result, raw);
         if result.len() > HOT_RESULT_LIMIT { result.truncate(HOT_RESULT_LIMIT); }
         result
     }
@@ -586,6 +587,91 @@ impl QuanpinDictionary {
         let mut seen = HashSet::new();
         fresh.retain(|item| seen.insert(item.word.to_string()));
         fresh.truncate(16);
+        let fresh_words: HashSet<String> = fresh.iter().map(|item| item.word.to_string()).collect();
+        result.retain(|item| !fresh_words.contains(&item.word.to_string()));
+        result.splice(0..0, fresh);
+    }
+
+    /// 物理单键误触救援（v0.9.242）：原文不是合法完整拼音时，对每个位置替换成 QWERTY 相邻键，
+    /// 只查能完整切分为 2~4 个音节的整词；要求命中词为高频且比当前首位更重，避免长尾候选抢占。
+    fn prepend_physical_neighbor_typo_candidates(&mut self, result: &mut Vec<WordItem>, raw: &str) {
+        if raw.len() < 4
+            || raw.len() > 12
+            || raw.contains('\'')
+            || !raw.bytes().all(|b| b.is_ascii_lowercase())
+        {
+            return;
+        }
+        if complete_pinyin_letters(raw) {
+            return;
+        }
+        // 既有候选里若已有「漏打一个字母」的高频整词（xiexe→谢谢），保留原排序，
+        // 不再用相邻键替换抢首位（xiede 写的 虽高频，但属于另一类误触假设）。
+        // 短串（≤5 键）歧义大，优先保留已有纠错层；6 键以上仍让物理救援参与。
+        if raw.len() <= 5
+            && result.iter().take(5).any(|item| {
+            if item.weight < 8000 {
+                return false;
+            }
+            let letters: Vec<u8> = item
+                .canonical_pinyin
+                .bytes()
+                .filter(|b| b.is_ascii_lowercase())
+                .collect();
+            // 只保护叠词漏一键（xiexie→xiexe）：两声母串完全重复，纠错层最确定。
+            let half = letters.len() / 2;
+            letters.len() % 2 == 0
+                && letters[..half] == letters[half..]
+                && is_one_deletion_away(&letters, raw.as_bytes())
+        })
+        {
+            return;
+        }
+        let top_weight = result.first().map(|item| item.weight).unwrap_or(i64::MIN);
+        let bytes = raw.as_bytes();
+        let mut variants = Vec::new();
+        // 1) 单键相邻替换（womeb：「我们」n→b）
+        for i in 0..bytes.len() {
+            if let Some(neighbors) = qwerty_neighbors(bytes[i]) {
+                for &neighbor in neighbors {
+                    let mut variant = bytes.to_vec();
+                    variant[i] = neighbor;
+                    if let Ok(variant) = String::from_utf8(variant) {
+                        variants.push(variant);
+                    }
+                }
+            }
+        }
+        // 2) 相邻换位（如 jiu'hsi 类误触，最多 len-1 个变体）
+        for i in 0..bytes.len().saturating_sub(1) {
+            if bytes[i] != bytes[i + 1] {
+                let mut variant = bytes.to_vec();
+                variant.swap(i, i + 1);
+                if let Ok(variant) = String::from_utf8(variant) {
+                    variants.push(variant);
+                }
+            }
+        }
+        if variants.is_empty() {
+            return;
+        }
+        let rows = self
+            .database
+            .query_complete_pinyin_variants_exact_rows(&variants, 96);
+        if rows.is_empty() {
+            return;
+        }
+        let mut fresh: Vec<WordItem> = initial_items(rows)
+            .into_iter()
+            .filter(|item| item.weight >= 9000 && item.weight > top_weight)
+            .collect();
+        if fresh.is_empty() {
+            return;
+        }
+        fresh.sort_by_key(|item| std::cmp::Reverse(item.weight));
+        let mut seen = HashSet::new();
+        fresh.retain(|item| seen.insert(item.word.to_string()));
+        fresh.truncate(4);
         let fresh_words: HashSet<String> = fresh.iter().map(|item| item.word.to_string()).collect();
         result.retain(|item| !fresh_words.contains(&item.word.to_string()));
         result.splice(0..0, fresh);
@@ -675,6 +761,7 @@ impl QuanpinDictionary {
             out.splice(at..at, fresh);
         }
         self.prepend_vowel_elided_path_candidates(out, raw);
+        self.prepend_physical_neighbor_typo_candidates(out, raw);
         let t3 = pd.then(std::time::Instant::now);
         if out.len() > HOT_RESULT_LIMIT { out.truncate(HOT_RESULT_LIMIT); }
         if let (true, Some(t0), Some(t1), Some(tf), Some(tm), Some(ts), Some(tc), Some(t2), Some(t3)) = (pd,t0,t1,tf,tm,ts,tc,t2,t3) {
@@ -3581,6 +3668,73 @@ fn truncate_last_segment(segmentation: &mut String) {
     } else {
         segmentation.clear();
     }
+}
+
+/// `longer` 是否是 `raw` 插入一个任意小写字母得到的（即用户漏打一键的纠错读法）。
+fn is_one_deletion_away(longer: &[u8], raw: &[u8]) -> bool {
+    if longer.len() != raw.len() + 1 {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < raw.len() && longer[i] == raw[i] {
+        i += 1;
+    }
+    longer[i + 1..] == raw[i..]
+}
+
+/// 原文是否本身就是一串合法完整音节（允许任意 1~6 字母音节拼接）。用于保护
+/// `zengzong`、`gongyu`、`shijia` 这类合法全拼的既有精确首位，不触发单键误触救援。
+fn complete_pinyin_letters(raw: &str) -> bool {
+    if raw.is_empty() || raw.len() > 12 || !raw.bytes().all(|b| b.is_ascii_lowercase()) {
+        return false;
+    }
+    let bytes = raw.as_bytes();
+    let mut dp = vec![false; bytes.len() + 1];
+    dp[0] = true;
+    for i in 0..bytes.len() {
+        if !dp[i] {
+            continue;
+        }
+        for k in 1..=6.min(bytes.len() - i) {
+            if is_intact(&raw[i..i + k]) {
+                dp[i + k] = true;
+            }
+        }
+    }
+    dp[bytes.len()]
+}
+
+/// QWERTY 26 键物理邻键（含上下排斜邻），用于单键误触救援。
+fn qwerty_neighbors(letter: u8) -> Option<&'static [u8]> {
+    Some(match letter {
+        b'q' => b"wa",
+        b'w' => b"qeasz",
+        b'e' => b"wrsdx",
+        b'r' => b"etdfc",
+        b't' => b"ryfgv",
+        b'y' => b"tughb",
+        b'u' => b"yihjn",
+        b'i' => b"uojkm",
+        b'o' => b"ipkl",
+        b'p' => b"ol",
+        b'a' => b"qwsz",
+        b's' => b"weadzx",
+        b'd' => b"ersfxc",
+        b'f' => b"rtdgcv",
+        b'g' => b"tyfhvb",
+        b'h' => b"yugjbn",
+        b'j' => b"uihknm",
+        b'k' => b"iojlm",
+        b'l' => b"opk",
+        b'z' => b"wasx",
+        b'x' => b"esdzc",
+        b'c' => b"rdfxv",
+        b'v' => b"tfgcb",
+        b'b' => b"yghvn",
+        b'n' => b"uhjbm",
+        b'm' => b"ijkn",
+        _ => return None,
+    })
 }
 
 fn series_slot_key(

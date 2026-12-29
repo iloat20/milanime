@@ -331,6 +331,73 @@ impl PinyinDatabase {
         self.query_exact_segmentations_keyed_flat(&paths, limit)
     }
 
+    /// 物理单键误触救援：对每个「与原文只差一个 QWERTY 相邻键」的候选串，枚举完整音节切分
+    /// （2~4 段、每段为完整音节）并一次批量精确查整词。只用于原文不是合法完整拼音的输入；
+    /// 路径上限 256，不递归进入模糊音/整句/联想。
+    pub fn query_complete_pinyin_variants_exact_rows(
+        &self,
+        variants: &[String],
+        limit: usize,
+    ) -> Vec<DictRow> {
+        if self.connection.is_none() || limit == 0 || variants.is_empty() {
+            return Vec::new();
+        }
+        fn walk(
+            raw: &str,
+            pos: usize,
+            stack: &mut Vec<String>,
+            paths: &mut Vec<Vec<String>>,
+            seen: &mut HashSet<String>,
+        ) {
+            if paths.len() >= 256 {
+                return;
+            }
+            if pos == raw.len() {
+                if stack.len() >= 2 && stack.len() <= 4 {
+                    let key = stack.join("'");
+                    if seen.insert(key) {
+                        paths.push(stack.clone());
+                    }
+                }
+                return;
+            }
+            if stack.len() >= 4 {
+                return;
+            }
+            let remaining = raw.len() - pos;
+            for k in (1..=remaining.min(6)).rev() {
+                let piece = &raw[pos..pos + k];
+                if is_intact(piece) {
+                    stack.push(piece.to_owned());
+                    walk(raw, pos + k, stack, paths, seen);
+                    stack.pop();
+                    if paths.len() >= 256 {
+                        return;
+                    }
+                }
+            }
+        }
+        let mut paths = Vec::new();
+        let mut seen = HashSet::new();
+        for variant in variants {
+            if variant.len() < 4
+                || variant.len() > 12
+                || !variant.bytes().all(|b| b.is_ascii_lowercase())
+            {
+                continue;
+            }
+            let mut stack = Vec::new();
+            walk(variant, 0, &mut stack, &mut paths, &mut seen);
+            if paths.len() >= 256 {
+                break;
+            }
+        }
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        self.query_exact_segmentations_keyed_flat(&paths, limit)
+    }
+
     pub fn query_incomplete_prefix_exact_rows(
         &self,
         segments: &[String],
