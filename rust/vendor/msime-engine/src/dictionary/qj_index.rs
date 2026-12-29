@@ -114,6 +114,24 @@ pub struct QjIndex {
     key_count: usize,
     slot_count: usize,
     single_char_values: OnceLock<HashSet<String>>,
+    /// 简拼首字母码 -> 词条下标（按码排序），首次使用时构建；把多字母简拼从递归扫描降到二分。
+    jp_entries: OnceLock<Vec<u32>>,
+}
+
+#[inline]
+fn next_jp_initial(key: &[u8], idx: &mut usize, at_start: &mut bool) -> Option<u8> {
+    while *idx < key.len() {
+        let b = key[*idx];
+        *idx += 1;
+        if *at_start {
+            *at_start = false;
+            return Some(b);
+        }
+        if b == b' ' {
+            *at_start = true;
+        }
+    }
+    None
 }
 
 /// 统一音节模式：把精确同音、前缀同音节、末音节兄弟扩展、音节续接、首字母展开收口到同一查询入口。
@@ -266,6 +284,7 @@ impl QjIndex {
             key_count,
             slot_count,
             single_char_values: OnceLock::new(),
+            jp_entries: OnceLock::new(),
         })
     }
 
@@ -409,48 +428,77 @@ impl QjIndex {
         out
     }
 
-    /// 简拼精确匹配：每个字母对应一个音节声母，音节数必须恰好等于码长。
+    /// 简拼精确匹配：每个字母对应一个音节首字母，音节数必须恰好等于码长。
+    /// v0.9.243：旧实现用通用多写法递归扫描全部同首字母音节组合，5 字母生僻码会耗 20ms；
+    /// 改为按「每音节首字母拼成的 code」排序的下标数组二分，O(log N + 命中数)。
     pub fn jp_exact(&self, code: &str) -> Vec<DictRow> {
         if code.is_empty() || !code.bytes().all(|b| b.is_ascii_lowercase()) {
             return Vec::new();
         }
-        let mut out = Vec::new();
-        // 单字母简拼是逐键输入最高频的简拼查法：直接走单音节前缀扫描，省去
-        // letters/positions/缓存前缀的临时容器与逐层递归。语义与 visit_patterns(exact_only=true) 一致：
-        // 首字母为当前字母、且不含后续音节分隔空格的单音节词条。
-        if code.len() == 1 {
-            let sub = self.prefix_range(code, 0..self.key_count);
-            for entry in sub {
-                let key = self.entry_key(entry);
-                if !key[1..].contains(' ') {
-                    self.emit_entry_match(entry, true, &mut |m| {
-                        out.push(DictRow {
-                            key: Self::key_to_apostrophe(m.pinyin),
-                            value: m.text.to_owned(),
-                            weight: i64::from(m.frequency),
-                        });
-                    });
-                }
-            }
-            return out;
-        }
-        // 多字母简密码按字节切片借用原串，避免为每个字母分配一个 String。
-        let letters: Vec<&str> = code
-            .char_indices()
-            .map(|(i, ch)| &code[i..i + ch.len_utf8()])
-            .collect();
-        let positions: Vec<Vec<QjPattern<'_>>> = letters
-            .iter()
-            .map(|letter| vec![QjPattern::prefix(letter)])
-            .collect();
-        self.visit_patterns(&positions, true, &mut |m| {
-            out.push(DictRow {
-                key: Self::key_to_apostrophe(m.pinyin),
-                value: m.text.to_owned(),
-                weight: i64::from(m.frequency),
-            });
+        let entries = self.jp_entries();
+        let probe = code.as_bytes();
+        let mut lo = entries.partition_point(|&entry| {
+            self.compare_entry_jp_code(entry, probe) == std::cmp::Ordering::Less
         });
+        let mut matched: Vec<u32> = Vec::new();
+        while lo < entries.len() {
+            let entry = entries[lo];
+            match self.compare_entry_jp_code(entry, probe) {
+                std::cmp::Ordering::Equal => matched.push(entry),
+                std::cmp::Ordering::Greater => break,
+                std::cmp::Ordering::Less => {}
+            }
+            lo += 1;
+        }
+        // 同码词条按词条原始顺序（键序）输出，与原遍历顺序保持稳定一致。
+        matched.sort_unstable();
+        let mut out = Vec::new();
+        for entry in matched {
+            self.emit_row(entry as usize, &mut out);
+        }
         out
+    }
+
+    fn jp_entries(&self) -> &[u32] {
+        self.jp_entries.get_or_init(|| {
+            let mut entries: Vec<u32> = (0..self.key_count as u32).collect();
+            entries.sort_unstable_by(|&a, &b| self.compare_two_jp_codes(a, b));
+            entries
+        })
+    }
+
+    fn compare_two_jp_codes(&self, a: u32, b: u32) -> std::cmp::Ordering {
+        let ka = self.entry_key_bytes(a as usize);
+        let kb = self.entry_key_bytes(b as usize);
+        let (mut ia, mut ib) = (0usize, 0usize);
+        let (mut start_a, mut start_b) = (true, true);
+        loop {
+            let ca = next_jp_initial(ka, &mut ia, &mut start_a);
+            let cb = next_jp_initial(kb, &mut ib, &mut start_b);
+            match ca.cmp(&cb) {
+                std::cmp::Ordering::Equal if ca.is_some() => continue,
+                other => return other,
+            }
+        }
+    }
+
+    fn compare_entry_jp_code(&self, entry: u32, code: &[u8]) -> std::cmp::Ordering {
+        let key = self.entry_key_bytes(entry as usize);
+        let (mut idx, mut at_start) = (0usize, true);
+        for &expected in code {
+            match next_jp_initial(key, &mut idx, &mut at_start) {
+                Some(actual) => match actual.cmp(&expected) {
+                    std::cmp::Ordering::Equal => {}
+                    other => return other,
+                },
+                None => return std::cmp::Ordering::Less,
+            }
+        }
+        if next_jp_initial(key, &mut idx, &mut at_start).is_some() {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
     }
 
     /// 前缀原始行（`prefix` 可带尾部 `'` 表示完整音节边界），按文件内键序/同键词频降序。
@@ -698,6 +746,40 @@ impl QjIndex {
         if paths.is_empty() || limit == 0 {
             return Some(Vec::new());
         }
+        // v0.9.243：物理误触/漏元音/未完成前缀会同时给出 2/3/4 音节的混合路径；
+        // 旧实现要求全组等长，一遇到混合宽度就整批回退 SQLite（单次数毫秒）。
+        // 这里按宽度分组各自走 mmap 并行收窄，再合并去重，保持各宽度内部的原语义。
+        let first_width = paths[0].len();
+        if first_width == 0 {
+            return None;
+        }
+        if paths.iter().all(|path| path.len() == first_width) {
+            return self.lookup_exact_paths_same_width(paths, limit);
+        }
+        let mut by_width: std::collections::BTreeMap<usize, Vec<Vec<String>>> =
+            std::collections::BTreeMap::new();
+        for path in paths {
+            if path.is_empty() {
+                return None;
+            }
+            by_width.entry(path.len()).or_default().push(path.clone());
+        }
+        let mut merged: Vec<DictRow> = Vec::new();
+        for (_, group) in by_width {
+            let mut rows = self.lookup_exact_paths_same_width(&group, limit)?;
+            merged.append(&mut rows);
+        }
+        Self::sort_canonical_rows(&mut merged);
+        merged.dedup_by(|a, b| a.key == b.key && a.value == b.value);
+        merged.truncate(limit);
+        Some(merged)
+    }
+
+    fn lookup_exact_paths_same_width(
+        &self,
+        paths: &[Vec<String>],
+        limit: usize,
+    ) -> Option<Vec<DictRow>> {
         let width = paths[0].len();
         if width == 0 || paths.iter().any(|path| path.len() != width) {
             return None;
@@ -717,15 +799,15 @@ impl QjIndex {
         let expected_product = columns
             .iter()
             .try_fold(1usize, |acc, column| acc.checked_mul(column.len()))?;
-        if expected_product != paths.len() {
-            return None;
-        }
         // 确认所有路径恰好是逐位置写法的笛卡尔积（非截断/非稀疏路径集合）。
         let path_set: std::collections::HashSet<Vec<&str>> = paths
             .iter()
             .map(|path| path.iter().map(String::as_str).collect())
             .collect();
-        if path_set.len() != paths.len() || path_set.len() != expected_product {
+        if expected_product != paths.len()
+            || path_set.len() != paths.len()
+            || path_set.len() != expected_product
+        {
             return None;
         }
         let positions: Vec<Vec<QjPattern<'_>>> = columns

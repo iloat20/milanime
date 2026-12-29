@@ -765,8 +765,8 @@ impl QuanpinDictionary {
         let t3 = pd.then(std::time::Instant::now);
         if out.len() > HOT_RESULT_LIMIT { out.truncate(HOT_RESULT_LIMIT); }
         if let (true, Some(t0), Some(t1), Some(tf), Some(tm), Some(ts), Some(tc), Some(t2), Some(t3)) = (pd,t0,t1,tf,tm,ts,tc,t2,t3) {
-            eprintln!("dict_profile exact={}us fuzzy={}us merge={}us stand={}us corr={}us mark={}us init={}us len={}",
-                (t1-t0).as_micros(), (tf-t1).as_micros(), (tm-tf).as_micros(), (ts-tm).as_micros(), (tc-ts).as_micros(), (t2-tc).as_micros(), (t3-t2).as_micros(), out.len());
+            eprintln!("dict_profile raw={} exact={}us fuzzy={}us merge={}us stand={}us corr={}us mark={}us init={}us len={}",
+                raw, (t1-t0).as_micros(), (tf-t1).as_micros(), (tm-tf).as_micros(), (ts-tm).as_micros(), (tc-ts).as_micros(), (t2-tc).as_micros(), (t3-t2).as_micros(), out.len());
         }
     }
 
