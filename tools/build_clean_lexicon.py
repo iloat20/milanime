@@ -474,6 +474,9 @@ def build_clean_rows(
     # sogou-expansion 只做“缺失词发现”：若该词已由基础库/项目/校准源提供证据，则忽略其
     # 低置信下限，避免像「搭盖」12→300 这样挤掉同前缀常用词（否则 dag 会把 搭个 挤出配额）。
     override_targets: dict[tuple[str, str], int] = {}
+    # exact-* 来源是审定的「精确落位」：不参与 wordfreq/基础证据池求值，也不做只抬不降下限，
+    # 用于罕见姓氏单字读音、易错地名/专名等必须可控、不可被现代语料词频抬飞的条目。
+    exact_targets: dict[tuple[str, str], int] = {}
     non_sogou_override_pairs: set[tuple[str, str]] = set()
     for wr in load_weight_overrides(lock):
         bump("weight_override_rows_input")
@@ -487,6 +490,10 @@ def build_clean_rows(
             continue
         target = max(1, min(MAX_WEIGHT, int(wr.weight)))
         pair = (key, norm)
+        if wr.source_id.startswith("exact-"):
+            exact_targets[pair] = max(exact_targets.get(pair, 0), target)
+            bump("weight_override_exact")
+            continue
         override_targets[pair] = max(override_targets.get(pair, 0), target)
         if not wr.source_id.startswith("sogou-expansion"):
             non_sogou_override_pairs.add(pair)
@@ -555,6 +562,11 @@ def build_clean_rows(
             bump("weight_override_raised")
         else:
             bump("weight_override_noop")
+
+    # 精确落位条目最后写入（覆盖 singles/base_weights 的自动估值），保证审定的罕见读音/地名权重精确可控。
+    for pair, target in exact_targets.items():
+        result[pair] = target
+        bump("weight_override_exact_applied")
 
     # 白霜热词同键 Top1 保护（在人工 override 之后执行，确保最终结果生效）：
     # 只补缺词，不抢占既有非热词首选；既有 Top1 权重 <200 视为长尾弱词允许替代，

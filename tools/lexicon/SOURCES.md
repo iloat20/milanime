@@ -2,7 +2,9 @@
 
 现行运行时词典由 `scripts/rebuild-lexicon.sh` 从不可变白霜基线（`sources.lock.json` 登记，当前 `sources/base-rime-frost-bd804bd.db.gz`，上游 `bd804bd`）经 `tools/build_clean_lexicon.py` 统一清洗/校准生成，输入包括基线与 `sources.lock.json` 登记的原创 TSV、Qwen v7/v8~v12 统一管线产物。旧审计/补全脚本（`audit-dict-coverage.py`、`merge-common-lexicon.py`、`merge-rime-ice.py`、`build-english-tail-index.py`、`gen_english_common.py`、`build_english_shell_db.py`）已在 v0.9.219 删除，需溯源请查 git 历史。不引入有版权争议的商业词库（搜狗仅用于缺失词发现，不导入原始权重）。
 
-## 现行产物（DATA_VERSION 2.4.29 / 2026-12-27）
+## 现行产物（DATA_VERSION 2.4.34 / 2026-12-29）
+
+- `surname_place_calibration_v1.tsv`：项目原创多音姓氏/易错地名精确落位表（`exact-surname-place-v1` 来源，不参与 wordfreq 求值）。
 
 | 文件 | 规模 | SHA-256 | 说明 |
 | --- | --- | --- | --- |

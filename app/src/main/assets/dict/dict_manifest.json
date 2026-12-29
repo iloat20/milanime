@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "data_version": "2.4.33",
-  "content_id": "dict-v2_4_33",
+  "data_version": "2.4.34",
+  "content_id": "dict-v2_4_34",
   "files": [
     {
       "name": "msime-bigram.bin",
@@ -21,12 +21,12 @@
     {
       "name": "msime-pinyin.db",
       "bytes": 2338816,
-      "sha256": "b6ea6e2e153a4848b0a62e7580492b97cde2e8631d5163f44f84e89ee5733797"
+      "sha256": "9d703ecec02c9a87ec90324b47c1920c40b8dc824438cbc59be75c86d76caf32"
     },
     {
       "name": "msime-pinyin.qj",
-      "bytes": 19229752,
-      "sha256": "6913bb494ffdda4730564a8af724fec1cac81b30808b59365089d44ab85b7e3a"
+      "bytes": 19230684,
+      "sha256": "c5b170119d015f63704db5ccc367eaa1ba0dd4c349c2ca77236d8a7ce69f2efa"
     },
     {
       "name": "msime-rerank.bin",

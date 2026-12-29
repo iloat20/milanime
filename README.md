@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.236` / `versionCode 277`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.237` / `versionCode 278`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -21,7 +21,7 @@
 
 | 能力 | 说明 |
 |---|---|
-| 全拼输入 | 26 键全键盘 + 10 组模糊音默认开启（zh/z、ch/c、sh/s、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 取消 n/l，v0.9.229 取消 f/h；设置页可整体开关）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
+| 全拼输入 | 26 键全键盘 + 10 组模糊音默认开启；v0.9.237 补入多音姓氏单字读音（曾/单/解/区/查/仇/乐/缪/覃/朴/尉/万/俟/仝/缴/笪）、复姓/称呼与易错地名（单县/歙县/黟县/鄄城/浚县/蔚县/乐清/乐亭/番禺/大埔/犍为/尉氏/洪洞/解州/繁峙/会稽/尉迟/万俟），除 `zeng` 按姓氏场景把「曾」提到首选外不改写既有高频词首选（zh/z、ch/c、sh/s、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 取消 n/l，v0.9.229 取消 f/h；设置页可整体开关）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
 | 中文标点后按空格转换 | v0.9.230 学习水杉输入法 0.11.0（默认关闭，设置页「标点」开关）：中文空闲时刚上屏的单个中文标点（`，。！？；：`）后紧接按空格，删除中文标点并改写为 ASCII 标点 + 一个空格，括号、引号、书名号、顿号只转 ASCII 不补空格；v0.9.231 补齐顿号 `、` 与直角引号 `「」『』〖〗〈〉`；仅在会话一致、未组字、光标前真实字符仍是该标点时触发，其他按键/上屏、切换输入框、真实光标移动都会清除，删除后同步选区回声与 `contextHistory` |
 | 智能标点上下文 | v0.9.231 学习水杉输入法 0.11.0（默认开启，设置页「标点」开关）：中文空闲且光标紧跟 ASCII 数字/字母时，`,` `.` `:` 保持半角（`3.14`、`12:30`、`v1.2`、`gmail.com`）；其余标点仍中文映射；2 秒内再按同一键把刚输出的半角 `, . :` 改为中文 `，。：`，仅当光标前仍是该半角字符、无组字、无候选且会话未切换时生效 |
 | 中文双击空格补句号 | v0.9.231（中文默认关闭，设置页「标点」开关；英文始终启用）：空闲时 500ms 内连按两次空格，若前文为非空白字符加一个半角空格，则删除该空格并写回 `。`（英文 `. `）；组字、空格转换、行首/空白后、切换输入框、真实光标移动、退格或其他上屏都会清除状态 |
@@ -124,7 +124,7 @@ bash scripts/verify-all.sh
 
 ## 离线数据与体积
 
-- 词典来源：白霜拼音 `gaboolic/rime-frost`（上游提交 `bd804bd6bc95c02b3b3dcc6e2018725841f13992`，2026-12-27）核心表（8105/base/ext/others）与 21 个领域细胞词库正权重词条，叠加项目原创 TSV 词表；基线库 `tools/lexicon/sources/base-rime-frost-bd804bd.db.gz` 内嵌 `hotword_batches`（31 个批次共 275 条「知乎热榜缺词」weight=0 热词）与 `hotword_qwen_signals`（Qwen 通用四源 zhwiki/zhwiktionary/moegirl/web_slang 对每条热词的多源信号），构建期自动识别并按保守权重分配/同音保护；Qwen 侧使用 rime-qwen-freq v0.4.1 资产，通过 `tools/lexicon/build_qwen_pipeline.py` 统一可重跑 v8~v12 补充/校准（v12 67 条），`check_qwen_calibration.py` 做指纹/可选重算门禁。当前 `DICT_VERSION` 2.4.33，完整词库 415,040 条（v2.4.33 将「等急了」补入日常口语并提升权重，`deng'ji'le` 全拼首选改为「等急了」，`deng'ji'l` 混合末声母输入同时给出 等急了/登记了/登机了；v2.4.32 新增 167 条聊天口语与常用词；v2.4.30/2.4.31 已补入口语与「嗯嗯 / 嗯呢 / 嗯呐」）；版本/指纹/清单由 `tools/lexicon/DICT_VERSION` → `tools/generate_dict_manifest.py` 单一真源生成；上游更新执行 `python3 tools/update_upstream_lexicon.py`（`--check-only` 有更新返回 2、已最新返回 0）。
+- 词典来源：白霜拼音 `gaboolic/rime-frost`（上游提交 `bd804bd6bc95c02b3b3dcc6e2018725841f13992`，2026-12-27）核心表（8105/base/ext/others）与 21 个领域细胞词库正权重词条，叠加项目原创 TSV 词表；基线库 `tools/lexicon/sources/base-rime-frost-bd804bd.db.gz` 内嵌 `hotword_batches`（31 个批次共 275 条「知乎热榜缺词」weight=0 热词）与 `hotword_qwen_signals`（Qwen 通用四源 zhwiki/zhwiktionary/moegirl/web_slang 对每条热词的多源信号），构建期自动识别并按保守权重分配/同音保护；Qwen 侧使用 rime-qwen-freq v0.4.1 资产，通过 `tools/lexicon/build_qwen_pipeline.py` 统一可重跑 v8~v12 补充/校准（v12 67 条），`check_qwen_calibration.py` 做指纹/可选重算门禁。当前 `DICT_VERSION` 2.4.34，完整词库 415,071 条（v2.4.34 新增 32 条姓氏/地名读音与称呼词，同键 Top1 仅 9 处调整、其中高权重首选 1 处（`zeng` 增→曾），姓氏/地名/未打完韵母评测集 23/23 进 Top8；v2.4.33 将「等急了」补入日常口语并提升权重，`deng'ji'le` 全拼首选改为「等急了」，`deng'ji'l` 混合末声母输入同时给出 等急了/登记了/登机了；v2.4.32 新增 167 条聊天口语与常用词；v2.4.30/2.4.31 已补入口语与「嗯嗯 / 嗯呢 / 嗯呐」）；版本/指纹/清单由 `tools/lexicon/DICT_VERSION` → `tools/generate_dict_manifest.py` 单一真源生成；上游更新执行 `python3 tools/update_upstream_lexicon.py`（`--check-only` 有更新返回 2、已最新返回 0）。
 - 整句模型：`msime-bigram.bin` + `msime-trigram.bin`（各 6,000,016 B，中文维基词序列统计，CC BY-SA 4.0）；缺失时引擎自动降级。上下文二级特征 `msime-contextlm.bin`（921,440 B，v0.9.222 起纯 CLM1 字符 bigram，已移除 WFQ1 维基词频先验，中文维基语料 CC BY-SA 4.0）。
 - octagram 搭配模型（v0.9.186）：`qwen14b-zh-hans.gram`（11,935,788 B，SHA-256 `386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d`，Rime octagram Darts 只读 mmap，MIT，许可文本 `licenses/rime-qwen-freq-MIT.txt`）；默认作为 `SentenceAssociationOptions.collocation_model` 注入整句词格，不引入运行时大模型，文件缺失或 `MILANIME_NO_GRAM=1` 自动回退。
 - 整句重排：`sentence-model.safetensors`（4,486,280 B，4.5 MiB，后台异步评分 + 结果记忆化缓存）；`msime-rerank.bin`（36,944 B，VOCAB=1024 / D32 / 1 层 / 2 头，int8 mmap + 前缀 KV 缓存）默认开启（设置页可关闭）。
@@ -135,6 +135,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.237 | 拼音/词库第一批：新增 `surname_place_calibration_v1.tsv` 精确落位机制（`exact-*` 来源不参与 wordfreq 求值），补充多音姓氏单字读音、复姓/称呼与易错地名；`polyphone_overrides.tsv` 增补词级读音；`DICT_VERSION` 2.4.34（415,040→415,071，新增 32 / 删除 1 个错误旧键，同键 Top1 变更 9、高权重首选改写 1（`zeng` 增→曾））；新增 `eval/zh_surname_place_v1.tsv`（Top8 23/23）与 Python 词库回归测试；无新增权限/依赖 |
 | v0.9.236 | 按键按下不再叠灰色按压底色，只保留 140ms 短涟漪；同步更新 `KeyPressAnimationPolicy` 与单测；`DICT_VERSION` 仍 2.4.33，无新增权限/依赖 |
 | v0.9.235 | 修复 CI 门禁：三个无返回值输入方案 JNI 入口（`schemeReset`/`schemeExternalCommit`/`schemeCursorMoved`）统一走 `EnvUnowned.with_env(...).resolve::<ThrowRuntimeExAndDefault>()`，JNI 依赖来源校验 28/28 通过；纯壳层对齐，无功能/词库/权限/依赖变化 |
 | v0.9.234 | 引擎方案化、宿主薄壳化：新增 Rust `scheme.rs` 输入方案状态机（`schemeKey/schemeReset/schemeExternalCommit/schemeCursorMoved` JNI），全拼按键路由/标点映射/空格转换/重复标点/成对补全跨过/双击空格从 Kotlin 迁入 Rust（16 项 Rust 单测），Kotlin 只执行返回命令；移除本地工具面板、工具栏工具按钮、日期/拆字 JNI/文本编辑，恢复三按钮工具栏；修复 `ClipboardPanel` `searchKeyButtons` 在 `init` 后初始化导致的剪贴板打不开 NPE；新增 JUnit 源码回归；`DICT_VERSION` 仍 2.4.33，无新增权限/依赖 |

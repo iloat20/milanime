@@ -1,0 +1,25 @@
+# 姓氏/地名读音与未打完韵母回归集（v0.9.237，项目原创）
+# category	preedit	expected
+surname	zeng	曾
+surname	shan	单
+surname	xie	解
+surname	ou	区
+surname	zha	查
+surname	qiu	仇
+surname	miao	缪
+surname	qin	覃
+surname	yue	乐
+surname	tong	仝
+surname	da	笪
+surname	yuchi	尉迟
+surname	zengzong	曾总
+surname	zengxiansheng	曾先生
+surname	ouxiansheng	区先生
+place	panyu	番禺
+place	shanxian	单县
+place	yueqing	乐清
+place	hongtong	洪洞
+place	kuaiji	会稽
+partialf	zho	中
+partialf	zhon	中
+partialf	nih	你好

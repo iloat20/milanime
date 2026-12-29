@@ -27,14 +27,23 @@ class QualityGatesTest(unittest.TestCase):
         cls.td.cleanup()
 
     def test_clean_runtime_db_has_no_traditional_or_duplicates(self):
-        r = load(AUDIT, "audit_gate").audit(self.db, str(ROOT / "tools/lexicon/level1_3500.tsv"))
+        mod = load(AUDIT, "audit_gate")
+        level1_path = str(ROOT / "tools/lexicon/level1_3500.tsv")
+        r = mod.audit(self.db, level1_path)
         self.assertEqual(r["contains_traditional"], 0)
         self.assertEqual(r["trad_simp_duplicate_groups"], 0)
         self.assertEqual(r["non_basic_han_entries"], 0)
         self.assertEqual(r["ext_entries"], 0)
-        self.assertEqual(r["single_outside_level1"], 0)
+        # 少数非一级字仅允许来自项目审定的姓氏精确落位表，禁止其他生僻单字进入。
+        level1 = mod.load_level1_chars(level1_path)
+        outside = {
+            row.value
+            for row in mod.iter_rows(self.db)
+            if len(row.value) == 1 and row.table.startswith("tbl_1_") and row.value not in level1
+        }
+        self.assertEqual(outside, {"笪", "缪", "俟", "覃", "仝"})
+        self.assertLessEqual(r["single_keys_with_non_l1_top8"], 6)
         self.assertEqual(r["single_keys_with_trad_top8"], 0)
-        self.assertEqual(r["single_keys_with_non_l1_top8"], 0)
 
     def test_quality_eval_meets_floor(self):
         mod = load(EVAL, "eval_gate")

@@ -1,0 +1,67 @@
+# 姓氏/地名易错读音精确落位表（项目原创整理，v0.9.237）
+# 列：词<TAB>全拼<TAB>权重<TAB>原因
+# exact- 来源按“精确值”写入，不参与 wordfreq 求值；保证罕见姓氏单字读音、易错地名与
+# 姓氏称呼短语在对应读音下可被召回，同时不抢占同键高频常用词的首选。
+曾	zeng	2500	姓氏读音 zeng
+单	shan	2500	姓氏读音 shan
+解	xie	2000	姓氏读音 xie
+区	ou	1500	姓氏读音 ou
+查	zha	1500	姓氏读音 zha
+仇	qiu	1200	姓氏读音 qiu
+盖	ge	800	姓氏读音 ge
+乐	yue	2500	姓氏读音 yue
+朴	piao	1000	姓氏读音 piao
+朴	po	300	姓氏读音 po
+尉	yu	1000	姓氏读音 yu
+万	mo	800	姓氏读音 mo（万俟）
+俟	qi	500	复姓万俟读音 qi
+俟	si	300	俟单字读音 si
+缪	miao	1200	姓氏读音 miao
+缪	mou	500	姓氏读音 mou
+缪	miu	300	姓氏读音 miu
+覃	qin	3000	姓氏读音 qin
+覃	tan	500	姓氏读音 tan
+覃	yan	300	姓氏读音 yan
+仝	tong	2500	姓氏读音 tong
+缴	zhuo	500	姓氏读音 zhuo
+笪	da	500	姓氏读音 da
+曾先生	zeng'xian'sheng	600	姓氏称呼
+曾女士	zeng'nv'shi	400	姓氏称呼
+曾老师	zeng'lao'shi	500	姓氏称呼
+曾总	zeng'zong	300	姓氏称呼
+区先生	ou'xian'sheng	300	姓氏称呼
+区女士	ou'nv'shi	200	姓氏称呼
+单先生	shan'xian'sheng	300	姓氏称呼
+单女士	shan'nv'shi	200	姓氏称呼
+解先生	xie'xian'sheng	300	姓氏称呼
+解女士	xie'nv'shi	200	姓氏称呼
+查先生	zha'xian'sheng	200	姓氏称呼
+查女士	zha'nv'shi	150	姓氏称呼
+仇先生	qiu'xian'sheng	200	姓氏称呼
+仇女士	qiu'nv'shi	150	姓氏称呼
+缪先生	miao'xian'sheng	200	姓氏称呼
+缪女士	miao'nv'shi	150	姓氏称呼
+覃先生	qin'xian'sheng	200	姓氏称呼
+覃女士	qin'nv'shi	150	姓氏称呼
+朴先生	piao'xian'sheng	200	姓氏称呼
+朴女士	piao'nv'shi	150	姓氏称呼
+尉迟	yu'chi	400	复姓
+万俟	mo'qi	800	复姓
+尉迟恭	yu'chi'gong	200	人名
+单雄信	shan'xiong'xin	300	人名
+单县	shan'xian	300	易错地名
+歙县	she'xian	250	易错地名
+黟县	yi'xian	200	易错地名
+鄄城	juan'cheng	200	易错地名
+浚县	xun'xian	150	易错地名
+蔚县	yu'xian	250	易错地名
+乐清	yue'qing	400	易错地名
+乐亭	lao'ting	200	易错地名
+番禺	pan'yu	600	易错地名
+大埔	da'bu	250	易错地名
+犍为	qian'wei	200	易错地名
+尉氏	wei'shi	250	易错地名
+洪洞	hong'tong	300	易错地名
+解州	xie'zhou	300	易错地名
+繁峙	fan'shi	150	易错地名
+会稽	kuai'ji	500	易错地名
