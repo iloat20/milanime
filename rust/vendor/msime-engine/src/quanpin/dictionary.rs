@@ -111,7 +111,7 @@ pub const LATTICE_SPAN_CACHE_CAPACITY: usize = 64;
 /// 按切分缓存的词典原始行（`query_segments_keyed_flat`、单字母的 `query_initial`、`query_longer_phrases` 和模糊前缀的批量查询）每种的条数。`cache` 只有 128 条，九键一键的几十条切分会把它整个挤掉；这一层只存与查询方式无关的词典行，命中时与直接查库完全一样。
 pub const ROW_CACHE_CAPACITY: usize = 64;
 /// 按音节缓存的整句解码结果条数。九键每按一个数字要对二十条上下的切分各解一次整句，其中约三分之一是同一次刷新或上一个数字已经解过的音节串（同一条备选切分挂在好几条九键路径下）；一个长词打下来不同的音节串有两三百条。每条只存解码出的几条句子，内存很小。
-pub const SENTENCE_DECODE_CACHE_CAPACITY: usize = 48;
+pub const SENTENCE_DECODE_CACHE_CAPACITY: usize = 128;
 /// `RowCacheBatch` 一段读事务最长持续的时间。词典的忙等待上限 `BUSY_TIMEOUT` 是 250 ms，这一段要远小于它，别的连接提交时才不会因为一次长刷新等到超时。
 const ROW_CACHE_BATCH_SPAN: Duration = Duration::from_millis(20);
 /// A single-letter query returns at most this many rows until `expand_initial_candidates`.
@@ -123,6 +123,10 @@ pub const PERSONAL_SCORED_KEY_LIMIT: usize = 256;
 pub(crate) const UNLIMITED_ROWS: usize = i32::MAX as usize;
 /// The budget of fuzzy paths one `fuzzy_candidates` call may query, shared by every prefix length (QD:1691).
 const FUZZY_PATH_BUDGET: usize = 128;
+/// 随附词库最长词表为 tbl_7_*（7 个音节）；tbl_others_* 只有用户长词，随附词库为空。
+/// 长句输入（>7 音节）时逐键回查所有前缀会让候选查询随已输入音节数线性变慢，
+/// 而 >7 音节的前缀本来查不到任何随附词库行，直接跳过不改变候选语义。
+const MAX_DICTIONARY_SYLLABLES: usize = 7;
 const FUZZY_ROW_LIMIT: usize = 128;
 // k-best 纠错切分最多 9 条（合法全拼输入的纠错读法连主读法一起延后，见 `SeriesResolution::deferred_corrected_cuts`），再加上完整音节图最多 32 条。
 const ALTERNATIVE_SEGMENTATION_SEEN_CAPACITY: usize =
@@ -1391,12 +1395,16 @@ impl QuanpinDictionary {
         };
         let mut result = Vec::new();
         let mut budget = FUZZY_PATH_BUDGET;
+        let max_count = segments.len().min(MAX_DICTIONARY_SYLLABLES);
         let mut typed = segmentation;
-        for count in (1..=segments.len()).rev() {
+        for _ in 0..segments.len().saturating_sub(max_count) {
+            typed = typed.rsplit_once('\'').map_or("", |(prefix, _)| prefix);
+        }
+        for count in (1..=max_count).rev() {
             if budget <= 1 {
                 break;
             }
-            if count < segments.len() {
+            if count < max_count {
                 typed = typed.rsplit_once('\'').map_or("", |(prefix, _)| prefix);
             }
             let combinations = segments[count - 1].combinations;
@@ -2110,6 +2118,7 @@ impl QuanpinDictionary {
         result: &mut Vec<WordItem>,
     ) {
         if segments.len() < 3
+            || segments.len() > MAX_DICTIONARY_SYLLABLES
             || raw.contains('\'')
             || !has_only_complete_pinyin_segments(segments)
         {
@@ -2371,11 +2380,17 @@ impl QuanpinDictionary {
         let retain_prefix_sentence = Self::retains_complete_prefix_sentence(segments);
         let prefix_key = series_prefix_key(segmentation, segments);
         let mut partial_segmentation = prefix_key.as_ref();
+        let mut trimmed_count = segments.len();
         for count in (1..=segments.len()).rev() {
-            if count < segments.len() {
+            while trimmed_count > count {
                 partial_segmentation = partial_segmentation
                     .rsplit_once('\'')
                     .map_or("", |(prefix, _)| prefix);
+                trimmed_count -= 1;
+            }
+            // 完整输入始终处理（含长词/备用扩展）；更短的前缀只需回查到词库最长表。
+            if count < segments.len() && count > MAX_DICTIONARY_SYLLABLES {
+                continue;
             }
             let partial = &segments[..count];
             if count < segments.len() {
