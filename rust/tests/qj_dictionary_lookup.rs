@@ -273,7 +273,12 @@ fn real_qj_asset_loads_and_serves_core_queries() {
     let initials = qj.initial_prefix("n", 40);
     assert!(!initials.is_empty());
     assert!(initials.iter().all(|row| !row.key.contains('\'')));
+    assert_eq!(qj.precomputed_jp_len(), Some(qj.key_count()), "随包 .qj 应带离线 JPIX 简拼排序段");
+    assert_eq!(qj.precomputed_norm_len(), Some(qj.key_count()), "随包 .qj 应带离线 NSIX 归一排序段");
     assert!(qj.contains_single_char("你"));
+    assert!(qj.contains_single_char("好"));
+    assert!(!qj.contains_single_char(""));
+    assert!(!qj.contains_single_char("你好"));
     assert!(qj.find_weight("ni'hao", "你好").is_some());
 
     // 发布资产由 PinyinIndex 优先选中青简后端。

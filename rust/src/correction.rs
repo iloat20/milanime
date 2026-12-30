@@ -115,6 +115,22 @@ impl CorrectionIndex {
         Some(Self { inner: CorrectionIndexInner { qj, sorted: OnceLock::new() } })
     }
 
+    fn sorted_len(&self) -> usize {
+        if let Some(len) = self.inner.qj.precomputed_norm_len() {
+            len
+        } else {
+            self.sorted().len()
+        }
+    }
+
+    fn sorted_entry(&self, index: usize) -> u32 {
+        if let Some(entry) = self.inner.qj.precomputed_norm_entry(index) {
+            entry
+        } else {
+            self.sorted()[index]
+        }
+    }
+
     fn sorted(&self) -> &[u32] {
         self.inner.sorted.get_or_init(|| {
             let mut entries: Vec<u32> = (0..self.inner.qj.key_count() as u32).collect();
@@ -142,11 +158,10 @@ impl CorrectionIndex {
     }
 
     fn lower_bound(&self, lo: usize, hi: usize, probe: &[u8]) -> usize {
-        let sorted = self.sorted();
         let (mut lo, mut hi) = (lo, hi);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            if self.cmp_norm_probe(sorted[mid], probe) == Ordering::Less {
+            if self.cmp_norm_probe(self.sorted_entry(mid), probe) == Ordering::Less {
                 lo = mid + 1;
             } else {
                 hi = mid;
@@ -172,7 +187,7 @@ impl CorrectionIndex {
         probe.extend_from_slice(suffix);
         let start = self.lower_bound(lo, hi, &probe);
         if start >= hi { return None; }
-        let entry = self.sorted()[start];
+        let entry = self.sorted_entry(start);
         if !self.norm_starts_with(entry, &probe) { return None; }
         let mut upper = probe;
         upper.push(b'{');
@@ -182,11 +197,11 @@ impl CorrectionIndex {
 
     fn exact_entries(&self, lo: usize, hi: usize, prefix: &str) -> Vec<u32> {
         let start = self.lower_bound(lo, hi, prefix.as_bytes());
-        let sorted = self.sorted();
+        let total = self.sorted_len();
         let mut out = Vec::new();
         let mut idx = start;
-        while idx < hi {
-            let entry = sorted[idx];
+        while idx < hi && idx < total {
+            let entry = self.sorted_entry(idx);
             if self.inner.qj.key_at(entry as usize).bytes().filter(|&b| b != b' ').count() != prefix.len() {
                 break;
             }
@@ -252,8 +267,7 @@ impl CorrectionIndex {
             fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
         }
 
-        let sorted = self.sorted();
-        let total = sorted.len();
+        let total = self.sorted_len();
         let mut heap = BinaryHeap::new();
         let mut visited: HashMap<(String, usize), u32> = HashMap::new();
         let mut seq = 0u64;
@@ -441,12 +455,12 @@ impl CorrectionIndex {
     }
 
     fn exact_entries_global(&self, normalized: &str) -> Vec<u32> {
-        let sorted = self.sorted();
-        let start = self.lower_bound(0, sorted.len(), normalized.as_bytes());
+        let total = self.sorted_len();
+        let start = self.lower_bound(0, total, normalized.as_bytes());
         let mut out = Vec::new();
         let mut idx = start;
-        while idx < sorted.len() {
-            let entry = sorted[idx];
+        while idx < total {
+            let entry = self.sorted_entry(idx);
             if self.inner.qj.key_at(entry as usize).bytes().filter(|&b| b != b' ').count() != normalized.len() {
                 break;
             }

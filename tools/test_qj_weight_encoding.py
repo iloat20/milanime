@@ -47,6 +47,25 @@ class QjWeightEncodingTests(unittest.TestCase):
             freqs = [struct.unpack_from("<IIHH", data, slot_off + i * 12)[1] for i in range(2)]
             self.assertEqual(freqs, [encode_log_weight(1000), encode_log_weight(1)])
 
+    def test_build_qj_emits_offline_derived_sections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "derived.qj"
+            build_qj([("ni", "你", 900), ("ni'hao", "你好", 1000)], str(out), {})
+            data = out.read_bytes()
+            _magic, _version, _kind, section_count, _reserved = QJ_HEADER.unpack_from(data, 0)
+            sections = {}
+            for i in range(section_count):
+                tag, _r, off, length = struct.unpack_from("<4sIQQ", data, 32 + i * 24)
+                sections[tag] = data[off:off + length]
+            self.assertEqual(section_count, 8)
+            self.assertEqual(len(sections[b"JPIX"]), 2 * 4)
+            self.assertEqual(len(sections[b"NSIX"]), 2 * 4)
+            hans = struct.unpack("<I", sections[b"HANS"])
+            self.assertEqual(hans, (ord("你"),))
+            # 去空格归一排序：ni < nihao。
+            nsix = struct.unpack("<2I", sections[b"NSIX"])
+            self.assertEqual(nsix, (0, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

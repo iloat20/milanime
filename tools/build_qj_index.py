@@ -15,6 +15,9 @@
           key_len u16, reserved u16
     SLOT  Slot 12B: text_start u32, frequency u32, text_len u16, tones u16
           同键内按 frequency 降序、文本升序，稳定可复现。
+    JPIX  可选派生索引：键下标 u32 数组，按「音节首字母压缩码」升序（简拼精确直查）
+    NSIX  可选派生索引：键下标 u32 数组，按「去空格规范拼音」升序（统一纠错解码）
+    HANS  可选派生索引：词库出现的单字 Unicode 码点 u32 数组，升序去重（单字存在性判断）
 本脚本只做离线转换与校验，不改动许可证与词源；旧 IDXM 仅作为输入，不再随 APK 发布。
 """
 
@@ -91,6 +94,45 @@ def toml_string(text: str) -> str:
     return json.dumps(text, ensure_ascii=False)
 
 
+def pack_jp_key(space_key: str) -> int:
+    """与 Rust qj_index::pack_jp_code 完全一致：每个音节首字母 5 bit，最多 12 个音节，左对齐。"""
+    packed = 0
+    pos = 0
+    for syllable in space_key.split(" "):
+        if not syllable:
+            continue
+        byte = ord(syllable[0])
+        value = byte - 96 if 97 <= byte <= 122 else 0
+        packed |= value << (55 - 5 * pos)
+        pos += 1
+        if pos >= 12:
+            break
+    return packed
+
+
+def derived_sections(sorted_keys: list[str], grouped: dict[str, list[tuple[str, int]]]) -> list[tuple[bytes, bytes]]:
+    key_count = len(sorted_keys)
+    jp_order = sorted(range(key_count), key=lambda i: (pack_jp_key(sorted_keys[i]), i))
+    norm_order = sorted(
+        range(key_count),
+        key=lambda i: (sorted_keys[i].replace(" ", "").encode("utf-8"), i),
+    )
+    single_chars = {
+        ord(value)
+        for space_key, entries in grouped.items()
+        if " " not in space_key
+        for value, _weight in entries
+        if len(value) == 1
+    }
+    def u32_blob(values) -> bytes:
+        return struct.pack(f"<{len(values)}I", *values) if values else b""
+    return [
+        (b"JPIX", u32_blob(jp_order)),
+        (b"NSIX", u32_blob(norm_order)),
+        (b"HANS", u32_blob(sorted(single_chars))),
+    ]
+
+
 def build_qj(rows, out_path: str, meta: dict) -> dict:
     # 1) 规范键：把 IDXM 的 `'` 分隔改成 `.qj` 的空格分隔音节键。
     grouped: dict[str, list[tuple[str, int]]] = defaultdict(list)
@@ -158,6 +200,7 @@ def build_qj(rows, out_path: str, meta: dict) -> dict:
         (b"INDX", bytes(indx)),
         (b"SLOT", bytes(slot)),
     ]
+    sections.extend(derived_sections(sorted_keys, grouped))
     header_size = QJ_HEADER.size
     table_size = len(sections) * QJ_SECTION_ENTRY.size
     offset = header_size + table_size
@@ -186,6 +229,9 @@ def build_qj(rows, out_path: str, meta: dict) -> dict:
         "keys_bytes": len(keys_blob),
         "indx_bytes": len(indx),
         "slot_bytes": len(slot),
+        "jpix_bytes": len(sections[5][1]),
+        "nsix_bytes": len(sections[6][1]),
+        "hans_bytes": len(sections[7][1]),
         "file_bytes": offset,
     }
 

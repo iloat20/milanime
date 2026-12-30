@@ -34,6 +34,9 @@ const KEYS_TAG: [u8; 4] = *b"KEYS";
 const INDEX_TAG: [u8; 4] = *b"INDX";
 const SLOT_TAG: [u8; 4] = *b"SLOT";
 const META_TAG: [u8; 4] = *b"META";
+const JPIX_TAG: [u8; 4] = *b"JPIX";
+const NSIX_TAG: [u8; 4] = *b"NSIX";
+const HANS_TAG: [u8; 4] = *b"HANS";
 
 /// 一个音节位置上的查询写法：完整音节或前缀（声母/未打完音节）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +117,12 @@ pub struct QjIndex {
     key_count: usize,
     slot_count: usize,
     single_char_values: OnceLock<HashSet<String>>,
+    /// 离线预计算的简拼排序键下标（`JPIX` 段，按音节首字母码升序）；旧词库缺失时回退分桶惰性构建。
+    jp_sorted: Option<Section>,
+    /// 离线预计算的去空格规范拼音排序键下标（`NSIX` 段，供统一纠错解码二分）。
+    norm_sorted: Option<Section>,
+    /// 离线预计算的词库单字码点表（`HANS` 段，升序 u32）；旧词库缺失时回退懒扫描集合。
+    single_chars: Option<Section>,
     /// 按首个声母字母分桶的简拼索引（键已按拼音升序，同首字母词条天然连续）；
     /// 每个桶在该首字母首次被查询时单独构建，避免首次简拼直查为全库 40 万词条排序。
     jp_buckets: [OnceLock<Vec<(u64, u32)>>; 26],
@@ -270,6 +279,9 @@ impl QjIndex {
         let mut keys: Option<Section> = None;
         let mut index: Option<Section> = None;
         let mut slots: Option<Section> = None;
+        let mut jp_sorted: Option<Section> = None;
+        let mut norm_sorted: Option<Section> = None;
+        let mut single_chars: Option<Section> = None;
         for i in 0..section_count {
             let base = HEADER_SIZE + i * SECTION_ENTRY_SIZE;
             let tag: [u8; 4] = map[base..base + 4].try_into().ok()?;
@@ -287,6 +299,9 @@ impl QjIndex {
                 KEYS_TAG => keys = Some(section),
                 INDEX_TAG => index = Some(section),
                 SLOT_TAG => slots = Some(section),
+                JPIX_TAG => jp_sorted = Some(section),
+                NSIX_TAG => norm_sorted = Some(section),
+                HANS_TAG => single_chars = Some(section),
                 _ => {}
             }
         }
@@ -301,6 +316,10 @@ impl QjIndex {
         }
         let key_count = index.len / KEY_INDEX_SIZE;
         let slot_count = slots.len / SLOT_SIZE;
+        // 可选派生索引段长度必须与键数一致，否则视为缺失并回退旧惰性构建（兼容旧词库与单测夹具）。
+        let jp_sorted = jp_sorted.filter(|s| s.len == key_count * 4);
+        let norm_sorted = norm_sorted.filter(|s| s.len == key_count * 4);
+        let single_chars = single_chars.filter(|s| s.len % 4 == 0);
         // 不逐键扫描校验升序：`.qj` 由离线构建脚本产出并校验，加载阶段只做段表边界/长度
         // 检查，避免冷启动触碰全部键页（与旧 IDXM 后端同一取舍）。
         Some(QjIndex {
@@ -312,6 +331,9 @@ impl QjIndex {
             key_count,
             slot_count,
             single_char_values: OnceLock::new(),
+            jp_sorted,
+            norm_sorted,
+            single_chars,
             jp_buckets: std::array::from_fn(|_| OnceLock::new()),
         })
     }
@@ -489,22 +511,72 @@ impl QjIndex {
             return Vec::new();
         }
         let probe = pack_jp_query_code(code.as_bytes());
-        let entries = self.jp_bucket(code.as_bytes()[0]);
-        let lo = entries.partition_point(|&(packed, _)| packed < probe);
         let mut matched: Vec<u32> = Vec::new();
-        for &(packed, entry) in &entries[lo..] {
-            if packed != probe {
-                break;
+        if let Some(section) = self.jp_sorted {
+            let count = section.len / 4;
+            let mut lo = 0usize;
+            let mut hi = count;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let entry = self.read_u32(section.offset + mid * 4);
+                if (entry as usize) >= self.key_count {
+                    break;
+                }
+                if pack_jp_code(self.entry_key_bytes(entry as usize)) < probe {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
             }
-            matched.push(entry);
+            let mut idx = lo;
+            while idx < count {
+                let entry = self.read_u32(section.offset + idx * 4);
+                if (entry as usize) >= self.key_count
+                    || pack_jp_code(self.entry_key_bytes(entry as usize)) != probe
+                {
+                    break;
+                }
+                matched.push(entry);
+                idx += 1;
+            }
+        } else {
+            let entries = self.jp_bucket(code.as_bytes()[0]);
+            let lo = entries.partition_point(|&(packed, _)| packed < probe);
+            for &(packed, entry) in &entries[lo..] {
+                if packed != probe {
+                    break;
+                }
+                matched.push(entry);
+            }
         }
         // 同码词条按词条原始顺序（键序）输出，与原遍历顺序保持稳定一致。
         matched.sort_unstable();
         let mut out = Vec::new();
         for entry in matched {
-            self.emit_row(entry as usize, &mut out);
+            if (entry as usize) < self.key_count {
+                self.emit_row(entry as usize, &mut out);
+            }
         }
         out
+    }
+
+    /// 预计算 `JPIX` 段的条目数；无该段返回 None（调用方回退分桶惰性构建）。
+    pub fn precomputed_jp_len(&self) -> Option<usize> {
+        self.jp_sorted.map(|section| section.len / 4)
+    }
+
+    /// 预计算 `NSIX` 段的条目数；无该段返回 None（调用方回退首次懒排序）。
+    pub fn precomputed_norm_len(&self) -> Option<usize> {
+        self.norm_sorted.map(|section| section.len / 4)
+    }
+
+    /// 读取预计算 `NSIX` 段的第 `index` 个词条下标。
+    pub fn precomputed_norm_entry(&self, index: usize) -> Option<u32> {
+        let section = self.norm_sorted?;
+        if index >= section.len / 4 {
+            return None;
+        }
+        Some(self.read_u32(section.offset + index * 4))
     }
 
     /// 词条键按升序排列，首字节（首音节首字母）相同的词条在文件里连续。
@@ -649,7 +721,30 @@ impl QjIndex {
     }
 
     pub fn contains_single_char(&self, han: &str) -> bool {
-        !han.is_empty() && self.single_char_values().contains(han)
+        if han.is_empty() {
+            return false;
+        }
+        if let Some(section) = self.single_chars {
+            let mut chars = han.chars();
+            let Some(ch) = chars.next() else { return false };
+            if chars.next().is_some() {
+                return false;
+            }
+            let target = ch as u32;
+            let count = section.len / 4;
+            let mut lo = 0usize;
+            let mut hi = count;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if self.read_u32(section.offset + mid * 4) < target {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            return lo < count && self.read_u32(section.offset + lo * 4) == target;
+        }
+        self.single_char_values().contains(han)
     }
 
     pub fn find_weight(&self, key: &str, value: &str) -> Option<i64> {
