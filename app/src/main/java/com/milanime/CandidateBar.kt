@@ -321,10 +321,10 @@ class CandidateBar(context: Context) : View(context) {
     private val colorBg = KeyboardPalette.DARK_PLATTER
     private val colorText = KeyboardPalette.DARK_CANDIDATE_TEXT
     private val colorPreedit = KeyboardPalette.DARK_CANDIDATE_TEXT
-    private val colorAccent = KeyboardPalette.SYSTEM_ACTION_BLUE
+    private val colorAccent = KeyboardPalette.DARK_ACTION_BLUE
     private val colorDivider = KeyboardPalette.DARK_DIVIDER
     private val colorChevron = ToolbarIconTone.DARK_CHEVRON_ARGB
-    private val colorChip = KeyboardPalette.DARK_KEY_FILL
+    private val colorChip = KeyboardPalette.DARK_PREDICTION_CAPSULE
 
     // 液态玻璃：首选胶囊与展开网格也是透明玻璃体 + 1dp 亮边，面板底色由 ImeService 的容器画
     // 浅色液态玻璃配色：深色文字直接画在半透明面板上，强调色用更深的蓝保证对比度
@@ -383,7 +383,7 @@ class CandidateBar(context: Context) : View(context) {
 
     // 空闲态工具栏图标：与键盘同一套线稿风格，画在候选栏里，打字时自动隐藏
     private val toolShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val toolBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2A2A2A.toInt() }
+    private val toolBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = KeyboardPalette.DARK_KEY_FUNCTION }
     private val toolBgPressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3E3E3E.toInt() }
     private val toolStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -509,7 +509,7 @@ class CandidateBar(context: Context) : View(context) {
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
         dividerPaint.color = if (on) KeyboardPalette.LIGHT_DIVIDER else colorDivider
         pressPaint.color = if (on) 0x18000000 else 0x1FFFFFFF
-        toolBgPaint.color = if (on) KeyboardPalette.LIGHT_PREDICTION_CAPSULE else KeyboardPalette.DARK_KEY_FILL
+        toolBgPaint.color = if (on) KeyboardPalette.LIGHT_PREDICTION_CAPSULE else KeyboardPalette.DARK_KEY_FUNCTION
         toolBgPressPaint.color = if (on) KeyboardPalette.LIGHT_KEY_PRESSED else KeyboardPalette.DARK_KEY_PRESSED
         // v0.9.100：工具栏图标改用柔和半透明炭灰/柔白，降低对比与“实”感（背景/毛玻璃/几何不变）
         toolStrokePaint.color = if (on) ToolbarIconTone.GLASS_STROKE_ARGB else ToolbarIconTone.DARK_STROKE_ARGB

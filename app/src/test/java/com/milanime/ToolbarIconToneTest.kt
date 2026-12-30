@@ -14,21 +14,19 @@ class ToolbarIconToneTest {
         assertEquals(0xFF000000.toInt(), ToolbarIconTone.GLASS_PRESSED_ARGB)
         assertEquals(0xFF151515.toInt(), ToolbarIconTone.GLASS_CHEVRON_ARGB)
         assertEquals(0xFF000000.toInt(), ToolbarIconTone.GLASS_CHEVRON_PRESSED_ARGB)
-        // 深色保持 v0.9.100 的柔白 60% 图标与 65% 箭头
+        // v0.9.248 深色按暗色截图校准：#3A3C3D 圆钮上用高对比近白图标与箭头
         val darkAlpha = ToolbarIconTone.alpha(ToolbarIconTone.DARK_STROKE_ARGB)
         val chevDarkA = ToolbarIconTone.alpha(ToolbarIconTone.DARK_CHEVRON_ARGB)
-        assertTrue("深色工具图标应明显变虚 alpha=$darkAlpha", darkAlpha in 135..175)
-        assertTrue("深色工具图标 alpha < 0xCC", darkAlpha < 0xCC)
-        assertTrue("深色箭头更虚 alpha=$chevDarkA", chevDarkA in 140..190)
-        assertTrue(chevDarkA < 0xE0)
+        assertTrue("深色工具图标应接近实白 alpha=$darkAlpha", darkAlpha in 220..245)
+        assertTrue("深色箭头接近实白 alpha=$chevDarkA", chevDarkA in 220..245)
         val lightContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.GLASS_STROKE_ARGB, 0xFFF8F8F8.toInt())
-        val darkContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.DARK_STROKE_ARGB, 0xFF2A2A2A.toInt())
+        val darkContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.DARK_STROKE_ARGB, 0xFF3A3C3D.toInt())
         val lightChevContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.GLASS_CHEVRON_ARGB, 0xFFF8F8F8.toInt())
-        val darkChevContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.DARK_CHEVRON_ARGB, 0xFF050505.toInt())
+        val darkChevContrast = ToolbarIconTone.contrastOver(ToolbarIconTone.DARK_CHEVRON_ARGB, 0xFF3A3C3D.toInt())
         assertTrue("白天工具对比 $lightContrast", lightContrast >= 15.0)
-        assertTrue("深色工具对比 $darkContrast", darkContrast >= 4.5 && darkContrast < 7.0)
+        assertTrue("深色工具对比 $darkContrast", darkContrast >= 7.0 && darkContrast < 12.0)
         assertTrue("白天箭头对比 $lightChevContrast", lightChevContrast >= 15.0)
-        assertTrue("深色箭头对比 $darkChevContrast", darkChevContrast >= 4.5 && darkChevContrast < 9.0)
+        assertTrue("深色箭头对比 $darkChevContrast", darkChevContrast >= 7.0 && darkChevContrast < 12.0)
         // 线宽保持不变
         assertTrue(ToolbarIconTone.GLASS_TOOL_STROKE_DP <= 1.85f)
         assertTrue(ToolbarIconTone.DARK_TOOL_STROKE_DP <= 1.5f)
@@ -60,7 +58,7 @@ class ToolbarIconToneTest {
         // 玻璃圆钮背景/几何不动
         assertTrue(src.contains("toolRadius = 15.7f"))
         assertTrue(src.contains("toolSize = 31.4f"))
-        assertTrue(src.contains("toolBgPaint.color = if (on) KeyboardPalette.LIGHT_PREDICTION_CAPSULE else KeyboardPalette.DARK_KEY_FILL"))
+        assertTrue(src.contains("toolBgPaint.color = if (on) KeyboardPalette.LIGHT_PREDICTION_CAPSULE else KeyboardPalette.DARK_KEY_FUNCTION"))
         assertTrue(src.contains("toolBgPressPaint.color = if (on) KeyboardPalette.LIGHT_KEY_PRESSED else KeyboardPalette.DARK_KEY_PRESSED"))
         // 圆钮阴影仍在、仍只在玻璃且未按压时绘制
         assertTrue(src.contains("BlurMaskFilter(2.4f * density, BlurMaskFilter.Blur.NORMAL)"))

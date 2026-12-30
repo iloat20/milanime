@@ -8,14 +8,17 @@ import java.io.File
 /** iOS 27 系统键盘实测色号落地：深/浅色面板、键帽、候选文字、分隔线、胶囊与系统蓝。 */
 class Ios27KeyboardPaletteTest {
     @Test fun measuredDarkAndLightColorsMatchSpec() {
-        assertEquals(0xFF060606.toInt(), KeyboardPalette.DARK_PLATTER)
-        assertEquals(0xFF2B2B2B.toInt(), KeyboardPalette.DARK_KEY_FILL)
-        assertEquals(0xFF3C3C3C.toInt(), KeyboardPalette.DARK_KEY_PRESSED)
-        assertEquals(0xFFEEEEEE.toInt(), KeyboardPalette.DARK_CANDIDATE_TEXT)
-        assertEquals(0xFF2B2B2B.toInt(), KeyboardPalette.DARK_DIVIDER)
-        assertEquals(0xFF3A3A3D.toInt(), KeyboardPalette.DARK_PREDICTION_CAPSULE)
+        // v0.9.248 深色模式按用户暗色截图实测校准：深灰底板 / 浅灰字母键 / 深灰功能键 / 蓝色动作键
+        assertEquals(0xFF2C2E2F.toInt(), KeyboardPalette.DARK_PLATTER)
+        assertEquals(0xFF5C5E5F.toInt(), KeyboardPalette.DARK_KEY_FILL)
+        assertEquals(0xFF3A3C3D.toInt(), KeyboardPalette.DARK_KEY_FUNCTION)
+        assertEquals(0xFF4A4C4E.toInt(), KeyboardPalette.DARK_KEY_PRESSED)
+        assertEquals(0xFFFFFFFF.toInt(), KeyboardPalette.DARK_CANDIDATE_TEXT)
+        assertEquals(0xFF4A4C4E.toInt(), KeyboardPalette.DARK_DIVIDER)
+        assertEquals(0xFF3A3C3D.toInt(), KeyboardPalette.DARK_PREDICTION_CAPSULE)
         assertEquals(0xFF3A3C3D.toInt(), KeyboardPalette.DARK_ACTION_DISABLED)
-        assertEquals(0xFF737576.toInt(), KeyboardPalette.DARK_ACTION_DISABLED_TEXT)
+        assertEquals(0xFF8A8C8D.toInt(), KeyboardPalette.DARK_ACTION_DISABLED_TEXT)
+        assertEquals(0xFF5789DA.toInt(), KeyboardPalette.DARK_ACTION_BLUE)
 
         // v0.9.157 白天键盘按用户参考图实测校准：中性白底、近白键帽、近黑主文字
         assertEquals(0xFFF8F8F8.toInt(), KeyboardPalette.LIGHT_PLATTER)
@@ -26,6 +29,7 @@ class Ios27KeyboardPaletteTest {
         assertEquals(0xFFFDFDFD.toInt(), KeyboardPalette.LIGHT_PREDICTION_CAPSULE)
 
         assertEquals(0xFF007AFF.toInt(), KeyboardPalette.SYSTEM_ACTION_BLUE)
+        assertTrue(File("src/main/java/com/milanime/KeyboardView.kt").readText().contains("KeyboardPalette.DARK_KEY_FUNCTION"))
     }
 
     @Test fun pressedKeyKeepsBaseFillWithoutGrayPressTint() {

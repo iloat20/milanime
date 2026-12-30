@@ -5,13 +5,13 @@ package com.milanime
  *
  * v0.9.100 曾把浅色图标压成 58% 炭灰；v0.9.157 按用户提供的白天键盘参考图改为
  * `#151515` 实色（参考图工具图标实测 #151515），与字母/候选文字主墨色一致；
- * 深色主题保持 60% 柔白 `#E8E8EC`，不改变深色外观。
+ * 深色主题（v0.9.248 按暗色截图校准）工具栏圆钮 #3A3C3D 上用高对比近白图标。
  */
 object ToolbarIconTone {
     /** 浅色玻璃工具栏图标：参考图实测 #151515 */
     const val GLASS_STROKE_ARGB: Int = 0xFF151515.toInt()
-    /** 深色主题工具栏图标：alpha 0x99=153/255=60% */
-    const val DARK_STROKE_ARGB: Int = 0x99E8E8EC.toInt()
+    /** 深色主题工具栏图标：近白（90% 白），保证在 #3A3C3D 圆钮上清晰 */
+    const val DARK_STROKE_ARGB: Int = 0xE6FFFFFF.toInt()
     /** 浅色玻璃工具栏按压态 */
     const val GLASS_PRESSED_ARGB: Int = 0xFF000000.toInt()
     /** 深色主题工具栏按压态 */
@@ -19,8 +19,8 @@ object ToolbarIconTone {
 
     /** 浅色候选展开/收起箭头：参考图实测 #151515 */
     const val GLASS_CHEVRON_ARGB: Int = 0xFF151515.toInt()
-    /** 深色候选展开/收起箭头：原 0xFFE7E7E7（100%）→ 0xA6E7E7EA（65%） */
-    const val DARK_CHEVRON_ARGB: Int = 0xA6E7E7EA.toInt()
+    /** 深色候选展开/收起箭头：近白（90% 白），与工具栏图标一致 */
+    const val DARK_CHEVRON_ARGB: Int = 0xE6FFFFFF.toInt()
     /** 浅色候选箭头按压态 */
     const val GLASS_CHEVRON_PRESSED_ARGB: Int = 0xFF000000.toInt()
     /** 深色候选箭头按压态 */

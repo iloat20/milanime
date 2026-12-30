@@ -262,7 +262,7 @@ class KeyboardView(context: Context) : View(context) {
     private val colorKeyGlass = (0xEB shl 24) or (KeyboardPalette.LIGHT_KEY_FILL and 0x00FFFFFF)        // 键帽基色（渐变在 drawGlassBody 内烘焙）
     private val colorKeyGlassFn = colorKeyGlass           // 与字母键同一材质
     private val colorKeyGlassSpace = colorKeyGlass        // 与字母键同一材质
-    private val colorAction = KeyboardPalette.SYSTEM_ACTION_BLUE   // 动作键（发送）蓝，取自参考截图
+    private val colorAction = KeyboardPalette.DARK_ACTION_BLUE   // 动作键（发送）蓝，深色截图实测 #5789DA
     private val colorActionGlass = (0xE0 shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)     // 动作键蓝玻璃（渐变在 drawGlassBody 内）
     private val colorKeyGlassSolid = (0xE3 shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)   // Shift 打开时蓝玻璃
     private val colorGlassText = KeyboardPalette.LIGHT_CANDIDATE_TEXT       // 玻璃上的主文字：纯中性近黑（参考图 #151515）
@@ -274,8 +274,8 @@ class KeyboardView(context: Context) : View(context) {
 
     /** true = 整块面板透明（窗口在做背景模糊），键帽用半透明版本 */
     private var glassMode = false
-    private val colorText = 0xFFEEEEEE.toInt()
-    private val colorSub = 0xFF7F7F7F.toInt()
+    private val colorText = KeyboardPalette.DARK_CANDIDATE_TEXT
+    private val colorSub = 0xFFB8BABC.toInt()
     private val colorOnKeyDark = 0xFF141414.toInt()
 
     // ---------- 画笔 ----------
@@ -1279,6 +1279,7 @@ class KeyboardView(context: Context) : View(context) {
                     !actionEnabled -> darkTint(KeyboardPalette.DARK_ACTION_DISABLED)
                     else -> darkTint(colorAction)
                 }
+                key.style == KeyStyle.FUNCTION -> darkTint(KeyboardPalette.DARK_KEY_FUNCTION)
                 else -> darkTint(colorKey)
             }
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
