@@ -1,0 +1,178 @@
+# 米兰键盘 v0.9.245 通用领域补词（项目原创整理；覆盖工程研发、AI、金融合规、健康出行与办公协作高频词）
+# 列：词 <TAB> 全拼 <TAB> 类别
+键值	jian zhi	现代领域词
+键值缓存	jian zhi huan cun	现代领域词
+分布式追踪	fen bu shi zhui zong	现代领域词
+慢请求	man qing qiu	现代领域词
+重排序	chong pai xu	现代领域词
+连接池	lian jie chi	现代领域词
+显存	xian cun	现代领域词
+梯度累积	ti du lei ji	现代领域词
+梯度下降	ti du xia jiang	现代领域词
+召回率	zhao hui lv	现代领域词
+准确率	zhun que lv	现代领域词
+推理延迟	tui li yan chi	现代领域词
+吞吐量	tun tu liang	现代领域词
+冒烟测试	mao yan ce shi	现代领域词
+回归测试	hui gui ce shi	现代领域词
+代码评审	dai ma ping shen	现代领域词
+灰度发布	hui du fa bu	现代领域词
+熔断降级	rong duan jiang ji	现代领域词
+限流	xian liu	现代领域词
+幂等	mi deng	现代领域词
+事务隔离	shi wu ge li	现代领域词
+索引优化	suo yin you hua	现代领域词
+查询优化	cha xun you hua	现代领域词
+缓存击穿	huan cun ji chuan	现代领域词
+缓存雪崩	huan cun xue beng	现代领域词
+消息队列	xiao xi dui lie	现代领域词
+分布式锁	fen bu shi suo	现代领域词
+微服务架构	wei fu wu jia gou	现代领域词
+容器编排	rong qi bian pai	现代领域词
+云原生	yun yuan sheng	现代领域词
+可观测性	ke guan ce xing	现代领域词
+链路追踪	lian lu zhui zong	现代领域词
+日志聚合	ri zhi ju he	现代领域词
+指标监控	zhi biao jian kong	现代领域词
+告警收敛	gao jing shou lian	现代领域词
+故障复盘	gu zhang fu pan	现代领域词
+应急预案	ying ji yu an	现代领域词
+数据脱敏	shu ju tuo min	现代领域词
+权限校验	quan xian jiao yan	现代领域词
+接口鉴权	jie kou jian quan	现代领域词
+密钥轮换	mi yao lun huan	现代领域词
+存量数据	cun liang shu ju	现代领域词
+增量同步	zeng liang tong bu	现代领域词
+全量同步	quan liang tong bu	现代领域词
+快照备份	kuai zhao bei fen	现代领域词
+灾备演练	zai bei yan lian	现代领域词
+单元测试	dan yuan ce shi	现代领域词
+集成测试	ji cheng ce shi	现代领域词
+端到端测试	duan dao duan ce shi	现代领域词
+压力测试	ya li ce shi	现代领域词
+性能剖析	xing neng pou xi	现代领域词
+火焰图	huo yan tu	现代领域词
+内存泄漏	nei cun xie lou	现代领域词
+死锁检测	si suo jian ce	现代领域词
+线程安全	xian cheng an quan	现代领域词
+并发控制	bing fa kong zhi	现代领域词
+锁竞争	suo jing zheng	现代领域词
+垃圾回收	la ji hui shou	现代领域词
+零拷贝	ling kao bei	现代领域词
+向量化	xiang liang hua	现代领域词
+量化推理	liang hua tui li	现代领域词
+模型蒸馏	mo xing zheng liu	现代领域词
+提示词	ti shi ci	现代领域词
+词元	ci yuan	现代领域词
+上下文窗口	shang xia wen chuang kou	现代领域词
+向量检索	xiang liang jian suo	现代领域词
+语义检索	yu yi jian suo	现代领域词
+重排模型	zhong pai mo xing	现代领域词
+知识库	zhi shi ku	现代领域词
+智能体	zhi neng ti	现代领域词
+多模态	duo mo tai	现代领域词
+端侧推理	duan ce tui li	现代领域词
+边缘计算	bian yuan ji suan	现代领域词
+离线模型	li xian mo xing	现代领域词
+集群	ji qun	现代领域词
+合规审查	he gui shen cha	现代领域词
+征信报告	zheng xin bao gao	现代领域词
+择时风险	ze shi feng xian	现代领域词
+资产配置	zi chan pei zhi	现代领域词
+风险敞口	feng xian chang kou	现代领域词
+现金流	xian jin liu	现代领域词
+毛利率	mao li lv	现代领域词
+净利率	jing li lv	现代领域词
+营收增长	ying shou zeng zhang	现代领域词
+用户留存	yong hu liu cun	现代领域词
+转化率	zhuan hua lv	现代领域词
+复购率	fu gou lv	现代领域词
+客单价	ke dan jia	现代领域词
+供应链	gong ying lian	现代领域词
+库存周转	ku cun zhou zhuan	现代领域词
+履约时效	lv yue shi xiao	现代领域词
+售后工单	shou hou gong dan	现代领域词
+客户成功	ke hu cheng gong	现代领域词
+续费率	xu fei lv	现代领域词
+合同审批	he tong shen pi	现代领域词
+发票报销	fa piao bao xiao	现代领域词
+差旅报销	cha lv bao xiao	现代领域词
+预算编制	yu suan bian zhi	现代领域词
+成本核算	cheng ben he suan	现代领域词
+财务对账	cai wu dui zhang	现代领域词
+税务申报	shui wu shen bao	现代领域词
+审计报告	shen ji bao gao	现代领域词
+内控流程	nei kong liu cheng	现代领域词
+风控	feng kong	现代领域词
+防寒保暖	fang han bao nuan	现代领域词
+按时休息	an shi xiu xi	现代领域词
+用眼卫生	yong yan wei sheng	现代领域词
+户外活动	hu wai huo dong	现代领域词
+远眺放松	yuan tiao fang song	现代领域词
+作息规律	zuo xi gui lv	现代领域词
+均衡饮食	jun heng yin shi	现代领域词
+适量运动	shi liang yun dong	现代领域词
+慢病管理	man bing guan li	现代领域词
+体检报告	ti jian bao gao	现代领域词
+预约挂号	yu yue gua hao	现代领域词
+复诊提醒	fu zhen ti xing	现代领域词
+用药安全	yong yao an quan	现代领域词
+过敏原	guo min yuan	现代领域词
+疫苗接种	yi miao jie zhong	现代领域词
+血压监测	xue ya jian ce	现代领域词
+血糖控制	xue tang kong zhi	现代领域词
+康复训练	kang fu xun lian	现代领域词
+心理疏导	xin li shu dao	现代领域词
+睡眠质量	shui mian zhi liang	现代领域词
+出行安全	chu xing an quan	现代领域词
+值机柜台	zhi ji gui tai	现代领域词
+安检通道	an jian tong dao	现代领域词
+景点门票	jing dian men piao	现代领域词
+酒店入住	jiu dian ru zhu	现代领域词
+行程变更	xing cheng bian geng	现代领域词
+退改签	tui gai qian	现代领域词
+随身行李	sui shen xing li	现代领域词
+托运行李	tuo yun xing li	现代领域词
+打车软件	da che ruan jian	现代领域词
+地铁换乘	di tie huan cheng	现代领域词
+公交线路	gong jiao xian lu	现代领域词
+高速收费站	gao su shou fei zhan	现代领域词
+充电桩	chong dian zhuang	现代领域词
+停车缴费	ting che jiao fei	现代领域词
+会议纪要	hui yi ji yao	现代领域词
+待办事项	dai ban shi xiang	现代领域词
+项目排期	xiang mu pai qi	现代领域词
+里程碑	li cheng bei	现代领域词
+需求评审	xu qiu ping shen	现代领域词
+迭代计划	die dai ji hua	现代领域词
+复盘总结	fu pan zong jie	现代领域词
+汇报材料	hui bao cai liao	现代领域词
+演示文稿	yan shi wen gao	现代领域词
+数据看板	shu ju kan ban	现代领域词
+指标口径	zhi biao kou jing	现代领域词
+口径对齐	kou jing dui qi	现代领域词
+优先级	you xian ji	现代领域词
+依赖关系	yi lai guan xi	现代领域词
+交付验收	jiao fu yan shou	现代领域词
+上线清单	shang xian qing dan	现代领域词
+回滚方案	hui gun fang an	现代领域词
+发布窗口	fa bu chuang kou	现代领域词
+变更记录	bian geng ji lu	现代领域词
+代码示例	dai ma shi li	现代领域词
+使用示例	shi yong shi li	现代领域词
+配置项	pei zhi xiang	现代领域词
+配置文件	pei zhi wen jian	现代领域词
+环境变量	huan jing bian liang	现代领域词
+接口文档	jie kou wen dang	现代领域词
+版本管理	ban ben guan li	现代领域词
+分支管理	fen zhi guan li	现代领域词
+合并冲突	he bing chong tu	现代领域词
+持续集成	chi xu ji cheng	现代领域词
+自动部署	zi dong bu shu	现代领域词
+灰度流量	hui du liu liang	现代领域词
+线上问题	xian shang wen ti	现代领域词
+根因分析	gen yin fen xi	现代领域词
+性能瓶颈	xing neng ping jing	现代领域词
+架构设计	jia gou she ji	现代领域词
+技术方案	ji shu fang an	现代领域词
+评审意见	ping shen yi jian	现代领域词

@@ -341,3 +341,5 @@ fn poll_rescoring_debounces_and_stops_when_idle() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(&work);
 }
+
+

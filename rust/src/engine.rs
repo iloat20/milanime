@@ -845,6 +845,15 @@ pub fn init(dict_dir: &str) -> bool {
     let Ok(mut session) = Session::new(options) else {
         return false;
     };
+    // v0.9.245：整句 k-best 池从引擎默认 6 提高到 16。长句评测中金标准常排在第 7~9 条，
+    // 多解 10 条可把正解带进候选池，交给句模型/上下文重排裁决；可用环境变量覆盖（0=默认 6）。
+    let sentence_pool = std::env::var("MILANIME_SENTENCE_POOL")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(16);
+    if sentence_pool > 0 {
+        session.set_sentence_pool(sentence_pool);
+    }
     // 私有输入框启动/恢复时保持学习读取，仅静音写入；不重建会话、不清当前组字。
     session.set_learning_writes_enabled(learning);
     // v0.9.98：在引擎初始化（非按键/选词热路径）预热个人 ngram 连接与 next_words 只读连接。
@@ -3240,7 +3249,7 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 if !merged.iter().any(|x| *x == v) {
                     merged.push(v);
                 }
-                if merged.len() >= 8 { break; }
+                if merged.len() >= crate::correction::MAX_VARIANTS { break; }
             }
             generated_storage = merged.join(" ");
             &generated_storage
@@ -3255,7 +3264,14 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
         // （如 xing'q'k → xingqu 兴趣 / xingqi 星期），只保留单一最高分变体会把正确词吞掉；
         // 改为先按分数收录各变体首选词，再补最佳变体的其余候选。
         let mut variant_tops: Vec<(i64, String)> = Vec::new();
-        for variant in variants.split_whitespace().take(8) {
+        let hint_count = model_hint.split_whitespace().count();
+        let active_rules = host_correction_rules();
+        let mut best_one_edit_scores: Vec<(usize, i64)> = Vec::new();
+        for (variant_index, variant) in variants
+            .split_whitespace()
+            .take(crate::correction::MAX_VARIANTS)
+            .enumerate()
+        {
             if variant.len() < 2 || variant.len() > 24 || variant == original {
                 continue;
             }
@@ -3349,6 +3365,35 @@ fn probe_corrections_impl(provided_variants: &str, auto_generate: bool, model_hi
                 continue;
             }
             let is_collapsed = collapsed_original == Some(variant);
+            // 高频词表两处编辑候选（如 nihkao 也可能凑出 xinhao=信号）只在明显更强时
+            // 才能取代一处编辑候选（nihao=你好）；模型提示不受此限制。
+            let variant_distance = if variant_index >= hint_count {
+                crate::correction::edit_distance(&original, variant, active_rules)
+            } else {
+                0.0
+            };
+            let two_edit = variant_index >= hint_count && variant_distance > 1.05;
+            let best_for_len = best_one_edit_scores
+                .iter()
+                .find(|(len, _)| *len == target_len)
+                .map(|(_, score)| *score)
+                .unwrap_or(i64::MIN);
+            // 词典权重是对数域（ln freq * 1000）：两处编辑候选需比同词长的一处编辑候选
+            // 至少强 ln(3)≈1099 才允许抢占（nihao 比 尼尔 强 3260，可纠 niko；xinhao
+            // 比 nihao 仅强 883，不应抢走 nihkao 的一处删字修复）。
+            const TWO_EDIT_MIN_GAIN_Q: i64 = 1099;
+            let blocked_by_one_edit = two_edit
+                && best_for_len != i64::MIN
+                && score.saturating_sub(best_for_len) < TWO_EDIT_MIN_GAIN_Q;
+            if !two_edit && !blocked_by_one_edit {
+                match best_one_edit_scores.iter_mut().find(|(len, _)| *len == target_len) {
+                    Some((_, best)) => *best = (*best).max(score),
+                    None => best_one_edit_scores.push((target_len, score)),
+                }
+            }
+            if blocked_by_one_edit {
+                continue;
+            }
             variant_tops.push((score, top.word.to_string()));
             if score > best_score {
                 best_score = score;

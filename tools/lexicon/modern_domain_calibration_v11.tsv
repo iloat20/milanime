@@ -1,0 +1,27 @@
+# 米兰键盘 v0.9.245 领域高频词权重下限校准（项目原创，仅抬高下限，不降权）
+# 列：词<TAB>全拼<TAB>权重<TAB>原因
+键值	jian zhi	12000	工程常用词，高于同音「简直」15265 前先保证技术语境可见
+追踪	zhui zong	9000	工程/侦查常用义，补充「最终」之外的第二读法
+示例	shi li	6000	工程文档高频词
+征信	zheng xin	5000	金融合规高频词
+择时	ze shi	4500	金融投资常用词
+安检	an jian	6000	出行高频词
+景点	jing dian	8000	出行高频词
+每隔	mei ge	7000	常用时间量词
+防寒	fang han	4500	冬季健康高频词
+保暖	bao nuan	6000	冬季健康高频词
+重排序	chong pai xu	8000	搜索/推荐常用术语
+慢请求	man qing qiu	6000	工程性能常用术语
+显存	xian cun	6000	AI/图形工程术语
+梯度	ti du	6000	机器学习常用术语
+累积	lei ji	8000	常用书面词
+联调	lian tiao	6000	工程协作高频词
+部署	bu shu	6000	工程发布高频词
+键值缓存	jian zhi huan cun	14000	工程高频短语
+分布式追踪	fen bu shi zhui zong	14000	工程高频短语
+梯度累积	ti du lei ji	10000	机器学习术语
+征信报告	zheng xin bao gao	12000	金融合规短语
+择时风险	ze shi feng xian	10000	金融短语
+防寒保暖	fang han bao nuan	12000	健康短语
+安检通道	an jian tong dao	10000	出行短语
+景点门票	jing dian men piao	10000	出行短语

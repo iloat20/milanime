@@ -2,7 +2,7 @@
 # 列：前词<TAB>下一词<TAB>拼音<TAB>类别<TAB>priority（可选：pin 表示少量显式置顶；默认留空）
 # 搭配分不再手写：普通搭配由下一词在完整词库中的权重自动计算；pin 仅用于少量明确置顶。
 会议	纪要	ji yao	会议	pin
-会议	记录	ji lu	会议
+会议	记录	ji lu	会议	pin
 会议	召开	zhao kai	会议
 会议	要求	yao qiu	会议
 会议	讨论	tao lun	会议
@@ -511,3 +511,209 @@
 验证码	发送	fa song	补充搭配
 验证码	过期	guo qi	补充搭配
 验证码	手机号	shou ji hao	补充搭配
+
+# v0.9.245 口语高频对话联想补充（项目原创）
+对不起	打扰了	da rao le	对话联想
+对不起	让你久等	rang ni jiu deng	对话联想
+对不起	我迟到了	wo chi dao le	对话联想
+对不起	请原谅	qing yuan liang	对话联想
+对不起	不好意思	bu hao yi si	对话联想
+对不起	下次注意	xia ci zhu yi	对话联想
+对不起	不是故意的	bu shi gu yi de	对话联想
+对不起	让你失望了	rang ni shi wang le	对话联想
+对不起	我来晚了	wo lai wan le	对话联想
+对不起	别生气	bie sheng qi	对话联想
+对不起	给你添麻烦了	gei ni tian ma fan le	对话联想
+没关系	小事一桩	xiao shi yi zhuang	对话联想
+没关系	别客气	bie ke qi	对话联想
+没关系	不用放在心上	bu yong fang zai xin shang	对话联想
+没关系	下次注意	xia ci zhu yi	对话联想
+没关系	我能理解	wo neng li jie	对话联想
+没关系	我来帮你	wo lai bang ni	对话联想
+没关系	慢慢来	man man lai	对话联想
+没关系	别担心	bie dan xin	对话联想
+没关系	不用谢	bu yong xie	对话联想
+没关系	我不介意	wo bu jie yi	对话联想
+没关系	有我在	you wo zai	对话联想
+没关系	都是自己人	dou shi zi ji ren	对话联想
+恭喜	发财	fa cai	对话联想
+恭喜	你中奖了	ni zhong jiang le	对话联想
+恭喜	喜提	xi ti	对话联想
+恭喜	毕业	bi ye	对话联想
+恭喜	升职	sheng zhi	对话联想
+恭喜	新婚快乐	xin hun kuai le	对话联想
+恭喜	乔迁之喜	qiao qian zhi xi	对话联想
+恭喜	得偿所愿	de chang suo yuan	对话联想
+恭喜	金榜题名	jin bang ti ming	对话联想
+恭喜	大吉大利	da ji da li	对话联想
+恭喜	前途无量	qian tu wu liang	对话联想
+恭喜	再创佳绩	zai chuang jia ji	对话联想
+早上	好	hao	对话联想
+早上	起床	qi chuang	对话联想
+早上	吃什么	chi shen me	对话联想
+早上	出门	chu men	对话联想
+早上	见面	jian mian	对话联想
+早上	开会	kai hui	对话联想
+早上	打卡	da ka	对话联想
+早上	锻炼	duan lian	对话联想
+早上	起来	qi lai	对话联想
+早上	来得及	lai de ji	对话联想
+早上	堵车	du che	对话联想
+早上	天气怎么样	tian qi zen me yang	对话联想
+起床	困难	kun nan	对话联想
+起床	晚了	wan le	对话联想
+起床	洗漱	xi shu	对话联想
+起床	吃早饭	chi zao fan	对话联想
+起床	上班	shang ban	对话联想
+起床	上课	shang ke	对话联想
+起床	锻炼	duan lian	对话联想
+起床	赶时间	gan shi jian	对话联想
+起床	第一件事	di yi jian shi	对话联想
+起床	精神多了	jing shen duo le	对话联想
+顺利	通过	tong guo	对话联想
+顺利	毕业	bi ye	对话联想
+顺利	拿下	na xia	对话联想
+顺利	完成	wan cheng	对话联想
+顺利	交接	jiao jie	对话联想
+顺利	返航	fan hang	对话联想
+顺利	抵达	di da	对话联想
+顺利	落地	luo di	对话联想
+顺利	通关	tong guan	对话联想
+顺利	签单	qian dan	对话联想
+顺利	办完	ban wan	对话联想
+顺利	解决	jie jue	对话联想
+顺利	推进	tui jin	对话联想
+顺利	结束	jie shu	对话联想
+请问	一下	yi xia	对话联想
+请问	怎么走	zen me zou	对话联想
+请问	多少钱	duo shao qian	对话联想
+请问	几点	ji dian	对话联想
+请问	哪里有	na li you	对话联想
+请问	您贵姓	nin gui xing	对话联想
+请问	需要预约吗	xu yao yu yue ma	对话联想
+请问	可以开发票吗	ke yi kai fa piao ma	对话联想
+请问	这个怎么用	zhe ge zen me yong	对话联想
+请问	附近有吗	fu jin you ma	对话联想
+请问	是哪位	shi na wei	对话联想
+请问	怎么办理	zen me ban li	对话联想
+祝福	你们	ni men	对话联想
+祝福	你	ni	对话联想
+祝福	新人	xin ren	对话联想
+祝福	早日康复	zao ri kang fu	对话联想
+祝福	前程似锦	qian cheng shi jin	对话联想
+祝福	平安喜乐	ping an xi le	对话联想
+祝福	生日快乐	sheng ri kuai le	对话联想
+祝福	阖家幸福	he jia xing fu	对话联想
+祝福	身体健康	shen ti jian kang	对话联想
+祝福	万事如意	wan shi ru yi	对话联想
+祝福	幸福美满	xing fu mei man	对话联想
+祝福	越来越好	yue lai yue hao	对话联想
+晚上	见	jian	对话联想
+晚上	吃什么	chi shen me	对话联想
+晚上	有空吗	you kong ma	对话联想
+晚上	开会	kai hui	对话联想
+晚上	值班	zhi ban	对话联想
+晚上	早点休息	zao dian xiu xi	对话联想
+晚上	一起吃饭	yi qi chi fan	对话联想
+晚上	打电话	da dian hua	对话联想
+晚上	看电影	kan dian ying	对话联想
+晚上	加班	jia ban	对话联想
+晚上	好	hao	对话联想
+晚上	回来	hui lai	对话联想
+晚上	天气	tian qi	对话联想
+晚上	吃啥	chi sha	对话联想
+睡觉	前	qian	对话联想
+睡觉	吧	ba	对话联想
+睡觉	了	le	对话联想
+睡觉	时间到了	shi jian dao le	对话联想
+睡觉	别熬夜	bie ao ye	对话联想
+睡觉	做个好梦	zuo ge hao meng	对话联想
+睡觉	明天见	ming tian jian	对话联想
+睡觉	晚安	wan an	对话联想
+睡觉	醒来	xing lai	对话联想
+睡觉	够不够	gou bu gou	对话联想
+好的	收到	shou dao	对话联想
+好的	没问题	mei wen ti	对话联想
+好的	我马上办	wo ma shang ban	对话联想
+好的	谢谢	xie xie	对话联想
+好的	明白	ming bai	对话联想
+好的	我看看	wo kan kan	对话联想
+好的	一会联系	yi hui lian xi	对话联想
+好的	就这么办	jiu zhe me ban	对话联想
+好的	辛苦了	xin ku le	对话联想
+好的	知道了	zhi dao le	对话联想
+好的	放心吧	fang xin ba	对话联想
+好的	马上到	ma shang dao	对话联想
+吃饭	了吗	le ma	对话联想
+吃饭	一起	yi qi	对话联想
+吃饭	去吗	qu ma	对话联想
+吃饭	没有	mei you	对话联想
+吃饭	去吧	qu ba	对话联想
+吃饭	地点	di dian	对话联想
+吃饭	时间	shi jian	对话联想
+吃饭	要排队	yao pai dui	对话联想
+吃饭	AA制	AA zhi	对话联想
+吃饭	我请客	wo qing ke	对话联想
+吃饭	我买单	wo mai dan	对话联想
+吃饭	食堂	shi tang	对话联想
+吃饭	外卖	wai mai	对话联想
+吃饭	回家吃	hui jia chi	对话联想
+所以	呢	ne	对话联想
+所以	说	shuo	对话联想
+所以	我们	wo men	对话联想
+所以	现在	xian zai	对话联想
+所以	还是	hai shi	对话联想
+所以	大家	da jia	对话联想
+所以	我决定	wo jue ding	对话联想
+所以	建议	jian yi	对话联想
+所以	结论是	jie lun shi	对话联想
+所以	需要	xu yao	对话联想
+所以	必须	bi xu	对话联想
+所以	不能	bu neng	对话联想
+所以	应该	ying gai	对话联想
+所以	才	cai	对话联想
+会议	纪要	ji yao	对话联想
+会议	开始	kai shi	对话联想
+会议	结束	jie shu	对话联想
+会议	改期	gai qi	对话联想
+会议	延期	yan qi	对话联想
+会议	资料	zi liao	对话联想
+会议	链接	lian jie	对话联想
+会议	记录	ji lu	对话联想
+会议	决议	jue yi	对话联想
+会议	参会人	can hui ren	对话联想
+会议	议题	yi ti	对话联想
+会议	时间	shi jian	对话联想
+会议	地点	di dian	对话联想
+会议	主持人	zhu chi ren	对话联想
+会议	通知	tong zhi	对话联想
+晚上好	大家	da jia	对话联想
+晚上好	欢迎	huan ying	对话联想
+晚上好	各位	ge wei	对话联想
+晚上好	朋友们	peng you men	对话联想
+晚上好	老师	lao shi	对话联想
+晚上好	同学们	tong xue men	对话联想
+谢谢	你	ni	对话联想
+谢谢	大家	da jia	对话联想
+谢谢	老师	lao shi	对话联想
+谢谢	支持	zhi chi	对话联想
+谢谢	关注	guan zhu	对话联想
+谢谢	帮忙	bang mang	对话联想
+谢谢	理解	li jie	对话联想
+谢谢	配合	pei he	对话联想
+谢谢	观看	guan kan	对话联想
+谢谢	光临	guang lin	对话联想
+谢谢	鼓励	gu li	对话联想
+谢谢	陪伴	pei ban	对话联想
+明天	见	jian	对话联想
+明天	上班	shang ban	对话联想
+明天	开会	kai hui	对话联想
+明天	出发	chu fa	对话联想
+明天	再说	zai shuo	对话联想
+明天	有空吗	you kong ma	对话联想
+明天	天气	tian qi	对话联想
+明天	几点	ji dian	对话联想
+明天	早上	zao shang	对话联想
+明天	下午	xia wu	对话联想
+明天	继续	ji xu	对话联想
+明天	加油	jia you	对话联想

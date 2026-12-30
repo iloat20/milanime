@@ -6,7 +6,9 @@
 
 use std::collections::HashSet;
 
-pub const MAX_VARIANTS: usize = 8;
+include!("correction_common_keys.rs");
+
+pub const MAX_VARIANTS: usize = 24;
 pub const MIN_LETTERS: usize = 4;
 pub const MAX_LETTERS: usize = 24;
 
@@ -55,6 +57,39 @@ const FUZZY_MULTI: &[(&str, &str)] = &[
 ];
 // v0.9.228 起取消 n/l 模糊音，v0.9.229 起取消 f/h；保留 r/l。
 const FUZZY_SINGLE: &[(char, char)] = &[('r', 'l')];
+
+/// 高频词表召回用的无分配加权编辑距离（纯 ASCII，不含邻键/模糊特判）。
+/// 与 `edit_distance` 的替换/删/插/换位代价一致，只用于 6000 词键粗筛，避免每格临时分配。
+fn plain_edit_distance(a: &str, b: &str) -> f32 {
+    const SUB: f32 = 1.0;
+    const DEL: f32 = 0.6;
+    const INS: f32 = 0.7;
+    const TRANS: f32 = 0.4;
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    let (n, m) = (a.len(), b.len());
+    if n > 15 || m > 15 {
+        return f32::INFINITY;
+    }
+    let mut dp = [[0.0f32; 16]; 16];
+    for i in 0..=n { dp[i][0] = i as f32 * DEL; }
+    for j in 0..=m { dp[0][j] = j as f32 * INS; }
+    for i in 1..=n {
+        for j in 1..=m {
+            let x = a[i - 1];
+            let y = b[j - 1];
+            let subst = if x == y { 0.0 } else { SUB };
+            let mut best = dp[i - 1][j - 1] + subst;
+            best = best.min(dp[i - 1][j] + DEL);
+            best = best.min(dp[i][j - 1] + INS);
+            if i >= 2 && j >= 2 && x == b[j - 2] && a[i - 2] == y {
+                best = best.min(dp[i - 2][j - 2] + TRANS);
+            }
+            dp[i][j] = best;
+        }
+    }
+    dp[n][m]
+}
 
 fn is_valid(raw: &str) -> bool {
     msime_engine::is_complete_pinyin_input(raw)
@@ -484,13 +519,48 @@ pub fn generate_variants(preedit: &str, rules: u32) -> Vec<String> {
             }
         }
     }
+    // 一处编辑候选先按原规则排满前 8 席，保证 nihao/xiexie 等既有修复不被高频表挤掉。
     ranked.sort_by(|a, b| {
         a.1.cmp(&b.1)
             .then_with(|| edit_distance(&raw, &a.0, rules)
                 .partial_cmp(&edit_distance(&raw, &b.0, rules))
                 .unwrap_or(std::cmp::Ordering::Equal))
     });
-    ranked.into_iter().take(MAX_VARIANTS).map(|(s, _)| s).collect()
+    ranked.truncate(8);
+    // v0.9.245：高频词表两处编辑召回。短非法串（如 niko）的一处编辑候选常被
+    // nikao/nikou 等低权同码串占满，而目标「你好」(nihao) 需要替换+补漏两个编辑；
+    // 直接用离线高频词键表按加权编辑距离召回（≤1.8），不枚举数百万组合。
+    if rules & (RULE_TRANSPOSITION | RULE_NEIGHBOR | RULE_DELETION | RULE_INSERTION) != 0
+        && raw.len() >= 3
+        && raw.len() <= 12
+    {
+        let mut extra: Vec<(String, u32, f32)> = Vec::new();
+        let mut extra_seen: HashSet<String> = ranked.iter().map(|(s, _)| s.clone()).collect();
+        for &key in COMMON_TYPING_KEYS {
+            if key.len() + 2 < raw.len() || key.len() > raw.len() + 2 {
+                continue;
+            }
+            if extra_seen.contains(key) {
+                continue;
+            }
+            let d = plain_edit_distance(&raw, key);
+            if d > 0.0 && d <= 1.8 {
+                extra_seen.insert(key.to_owned());
+                extra.push((key.to_owned(), (5.0 + d).round() as u32, d));
+            }
+        }
+        extra.sort_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then_with(|| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        for (s, cost, _) in extra {
+            if ranked.len() >= MAX_VARIANTS { break; }
+            ranked.push((s, cost));
+        }
+    }
+    let _ = seen;
+    ranked.truncate(MAX_VARIANTS);
+    ranked.into_iter().map(|(s, _)| s).collect()
 }
 
 #[cfg(test)]
@@ -506,6 +576,9 @@ mod tests {
         assert!(generate_variants("xiexe", RULE_ALL).iter().any(|v| v == "xiexie"));
         assert!(generate_variants("zhonggou", RULE_ALL).iter().any(|v| v == "zhongguo"));
         assert!(generate_variants("jintiantianqizhenhaoo", RULE_ALL).iter().any(|v| v == "jintiantianqizhenhao"));
+        let nv = generate_variants("niko", RULE_ALL);
+        eprintln!("NIKO VARIANTS({}): {:?}", nv.len(), nv);
+        assert!(nv.iter().any(|v| v == "nihao"), "两处编辑短串 niko → nihao: {:?}", nv);
     }
 
     #[test]
