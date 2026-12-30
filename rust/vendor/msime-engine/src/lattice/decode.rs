@@ -259,7 +259,7 @@ pub fn make_sentence_lattice_options<'a>(
 }
 
 /// 备忘最多存的二元分条数，满了整个清空重来，约 0.5 MB。
-const BIGRAM_MEMO_CAPACITY: usize = 1 << 15;
+const BIGRAM_MEMO_CAPACITY: usize = 1 << 13;
 
 #[cfg(test)]
 thread_local! {

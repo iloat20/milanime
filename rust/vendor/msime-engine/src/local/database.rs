@@ -110,6 +110,8 @@ pub(crate) fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
+    // v0.9.247：只读辅助库同样压到 256 KiB 页缓存，避免每个缓存连接各占 2 MiB。
+    let _ = connection.pragma_update(None, "cache_size", -256);
     Ok(connection)
 }
 

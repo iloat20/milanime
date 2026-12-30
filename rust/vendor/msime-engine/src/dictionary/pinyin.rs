@@ -929,6 +929,7 @@ fn vowel_elision_matches(chunk: &str) -> &'static [(&'static str, bool)] {
         let _ = connection.busy_timeout(BUSY_TIMEOUT);
         connection.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
         let _ = connection.pragma_update(None, "mmap_size", DICTIONARY_MMAP_SIZE);
+        let _ = connection.pragma_update(None, "cache_size", -512);
         Some(connection)
     }
 
@@ -1555,6 +1556,9 @@ fn open_connection(path: &Path) -> Option<Connection> {
     // Learning writes briefly hold the commit lock; waiting keeps a query that lands in that window from becoming an empty page.
     connection.busy_timeout(BUSY_TIMEOUT).ok()?;
     connection.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
+    // v0.9.247：词库页已由 mmap 零拷贝读取，SQLite 自己的页缓存只用于少量元数据/写入，
+    // 默认每连接 2 MiB 在多连接下会白占堆；压到 512 KiB 保留热页同时降常驻内存。
+    let _ = connection.pragma_update(None, "cache_size", -512);
     // 词库按页映射进地址空间，查询直接读映射的页，不再经 `pread` 把每一页拷进 SQLite 默认约 2 MiB 的页缓存。主词库有 70 多 MB，九键每按一个数字要发一百来条查询，页缓存装不下，同样的页被反复拷入；iPhone XR 上 SQLite 一半以上的时间耗在这些内核拷贝和页缓存的分配清零上，打开映射后九键每个数字的引擎耗时中位数从 39 ms 降到 31 ms。映射的是干净的文件页，iOS 不把它算进键盘扩展的内存上限。运行时从不收缩词库文件（VACUUM 只在离线的 dict-builder 里），学习写入只让文件变长，SQLite 自己处理映射跟着增长；不支持映射的 SQLite 会忽略这条设置，照常走 `pread`。
     let _ = connection.pragma_update(None, "mmap_size", DICTIONARY_MMAP_SIZE);
     Some(connection)

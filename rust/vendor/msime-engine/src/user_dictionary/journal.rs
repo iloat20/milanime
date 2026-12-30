@@ -270,6 +270,9 @@ pub(crate) fn open_database(path: &Path, flags: OpenFlags) -> Result<Connection>
         flags | OpenFlags::SQLITE_OPEN_FULL_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     connection.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+    // v0.9.247：用户库很小，短连接/缓存连接又多；每连接默认 2 MiB 页缓存会把堆显著抬高。
+    // 256 KiB 足够覆盖当前词对/调频热页，同时把多连接常驻上限压到原来的八分之一。
+    let _ = connection.pragma_update(None, "cache_size", -256);
     Ok(connection)
 }
 

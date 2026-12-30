@@ -134,6 +134,15 @@ pub(crate) fn looks_like_abbrev_phrase(preedit: &str) -> bool {
     if preedit.is_empty() || preedit.len() > 24 {
         return false;
     }
+    // 尚未打完的单个音节（如 `zhon` 正在打 `zhong`）会被 tokenize 拆成 `zh+o+n`
+    // 而误判成两个缩写段，进而在每个这样的前缀按键上跑整句合成（实测 3ms 尖刺）。
+    // 无撇号且整体是完整音节前缀时一定不是在写混合简拼，直接跳过。
+    if !preedit.contains('\'')
+        && preedit.bytes().all(|b| b.is_ascii_lowercase())
+        && crate::engine::is_pinyin_syllable_prefix(preedit)
+    {
+        return false;
+    }
     let mut starts = [0usize; MAX_SEGMENTS];
     let mut ends = [0usize; MAX_SEGMENTS];
     let Some(count) = tokenize_preedit(preedit, &mut starts, &mut ends) else {
@@ -529,7 +538,12 @@ mod tests {
         assert!(!looks_like_abbrev_phrase("ni'hao'bei'jing"));
         assert!(!looks_like_abbrev_phrase("ni'h"));
         assert!(!looks_like_abbrev_phrase("nihao"));
+        // 正在逐键输入的单个未完成音节（zhon→zhong、chon→chong）不能当成混合简拼合成整句。
+        assert!(!looks_like_abbrev_phrase("zhon"));
+        assert!(!looks_like_abbrev_phrase("chon"));
         assert!(!looks_like_abbrev_phrase(""));
+        assert!(crate::engine::is_pinyin_syllable_prefix("zhon"));
+        assert!(!crate::engine::is_pinyin_syllable_prefix("nhbj"));
     }
 
     #[test]

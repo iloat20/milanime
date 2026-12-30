@@ -107,11 +107,11 @@ pub fn clear_hot_fuzzy_caches() {
 }
 pub const TYPO_SPAN_CACHE_CAPACITY: usize = 96;
 /// 词网格的跨度查询结果按跨度缓存的条数。九键每按一键要对几十条切分各解一次词网格，这些切分大量共用同样的跨度，下一键又会重复上一键的大部分跨度，所以容量按一次长输入里出现的不同跨度数来定。
-pub const LATTICE_SPAN_CACHE_CAPACITY: usize = 512;
+pub const LATTICE_SPAN_CACHE_CAPACITY: usize = 64;
 /// 按切分缓存的词典原始行（`query_segments_keyed_flat`、单字母的 `query_initial`、`query_longer_phrases` 和模糊前缀的批量查询）每种的条数。`cache` 只有 128 条，九键一键的几十条切分会把它整个挤掉；这一层只存与查询方式无关的词典行，命中时与直接查库完全一样。
-pub const ROW_CACHE_CAPACITY: usize = 128;
+pub const ROW_CACHE_CAPACITY: usize = 64;
 /// 按音节缓存的整句解码结果条数。九键每按一个数字要对二十条上下的切分各解一次整句，其中约三分之一是同一次刷新或上一个数字已经解过的音节串（同一条备选切分挂在好几条九键路径下）；一个长词打下来不同的音节串有两三百条。每条只存解码出的几条句子，内存很小。
-pub const SENTENCE_DECODE_CACHE_CAPACITY: usize = 96;
+pub const SENTENCE_DECODE_CACHE_CAPACITY: usize = 48;
 /// `RowCacheBatch` 一段读事务最长持续的时间。词典的忙等待上限 `BUSY_TIMEOUT` 是 250 ms，这一段要远小于它，别的连接提交时才不会因为一次长刷新等到超时。
 const ROW_CACHE_BATCH_SPAN: Duration = Duration::from_millis(20);
 /// A single-letter query returns at most this many rows until `expand_initial_candidates`.

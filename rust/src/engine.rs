@@ -170,6 +170,15 @@ pub(crate) fn is_complete_pinyin_syllable(seg: &str) -> bool {
     PINYIN_SYLLABLES.binary_search(&seg).is_ok()
 }
 
+/// 是否是某个完整拼音音节的前缀（`zhon` → `zhong`）。用于区分「正在打一个音节」
+/// 与「混合简拼」：前者不能触发缩写整句合成。
+pub(crate) fn is_pinyin_syllable_prefix(prefix: &str) -> bool {
+    !prefix.is_empty()
+        && PINYIN_SYLLABLES
+            .iter()
+            .any(|syllable| syllable.starts_with(prefix))
+}
+
 /// 一个已初始化的引擎实例：持有词典租约 + 组字会话
 /// 候选来源标签（v0.9.96：Rust 快照 -> JNI -> Kotlin CandidateFilter/CandidateRanker 配额隔离共用）。
 /// 0 精确全拼 / 1 简拼 / 2 模糊 / 3 纠错 / 4 混输 / 5 联想 / 6 动态（生成整句/快捷短语/个人/兜底）
@@ -900,7 +909,13 @@ pub fn init(dict_dir: &str) -> bool {
         let bigram_table = NgramTable::shared(&paths.dictionary("msime-bigram.bin"));
         let next_word_index = msime_engine::NextWordIndex::load(&paths.dictionary("msime-nextword.bin"))
             .or_else(|| msime_engine::NextWordIndex::load(&resources.join("msime-nextword.bin")));
-        let correction_index = crate::correction::CorrectionIndex::load(&resources.join("msime-pinyin.qj"));
+        // 优先与 Session 共用运行代次里的同一份 `.qj`（同一 inode 的页缓存），
+        // 避免纠错探针把 APK/assets 里的第二份 19MB 索引也读进页缓存。
+        let qj_path = {
+            let runtime = paths.dictionary("msime-pinyin.qj");
+            if runtime.is_file() { runtime } else { resources.join("msime-pinyin.qj") }
+        };
+        let correction_index = crate::correction::CorrectionIndex::load(&qj_path);
         let context_rerank_enabled = !diag("MILANIME_NO_CONTEXT_RERANK");
         let context_charlm = if context_rerank_enabled && !diag("MILANIME_NO_CONTEXT_LM") {
             let p = paths.dictionary("msime-contextlm.bin");
