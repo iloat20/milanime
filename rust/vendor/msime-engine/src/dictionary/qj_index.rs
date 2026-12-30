@@ -114,8 +114,36 @@ pub struct QjIndex {
     key_count: usize,
     slot_count: usize,
     single_char_values: OnceLock<HashSet<String>>,
-    /// 简拼首字母码 -> 词条下标（按码排序），首次使用时构建；把多字母简拼从递归扫描降到二分。
-    jp_entries: OnceLock<Vec<u32>>,
+    /// 按首个声母字母分桶的简拼索引（键已按拼音升序，同首字母词条天然连续）；
+    /// 每个桶在该首字母首次被查询时单独构建，避免首次简拼直查为全库 40 万词条排序。
+    jp_buckets: [OnceLock<Vec<(u64, u32)>>; 26],
+}
+
+/// 把连续字母的简拼查询码压成与 `pack_jp_code` 同口径的 u64（每个字母一个音节首字母）。
+#[inline]
+fn pack_jp_query_code(code: &[u8]) -> u64 {
+    let mut packed = 0u64;
+    for (pos, &byte) in code.iter().take(12).enumerate() {
+        let value = if byte.is_ascii_lowercase() { (byte - b'a' + 1) as u64 } else { 0 };
+        packed |= value << (55 - 5 * pos);
+    }
+    packed
+}
+
+/// 把词条键按音节首字母压成按字典序可比较的 u64（每字母 5 bit，最多取前 12 个音节，左对齐、尾部补 0）。
+/// 简拼直查码长最多 10，前 12 个音节足以保证与查询码的比较语义等价，同时把排序比较开销降到整型比较。
+#[inline]
+fn pack_jp_code(key: &[u8]) -> u64 {
+    let (mut idx, mut at_start) = (0usize, true);
+    let mut packed = 0u64;
+    let mut pos = 0usize;
+    while pos < 12 {
+        let Some(initial) = next_jp_initial(key, &mut idx, &mut at_start) else { break };
+        let value = if initial.is_ascii_lowercase() { (initial - b'a' + 1) as u64 } else { 0 };
+        packed |= value << (55 - 5 * pos);
+        pos += 1;
+    }
+    packed
 }
 
 #[inline]
@@ -284,7 +312,7 @@ impl QjIndex {
             key_count,
             slot_count,
             single_char_values: OnceLock::new(),
-            jp_entries: OnceLock::new(),
+            jp_buckets: std::array::from_fn(|_| OnceLock::new()),
         })
     }
 
@@ -455,20 +483,20 @@ impl QjIndex {
         if code.is_empty() || !code.bytes().all(|b| b.is_ascii_lowercase()) {
             return Vec::new();
         }
-        let entries = self.jp_entries();
-        let probe = code.as_bytes();
-        let mut lo = entries.partition_point(|&entry| {
-            self.compare_entry_jp_code(entry, probe) == std::cmp::Ordering::Less
-        });
+        // i/u/v 不能作汉语拼音声母（零声母音节首字母是 a/o/e），含这些字母的码不可能命中任何词条；
+        // 直接返回空，避免为 niy 这类正常未完成输入做一次全量简拼索引初始化。
+        if code.bytes().any(|b| matches!(b, b'i' | b'u' | b'v')) {
+            return Vec::new();
+        }
+        let probe = pack_jp_query_code(code.as_bytes());
+        let entries = self.jp_bucket(code.as_bytes()[0]);
+        let lo = entries.partition_point(|&(packed, _)| packed < probe);
         let mut matched: Vec<u32> = Vec::new();
-        while lo < entries.len() {
-            let entry = entries[lo];
-            match self.compare_entry_jp_code(entry, probe) {
-                std::cmp::Ordering::Equal => matched.push(entry),
-                std::cmp::Ordering::Greater => break,
-                std::cmp::Ordering::Less => {}
+        for &(packed, entry) in &entries[lo..] {
+            if packed != probe {
+                break;
             }
-            lo += 1;
+            matched.push(entry);
         }
         // 同码词条按词条原始顺序（键序）输出，与原遍历顺序保持稳定一致。
         matched.sort_unstable();
@@ -479,46 +507,38 @@ impl QjIndex {
         out
     }
 
-    fn jp_entries(&self) -> &[u32] {
-        self.jp_entries.get_or_init(|| {
-            let mut entries: Vec<u32> = (0..self.key_count as u32).collect();
-            entries.sort_unstable_by(|&a, &b| self.compare_two_jp_codes(a, b));
-            entries
+    /// 词条键按升序排列，首字节（首音节首字母）相同的词条在文件里连续。
+    /// 首次查到某个首字母时只给该桶建索引（约全库的 1/20），把一次性构建耗时压到毫秒级。
+    fn jp_bucket(&self, first: u8) -> &[(u64, u32)] {
+        let slot = (first.saturating_sub(b'a')) as usize;
+        let slot = slot.min(25);
+        self.jp_buckets[slot].get_or_init(|| {
+            if first.is_ascii_lowercase() && first <= b'z' {
+                let lo = self.jp_key_lower_bound(first, 0);
+                let end = self.jp_key_lower_bound(first + 1, lo);
+                let mut entries: Vec<(u64, u32)> = Vec::with_capacity(end - lo);
+                for entry in lo..end {
+                    let packed = pack_jp_code(self.entry_key_bytes(entry));
+                    entries.push((packed, entry as u32));
+                }
+                entries.sort_unstable_by_key(|&(packed, _)| packed);
+                return entries;
+            }
+            Vec::new()
         })
     }
 
-    fn compare_two_jp_codes(&self, a: u32, b: u32) -> std::cmp::Ordering {
-        let ka = self.entry_key_bytes(a as usize);
-        let kb = self.entry_key_bytes(b as usize);
-        let (mut ia, mut ib) = (0usize, 0usize);
-        let (mut start_a, mut start_b) = (true, true);
-        loop {
-            let ca = next_jp_initial(ka, &mut ia, &mut start_a);
-            let cb = next_jp_initial(kb, &mut ib, &mut start_b);
-            match ca.cmp(&cb) {
-                std::cmp::Ordering::Equal if ca.is_some() => continue,
-                other => return other,
+    fn jp_key_lower_bound(&self, first: u8, from: usize) -> usize {
+        let (mut lo, mut hi) = (from, self.key_count);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.entry_key_bytes(mid).first().copied().unwrap_or(0) < first {
+                lo = mid + 1;
+            } else {
+                hi = mid;
             }
         }
-    }
-
-    fn compare_entry_jp_code(&self, entry: u32, code: &[u8]) -> std::cmp::Ordering {
-        let key = self.entry_key_bytes(entry as usize);
-        let (mut idx, mut at_start) = (0usize, true);
-        for &expected in code {
-            match next_jp_initial(key, &mut idx, &mut at_start) {
-                Some(actual) => match actual.cmp(&expected) {
-                    std::cmp::Ordering::Equal => {}
-                    other => return other,
-                },
-                None => return std::cmp::Ordering::Less,
-            }
-        }
-        if next_jp_initial(key, &mut idx, &mut at_start).is_some() {
-            std::cmp::Ordering::Greater
-        } else {
-            std::cmp::Ordering::Equal
-        }
+        lo
     }
 
     /// 前缀原始行（`prefix` 可带尾部 `'` 表示完整音节边界），按文件内键序/同键词频降序。

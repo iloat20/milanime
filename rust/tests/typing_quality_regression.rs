@@ -549,3 +549,28 @@ fn qwen_v12_low_confidence_calibration_raises_recall_without_hijacking_top1() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn mixed_initial_probe_and_alternate_split_sentence_stay_ordered() {
+    let (work, dict) = setup_dict("mixed-initial-jp-cold");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+
+    // 完整音节 + 末声母（ni'y / ka'y）：整串简拼直查不得把另一条切分的生成整句顶到 exact 层首位。
+    let niy = type_snapshot("ni'y");
+    assert_top(&niy, "你要", "ni'y");
+    let kay = type_snapshot("ka'y");
+    assert_top(&kay, "卡宴", "ka'y");
+
+    // ka'yi'xia 展示切分是 3 音节；ka'yi'xi'a 只是同字母串的另一条生成整句切分，
+    // 不能冒充 exact 压过纠错词「看一下」排在首位。
+    let kayixia = type_snapshot("ka'yixia");
+    assert_top(&kayixia, "看一下", "ka'yixia");
+    assert!(
+        !kayixia.candidates.iter().take(5).any(|w| w == "卡以西啊"),
+        "ka'yixia Top5 不应出现另一条切分的「卡以西啊」: {:?}",
+        kayixia.candidates.iter().take(8).collect::<Vec<_>>()
+    );
+
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}

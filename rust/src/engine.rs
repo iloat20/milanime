@@ -1227,7 +1227,9 @@ fn classify_candidate(
     // 多字母纯声母简拼合成整句（输入无元音）为简拼来源；二者都是正常候选，不应当作动态变体。
     // 其余整句（纠错/替代/兜底/联想）才是动态来源，由 Kotlin 配额层限制其不得压过正常首选。
     if item.sentence_association && has_han {
-        if !item.canonical_pinyin.is_empty() {
+        if !item.canonical_pinyin.is_empty()
+            && (item.source == CandidateSource::Database || same_syllable_segments(preedit, item.canonical_pinyin.as_str()))
+        {
             let canon = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase());
             if raw.clone().eq(canon) {
                 // 短生成整句（如 zongguo →「纵谷哦」）不得冒充精确词压住模糊/补全词。
@@ -1370,6 +1372,23 @@ fn classify_candidate(
         CAND_SOURCE_CORRECTION
     } else {
         CAND_SOURCE_PREFIX
+    }
+}
+
+/// 生成整句的规范音节切分必须与当前展示的输入切分一致，才能视为「读完整条输入」的精确整句；
+/// 如 ka'yi'xia 与 ka'yi'xi'a 字母串相同但音节数不同，后者只是另一条切分的兜底整句，不能冒充精确候选。
+fn same_syllable_segments(preedit: &str, canonical: &str) -> bool {
+    if !preedit.contains('\'') {
+        return true;
+    }
+    let mut left = preedit.split('\'').filter(|seg| !seg.is_empty());
+    let mut right = canonical.split('\'').filter(|seg| !seg.is_empty());
+    loop {
+        match (left.next(), right.next()) {
+            (None, None) => return true,
+            (Some(a), Some(b)) if a.eq_ignore_ascii_case(b) => {}
+            _ => return false,
+        }
     }
 }
 
