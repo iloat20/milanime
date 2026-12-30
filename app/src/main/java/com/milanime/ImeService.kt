@@ -1389,7 +1389,8 @@ class ImeService : InputMethodService() {
      */
     private fun syncGlassBlur() {
         val blurPx = Prefs.blurPx(this)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurPx <= 0) {
+        // v0.9.249：深色模式为实色键盘，不挂毛玻璃子窗口（避免无谓 GPU 开销）
+        if (darkTheme || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurPx <= 0) {
             glassBlurWindow?.setVisible(false)
             glassBlurActive = false
             return

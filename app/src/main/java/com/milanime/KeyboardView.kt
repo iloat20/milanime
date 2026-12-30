@@ -778,7 +778,7 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
-    /** 同步设置里的透明度档位（0..100 → 0..1）：同时作用于键帽半透明程度 */
+    /** 同步设置里的透明度档位（0..100 → 0..1）：仅作用于浅色玻璃键帽；深色键帽固定实色 */
     fun setGlassOpacity(opacityPercent: Int) {
         val v = (opacityPercent / 100f).coerceIn(0f, 1f)
         if (v == glassOpacity) return
@@ -1212,13 +1212,11 @@ class KeyboardView(context: Context) : View(context) {
      * 全部在页面/尺寸/Shift 变化时烘焙到一张位图，按键绘制不再重复计算。
      */
     /**
-     * 深色（非玻璃）键帽色：按「背景不透明度」滑杆赋予 alpha（0% 全透 ~ 100% 实色），
-     * 让深色模式下滑杆也真实作用于键帽，而不是恒定实色 #2A2A2A。
+     * 深色（非玻璃）键帽色：固定实色输出。
+     * v0.9.249：暗色键盘需与参考图实色一致；此前乘以默认 50% 的 glassOpacity 会把
+     * #5C5E5F 字母键叠成 #434645，导致「键帽比参考图暗一截」。不透明度滑杆仅作用于浅色玻璃主题。
      */
-    private fun darkTint(base: Int): Int {
-        val a = (glassOpacity * 255f).toInt().coerceIn(0, 255)
-        return (a shl 24) or (base and 0x00FFFFFF)
-    }
+    private fun darkTint(base: Int): Int = base or 0xFF000000.toInt()
 
     /** 白天键帽：参考图为不透明近白 #FDFDFD，不再让背景内容透染键色 */
     private fun glassWhiteColor(): Int = KeyboardPalette.LIGHT_KEY_FILL

@@ -7,11 +7,10 @@ import kotlin.math.roundToInt
  * 是否启用背后毛玻璃。不依赖 Android 类，便于 JVM 单测。
  *
  * 规则：
- * - 深色模式：面板基色 #060606，不透明度跟随滑杆（0% 全透 ~ 100% 实色）；
- *   模糊不可用/被降级时，把不透明度压到可读底线（[MIN_DARK_OPACITY_PERCENT]），保证白字清晰；
- *   模糊可用时允许全透，背后是已经糊过的暗底。
- * - 浅色模式：面板基色 #F8F8F8，不透明度直接映射 0~255。
- * - 模糊是否启用只看 blurPx > 0 且系统/降级策略允许；与深浅色、玻璃外观开关解耦。
+ * - 深色模式（v0.9.249）：固定实色底板 #2C2E2F（alpha 255），不透明、不做毛玻璃；
+ *   否则默认 50% 不透明度叠在深色宿主上会把 #2C2E2F 压成 #282B2A、键帽整体偏暗，与参考截图不符。
+ * - 浅色模式：面板基色 #F8F8F8，不透明度直接映射 0~255，并可叠加毛玻璃。
+ * - 模糊只在浅色液态玻璃主题启用（blurPx > 0 且系统/降级策略允许）。
  */
 internal object GlassSettingsPolicy {
     /** 深色面板基色 #060606（按用户截图实测） */
@@ -43,14 +42,12 @@ internal object GlassSettingsPolicy {
         val opacity = opacityPercent.coerceIn(0, 100)
         val useBlur = blurPx > 0 && blurAvailable
         return if (isDark) {
-            // 模糊不可用/降级 → 压到可读底线；模糊可用 → 允许用户调全透
-            val effective = if (useBlur) opacity else opacity.coerceAtLeast(MIN_DARK_OPACITY_PERCENT)
-            val alpha = (effective * 255 / 100).coerceIn(0, 255)
+            // 深色固定实色 #2C2E2F：与参考截图一致，不随玻璃不透明度/模糊变暗或透底
             PanelStyle(
-                alpha = alpha,
+                alpha = 255,
                 baseRgb = DARK_BASE_RGB,
-                useBlur = useBlur,
-                readable = alpha >= minDarkAlpha(),
+                useBlur = false,
+                readable = true,
             )
         } else {
             val alpha = (opacity * 255 / 100).coerceIn(0, 255)
