@@ -22,7 +22,7 @@ pub mod backend;
 mod cache;
 pub mod cantonese;
 pub mod diagnostics;
-mod dictionary;
+pub mod dictionary;
 mod error;
 pub mod format;
 mod handwriting;

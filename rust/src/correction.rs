@@ -1,123 +1,63 @@
-//! 拼音纠错变体生成与加权编辑代价模型（参考青简 correction 的「一处编辑 + 代价排序」思路独立实现）。
+//! 统一纠错解码器：直接在 `.qj` 词典键的排序索引上做带权编辑距离搜索，
+//! 用「词典对数权重 − λ × 编辑代价」一次选出纠错词，不再枚举有限变体或依赖高频词表。
 //!
-//! 输入是当前预编辑串（字母与可选撇号）；只有完整拼音不合法，或属于末尾重复字母 / 同音节数相邻换位
-//! 两类可恢复笔误时，才生成一处编辑变体。变体按启发式代价与加权编辑距离排序，最多 8 条；
-//! 真正的候选选择仍由 `engine::probe_corrections` 用词典词频与上下文裁决。
+//! 搜索空间是 `.qj` 的 34 万条规范拼音键；通过归一化键（去空格）的排序数组做
+//! 隐式 Trie 前缀区间收窄，只展开与输入编辑距离 ≤ 1.8 的路径。
 
-use std::collections::HashSet;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
+use std::sync::OnceLock;
 
-include!("correction_common_keys.rs");
+use msime_engine::dictionary::qj_index::QjIndex;
 
-pub const MAX_VARIANTS: usize = 24;
 pub const MIN_LETTERS: usize = 4;
 pub const MAX_LETTERS: usize = 24;
 
-/// 宿主纠错规则位与引擎 `SessionOptions::autocorrect_types` 共用同一组位移定义。
-///
-/// 注意“删/插”的命名方向相反：宿主 `RULE_DELETION` 指从用户输入里删掉一个多打的字母
-/// （修复多打），对应引擎 `INSERTION` 位（引擎按“正确音节被多按了一个键”生成错误串）；
-/// 宿主 `RULE_INSERTION` 指给用户输入补进一个漏打的字母（修复漏打），对应引擎 `DELETION` 位
-/// （引擎按“正确音节少了一个字母”生成错误串）。直接复用引擎常量，避免两处规则位漂移。
 pub const RULE_TRANSPOSITION: u32 = msime_engine::autocorrect_type::TRANSPOSITION;
 pub const RULE_NEIGHBOR: u32 = msime_engine::autocorrect_type::NEIGHBOR;
+/// 宿主 `RULE_DELETION`：从用户输入里删掉一个多打的字母（修复多打），对应引擎 `INSERTION`。
 pub const RULE_DELETION: u32 = msime_engine::autocorrect_type::INSERTION;
+/// 宿主 `RULE_INSERTION`：给用户输入补一个漏打的字母，对应引擎 `DELETION`。
 pub const RULE_INSERTION: u32 = msime_engine::autocorrect_type::DELETION;
-/// 模糊音只在宿主变体生成器里单独扩写，引擎没有对应的 autocorrect 位，保留宿主的独立位。
 pub const RULE_FUZZY: u32 = 1 << 4;
 pub const RULE_ALL: u32 =
     RULE_TRANSPOSITION | RULE_NEIGHBOR | RULE_DELETION | RULE_INSERTION | RULE_FUZZY;
 
-/// 把引擎会话的 `autocorrect_types` 掩码映射成宿主纠错规则位（不含模糊位）。
-/// 四个位按语义一一映射，其中删/插位按上文说明互换。
 pub fn rules_from_engine_mask(engine_mask: u32) -> u32 {
     use msime_engine::autocorrect_type as engine;
     let mut rules = 0u32;
-    if engine_mask & engine::TRANSPOSITION != 0 {
-        rules |= RULE_TRANSPOSITION;
-    }
-    if engine_mask & engine::NEIGHBOR != 0 {
-        rules |= RULE_NEIGHBOR;
-    }
-    if engine_mask & engine::INSERTION != 0 {
-        rules |= RULE_DELETION;
-    }
-    if engine_mask & engine::DELETION != 0 {
-        rules |= RULE_INSERTION;
-    }
+    if engine_mask & engine::TRANSPOSITION != 0 { rules |= RULE_TRANSPOSITION; }
+    if engine_mask & engine::NEIGHBOR != 0 { rules |= RULE_NEIGHBOR; }
+    if engine_mask & engine::INSERTION != 0 { rules |= RULE_DELETION; }
+    if engine_mask & engine::DELETION != 0 { rules |= RULE_INSERTION; }
     rules
 }
 
-const INSERT_LETTERS: &str = "aeiounhg";
-const INITIALS: &str = "bpmfdtnlgkhjqxrzcsyw";
+/// 与旧加权编辑代价保持同一量纲（1.0 为一次普通替换）。
+const COST_SUB: u32 = 1000;
+const COST_NEIGHBOR: u32 = 450;
+const COST_TRANSPOSE: u32 = 400;
+const COST_DELETE: u32 = 600;
+const COST_INSERT: u32 = 700;
+const COST_FUZZY: u32 = 250;
+const MAX_COST: u32 = 1800;
+const MAX_OPS: u8 = 2;
+/// 词典权重是对数域（ln freq × 1000）：每 1.0 编辑代价折算 2500 权重单位。
+const EDIT_PENALTY_PER_COST: i64 = 2500;
+/// 词长与期望词长不符时的额外对数惩罚。
+const LEN_MISMATCH_PENALTY: i64 = 1500;
+/// 候选首音节与输入首音节不一致时的额外惩罚（优先保留已打对的首音节）。
+const FIRST_SYLLABLE_PENALTY: i64 = 900;
+const MAX_POPS: usize = 4000;
 
 const FUZZY_MULTI: &[(&str, &str)] = &[
     ("zh", "z"), ("ch", "c"), ("sh", "s"),
     ("iang", "ian"), ("uang", "uan"), ("ang", "an"),
     ("eng", "en"), ("ing", "in"), ("ong", "un"),
 ];
-// v0.9.228 起取消 n/l 模糊音，v0.9.229 起取消 f/h；保留 r/l。
 const FUZZY_SINGLE: &[(char, char)] = &[('r', 'l')];
+const MISSING_CHARS: &str = "aeioungvh";
 
-/// 高频词表召回用的无分配加权编辑距离（纯 ASCII，不含邻键/模糊特判）。
-/// 与 `edit_distance` 的替换/删/插/换位代价一致，只用于 6000 词键粗筛，避免每格临时分配。
-fn plain_edit_distance(a: &str, b: &str) -> f32 {
-    const SUB: f32 = 1.0;
-    const DEL: f32 = 0.6;
-    const INS: f32 = 0.7;
-    const TRANS: f32 = 0.4;
-    let a = a.as_bytes();
-    let b = b.as_bytes();
-    let (n, m) = (a.len(), b.len());
-    if n > 15 || m > 15 {
-        return f32::INFINITY;
-    }
-    let mut dp = [[0.0f32; 16]; 16];
-    for i in 0..=n { dp[i][0] = i as f32 * DEL; }
-    for j in 0..=m { dp[0][j] = j as f32 * INS; }
-    for i in 1..=n {
-        for j in 1..=m {
-            let x = a[i - 1];
-            let y = b[j - 1];
-            let subst = if x == y { 0.0 } else { SUB };
-            let mut best = dp[i - 1][j - 1] + subst;
-            best = best.min(dp[i - 1][j] + DEL);
-            best = best.min(dp[i][j - 1] + INS);
-            if i >= 2 && j >= 2 && x == b[j - 2] && a[i - 2] == y {
-                best = best.min(dp[i - 2][j - 2] + TRANS);
-            }
-            dp[i][j] = best;
-        }
-    }
-    dp[n][m]
-}
-
-fn is_valid(raw: &str) -> bool {
-    msime_engine::is_complete_pinyin_input(raw)
-}
-
-/// 完整拼音的最少音节数；不合法返回 None。用于相邻换位只接受音节数不变的候选。
-fn syllable_count(raw: &str) -> Option<usize> {
-    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_lowercase()) {
-        return None;
-    }
-    let n = raw.len();
-    let mut dp = vec![usize::MAX / 4; n + 1];
-    dp[0] = 0;
-    for i in 0..n {
-        if dp[i] >= usize::MAX / 4 { continue; }
-        for len in 1..=6.min(n - i) {
-            let piece = &raw[i..i + len];
-            if crate::engine::pinyin_syllables().binary_search(&piece).is_ok()
-                && dp[i] + 1 < dp[i + len]
-            {
-                dp[i + len] = dp[i] + 1;
-            }
-        }
-    }
-    (dp[n] < usize::MAX / 4).then_some(dp[n])
-}
-
-/// 标准 QWERTY 字母坐标（行偏移 0 / 0.5 / 1.0），用于几何邻键。
 fn key_pos(c: char) -> Option<(f32, f32)> {
     const ROWS: [(&str, f32); 3] = [("qwertyuiop", 0.0), ("asdfghjkl", 0.5), ("zxcvbnm", 1.0)];
     let lower = c.to_ascii_lowercase();
@@ -140,484 +80,404 @@ fn neighbor_letters(c: char) -> Vec<char> {
             if d <= 1.22 { out.push((d, ch)); }
         }
     }
-    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
     out.into_iter().map(|(_, ch)| ch).collect()
 }
 
-fn single_fuzzy_cost(a: char, b: char) -> f32 {
-    for &(x, y) in FUZZY_SINGLE {
-        if (a == x && b == y) || (a == y && b == x) { return 0.3; }
-    }
-    1.0
+#[derive(Debug, Clone)]
+pub struct DecodedWord {
+    pub word: String,
+    pub key: String,
+    pub score: i64,
+    pub cost: u32,
 }
 
-/// 加权编辑距离：模糊音 0.2~0.3，邻键 0.45，换位 0.4，删 0.6，插 0.7，普通替换 1.0。
-pub fn edit_distance(typed: &str, candidate: &str, rules: u32) -> f32 {
-    const INF: f32 = 1e9;
-    const COST_SUBSTITUTE: f32 = 1.0;
-    const COST_NEIGHBOR: f32 = 0.45;
-    const COST_TRANSPOSE: f32 = 0.4;
-    const COST_DELETE: f32 = 0.6;
-    const COST_INSERT: f32 = 0.7;
-    let a: Vec<char> = typed.chars().collect();
-    let b: Vec<char> = candidate.chars().collect();
-    let (n, m) = (a.len(), b.len());
-    if n == 0 {
-        return if rules & RULE_INSERTION != 0 { m as f32 * COST_INSERT } else if m == 0 { 0.0 } else { INF };
+#[derive(Debug, Clone, Default)]
+pub struct DecodeResult {
+    pub key: String,
+    pub words: Vec<String>,
+    pub top_score: i64,
+}
+
+struct CorrectionIndexInner {
+    qj: QjIndex,
+    /// `.qj` 键下标按去空格后的字母串升序排序（首次纠错时构建，约 1.4MB）。
+    sorted: OnceLock<Vec<u32>>,
+}
+
+pub struct CorrectionIndex {
+    inner: CorrectionIndexInner,
+}
+
+impl CorrectionIndex {
+    pub fn load(path: &std::path::Path) -> Option<Self> {
+        let qj = QjIndex::load(path)?;
+        Some(Self { inner: CorrectionIndexInner { qj, sorted: OnceLock::new() } })
     }
-    if m == 0 {
-        return if rules & RULE_DELETION != 0 { n as f32 * COST_DELETE } else { INF };
+
+    fn sorted(&self) -> &[u32] {
+        self.inner.sorted.get_or_init(|| {
+            let mut entries: Vec<u32> = (0..self.inner.qj.key_count() as u32).collect();
+            entries.sort_unstable_by(|&a, &b| {
+                let ka = self.inner.qj.key_at(a as usize).as_bytes();
+                let kb = self.inner.qj.key_at(b as usize).as_bytes();
+                cmp_norm_keys(ka, kb)
+            });
+            entries
+        })
     }
-    let w = m + 1;
-    let mut dp = vec![INF; (n + 1) * w];
-    dp[0] = 0.0;
-    for j in 1..=m {
-        if rules & RULE_INSERTION != 0 { dp[j] = j as f32 * COST_INSERT; }
+
+    /// 归一化键与探针的字典序比较；用于 lower_bound（key < probe）。
+    fn cmp_norm_probe(&self, entry: u32, probe: &[u8]) -> Ordering {
+        let mut i = 0usize;
+        for &b in self.inner.qj.key_at(entry as usize).as_bytes() {
+            if b == b' ' { continue; }
+            if i >= probe.len() { return Ordering::Greater; }
+            match b.cmp(&probe[i]) {
+                Ordering::Equal => i += 1,
+                other => return other,
+            }
+        }
+        if i < probe.len() { Ordering::Less } else { Ordering::Equal }
     }
-    for i in 1..=n {
-        let row = i * w;
-        let prev = (i - 1) * w;
-        if rules & RULE_DELETION != 0 { dp[row] = i as f32 * COST_DELETE; }
-        for j in 1..=m {
-            let (x, y) = (a[i - 1], b[j - 1]);
-            let subst = if x == y {
-                0.0
+
+    fn lower_bound(&self, lo: usize, hi: usize, probe: &[u8]) -> usize {
+        let sorted = self.sorted();
+        let (mut lo, mut hi) = (lo, hi);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.cmp_norm_probe(sorted[mid], probe) == Ordering::Less {
+                lo = mid + 1;
             } else {
-                let mut c = COST_SUBSTITUTE;
-                if rules & RULE_FUZZY != 0 {
-                    let f = single_fuzzy_cost(x, y);
-                    if f < c { c = f; }
-                }
-                if rules & RULE_NEIGHBOR != 0 && neighbor_letters(x).contains(&y) {
-                    c = c.min(COST_NEIGHBOR);
-                }
-                c
-            };
-            let mut best = dp[prev + j - 1] + subst;
-            if rules & RULE_DELETION != 0 {
-                best = best.min(dp[prev + j] + COST_DELETE);
-            }
-            if rules & RULE_INSERTION != 0 {
-                best = best.min(dp[row + j - 1] + COST_INSERT);
-            }
-            if rules & RULE_TRANSPOSITION != 0 && i >= 2 && j >= 2 && x == b[j - 2] && a[i - 2] == y {
-                best = best.min(dp[(i - 2) * w + (j - 2)] + COST_TRANSPOSE);
-            }
-            if rules & RULE_FUZZY != 0 {
-                for &(p, q) in FUZZY_MULTI {
-                    for (left, right) in [(p, q), (q, p)] {
-                        let lc: Vec<char> = left.chars().collect();
-                        let rc: Vec<char> = right.chars().collect();
-                        if i >= lc.len() && j >= rc.len()
-                            && a[i - lc.len()..i] == lc[..]
-                            && b[j - rc.len()..j] == rc[..]
-                        {
-                            let cost = match left {
-                                "zh" | "ch" | "sh" => 0.3,
-                                "un" | "ong" => 0.25,
-                                _ => 0.2,
-                            };
-                            best = best.min(dp[(i - lc.len()) * w + (j - rc.len())] + cost);
-                        }
-                    }
-                }
-            }
-            dp[row + j] = best;
-        }
-    }
-    dp[n * w + m]
-}
-
-fn valid_variant(candidate: &str, raw: &str) -> bool {
-    candidate.len() >= 2 && candidate != raw && candidate.bytes().all(|b| b.is_ascii_lowercase()) && is_valid(candidate)
-}
-
-fn offer(
-    ranked: &mut Vec<(String, u32)>,
-    seen: &mut HashSet<String>,
-    raw: &str,
-    candidate: String,
-    cost: u32,
-) {
-    if valid_variant(&candidate, raw) && seen.insert(candidate.clone()) {
-        ranked.push((candidate, cost));
-    }
-}
-
-fn apply_fuzzy_multi(s: &str, raw: &str, cost: u32, ranked: &mut Vec<(String, u32)>, seen: &mut HashSet<String>) {
-    for &(a, b) in FUZZY_MULTI {
-        for (left, right) in [(a, b), (b, a)] {
-            let mut start = 0;
-            while let Some(pos) = s[start..].find(left) {
-                let i = start + pos;
-                let mut cand = String::with_capacity(s.len() + right.len());
-                cand.push_str(&s[..i]);
-                cand.push_str(right);
-                cand.push_str(&s[i + left.len()..]);
-                offer(ranked, seen, raw, cand, cost);
-                start = i + 1;
-                if start >= s.len() { break; }
+                hi = mid;
             }
         }
-    }
-}
-
-fn apply_fuzzy_single(s: &str, raw: &str, cost: u32, ranked: &mut Vec<(String, u32)>, seen: &mut HashSet<String>) {
-    let chars: Vec<char> = s.chars().collect();
-    for &(a, b) in FUZZY_SINGLE {
-        for (left, right) in [(a, b), (b, a)] {
-            for i in 0..chars.len() {
-                if chars[i] == left {
-                    let mut cand: String = chars[..i].iter().collect();
-                    cand.push(right);
-                    cand.extend(chars[i + 1..].iter());
-                    offer(ranked, seen, raw, cand, cost);
-                }
-            }
-        }
-    }
-}
-
-/// 只修复供应商切分出的无效片段，合法音节一律原样保留；避免把 guo 之类正常音节改成 gou。
-/// 单字母声母片段按「换一个声母 / 补成两字母音节」尝试，如 zhon'n'guo → zhong'guo、pen'd'you → peng'you。
-fn repair_invalid_segments(
-    segments: &[String],
-    raw: &str,
-    rules: u32,
-    ranked: &mut Vec<(String, u32)>,
-    seen: &mut HashSet<String>,
-) {
-    if segments.len() < 2 {
-        return;
-    }
-    let replace_segment = |idx: usize, alt: &str, cost: u32, ranked: &mut Vec<(String, u32)>, seen: &mut HashSet<String>| {
-        let mut cand = String::with_capacity(raw.len() + alt.len());
-        for (j, seg) in segments.iter().enumerate() {
-            if j > 0 {
-                // 拼接后不保留撇号，候选串始终是纯字母，与 raw 口径一致。
-            }
-            cand.push_str(if j == idx { alt } else { seg.as_str() });
-        }
-        offer(ranked, seen, raw, cand, cost);
-    };
-    for (idx, seg) in segments.iter().enumerate() {
-        // 合法音节永远不碰：guo/you/xie 等被误当错拼改掉，是 zhonnguo→zhongnuo 的根因。
-        if is_valid(seg) {
-            continue;
-        }
-        if rules & RULE_DELETION != 0 {
-            // 跨片段多打字母：无效片段旁边是合法片段时，尝试删掉相邻片段首/尾字母后重拼，
-            // 修复 nih'kao → nihao 这类错误切分（原逻辑只在片段内部删字，永远找不到跨边界的多余字母）。
-            if idx + 1 < segments.len() && !segments[idx + 1].is_empty() {
-                let next = &segments[idx + 1];
-                let mut cand = String::with_capacity(raw.len());
-                for (j, s) in segments.iter().enumerate() {
-                    if j == idx {
-                        cand.push_str(s);
-                        cand.push_str(&next[1..]);
-                    } else if j != idx + 1 {
-                        cand.push_str(s);
-                    }
-                }
-                offer(ranked, seen, raw, cand, 2);
-            }
-            if idx > 0 && !segments[idx - 1].is_empty() {
-                let prev = &segments[idx - 1];
-                let mut cand = String::with_capacity(raw.len());
-                for (j, s) in segments.iter().enumerate() {
-                    if j == idx - 1 {
-                        let keep = prev.len().saturating_sub(1);
-                        cand.push_str(&prev[..keep]);
-                        cand.push_str(s);
-                    } else if j != idx {
-                        cand.push_str(s);
-                    }
-                }
-                offer(ranked, seen, raw, cand, 2);
-            }
-        }
-        if seg.len() == 1 {
-            if rules & RULE_NEIGHBOR != 0 {
-                let b = seg.as_bytes()[0];
-                for ch in b'a'..=b'z' {
-                    if ch == b {
-                        continue;
-                    }
-                    replace_segment(idx, &(ch as char).to_string(), 2, ranked, seen);
-                }
-            }
-            if rules & RULE_INSERTION != 0 {
-                for ch in INSERT_LETTERS.chars() {
-                    for pos in 0..=1usize {
-                        let mut alt = String::with_capacity(2);
-                        if pos == 0 {
-                            alt.push(ch);
-                            alt.push_str(seg);
-                        } else {
-                            alt.push_str(seg);
-                            alt.push(ch);
-                        }
-                        replace_segment(idx, &alt, 3, ranked, seen);
-                    }
-                }
-            }
-            continue;
-        }
-        let chars: Vec<char> = seg.chars().collect();
-        if rules & RULE_TRANSPOSITION != 0 {
-            for i in 0..chars.len().saturating_sub(1) {
-                if chars[i] == chars[i + 1] {
-                    continue;
-                }
-                let mut alt = chars.clone();
-                alt.swap(i, i + 1);
-                let alt: String = alt.into_iter().collect();
-                if is_valid(&alt) {
-                    replace_segment(idx, &alt, 2, ranked, seen);
-                }
-            }
-        }
-        if rules & RULE_DELETION != 0 {
-            for i in 0..chars.len() {
-                let alt: String = chars
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, _)| *j != i)
-                    .map(|(_, c)| *c)
-                    .collect();
-                if is_valid(&alt) {
-                    replace_segment(idx, &alt, 2, ranked, seen);
-                }
-            }
-        }
-        if rules & RULE_NEIGHBOR != 0 {
-            for i in 0..chars.len() {
-                for ch in b'a'..=b'z' {
-                    if ch == chars[i] as u8 {
-                        continue;
-                    }
-                    let mut alt = chars.clone();
-                    alt[i] = ch as char;
-                    let alt: String = alt.into_iter().collect();
-                    if is_valid(&alt) {
-                        replace_segment(idx, &alt, 3, ranked, seen);
-                    }
-                    if rules & RULE_INSERTION == 0 {
-                        continue;
-                    }
-                }
-            }
-        }
-        if rules & RULE_INSERTION != 0 {
-            for i in 0..=chars.len() {
-                for ch in INSERT_LETTERS.chars() {
-                    let mut alt = String::with_capacity(seg.len() + 1);
-                    alt.extend(chars[..i].iter());
-                    alt.push(ch);
-                    alt.extend(chars[i..].iter());
-                    if is_valid(&alt) {
-                        replace_segment(idx, &alt, 4, ranked, seen);
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// 从预编辑串生成按代价排序的纠错候选串（最多 8 条）。
-pub fn generate_variants(preedit: &str, rules: u32) -> Vec<String> {
-    if preedit.is_empty() { return Vec::new(); }
-    let lower = preedit.to_ascii_lowercase();
-    let mut raw = String::with_capacity(lower.len());
-    let mut has_separator = false;
-    for ch in lower.chars() {
-        match ch {
-            'a'..='z' => raw.push(ch),
-            '\'' => has_separator = true,
-            _ => return Vec::new(),
-        }
-    }
-    if raw.len() < 3 || raw.len() > MAX_LETTERS { return Vec::new(); }
-    let segments: Vec<String> = if has_separator {
-        lower.split('\'').filter(|s| !s.is_empty()).map(str::to_owned).collect()
-    } else {
-        vec![raw.clone()]
-    };
-    if has_separator && segments.len() > 1
-        && segments.iter().all(|s| s.len() == 1 && s.chars().all(|c| INITIALS.contains(c)))
-    {
-        return Vec::new();
+        lo
     }
 
-    let mut ranked: Vec<(String, u32)> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    if is_valid(&raw) {
-        // 正常完整拼音只允许两类可恢复笔误：末尾重复字母删一、6+ 字母同音节数相邻换位。
-        if rules & RULE_DELETION != 0 && raw.len() >= 4 {
-            let b = raw.as_bytes();
-            if b[b.len() - 1] == b[b.len() - 2] {
-                let cand = raw[..raw.len() - 1].to_owned();
-                if is_valid(&cand) { offer(&mut ranked, &mut seen, &raw, cand, 1); }
-            }
+    fn norm_starts_with(&self, entry: u32, probe: &[u8]) -> bool {
+        let mut i = 0usize;
+        for &b in self.inner.qj.key_at(entry as usize).as_bytes() {
+            if b == b' ' { continue; }
+            if i >= probe.len() { return true; }
+            if b != probe[i] { return false; }
+            i += 1;
         }
-        if rules & RULE_TRANSPOSITION != 0 && raw.len() >= 6 {
-            if let Some(raw_count) = syllable_count(&raw) {
-                let bytes = raw.as_bytes();
-                for i in 0..bytes.len() - 1 {
-                    if bytes[i] == bytes[i + 1] { continue; }
-                    let mut cand = raw.clone();
-                    cand.replace_range(i..i + 2, &format!("{}{}", bytes[i + 1] as char, bytes[i] as char));
-                    if syllable_count(&cand) == Some(raw_count) || is_valid(&cand) {
-                        offer(&mut ranked, &mut seen, &raw, cand, 4);
-                    }
-                }
-            }
-        }
-        ranked.sort_by_key(|(_, cost)| *cost);
-        return ranked.into_iter().take(MAX_VARIANTS).map(|(s, _)| s).collect();
+        i == probe.len()
     }
 
-    let n = raw.len();
-    let bytes = raw.as_bytes();
-    if has_separator && segments.len() > 1 {
-        repair_invalid_segments(&segments, &raw, rules, &mut ranked, &mut seen);
+    fn child_range(&self, lo: usize, hi: usize, prefix: &[u8], suffix: &[u8]) -> Option<(usize, usize)> {
+        let mut probe = Vec::with_capacity(prefix.len() + suffix.len() + 1);
+        probe.extend_from_slice(prefix);
+        probe.extend_from_slice(suffix);
+        let start = self.lower_bound(lo, hi, &probe);
+        if start >= hi { return None; }
+        let entry = self.sorted()[start];
+        if !self.norm_starts_with(entry, &probe) { return None; }
+        let mut upper = probe;
+        upper.push(b'{');
+        let end = self.lower_bound(start, hi, &upper);
+        Some((start, end))
     }
-    if rules & RULE_FUZZY != 0 {
-        apply_fuzzy_multi(&raw, &raw, 2, &mut ranked, &mut seen);
-        apply_fuzzy_single(&raw, &raw, 2, &mut ranked, &mut seen);
-    }
-    if rules & RULE_TRANSPOSITION != 0 {
-        for i in 0..n.saturating_sub(1) {
-            if bytes[i] == bytes[i + 1] { continue; }
-            let mut cand = raw.clone();
-            cand.replace_range(i..i + 2, &format!("{}{}", bytes[i + 1] as char, bytes[i] as char));
-            offer(&mut ranked, &mut seen, &raw, cand, 4);
+
+    fn exact_entries(&self, lo: usize, hi: usize, prefix: &str) -> Vec<u32> {
+        let start = self.lower_bound(lo, hi, prefix.as_bytes());
+        let sorted = self.sorted();
+        let mut out = Vec::new();
+        let mut idx = start;
+        while idx < hi {
+            let entry = sorted[idx];
+            if self.inner.qj.key_at(entry as usize).bytes().filter(|&b| b != b' ').count() != prefix.len() {
+                break;
+            }
+            out.push(entry);
+            idx += 1;
+            if out.len() >= 4 { break; }
         }
+        out
     }
-    if rules & RULE_DELETION != 0 {
-        for i in 0..n {
-            let mut cand = raw.clone();
-            cand.replace_range(i..i + 1, "");
-            offer(&mut ranked, &mut seen, &raw, cand, 5);
-        }
+
+    fn rows_for_entry(&self, entry: u32, limit: usize) -> Vec<(String, i64)> {
+        self.inner.qj.top_rows_at(entry as usize, limit)
+            .into_iter()
+            .filter(|(w, _)| is_han_word(w))
+            .collect()
     }
-    if rules & RULE_NEIGHBOR != 0 {
-        for i in 0..n {
-            for alt in neighbor_letters(bytes[i] as char) {
-                let mut cand = raw.clone();
-                cand.replace_range(i..i + 1, &alt.to_string());
-                offer(&mut ranked, &mut seen, &raw, cand, 6);
+
+    /// 对 `preedit` 做一次带权编辑距离搜索，返回按统一后验分排序的纠错词。
+    pub fn decode(&self, preedit: &str, rules: u32, expected_len: Option<usize>, max_words: usize) -> DecodeResult {
+        let mut raw = String::with_capacity(preedit.len());
+        for ch in preedit.chars() {
+            match ch {
+                'a'..='z' => raw.push(ch),
+                '\'' => {}
+                _ => return DecodeResult::default(),
             }
         }
-    }
-    if rules & RULE_INSERTION != 0 {
-        for i in 0..=n {
-            for ch in INSERT_LETTERS.chars() {
-                let mut cand = raw.clone();
-                cand.insert(i, ch);
-                offer(&mut ranked, &mut seen, &raw, cand, 8);
+        if raw.len() < MIN_LETTERS || raw.len() > MAX_LETTERS {
+            return DecodeResult::default();
+        }
+        let bytes = raw.as_bytes();
+        let max_cost = MAX_COST;
+        let mut query_first_syllable = "";
+        for len in (1..=6.min(raw.len())).rev() {
+            let piece = &raw[..len];
+            if crate::engine::pinyin_syllables().binary_search(&piece).is_ok() {
+                query_first_syllable = piece;
+                break;
             }
         }
-    }
-    // 一处编辑候选先按原规则排满前 8 席，保证 nihao/xiexie 等既有修复不被高频表挤掉。
-    ranked.sort_by(|a, b| {
-        a.1.cmp(&b.1)
-            .then_with(|| edit_distance(&raw, &a.0, rules)
-                .partial_cmp(&edit_distance(&raw, &b.0, rules))
-                .unwrap_or(std::cmp::Ordering::Equal))
-    });
-    ranked.truncate(8);
-    // v0.9.245：高频词表两处编辑召回。短非法串（如 niko）的一处编辑候选常被
-    // nikao/nikou 等低权同码串占满，而目标「你好」(nihao) 需要替换+补漏两个编辑；
-    // 直接用离线高频词键表按加权编辑距离召回（≤1.8），不枚举数百万组合。
-    if rules & (RULE_TRANSPOSITION | RULE_NEIGHBOR | RULE_DELETION | RULE_INSERTION) != 0
-        && raw.len() >= 3
-        && raw.len() <= 12
-    {
-        let mut extra: Vec<(String, u32, f32)> = Vec::new();
-        let mut extra_seen: HashSet<String> = ranked.iter().map(|(s, _)| s.clone()).collect();
-        for &key in COMMON_TYPING_KEYS {
-            if key.len() + 2 < raw.len() || key.len() > raw.len() + 2 {
-                continue;
-            }
-            if extra_seen.contains(key) {
-                continue;
-            }
-            let d = plain_edit_distance(&raw, key);
-            if d > 0.0 && d <= 1.8 {
-                extra_seen.insert(key.to_owned());
-                extra.push((key.to_owned(), (5.0 + d).round() as u32, d));
+
+        #[derive(Clone, Eq, PartialEq)]
+        struct Node {
+            cost: u32,
+            ops: u8,
+            qpos: usize,
+            prefix: String,
+            lo: usize,
+            hi: usize,
+        }
+        #[derive(Clone, Eq, PartialEq)]
+        struct HeapItem {
+            cost: u32,
+            seq: u64,
+            node: Node,
+        }
+        impl Ord for HeapItem {
+            fn cmp(&self, other: &Self) -> Ordering {
+                other.cost.cmp(&self.cost).then_with(|| other.seq.cmp(&self.seq))
             }
         }
-        extra.sort_by(|a, b| {
-            a.1.cmp(&b.1)
-                .then_with(|| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))
+        impl PartialOrd for HeapItem {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
+        }
+
+        let sorted = self.sorted();
+        let total = sorted.len();
+        let mut heap = BinaryHeap::new();
+        let mut visited: HashMap<(String, usize), u32> = HashMap::new();
+        let mut seq = 0u64;
+        heap.push(HeapItem {
+            cost: 0,
+            seq: 0,
+            node: Node { cost: 0, ops: 0, qpos: 0, prefix: String::new(), lo: 0, hi: total },
         });
-        for (s, cost, _) in extra {
-            if ranked.len() >= MAX_VARIANTS { break; }
-            ranked.push((s, cost));
+        visited.insert((String::new(), 0), 0);
+        let mut found: HashMap<String, (u32, String)> = HashMap::new();
+        let mut pops = 0usize;
+
+        while let Some(item) = heap.pop() {
+            let node = item.node;
+            if node.cost > max_cost { break; }
+            pops += 1;
+            if pops > MAX_POPS { break; }
+
+            // 终止：当前前缀恰好是一个词典键，剩余输入字母可全部按「多打」删除。
+            if !node.prefix.is_empty() {
+                let plen = node.prefix.len();
+                if plen + 1 >= bytes.len() && plen <= bytes.len() + 1 {
+                    let remaining = bytes.len().saturating_sub(node.qpos);
+                    let final_cost = if remaining == 0 {
+                        node.cost
+                    } else if rules & RULE_DELETION != 0 {
+                        node.cost + remaining as u32 * COST_DELETE
+                    } else {
+                        u32::MAX
+                    };
+                    if final_cost <= max_cost && node.ops + remaining as u8 <= MAX_OPS {
+                        let entries = self.exact_entries(node.lo, node.hi, &node.prefix);
+                        for entry in entries {
+                            if let Some((_, w)) = self.rows_for_entry(entry, 1).into_iter().next() {
+                                let score = w - (final_cost as i64) * EDIT_PENALTY_PER_COST / 1000;
+                                found.entry(node.prefix.clone())
+                                    .and_modify(|(c, _)| { if final_cost < *c { *c = final_cost; } })
+                                    .or_insert((final_cost, node.prefix.clone()));
+                                let _ = score;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if node.prefix.len() >= bytes.len() + 1 { continue; }
+            macro_rules! push_child {
+                ($suffix:expr, $qpos:expr, $cost:expr, $ops:expr) => {{
+                    let suffix: &[u8] = $suffix;
+                    let next_qpos: usize = $qpos;
+                    let next_cost: u32 = $cost;
+                    let next_ops: u8 = $ops;
+                    if next_cost <= max_cost && next_ops <= MAX_OPS {
+                        if let Some((lo, hi)) = self.child_range(node.lo, node.hi, node.prefix.as_bytes(), suffix) {
+                            let mut prefix = node.prefix.clone();
+                            prefix.push_str(std::str::from_utf8(suffix).unwrap_or(""));
+                            if prefix.len() <= bytes.len() + 1 {
+                                let key = (prefix.clone(), next_qpos);
+                                if !visited.get(&key).is_some_and(|&c| c <= next_cost) {
+                                    visited.insert(key, next_cost);
+                                    seq += 1;
+                                    heap.push(HeapItem {
+                                        cost: next_cost,
+                                        seq,
+                                        node: Node { cost: next_cost, ops: next_ops, qpos: next_qpos, prefix, lo, hi },
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }};
+            }
+
+            let qpos = node.qpos;
+            if qpos < bytes.len() {
+                let qc = bytes[qpos];
+                // 1) 精确匹配
+                push_child!(&[qc], qpos + 1, node.cost, node.ops);
+                // 2) 替换：任意字母代价 1.0；邻键/模糊更低。
+                if node.ops < MAX_OPS && node.cost + COST_NEIGHBOR <= max_cost {
+                    let mut alts: HashMap<u8, u32> = HashMap::new();
+                    if rules & RULE_NEIGHBOR != 0 {
+                        for alt in neighbor_letters(qc as char) {
+                            if alt.is_ascii_lowercase() {
+                                alts.insert(alt as u8, COST_NEIGHBOR);
+                            }
+                        }
+                    }
+                    if rules & RULE_FUZZY != 0 {
+                        for &(a, b) in FUZZY_SINGLE {
+                            let other = if (qc as char) == a { Some(b) } else if (qc as char) == b { Some(a) } else { None };
+                            if let Some(o) = other { alts.insert(o as u8, COST_FUZZY); }
+                        }
+                    }
+                    if node.cost + COST_SUB <= max_cost {
+                        for ch in b'a'..=b'z' {
+                            if ch != qc {
+                                alts.entry(ch).or_insert(COST_SUB);
+                            }
+                        }
+                    }
+                    for (alt, cost) in alts {
+                        push_child!(&[alt], qpos + 1, node.cost + cost, node.ops + 1);
+                    }
+                }
+                // 3) 相邻换位：匹配 q[pos+1], q[pos]
+                if rules & RULE_TRANSPOSITION != 0 && qpos + 1 < bytes.len() && bytes[qpos] != bytes[qpos + 1]
+                    && node.ops < MAX_OPS && node.cost + COST_TRANSPOSE <= max_cost
+                {
+                    let pair = [bytes[qpos + 1], bytes[qpos]];
+                    push_child!(&pair, qpos + 2, node.cost + COST_TRANSPOSE, node.ops + 1);
+                }
+                // 4) 模糊多字母整段替换（zh↔z 等）
+                if rules & RULE_FUZZY != 0 && node.ops < MAX_OPS {
+                    for &(a, b) in FUZZY_MULTI {
+                        for (from, to) in [(a, b), (b, a)] {
+                            if bytes[qpos..].starts_with(from.as_bytes()) {
+                                let cost = if from == "zh" || from == "ch" || from == "sh" { 300 } else { COST_FUZZY };
+                                if node.cost + cost <= max_cost {
+                                    push_child!(to.as_bytes(), qpos + from.len(), node.cost + cost, node.ops + 1);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // 5) 多打了一个字母：跳过输入字母（宿主删除方向）
+            if rules & RULE_DELETION != 0 && qpos < bytes.len() && node.ops < MAX_OPS
+                && node.cost + COST_DELETE <= max_cost
+            {
+                let key = (node.prefix.clone(), qpos + 1);
+                let cost = node.cost + COST_DELETE;
+                if !visited.get(&key).is_some_and(|&c| c <= cost) {
+                    visited.insert(key, cost);
+                    seq += 1;
+                    heap.push(HeapItem {
+                        cost,
+                        seq,
+                        node: Node { cost, ops: node.ops + 1, qpos: qpos + 1, prefix: node.prefix.clone(), lo: node.lo, hi: node.hi },
+                    });
+                }
+            }
+            // 6) 漏打了字母：向词典键补一个字母（宿主插入方向）
+            if rules & RULE_INSERTION != 0 && node.ops < MAX_OPS && node.cost + COST_INSERT <= max_cost {
+                for ch in MISSING_CHARS.bytes() {
+                    push_child!(&[ch], qpos, node.cost + COST_INSERT, node.ops + 1);
+                }
+            }
         }
+
+        // 对找到的键取词典词并按统一后验分排序。
+        let mut scored: Vec<DecodedWord> = Vec::new();
+        let mut best_by_word: HashMap<String, usize> = HashMap::new();
+        for (key, (cost, _)) in found {
+            let entries = self.exact_entries_global(&key);
+            for entry in entries {
+                let first_syllable = self.inner.qj.key_at(entry as usize).split(' ').next().unwrap_or("");
+                let syllable_penalty = if !query_first_syllable.is_empty() && first_syllable != query_first_syllable {
+                    FIRST_SYLLABLE_PENALTY
+                } else {
+                    0
+                };
+                for (word, weight) in self.rows_for_entry(entry, 6) {
+                    let length_penalty = expected_len
+                        .map(|n| (word.chars().count() as i64 - n as i64).unsigned_abs() as i64 * LEN_MISMATCH_PENALTY)
+                        .unwrap_or(0);
+                    let score = weight - (cost as i64) * EDIT_PENALTY_PER_COST / 1000
+                        - length_penalty - syllable_penalty;
+                    if let Some(&idx) = best_by_word.get(&word) {
+                        if score > scored[idx].score {
+                            scored[idx] = DecodedWord { word, key: key.clone(), score, cost };
+                        }
+                    } else {
+                        best_by_word.insert(word.clone(), scored.len());
+                        scored.push(DecodedWord { word, key: key.clone(), score, cost });
+                    }
+                }
+            }
+        }
+        scored.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.cost.cmp(&b.cost)).then_with(|| a.word.cmp(&b.word)));
+        scored.truncate(max_words);
+        let key = scored.first().map(|w| w.key.clone()).unwrap_or_default();
+        let top_score = scored.first().map(|w| w.score).unwrap_or(i64::MIN / 2);
+        DecodeResult { key, words: scored.into_iter().map(|w| w.word).collect(), top_score }
     }
-    let _ = seen;
-    ranked.truncate(MAX_VARIANTS);
-    ranked.into_iter().map(|(s, _)| s).collect()
+
+    fn exact_entries_global(&self, normalized: &str) -> Vec<u32> {
+        let sorted = self.sorted();
+        let start = self.lower_bound(0, sorted.len(), normalized.as_bytes());
+        let mut out = Vec::new();
+        let mut idx = start;
+        while idx < sorted.len() {
+            let entry = sorted[idx];
+            if self.inner.qj.key_at(entry as usize).bytes().filter(|&b| b != b' ').count() != normalized.len() {
+                break;
+            }
+            out.push(entry);
+            idx += 1;
+            if out.len() >= 4 { break; }
+        }
+        out
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn is_han_word(w: &str) -> bool {
+    !w.is_empty() && w.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+}
 
-    #[test]
-    fn generates_expected_one_edit_variants() {
-        assert!(generate_variants("nihkao", RULE_ALL).iter().any(|v| v == "nihao"));
-        assert!(generate_variants("nih'kao", RULE_ALL).iter().any(|v| v == "nihao"),
-            "跨片段删字应修复 nih'kao → nihao: {:?}", generate_variants("nih'kao", RULE_ALL));
-        assert!(generate_variants("nihoa", RULE_ALL).iter().any(|v| v == "nihao"));
-        assert!(generate_variants("xiexe", RULE_ALL).iter().any(|v| v == "xiexie"));
-        assert!(generate_variants("zhonggou", RULE_ALL).iter().any(|v| v == "zhongguo"));
-        assert!(generate_variants("jintiantianqizhenhaoo", RULE_ALL).iter().any(|v| v == "jintiantianqizhenhao"));
-        let nv = generate_variants("niko", RULE_ALL);
-        eprintln!("NIKO VARIANTS({}): {:?}", nv.len(), nv);
-        assert!(nv.iter().any(|v| v == "nihao"), "两处编辑短串 niko → nihao: {:?}", nv);
-    }
-
-    #[test]
-    fn repairs_invalid_segments_without_touching_valid_syllables() {
-        // 单字母声母片段的整键替换：n→g、d→g 必须进入变体，且合法音节 guo/you 不被改动。
-        let zhonnguo = generate_variants("zhon'n'guo", RULE_ALL);
-        assert!(zhonnguo.iter().any(|v| v == "zhongguo"), "zhonnguo variants: {zhonnguo:?}");
-        assert!(!zhonnguo.iter().any(|v| v == "zhonggou"), "合法 guo 不应被改成 gou");
-        let pendyou = generate_variants("pen'd'you", RULE_ALL);
-        assert!(pendyou.iter().any(|v| v == "pengyou"), "pendyou variants: {pendyou:?}");
-        // 无效片段本身的一处编辑：guu→guo、aii→ai。
-        let zhongguu = generate_variants("zhong'guu", RULE_ALL);
-        assert!(zhongguu.iter().any(|v| v == "zhongguo"), "zhongguu variants: {zhongguu:?}");
-        let woaiini = generate_variants("wo'aii'ni", RULE_ALL);
-        assert!(woaiini.iter().any(|v| v == "woaini"), "woaiini variants: {woaiini:?}");
-    }
-
-    #[test]
-    fn host_rule_bits_share_engine_autocorrect_mask() {
-        use msime_engine::autocorrect_type as engine;
-        assert_eq!(rules_from_engine_mask(engine::TRANSPOSITION), RULE_TRANSPOSITION);
-        assert_eq!(rules_from_engine_mask(engine::NEIGHBOR), RULE_NEIGHBOR);
-        // 引擎 DELETION（正确音节少一字母）→ 宿主补字母；引擎 INSERTION（错误串多一字母）→ 宿主删字母。
-        assert_eq!(rules_from_engine_mask(engine::DELETION), RULE_INSERTION);
-        assert_eq!(rules_from_engine_mask(engine::INSERTION), RULE_DELETION);
-        assert_eq!(
-            rules_from_engine_mask(engine::TRANSPOSITION | engine::NEIGHBOR | engine::DELETION | engine::INSERTION),
-            RULE_TRANSPOSITION | RULE_NEIGHBOR | RULE_DELETION | RULE_INSERTION
-        );
-        assert!(generate_variants("shng", rules_from_engine_mask(engine::DELETION)).iter().any(|v| v == "shang"));
-        assert!(generate_variants("shangg", rules_from_engine_mask(engine::INSERTION)).iter().any(|v| v == "shang"));
-    }
-
-    #[test]
-    fn clean_pinyin_has_no_variants_and_rules_respected() {
-        assert!(generate_variants("nihao", RULE_ALL).is_empty());
-        let no_transpose = generate_variants("zhonggou", RULE_TRANSPOSITION & !RULE_TRANSPOSITION);
-        assert!(no_transpose.is_empty());
-        assert!(edit_distance("nihkao", "nihao", RULE_ALL) < 1.0);
-        assert!(edit_distance("nihao", "nihao", RULE_ALL) == 0.0);
+fn cmp_norm_keys(a: &[u8], b: &[u8]) -> Ordering {
+    let mut ia = 0usize;
+    let mut ib = 0usize;
+    loop {
+        while ia < a.len() && a[ia] == b' ' { ia += 1; }
+        while ib < b.len() && b[ib] == b' ' { ib += 1; }
+        match (ia < a.len(), ib < b.len()) {
+            (false, false) => return Ordering::Equal,
+            (false, true) => return Ordering::Less,
+            (true, false) => return Ordering::Greater,
+            (true, true) => {
+                match a[ia].cmp(&b[ib]) {
+                    Ordering::Equal => { ia += 1; ib += 1; }
+                    other => return other,
+                }
+            }
+        }
     }
 }

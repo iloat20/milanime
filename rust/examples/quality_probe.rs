@@ -16,7 +16,6 @@ fn main() {
             snap = engine::push_key_snapshot(&ch.to_string());
         }
         let pre = snap.preedit.clone();
-        let variants = milanime::correction::generate_variants(&pre, milanime::correction::RULE_ALL);
         let corr = engine::probe_auto_correction("");
         let words: Vec<String> = corr.iter().skip(1).take(4).cloned().collect();
         if !words.is_empty() {
@@ -25,7 +24,7 @@ fn main() {
         }
         let multi = snap.candidates.iter().filter(|w| w.chars().count() >= 2).count();
         let single = snap.candidates.len().saturating_sub(multi);
-        println!("[{probe}] preedit={pre} variants={variants:?} corr={corr:?} -> {multi} 词 / {single} 单字");
+        println!("[{probe}] preedit={pre} corr={corr:?} -> {multi} 词 / {single} 单字");
         let items: Vec<String> = snap
             .candidates
             .iter()

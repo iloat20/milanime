@@ -292,6 +292,26 @@ impl QjIndex {
         self.key_count
     }
 
+    /// 第 `entry` 个键（空格分隔音节，按键升序）。
+    pub fn key_at(&self, entry: usize) -> &str {
+        if entry >= self.key_count { return ""; }
+        self.entry_key(entry)
+    }
+
+    /// 第 `entry` 个键下权重最高的若干词（词面, 对数权重）。
+    pub fn top_rows_at(&self, entry: usize, limit: usize) -> Vec<(String, i64)> {
+        if entry >= self.key_count || limit == 0 { return Vec::new(); }
+        let (_, first_slot, slot_count, _) = self.index_entry(entry);
+        let mut out = Vec::with_capacity((slot_count as usize).min(limit));
+        let take = slot_count.min(limit.min(u32::MAX as usize) as u32);
+        for offset in 0..take {
+            if let Some((text, frequency, _)) = self.slot_data(first_slot as usize + offset as usize) {
+                out.push((text.to_owned(), i64::from(frequency)));
+            }
+        }
+        out
+    }
+
     pub fn slot_count(&self) -> usize {
         self.slot_count
     }
