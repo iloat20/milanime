@@ -27,6 +27,7 @@ import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.FrameLayout
@@ -313,6 +314,57 @@ class ImeService : InputMethodService() {
     private var localWordsByDisplay: Array<String?>?
         get() = presentationController.localWordsByDisplay
         set(value) { presentationController.localWordsByDisplay = value }
+
+    /** 文本编辑与上下文子系统（上屏/退格/成对标点/本地记忆/重排同步）：实现见 ImeTextController */
+    private val textController: ImeTextController by lazy {
+        ImeTextController(object : ImeTextController.Host {
+            override val context: Context get() = this@ImeService
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val privateInput: Boolean get() = this@ImeService.privateInput
+            override val cachedLearning: Boolean get() = this@ImeService.cachedLearning
+            override val chineseMode: Boolean get() = this@ImeService.chineseMode
+            override val engineReady: Boolean get() = this@ImeService.engineReady
+            override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
+            override val actionNeedsText: Boolean get() = this@ImeService.actionNeedsText
+            override val inputConnection: InputConnection? get() = this@ImeService.currentInputConnection
+            override var lastSelStart: Int
+                get() = this@ImeService.lastSelStart
+                set(value) { this@ImeService.lastSelStart = value }
+            override var composingNow: Boolean
+                get() = this@ImeService.composingNow
+                set(value) { this@ImeService.composingNow = value }
+            override var currentPreedit: String
+                get() = this@ImeService.currentPreedit
+                set(value) { this@ImeService.currentPreedit = value }
+            override fun predictionAllowed(): Boolean = this@ImeService.predictionAllowed()
+            override fun expectCursorAfterCommit(cursor: Int, committedLength: Int) {
+                selectionEchoTracker.expectCursorAfterCommit(cursor, preeditLength = 0, committedLength = committedLength)
+            }
+            override fun scheduleActionState() { this@ImeService.scheduleActionState() }
+            override fun scheduleIdleAssistRefresh() { this@ImeService.scheduleIdleAssistRefresh() }
+            override fun clearAuxState() { this@ImeService.clearAuxState() }
+            override fun resetSchemeState() { this@ImeService.resetSchemeState() }
+            override fun restoreIdleCandidateBar() { this@ImeService.restoreIdleCandidateBar() }
+            override fun invalidateEngineSnapshots() { this@ImeService.invalidateEngineSnapshots() }
+            override fun schemeExternalCommit() {
+                if (NativeBridge.isLoaded) {
+                    try { measureSchemeJni { NativeBridge.schemeExternalCommit() } } catch (_: Throwable) {}
+                }
+            }
+            override fun sendDeleteKeyEvent() { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }
+            override fun enginePost(block: () -> Unit) { this@ImeService.enginePost(block) }
+            override fun logv(msg: () -> String) { this@ImeService.logv(msg) }
+        })
+    }
+    /** 文本上下文与本地记忆薄委托：控制器持有真实状态，服务保留同名属性以兼容既有调用点 */
+    private val contextHistory: StringBuilder get() = textController.contextHistory
+    private var lastCommittedToken: String
+        get() = textController.lastCommittedToken
+        set(value) { textController.lastCommittedToken = value }
+    private val localPredictor: LocalPredictor get() = textController.localPredictor
+    private val localPredictorInitialized: Boolean get() = textController.localPredictorInitialized
+    private val typedHistoryStore: TypedHistoryStore get() = textController.typedHistoryStore
+    private val typedHistoryInitialized: Boolean get() = textController.typedHistoryInitialized
 
     /** 引擎生命周期与执行器子系统（启动单飞/初始化/冷启动按键暂存/学习库维护）：实现见 ImeEngineController */
     private val engineController: ImeEngineController by lazy {
@@ -1274,21 +1326,8 @@ class ImeService : InputMethodService() {
         }
     }
 
-    /** 删除光标前 1 个字符并写回 text；删除失败时写回 fallback（空格转换/双击空格的普通空格兜底）。 */
-    private fun replaceBeforeForScheme(text: String, fallback: String, expected: Char?) {
-        val ic = currentInputConnection
-        val deleted = if (ic == null) false else try { ic.deleteSurroundingText(1, 0) } catch (_: Throwable) { false }
-        if (!deleted) {
-            if (fallback.isNotEmpty()) commitText(fallback, fromScheme = true)
-            return
-        }
-        if (lastSelStart > 0) lastSelStart--
-        if (!privateInput && contextHistory.isNotEmpty()) {
-            val last = contextHistory[contextHistory.length - 1]
-            if (expected == null || last == expected) contextHistory.setLength(contextHistory.length - 1)
-        }
-        commitText(text, fromScheme = true)
-    }
+    private fun replaceBeforeForScheme(text: String, fallback: String, expected: Char?) =
+        textController.replaceBeforeForScheme(text, fallback, expected)
 
     /** 主线程同步 scheme JNI 耗时统一计入性能环形缓冲，便于发现主线程 JNI 回归。 */
     private inline fun <T> measureSchemeJni(block: () -> T): T {
@@ -1376,60 +1415,17 @@ class ImeService : InputMethodService() {
         if (pairedClosing != null) appendPairedClosing(pairedClosing, inputSessionToken)
     }
 
-    /** 成对：自动补上后半个（Rust 已压栈）。newCursorPosition=0 让光标留在刚上屏的前半个后面。 */
-    private fun appendPairedClosing(closing: String, session: Long) {
-        if (session != inputSessionToken || !chineseMode) return
-        val ic = currentInputConnection ?: return
-        val committed = try {
-            ic.commitText(closing, 0)
-        } catch (_: Throwable) {
-            false
-        }
-        if (!committed) return
-        HidePolicy.onUserInteraction()
-        logv { "成对标点自动补后半" }
-    }
+    private fun appendPairedClosing(closing: String, session: Long) =
+        textController.appendPairedClosing(closing, session)
 
-    /** 成对：光标后仍是最内层后半个时，删后重写一次让光标跨过去（Rust 已核对并弹栈）。 */
-    private fun stepOverPairedClosing(closing: String): Boolean {
-        val ic = currentInputConnection ?: return false
-        val following = readTextAfterCursor(closing.length)
-        if (following == null || !following.toString().startsWith(closing)) return false
-        val previousCursor = lastSelStart
-        try {
-            ic.beginBatchEdit()
-            try {
-                if (!ic.deleteSurroundingText(0, 1)) return false
-                if (previousCursor >= 0) {
-                    selectionEchoTracker.expectCursorAfterCommit(previousCursor, preeditLength = 0, committedLength = closing.length)
-                }
-                if (!ic.commitText(closing, 1)) return false
-            } finally {
-                ic.endBatchEdit()
-            }
-        } catch (_: Throwable) {
-            return false
-        }
-        if (lastSelStart >= 0) lastSelStart += closing.length
-        lastCommittedToken = ""
-        appendContextHistoryText(closing)
-        syncRescoringContextToEngine()
-        HidePolicy.onUserInteraction()
-        logv { "成对标点跨过后半" }
-        return true
-    }
+    private fun stepOverPairedClosing(closing: String): Boolean =
+        textController.stepOverPairedClosing(closing)
 
-    /** 读取光标前最多 maxChars 个 UTF-16 单元；异常/无连接返回 null，由策略回退。 */
-    private fun readTextBeforeCursor(maxChars: Int): CharSequence? {
-        val ic = currentInputConnection ?: return null
-        return try { ic.getTextBeforeCursor(maxChars, 0) } catch (_: Throwable) { null }
-    }
+    private fun readTextBeforeCursor(maxChars: Int): CharSequence? =
+        textController.readTextBeforeCursor(maxChars)
 
-    /** 读取光标后最多 maxChars 个 UTF-16 单元；异常/无连接返回 null，成对标点不跨过。 */
-    private fun readTextAfterCursor(maxChars: Int): CharSequence? {
-        val ic = currentInputConnection ?: return null
-        return try { ic.getTextAfterCursor(maxChars, 0) } catch (_: Throwable) { null }
-    }
+    private fun readTextAfterCursor(maxChars: Int): CharSequence? =
+        textController.readTextAfterCursor(maxChars)
 
     /** 中/英切换：切换时丢弃未完成的拼音，避免中文拼音串带进英文模式 */
     private fun toggleLanguage() {
@@ -1672,163 +1668,27 @@ class ImeService : InputMethodService() {
 
     private fun localWordAt(display: Int): String? = presentationController.localWordAt(display)
 
-    private fun typedHistoryAllowed(): Boolean = !privateInput && cachedLearning
+    private fun typedHistoryAllowed(): Boolean = textController.typedHistoryAllowed()
 
-    /** 记录本次上屏的字/词：仅非敏感输入框且开启学习时记录 */
-    private fun rememberTyped(preedit: String, text: String) {
-        if (preedit.isEmpty() || text.isEmpty() || !typedHistoryAllowed()) return
-        typedHistoryStore.remember(preedit, text)
-        if (NativeBridge.isLoaded && engineReady) {
-            enginePost {
-                try { NativeBridge.rememberTypedHistory(preedit, text) } catch (t: Throwable) {
-                    Log.w(TAG, "同步已上屏记忆失败", t)
-                }
-            }
-        }
-    }
-
-    /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
-    private val contextHistory = StringBuilder()
+    private fun rememberTyped(preedit: String, text: String) =
+        textController.rememberTyped(preedit, text)
 
     /** 清空纠错探测缓存；若此前给引擎同步过纠错词，同步清空 native 侧。 */
     private fun clearCorrectionState() = correctionController.clear()
 
-    private val localPredictorLazy = lazy { LocalPredictor(this) }
-    private val localPredictor by localPredictorLazy
-    private val localPredictorInitialized: Boolean get() = localPredictorLazy.isInitialized()
-    /** 首次使用时懒初始化（主线程只做 ≤300 条内存映射读取），避免后台预热竞态导致首次上屏记忆被丢弃 */
-    private val typedHistoryLazy = lazy { TypedHistoryStore(this) }
-    private val typedHistoryStore: TypedHistoryStore get() = typedHistoryLazy.value
-    private val typedHistoryInitialized: Boolean get() = typedHistoryLazy.isInitialized()
+    private fun syncContextPredictionsToEngine() = textController.syncContextPredictionsToEngine()
 
-    /** 最近上屏的汉语词（用于本地联想查找）；遇到标点/空格/英文或切换输入框时清空 */
-    private var lastCommittedToken = "" 
+    private fun syncTypedHistoryToEngine() = textController.syncTypedHistoryToEngine()
 
-    /** 候选重排已迁入 Rust；引擎就绪时把当前上下文预测候选同步给 native */
-    private fun syncContextPredictionsToEngine() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val preds = if (predictionAllowed() && lastCommittedToken.isNotEmpty()) {
-            localPredictor.predict(lastCommittedToken, 12)
-        } else {
-            emptyList()
-        }
-        val arr = preds.toTypedArray()
-        enginePost {
-            try { NativeBridge.setContextPredictions(arr) } catch (t: Throwable) {
-                Log.w(TAG, "同步上下文预测失败", t)
-            }
-        }
-    }
+    private fun commitText(text: String, fromScheme: Boolean = false) =
+        textController.commitText(text, fromScheme)
 
-    /** v0.9.149：已上屏记忆提升已迁入 Rust；把 memory 表全量同步给 native */
-    private fun syncTypedHistoryToEngine() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val entries = try { typedHistoryStore.entries() } catch (t: Throwable) {
-            Log.w(TAG, "读取已上屏记忆失败", t)
-            emptyArray()
-        }
-        enginePost {
-            try { NativeBridge.setTypedHistory(entries) } catch (t: Throwable) {
-                Log.w(TAG, "同步已上屏记忆表失败", t)
-            }
-        }
-    }
+    private fun appendContextHistoryText(text: String) =
+        textController.appendContextHistoryText(text)
 
-    /** 把文本提交到当前输入框，并同步上屏历史给引擎。fromScheme=true 表示由 Rust 方案脚本驱动，不再重置方案状态。 */
-    private fun commitText(text: String, fromScheme: Boolean = false) {
-        if (!fromScheme && NativeBridge.isLoaded) {
-            try { measureSchemeJni { NativeBridge.schemeExternalCommit() } } catch (_: Throwable) {}
-        }
-        HidePolicy.onUserInteraction()
-        val ic = currentInputConnection ?: return
-        // 录制本次提交的预期光标：编辑器里的光标只受 commitText 影响（拼音显示在候选栏，不写入编辑器）
-        if (lastSelStart >= 0) {
-            selectionEchoTracker.expectCursorAfterCommit(lastSelStart, preeditLength = 0, committedLength = text.length)
-        }
-        ic.commitText(text, 1)
-        if (actionNeedsText) scheduleActionState()
-        if (text.isNotEmpty() && !privateInput) {
-            // 本地下一词学习：仅记录连续汉语词对；标点/空格/英文等会断开上下文
-            val curTok = LocalPredictor.normToken(text)
-            if (curTok.isNotEmpty()) {
-                val prevTok = lastCommittedToken
-                if (prevTok.isNotEmpty() && cachedLearning) localPredictor.learn(prevTok, curTok)
-                lastCommittedToken = curTok
-            } else {
-                lastCommittedToken = ""
-            }
-            appendContextHistoryText(text)
-            syncRescoringContextToEngine()
-        }
-        logv { "上屏 chars=${text.length}" }
-        // 空闲态重新判断邮箱后缀/算式结果；组字中由选词后的快照刷新接管
-        if (!composingNow) scheduleIdleAssistRefresh()
-    }
+    private fun syncRescoringContextToEngine() = textController.syncRescoringContextToEngine()
 
-    /** 追加光标前上下文并裁剪到 64 个 UTF-16 单元（不切开代理对）。 */
-    private fun appendContextHistoryText(text: String) {
-        if (privateInput || text.isEmpty()) return
-        contextHistory.append(text)
-        if (contextHistory.length > 64) {
-            var cut = contextHistory.length - 64
-            // 不把代理对（emoji 等）从中间切开，保证重排上下文是合法 UTF-16
-            if (cut > 0 && Character.isLowSurrogate(contextHistory[cut])) cut++
-            contextHistory.delete(0, cut)
-        }
-    }
-
-    /** 把当前光标前上下文与下一词预测同步给 Rust 重排器。 */
-    private fun syncRescoringContextToEngine() {
-        if (privateInput || !NativeBridge.isLoaded || !engineReady) return
-        val ctx = contextHistory.toString()
-        enginePost { NativeBridge.setRescoringContext(ctx) }
-        syncContextPredictionsToEngine()
-    }
-
-    /** 无组字时退格：优先删除光标前 1 个字符，个别编辑器不支持时退回发送 DEL 按键 */
-    private fun deleteBackward() {
-        val ic = currentInputConnection ?: return
-        // sendDownUpKeyEvents 是 InputMethodService 自身的方法（不是 InputConnection 的）
-        if (!ic.deleteSurroundingText(1, 0)) {
-            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-        }
-        // 通知 Rust 学习状态机：刚上屏的文字被退格删除，删光后重打同一拼音换词可撤销上次学习。
-        if (NativeBridge.isLoaded && engineReady && !privateInput) {
-            enginePost {
-                try { NativeBridge.noteBackspace() } catch (t: Throwable) {
-                    Log.w(TAG, "通知退格撤销失败", t)
-                }
-            }
-        }
-        if (actionNeedsText) scheduleActionState()
-        if (!privateInput && contextHistory.isNotEmpty()) {
-            // 按码点删除：光标前是 emoji 等代理对时整体删掉两个 char
-            var n = 1
-            val last = contextHistory.length - 1
-            if (last > 0 && Character.isLowSurrogate(contextHistory[last]) &&
-                Character.isHighSurrogate(contextHistory[last - 1])) {
-                n = 2
-            }
-            contextHistory.setLength(contextHistory.length - n)
-            // 退格后重算末尾汉语词，避免本地联想还停留在已删除的词上
-            var end = contextHistory.length
-            var begin = end
-            while (begin > 0 && end - begin < 6) {
-                val ch = contextHistory[begin - 1]
-                if (ch.code !in 0x4E00..0x9FFF) break
-                begin--
-            }
-            lastCommittedToken = if (begin < end) {
-                LocalPredictor.normToken(contextHistory.substring(begin, end))
-            } else ""
-            if (NativeBridge.isLoaded && engineReady) {
-                val ctx = contextHistory.toString()
-                enginePost { NativeBridge.setRescoringContext(ctx) }
-                syncContextPredictionsToEngine()
-            }
-        }
-        if (!composingNow) scheduleIdleAssistRefresh()
-    }
+    private fun deleteBackward() = textController.deleteBackward()
 
     // ---------- 空闲态本地助手（薄委托，实现见 ImeIdleAssistController） ----------
 
@@ -1859,63 +1719,11 @@ class ImeService : InputMethodService() {
         }
     }
 
-    private fun trimContextHistory(count: Int) {
-        if (privateInput || count <= 0 || contextHistory.isEmpty()) return
-        var n = count.coerceAtMost(contextHistory.length)
-        // 避免把代理对切成孤立高位
-        if (n < contextHistory.length && n > 0 && Character.isHighSurrogate(contextHistory[n - 1])) n++
-        contextHistory.setLength(contextHistory.length - n)
-    }
+    private fun trimContextHistory(count: Int) = textController.trimContextHistory(count)
 
-    /** 退格上滑快删：不读文本内容，只按 4096 字符一批删除光标前文本，最多 256 轮。 */
-    private fun quickDeleteBeforeCursor() {
-        if (!Prefs.quickDeleteEnabled(this)) return
-        val ic = currentInputConnection ?: return
-        HidePolicy.onUserInteraction()
-        if (composingNow) {
-            invalidateEngineSnapshots()
-            enginePost { try { NativeBridge.reset() } catch (_: Throwable) {} }
-            composingNow = false
-            currentPreedit = ""
-        }
-        clearAuxState()
-        resetSchemeState()
-        var deletedAny = false
-        try {
-            for (round in 0 until 256) {
-                val probe = try { ic.getTextBeforeCursor(1, 0) } catch (_: Throwable) { null }
-                if (probe == null || probe.isEmpty()) break
-                val beforeLen = try { ic.getTextBeforeCursor(4096, 0)?.length ?: 0 } catch (_: Throwable) { 0 }
-                if (beforeLen <= 0) break
-                ic.deleteSurroundingText(beforeLen, 0)
-                deletedAny = true
-                if (beforeLen < 4096) break
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "上滑快删失败", t)
-        }
-        if (deletedAny) {
-            contextHistory.setLength(0)
-            lastCommittedToken = ""
-            lastSelStart = -1
-            if (actionNeedsText) scheduleActionState()
-            if (NativeBridge.isLoaded && engineReady && !privateInput) {
-                enginePost {
-                    try { NativeBridge.noteBackspace() } catch (_: Throwable) {}
-                }
-            }
-            scheduleRescoringContext("")
-            logv { "上滑快删完成" }
-        }
-        restoreIdleCandidateBar()
-    }
+    private fun quickDeleteBeforeCursor() = textController.quickDeleteBeforeCursor()
 
-    private fun scheduleRescoringContext(ctx: String) {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        enginePost {
-            try { NativeBridge.setRescoringContext(ctx) } catch (_: Throwable) {}
-        }
-    }
+    private fun scheduleRescoringContext(ctx: String) = textController.scheduleRescoringContext(ctx)
 
     // ---------- 剪贴板（薄委托，状态与面板管理见 ImeClipboardController） ----------
 
