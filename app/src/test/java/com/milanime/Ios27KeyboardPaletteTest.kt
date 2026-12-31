@@ -43,8 +43,12 @@ class Ios27KeyboardPaletteTest {
     }
 
     @Test fun panelAndKeyboardSurfacesUseMeasuredPalette() {
-        assertEquals(KeyboardPalette.DARK_PLATTER and 0xFFFFFF, GlassSettingsPolicy.DARK_BASE_RGB)
+        assertEquals(KeyboardPalette.DARK_GLASS_PANEL_RGB and 0xFFFFFF, GlassSettingsPolicy.DARK_BASE_RGB)
         assertEquals(KeyboardPalette.LIGHT_PLATTER and 0xFFFFFF, GlassSettingsPolicy.LIGHT_BASE_RGB)
+        // v0.9.268 深色透明磨砂：键帽 15% 白半透明、面板基色 #0E0F11
+        assertEquals(0x0E0F11, KeyboardPalette.DARK_GLASS_PANEL_RGB)
+        assertEquals(0x26FFFFFF, KeyboardPalette.DARK_GLASS_KEY_FILL)
+        assertEquals(0x26FFFFFF, KeyboardPalette.DARK_GLASS_TOOL_FILL)
         val keyboard = File("src/main/java/com/milanime/KeyboardView.kt").readText()
         val bar = File("src/main/java/com/milanime/CandidateBar.kt").readText()
         val appearance = File("src/main/java/com/milanime/ImeAppearanceController.kt").readText()

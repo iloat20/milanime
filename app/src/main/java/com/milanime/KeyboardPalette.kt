@@ -24,6 +24,29 @@ internal object KeyboardPalette {
     /** 深色模式动作键蓝（截图实测 #5789DA） */
     const val DARK_ACTION_BLUE: Int = 0xFF5789DA.toInt()
 
+    // 深色透明磨砂玻璃（v0.9.268）：背板只做半透明暗色遮罩，真实模糊由 GlassBlurWindow 承担；
+    // 键帽为 15% 白色半透明，背景色彩（红/绿/蓝）透出后形成截图里的染色玻璃键。
+    /** 深色透明背板基色（0x00RRGGBB，叠在背景模糊层之上） */
+    const val DARK_GLASS_PANEL_RGB: Int = 0x0E0F11
+    /** 键帽半透明白色（15% 白，背景色透出） */
+    const val DARK_GLASS_KEY_FILL: Int = 0x26FFFFFF
+    /** 键帽 0.8dp 细边（12% 白，勾出轮廓） */
+    const val DARK_GLASS_KEY_STROKE: Int = 0x1FFFFFFF
+    /** 工具栏圆钮底色（与键帽同一层半透明白） */
+    const val DARK_GLASS_TOOL_FILL: Int = 0x26FFFFFF
+    const val DARK_GLASS_TOOL_PRESSED: Int = 0x40FFFFFF
+    /** 候选分隔线 / 拼音角标 / 禁用态 */
+    const val DARK_GLASS_DIVIDER: Int = 0x33FFFFFF
+    const val DARK_GLASS_SUB_TEXT: Int = 0xB3FFFFFF.toInt()
+    const val DARK_GLASS_ACTION_DISABLED: Int = 0x33FFFFFF
+    const val DARK_GLASS_ACTION_DISABLED_TEXT: Int = 0x80FFFFFF.toInt()
+    /** 展开候选网格在没有原生 Backdrop 时的深色半透明底 */
+    const val DARK_GLASS_EXPANDED_BG: Int = 0xE60E0F11.toInt()
+    /** 展开候选网格叠加原生 Backdrop 后的更透底 */
+    const val DARK_GLASS_BACKDROP_BG: Int = 0x8C0E0F11.toInt()
+    /** 面板顶部发丝线 */
+    const val DARK_GLASS_HAIRLINE: Int = 0x22FFFFFF
+
     // 浅色（白天）模式：参考图像素实测
     const val LIGHT_PLATTER_RGB: Int = 0xF8F8F8
     const val LIGHT_PLATTER: Int = 0xFFF8F8F8.toInt()

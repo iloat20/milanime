@@ -274,6 +274,8 @@ class KeyboardView(context: Context) : View(context) {
 
     /** true = 整块面板透明（窗口在做背景模糊），键帽用半透明版本 */
     private var glassMode = false
+    /** 当前深浅色主题：透明玻璃模式下深色走半透明暗玻璃键帽/白字，浅色走白玻璃/深字 */
+    private var darkTheme = false
     private val colorText = KeyboardPalette.DARK_CANDIDATE_TEXT
     private val colorSub = 0xFFB8BABC.toInt()
     private val colorOnKeyDark = 0xFF141414.toInt()
@@ -324,6 +326,7 @@ class KeyboardView(context: Context) : View(context) {
     private var glassSigAuto = false
     private var glassSigOpacity = -1f
     private var glassSigChinese = false
+    private var glassSigDark = false
     /** 动作键（发送/换行）不烘焙进玻璃层：文字和可用态每次组字开始/结束都会变，改为按脏区动态绘制，避免整键盘重烘焙 */
     /** 玻璃透明度档位 0..1（与设置里的面板透明度联动）：决定键帽白色 alpha */
     private var glassOpacity = 0.5f
@@ -770,13 +773,45 @@ class KeyboardView(context: Context) : View(context) {
         val bg = if (on) 0x00000000 else colorBg
         bgPaint.color = bg
         setBackgroundColor(bg)
-        // 浅色液态玻璃：深色文字直接压在浅色磨砂键帽上，不需要投影
+        // 玻璃模式：文字直接压在玻璃键帽上，不需要投影
         letterPaint.setShadowLayer(0f, 0f, 0f, 0)
         labelPaint.setShadowLayer(0f, 0f, 0f, 0)
         subPaint.setShadowLayer(0f, 0f, 0f, 0)
-        subPaint.color = if (on) colorSubGlass else colorSub
+        subPaint.color = when {
+            on && darkTheme -> KeyboardPalette.DARK_GLASS_SUB_TEXT
+            on -> colorSubGlass
+            else -> colorSub
+        }
+        invalidateGlassCaches()
         invalidate()
     }
+
+    /** 切换深/浅色主题（透明磨砂模式下由 ImeAppearanceController 同步） */
+    fun setDarkTheme(dark: Boolean) {
+        if (darkTheme == dark) return
+        darkTheme = dark
+        subPaint.color = when {
+            glassMode && darkTheme -> KeyboardPalette.DARK_GLASS_SUB_TEXT
+            glassMode -> colorSubGlass
+            else -> colorSub
+        }
+        invalidateGlassCaches()
+        invalidate()
+    }
+
+    private fun invalidateGlassCaches() {
+        glassLayer?.let { if (!it.isRecycled) it.recycle() }
+        glassLayer = null
+        glassSigW = -1
+        glassSigH = -1
+        glassSigPage = -1
+        glassSigOpacity = -1f
+        glassSigDark = !darkTheme
+    }
+
+    /** 透明键帽圆角：浅色玻璃维持 6dp，深色透明磨砂对齐参考截图的 7.5dp（与实色键一致） */
+    private fun currentKeyRadiusDp(): Float =
+        if (glassMode && !darkTheme) keyGlassRadiusDp else keyRadiusDp
 
     /** 同步设置里的透明度档位（0..100 → 0..1）：仅作用于浅色玻璃键帽；深色键帽固定实色 */
     fun setGlassOpacity(opacityPercent: Int) {
@@ -1059,7 +1094,7 @@ class KeyboardView(context: Context) : View(context) {
      */
     private fun drawPressedFeedback(canvas: Canvas, clip: Rect) {
         val now = android.os.SystemClock.uptimeMillis()
-        val radius = (if (glassMode) keyGlassRadiusDp else keyRadiusDp) * density
+        val radius = currentKeyRadiusDp() * density
         var animating = false
         for (row in rows) {
             for (key in row) {
@@ -1105,15 +1140,32 @@ class KeyboardView(context: Context) : View(context) {
         commaMenuBounds(key, commaMenuTmpRect)
         val menu = commaMenuTmpRect
         val radius = 10f * density
-        commaMenuPaint.color = if (glassMode) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
+        val darkGlass = glassMode && darkTheme
+        commaMenuPaint.color = when {
+            darkGlass -> 0xF21B1D20.toInt()
+            glassMode -> 0xF2FFFFFF.toInt()
+            else -> 0xFF3A3A3A.toInt()
+        }
         canvas.drawRoundRect(menu, radius, radius, commaMenuPaint)
         val pad = 5f * density
         val cellW = (menu.width() - pad * 2f) / CommaLongPressPolicy.OPTIONS.size
         val selected = ptrCommaIndex[slot].coerceIn(0, CommaLongPressPolicy.OPTIONS.lastIndex)
         val textSize = minOf(key.rect.height() * 0.46f, 22f * density).coerceAtLeast(12f * density)
-        val normalText = if (glassMode) colorGlassText else 0xFFECECEC.toInt()
-        val selectedBg = if (glassMode) 0xFFDCE8FF.toInt() else 0xFF4A6585.toInt()
-        val selectedText = if (glassMode) 0xFF10284A.toInt() else 0xFFFFFFFF.toInt()
+        val normalText = when {
+            darkGlass -> 0xFFECECEC.toInt()
+            glassMode -> colorGlassText
+            else -> 0xFFECECEC.toInt()
+        }
+        val selectedBg = when {
+            darkGlass -> 0x4D5789DA
+            glassMode -> 0xFFDCE8FF.toInt()
+            else -> 0xFF4A6585.toInt()
+        }
+        val selectedText = when {
+            darkGlass -> 0xFFFFFFFF.toInt()
+            glassMode -> 0xFF10284A.toInt()
+            else -> 0xFF10284A.toInt()
+        }
         commaMenuTextPaint.textSize = textSize
         commaMenuTextPaint.color = normalText
         commaMenuSelectedTextPaint.textSize = textSize
@@ -1154,8 +1206,13 @@ class KeyboardView(context: Context) : View(context) {
         if (top < 2f * density) top = rect.top + 2f * density
         val swipeArmed = primarySlot >= 0 && ptrSwipeSymbol[primarySlot]
         val previewLabel = if (swipeArmed) pk.longSub ?: pk.label else pk.label
-        previewBgPaint.color = if (glassMode) 0xF2FFFFFF.toInt() else 0xFF3A3A3A.toInt()
-        previewTextPaint.color = if (glassMode) colorGlassText else 0xFFECECEC.toInt()
+        val darkGlass = glassMode && darkTheme
+        previewBgPaint.color = when {
+            darkGlass -> 0xE61B1D20.toInt()
+            glassMode -> 0xF2FFFFFF.toInt()
+            else -> 0xFF3A3A3A.toInt()
+        }
+        previewTextPaint.color = if (glassMode && !darkTheme) colorGlassText else 0xFFECECEC.toInt()
         previewTextPaint.textSize = keyH * 0.52f
         canvas.save()
         canvas.translate(cx, top + h / 2f)
@@ -1173,7 +1230,8 @@ class KeyboardView(context: Context) : View(context) {
             glassSigW == width && glassSigH == height &&
             glassSigPage == page && glassSigOpacity == glassOpacity &&
             glassSigShift == effectiveShift && glassSigCaps == capsLocked &&
-            glassSigAuto == autoCaps && glassSigChinese == chineseMode
+            glassSigAuto == autoCaps && glassSigChinese == chineseMode &&
+            glassSigDark == darkTheme
         if (same) return cached
         val bmp = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -1202,6 +1260,7 @@ class KeyboardView(context: Context) : View(context) {
         glassSigCaps = capsLocked
         glassSigAuto = autoCaps
         glassSigChinese = chineseMode
+        glassSigDark = darkTheme
         return bmp
     }
 
@@ -1226,7 +1285,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
-        val radius = keyGlassRadiusDp * density
+        val radius = currentKeyRadiusDp() * density
         // 1) 中性灰柔和投影（静态烘焙，热路径零开销）
         // 参考图键帽投影更轻更窄：6% 黑、2.2dp 模糊，只留贴边柔和轮廓
         glassShadowPaint.color = 0x10000000
@@ -1241,27 +1300,32 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawRoundRect(glassTmp, radius, radius, glassShadowPaint)
         glassShadowPaint.setMaskFilter(null)
 
-        // 2) 普通键的静态浅色玻璃底；Shift / 动作键随状态变色，改为每次绘制时动态填色
+        // 2) 普通键的静态玻璃底；深色透明主题用 15% 白半透明，背景色可透出；
+        //    Shift / 动作键随状态变色，改为每次绘制时动态填色
         if (key.value == KEY_SHIFT || key.style == KeyStyle.ACTION) return
         glassDetailPaint.style = Paint.Style.FILL
         glassDetailPaint.shader = null
-        glassDetailPaint.color = glassWhiteColor()
+        glassDetailPaint.color = if (darkTheme) KeyboardPalette.DARK_GLASS_KEY_FILL else glassWhiteColor()
         canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
     }
 
     private fun drawKey(canvas: Canvas, key: Key, staticBake: Boolean = false) {
         val rect = key.rect
         if (rect.width() <= 0f) return
-        val radius = (if (glassMode) keyGlassRadiusDp else keyRadiusDp) * density
+        val radius = currentKeyRadiusDp() * density
         // v0.9.152 真机反馈「不要加亮」：Shift / Caps / 数字·符号页 / 语言键等激活态
         // 不再加蓝色底、描边或亮色前景，所有键帽保持统一中性外观。
         val softActive = false
 
+        val darkGlass = glassMode && darkTheme
         if (glassMode) {
             // 静态烘焙时 Shift / 动作键按当前状态绘制底色；实时绘制（非烘焙）时也会覆盖刷新
             if (key.value == KEY_SHIFT || key.style == KeyStyle.ACTION) {
                 keyPaint.color = when {
                     softActive -> KeyHighlightPolicy.activeFill(glassMode = true)
+                    darkGlass && key.style == KeyStyle.ACTION && !actionEnabled -> KeyboardPalette.DARK_GLASS_ACTION_DISABLED
+                    darkGlass && key.style == KeyStyle.ACTION -> KeyboardPalette.DARK_ACTION_BLUE
+                    darkGlass -> KeyboardPalette.DARK_GLASS_KEY_FILL
                     key.style == KeyStyle.ACTION && !actionEnabled -> colorGlassActionDisabled
                     key.style == KeyStyle.ACTION -> glassBlueColor()
                     else -> glassWhiteColor()
@@ -1269,6 +1333,7 @@ class KeyboardView(context: Context) : View(context) {
                 canvas.drawRoundRect(rect, radius, radius, keyPaint)
                 if (softActive) drawActiveStroke(canvas, rect, radius)
             }
+            if (darkGlass) drawDarkGlassKeyBorder(canvas, rect, radius)
         } else {
             // 键帽：圆角矩形；激活态用半透明蓝灰玻璃 tint + 细描边；按下不改键帽底色/不叠灰罩
             keyPaint.color = when {
@@ -1285,9 +1350,13 @@ class KeyboardView(context: Context) : View(context) {
         }
 
         val fg = when {
-            softActive -> KeyHighlightPolicy.activeForeground(glassMode)
-            key.style == KeyStyle.ACTION && !actionEnabled ->
-                if (glassMode) colorGlassActionDisabledText else KeyboardPalette.DARK_ACTION_DISABLED_TEXT
+            softActive -> KeyHighlightPolicy.activeForeground(glassMode && !darkTheme)
+            key.style == KeyStyle.ACTION && !actionEnabled -> when {
+                darkGlass -> KeyboardPalette.DARK_GLASS_ACTION_DISABLED_TEXT
+                glassMode -> colorGlassActionDisabledText
+                else -> KeyboardPalette.DARK_ACTION_DISABLED_TEXT
+            }
+            glassMode && darkTheme -> colorText
             glassMode -> colorGlassText
             else -> colorText
         }
@@ -1331,9 +1400,24 @@ class KeyboardView(context: Context) : View(context) {
         }
         if (key.value == KEY_SHIFT && capsLocked) {
             // Caps 锁定：Shift 键底部一个小圆点提示（与激活态前景同色，保持可读）
-            keyPaint.color = if (softActive) KeyHighlightPolicy.activeForeground(glassMode) else if (glassMode) colorGlassText else colorText
+            keyPaint.color = when {
+                softActive -> KeyHighlightPolicy.activeForeground(glassMode && !darkTheme)
+                glassMode && !darkTheme -> colorGlassText
+                else -> colorText
+            }
             canvas.drawCircle(rect.centerX(), rect.bottom - 9f * density, 1.8f * density, keyPaint)
         }
+    }
+
+    /** 深色透明磨砂键帽细边：0.8dp 半透明白，勾出键帽轮廓而不变成实色描边 */
+    private fun drawDarkGlassKeyBorder(canvas: Canvas, rect: RectF, radius: Float) {
+        keyPaint.style = Paint.Style.STROKE
+        keyPaint.strokeWidth = 0.8f * density
+        keyPaint.color = KeyboardPalette.DARK_GLASS_KEY_STROKE
+        val inset = 0.4f * density
+        strokeRect.set(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
+        canvas.drawRoundRect(strokeRect, radius, radius, keyPaint)
+        keyPaint.style = Paint.Style.FILL
     }
 
     /** 激活态细描边（顶部高光感的柔和描边，不刺眼） */
@@ -1430,7 +1514,8 @@ class KeyboardView(context: Context) : View(context) {
 
         // 主题化的文字/图标颜色：浅色玻璃=深灰/深蓝黑，深色=浅色；只看主题和当前中/英模式，
         // 不受 Shift/Caps 激活影响，绝不再把浅底文字画成近白色。
-        val palette = KeyHighlightPolicy.languageKeyColors(glassMode, chineseMode)
+        // 深色透明玻璃仍用深色主题的浅色文字；只有浅色玻璃才切深色文字
+        val palette = KeyHighlightPolicy.languageKeyColors(glassMode && !darkTheme, chineseMode)
         // 很淡的换向弧线（跟随主题明暗）
         iconStrokePaint.color = palette.arc
         iconStrokePaint.strokeWidth = 1.3f * density

@@ -66,7 +66,8 @@ class NativeInputView(context: Context) : ImeInputView(context) {
     }
 
     init {
-        setBackgroundColor(0xFF050505.toInt())
+        // 透明磨砂外观：面板背板由 ImeAppearanceController 绘制，自身保持透明避免遮住背后模糊
+        setBackgroundColor(0x00000000)
         // 展开网格的覆盖高度 = 折叠栏 + 键区实测高，由候选栏在 onMeasure 里读取；
         // 不依赖父级 AT_MOST 上限（IME 窗口 WRAP_CONTENT，AT_MOST 可能是整屏高）。
         bar.expandedKeyboardHeight = { keyboard.height }
@@ -151,6 +152,11 @@ class NativeInputView(context: Context) : ImeInputView(context) {
     override fun setGlassMode(on: Boolean) {
         keyboard.setGlassMode(on)
         bar.setGlassMode(on)
+    }
+
+    override fun setDarkTheme(dark: Boolean) {
+        keyboard.setDarkTheme(dark)
+        bar.setDarkTheme(dark)
     }
 
     override fun setGlassOpacity(opacityPercent: Int) = keyboard.setGlassOpacity(opacityPercent)

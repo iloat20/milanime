@@ -47,8 +47,8 @@ class ImeAppearanceController(
     private var containerRef: View? = null
     private var hairRef: View? = null
 
-    /** 是否处于透明玻璃外观：浅色模式为液态玻璃，系统深色模式自动切回实色黑夜键盘 */
-    var glassEnabled: Boolean = false
+    /** 是否处于透明玻璃外观：浅色液态玻璃与深色透明磨砂均走同一透明背板/模糊子窗口链路 */
+    var glassEnabled: Boolean = true
         private set
 
     /** 当前是否为系统黑夜模式（跟随 Configuration.UI_MODE_NIGHT_YES） */
@@ -143,26 +143,46 @@ class ImeAppearanceController(
      * - 毛玻璃不可用 → 与参考输入法截图完全一致的实色 #060606 方底（无圆角、无渐变、无发丝线）。
      */
     private fun panelDrawable(): GradientDrawable {
-        // 液态玻璃为默认外观：面板保持完全透明感的极淡白色水光（不再用会发灰的冷蓝底板），
-        // 且默认不做顶部大圆角——圆角完全交给设置项「开启键盘圆角」，不再被 glass 强制覆盖。
-        val glass = glassEnabled
-        // 玻璃外观强制直角无圆角（即使旧版本保存过 kb_corners=true），实色深色模式仍尊重设置
         val ctx = host.context
-        val corners = !glass && Prefs.corners(ctx)
-        val r = if (corners) PANEL_CORNER_DP * ctx.resources.displayMetrics.density else 0f
+        val density = ctx.resources.displayMetrics.density
+        val glass = glassEnabled
+        // v0.9.268：深色模式也改用透明磨砂背板，并强制顶部 26dp 圆角（对齐参考截图）；
+        // 浅色液态玻璃保持方角，圆角完全交给设置项「开启键盘圆角」。
+        val darkGlass = glass && darkTheme
+        val corners = if (darkGlass) true else !glass && Prefs.corners(ctx)
+        val r = if (corners) PANEL_CORNER_DP * density else 0f
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             if (glass) {
-                // 半透明磨砂面板：保留方角、中性白，不再铺实色；背后内容经模糊子窗口透出。
-                // 透明度跟随设置滑杆（默认 50 档 → 顶部约 30% 白 / 底部约 23% 白）。
-                val topA = GlassSettingsPolicy.glassTopAlpha(Prefs.bgOpacity(ctx))
-                val botA = GlassSettingsPolicy.glassBottomAlpha(Prefs.bgOpacity(ctx))
-                colors = intArrayOf(
-                    (topA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
-                    (botA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
-                )
-                orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                val opacity = Prefs.bgOpacity(ctx)
+                if (darkTheme) {
+                    // 深色透明背板：#0E0F11 半透明暗罩 + 背后 GlassBlurWindow 真模糊。
+                    // 模糊不可用时 panelStyle 给可读兜底不透明度，避免白字/玻璃键糊在背景上。
+                    val fallbackAlpha = GlassSettingsPolicy.panelStyle(
+                        isDark = true,
+                        opacityPercent = opacity,
+                        blurPx = Prefs.blurPx(ctx),
+                        blurAvailable = glassBlurActive,
+                    ).alpha
+                    val topA = if (glassBlurActive) GlassSettingsPolicy.darkGlassTopAlpha(opacity) else fallbackAlpha
+                    val botA = if (glassBlurActive) GlassSettingsPolicy.darkGlassBottomAlpha(opacity) else fallbackAlpha
+                    colors = intArrayOf(
+                        (topA shl 24) or KeyboardPalette.DARK_GLASS_PANEL_RGB,
+                        (botA shl 24) or KeyboardPalette.DARK_GLASS_PANEL_RGB,
+                    )
+                    orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                    setStroke((0.8f * density).toInt().coerceAtLeast(1), KeyboardPalette.DARK_GLASS_HAIRLINE)
+                } else {
+                    // 浅色半透明磨砂面板：保留方角、中性白，背后内容经模糊子窗口透出。
+                    val topA = GlassSettingsPolicy.glassTopAlpha(opacity)
+                    val botA = GlassSettingsPolicy.glassBottomAlpha(opacity)
+                    colors = intArrayOf(
+                        (topA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
+                        (botA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
+                    )
+                    orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                }
             } else {
                 setColor(panelColor())
             }
@@ -173,22 +193,12 @@ class ImeAppearanceController(
     fun applyAppearance() {
         val ctx = host.context
         val glass = glassEnabled
+        host.inputView?.setDarkTheme(darkTheme)
         containerRef?.background = panelDrawable()
         hairRef?.setBackgroundColor(0x00000000)
         host.inputView?.setGlassMode(glass)
         host.inputView?.setGlassOpacity(Prefs.bgOpacity(ctx))
         host.inputView?.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurPx(ctx)))
-        if (!glass) {
-            val rounded = Prefs.corners(ctx)
-            val opaque = Prefs.bgOpacity(ctx) >= 100
-            val childBg = when {
-                // 深色：按不透明度滑杆给半透明暗底（模糊兜底时由 policy 压到可读底线）
-                darkTheme -> panelColor()
-                rounded || !opaque -> Color.TRANSPARENT
-                else -> COLOR_PANEL_SOLID
-            }
-            host.inputView?.setPanelBg(childBg)
-        }
         syncGlassBlur()
         host.setClipboardDarkMode(darkTheme)
     }
@@ -202,10 +212,9 @@ class ImeAppearanceController(
      */
     private fun setupGlass(night: Boolean = systemNightMode()) {
         darkTheme = night
-        // glassEnabled 只选择键帽/候选的配色主题：浅色走玻璃体（白键深字），深色走扁平深灰键白字。
-        // 面板透明度与背后毛玻璃不再由这里短路，统一由 applyAppearance/syncGlassBlur +
-        // GlassSettingsPolicy 按深浅色、opacity、blurPx 与模糊可用性计算。
-        glassEnabled = !night
+        // v0.9.268：深色与浅色都走透明玻璃外观（透明背板 + 半透明键帽 + 背后毛玻璃）；
+        // 具体配色由 KeyboardView/CandidateBar 按 darkTheme 选择，不再在深色下退回实色底板。
+        glassEnabled = true
         // 关键三件套：窗口本身必须是「透明格式 + 透明背景 + 不压暗」，否则面板再怎么半透明，
         // 底下也只是一块系统给的不透明窗口底，看不到 App。
         val win = host.imeWindow
@@ -234,8 +243,8 @@ class ImeAppearanceController(
     fun syncGlassBlur() {
         val ctx = host.context
         val blurPx = Prefs.blurPx(ctx)
-        // v0.9.249：深色模式为实色键盘，不挂毛玻璃子窗口（避免无谓 GPU 开销）
-        if (darkTheme || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurPx <= 0) {
+        // 深色透明磨砂与浅色液态玻璃共用毛玻璃子窗口；系统不支持或模糊为 0 时走半透明暗底兜底。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurPx <= 0) {
             glassBlurWindow?.setVisible(false)
             glassBlurActive = false
             return
@@ -260,7 +269,7 @@ class ImeAppearanceController(
             .also { glassBlurWindow = it }
         blur.configure(
             radiusPx = GlassSettingsPolicy.blurRadiusPx(blurPx).toInt(),
-            cornerTopPx = 0f,
+            cornerTopPx = if (darkTheme) PANEL_CORNER_DP * ctx.resources.displayMetrics.density else 0f,
             cornerBottomPx = 0f
         )
         blur.setDegradeLevel(GlassPerfBridge.level)

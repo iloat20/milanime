@@ -333,6 +333,8 @@ class CandidateBar(context: Context) : View(context) {
     private val colorAccentGlass = KeyboardPalette.SYSTEM_ACTION_BLUE
     private val colorChevronGlass = ToolbarIconTone.GLASS_CHEVRON_ARGB
     private var glassMode = false
+    /** 深色主题下的透明磨砂配色（与浅色玻璃区分：白字/白图标/半透明键帽） */
+    private var darkTheme = false
     /** 原生 Backdrop 模糊半径（px）与当前是否已生效 */
     private var backdropRadiusPx = 0f
     private var backdropApplied = false
@@ -493,13 +495,44 @@ class CandidateBar(context: Context) : View(context) {
     fun setGlassMode(on: Boolean) {
         if (glassMode == on) return
         glassMode = on
-        val bg = if (on) 0x00000000 else colorBg
+        applySurfaceTheme()
+        updateNativeBackdrop()
+        invalidate()
+    }
+
+    /** 切换深/浅色主题（透明磨砂模式下由 ImeAppearanceController 同步） */
+    fun setDarkTheme(dark: Boolean) {
+        if (darkTheme == dark) return
+        darkTheme = dark
+        applySurfaceTheme()
+        updateNativeBackdrop()
+        invalidate()
+    }
+
+    /** 统一应用面板透明/候选/工具栏配色：浅色玻璃、深色透明玻璃、实色回退三套。 */
+    private fun applySurfaceTheme() {
+        val glass = glassMode
+        // 浅色玻璃沿用既有白玻璃深字；深色透明玻璃走白字/白图标 + 半透明圆钮
+        val on = glass && !darkTheme
+        val darkGlass = glass && darkTheme
+        val bg = if (glass) 0x00000000 else colorBg
         bgPaint.color = bg
         setBackgroundColor(bg)
-        // 浅色玻璃：深色文字 + 深蓝强调色，按压态用更亮的白色底
-        firstPaint.color = if (on) colorAccentGlass else colorAccent
-        candPaint.color = if (on) colorTextGlass else colorText
-        preeditPaint.color = if (on) colorSubGlass else colorPreedit
+        firstPaint.color = when {
+            darkGlass -> colorAccent
+            on -> colorAccentGlass
+            else -> colorAccent
+        }
+        candPaint.color = when {
+            darkGlass -> colorText
+            on -> colorTextGlass
+            else -> colorText
+        }
+        preeditPaint.color = when {
+            darkGlass -> colorText
+            on -> colorSubGlass
+            else -> colorPreedit
+        }
         hintPaint.color = if (on) colorAccentGlass else colorAccent
         caretPaint.color = if (on) colorAccentGlass else colorAccent
         candPaint.setShadowLayer(0f, 0f, 0f, 0)
@@ -507,15 +540,24 @@ class CandidateBar(context: Context) : View(context) {
         preeditPaint.setShadowLayer(0f, 0f, 0f, 0)
         hintPaint.setShadowLayer(0f, 0f, 0f, 0)
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
-        dividerPaint.color = if (on) KeyboardPalette.LIGHT_DIVIDER else colorDivider
+        dividerPaint.color = when {
+            darkGlass -> KeyboardPalette.DARK_GLASS_DIVIDER
+            on -> KeyboardPalette.LIGHT_DIVIDER
+            else -> colorDivider
+        }
         pressPaint.color = if (on) 0x18000000 else 0x1FFFFFFF
         toolBgPaint.color = if (on) KeyboardPalette.LIGHT_PREDICTION_CAPSULE else KeyboardPalette.DARK_KEY_FUNCTION
         toolBgPressPaint.color = if (on) KeyboardPalette.LIGHT_KEY_PRESSED else KeyboardPalette.DARK_KEY_PRESSED
         // v0.9.100：工具栏图标改用柔和半透明炭灰/柔白，降低对比与“实”感（背景/毛玻璃/几何不变）
         toolStrokePaint.color = if (on) ToolbarIconTone.GLASS_STROKE_ARGB else ToolbarIconTone.DARK_STROKE_ARGB
         toolFillPaint.color = if (on) ToolbarIconTone.GLASS_STROKE_ARGB else ToolbarIconTone.DARK_STROKE_ARGB
-        updateNativeBackdrop()
-        invalidate()
+        if (darkGlass) {
+            // 深色透明磨砂：圆钮与键帽同为 15% 白半透明，图标近白
+            toolBgPaint.color = KeyboardPalette.DARK_GLASS_TOOL_FILL
+            toolBgPressPaint.color = KeyboardPalette.DARK_GLASS_TOOL_PRESSED
+            toolStrokePaint.color = ToolbarIconTone.DARK_STROKE_ARGB
+            toolFillPaint.color = ToolbarIconTone.DARK_STROKE_ARGB
+        }
     }
 
     /** 更新候选栏内容（拼音 + 全部候选，内部只取前 MAX_CANDIDATES 个）；prediction=true 表示上屏后联想态 */
@@ -1029,6 +1071,8 @@ class CandidateBar(context: Context) : View(context) {
             // 展开网格覆盖在键盘上方：QPR2+ 用原生 Backdrop 实时模糊下方键帽，再叠半透明磨砂色；
             // 老系统或非玻璃模式回退不透明底色，保证候选文字可读。
             expandedBgPaint.color = when {
+                glassMode && darkTheme && backdropApplied -> KeyboardPalette.DARK_GLASS_BACKDROP_BG
+                glassMode && darkTheme -> KeyboardPalette.DARK_GLASS_EXPANDED_BG
                 glassMode && backdropApplied -> (0xB8 shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB
                 glassMode -> KeyboardPalette.LIGHT_PLATTER
                 (bgPaint.color ushr 24) == 0xFF -> bgPaint.color
@@ -1148,11 +1192,13 @@ class CandidateBar(context: Context) : View(context) {
     /** 绘制固定层槽位（箭头 / 收起 / 工具栏），不随网格滚动 */
     private fun drawFixedSlot(canvas: Canvas, slot: Slot) {
         val pressed = slot.kind == pressedKind && slot.index == pressedIndex
+        // 仅浅色玻璃用深色图标；深色透明玻璃沿用近白 DARK_* 图标色
+        val lightGlass = glassMode && !darkTheme
         when (slot.kind) {
             KIND_EXPAND -> {
-                val normal = if (glassMode) colorChevronGlass else colorChevron
+                val normal = if (lightGlass) colorChevronGlass else colorChevron
                 chevronPaint.color = if (pressed) {
-                    if (glassMode) ToolbarIconTone.GLASS_CHEVRON_PRESSED_ARGB else ToolbarIconTone.DARK_CHEVRON_PRESSED_ARGB
+                    if (lightGlass) ToolbarIconTone.GLASS_CHEVRON_PRESSED_ARGB else ToolbarIconTone.DARK_CHEVRON_PRESSED_ARGB
                 } else normal
                 drawChevron(canvas, slot.rect.centerX(), CandidateSpacing.candidateIconCenterYPx(density), up = false)
             }
@@ -1166,9 +1212,9 @@ class CandidateBar(context: Context) : View(context) {
                 if (pressed) {
                     canvas.drawRoundRect(slot.rect, gridRadius * density, gridRadius * density, pressPaint)
                 }
-                val normal = if (glassMode) colorChevronGlass else colorChevron
+                val normal = if (lightGlass) colorChevronGlass else colorChevron
                 chevronPaint.color = if (pressed) {
-                    if (glassMode) ToolbarIconTone.GLASS_CHEVRON_PRESSED_ARGB else ToolbarIconTone.DARK_CHEVRON_PRESSED_ARGB
+                    if (lightGlass) ToolbarIconTone.GLASS_CHEVRON_PRESSED_ARGB else ToolbarIconTone.DARK_CHEVRON_PRESSED_ARGB
                 } else normal
                 drawChevron(canvas, slot.rect.centerX(), CandidateSpacing.candidateIconCenterYPx(density), up = true)
             }
@@ -1273,11 +1319,12 @@ class CandidateBar(context: Context) : View(context) {
         }
         canvas.drawCircle(cx, cy, r, if (pressed) toolBgPressPaint else toolBgPaint)
         // v0.9.100：线宽收细（2.4→1.8dp / 1.55→1.45dp）+ 柔和半透明着色；圆钮背景/半径/中心不变
-        toolStrokePaint.strokeWidth = (if (glassMode) ToolbarIconTone.GLASS_TOOL_STROKE_DP else ToolbarIconTone.DARK_TOOL_STROKE_DP) * density
+        val lightGlass = glassMode && !darkTheme
+        toolStrokePaint.strokeWidth = (if (lightGlass) ToolbarIconTone.GLASS_TOOL_STROKE_DP else ToolbarIconTone.DARK_TOOL_STROKE_DP) * density
         toolStrokePaint.color = when {
-            pressed && glassMode -> ToolbarIconTone.GLASS_PRESSED_ARGB
+            pressed && lightGlass -> ToolbarIconTone.GLASS_PRESSED_ARGB
             pressed -> ToolbarIconTone.DARK_PRESSED_ARGB
-            glassMode -> ToolbarIconTone.GLASS_STROKE_ARGB
+            lightGlass -> ToolbarIconTone.GLASS_STROKE_ARGB
             else -> ToolbarIconTone.DARK_STROKE_ARGB
         }
         toolFillPaint.color = toolStrokePaint.color

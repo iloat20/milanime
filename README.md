@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.267` / `versionCode 308`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.268` / `versionCode 309`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -159,6 +159,7 @@ bash scripts/verify-all.sh
 | v0.9.249 | 修复暗黑模式偏暗：默认 50% 不透明度此前把实色色板二次半透明（键帽 `#5C5E5F` 叠成 `#434645`、底板 `#2C2E2F` 叠成 `#282B2A`）。深色模式改为固定实色底板与键帽、不挂毛玻璃子窗口，不透明度滑杆仅作用于浅色玻璃主题；暗色外观与参考截图一致 |
 | v0.9.250 | 长拼音输入性能专项：词库最长 7 音节，长句逐键不再对 8+ 音节前缀做无效精确回查、模糊展开和近音整词查询；模糊前缀预算只花在 1..7 音节有效前缀上，并扩容整句解码缓存避免长句逐键循环未命中。68 字母长句 host 基准逐键平均 709→378us、p99 1.6–1.9ms→1.05ms、分配 4970→1493 次/键、内存分配 356→130KB/键；136 字母超长句平均 3254→535us；见 `docs/AUDIT_v0.9.250.md` |
 | v0.9.251 | 修复首次「完整音节 + 未完成声母」输入卡顿与错位生成整句抢首选：简拼索引由首次全库排序改为按首字母分桶惰性构建、首字母压 u64 整数二分并跳过含 i/u/v 的无效声母码（`ni'y` 末键 322ms→0.32ms、`ka'y` 310ms→1.8ms、`zgr/sgf` 首次 2.5–2.7ms）；生成整句 exact 判定要求音节切分与展示输入一致，`ka'yixia` 首位由「卡以西啊」修正为「看一下」；见 `docs/AUDIT_v0.9.251.md` |
+| v0.9.268 | 深色模式透明磨砂键盘：背板改为 #0E0F11 半透明暗罩 + 背后 GlassBlurWindow 真模糊（透明度滑杆直接映射 0~255，模糊不可用时自动抬到 88% 可读兜底），顶部 26dp 圆角与 0.8dp 发丝线；键帽统一为 15% 白半透明玻璃 + 0.8dp 细描边，圆角 7.5dp，动作键保留 #5789DA 蓝；候选栏/工具栏圆钮/展开网格/逗号浮层/按键预览同步深色玻璃配色，白字白图标；深色不再退回实色底板；见 `docs/AUDIT_v0.9.268.md` |
 | v0.9.267 | `ni'hao` 候选准确度：补全层噪声治理（仅作用于 COMPLETION 来源，不影响精确词/用户词）——5 字及以上补全短语剔除、机械重复与低俗字补全剔除、4 字以上前缀碎片剔除（保留「手机号/一个人」等三字自然词与量词重叠）；`ni'hao` 23 词→13 词，尾部标题/口号/低俗玩梗不再出现，唯一排序回归；新增单测与 `typing_quality_regression` 断言；见 `docs/AUDIT_v0.9.267.md` |
 | v0.9.266 | 2/5/7/9 收尾：① APK 体积：`.qj/.safetensors` 与 `msime-bigram/trigram/rerank.bin` 保持未压缩直连 mmap（5 项），`msime-nextword.bin`/`msime-contextlm.bin`/`qwen14b-zh-hans.gram` 改回首次落盘（压缩省约 9.6 MB，APK 69.2 MB），`noCompress` 改精确文件名；Rust 映射登记改为 `RwLock` 可重登记并校验绝对路径/普通文件/越界与清单大小，新增 `apk_asset_map` 双用例（重登记替换、坏条目拒绝、本地文件优先）；② `ImeService` 1731→1198 行：拆出 `ImePrefsController`、`ImeInputSessionController`、`ImeInputViewController`、`ImeLifecycleController`；③ 仓库瘦身：大体积词典/模型、预编译 `.so` 与词库源数据不入 Git 历史，`.git` 97 MB→8.6 MB，`scripts/fetch-repo-assets.sh` 从 Release 资产校验恢复；见 `docs/AUDIT_v0.9.266.md` |
 | v0.9.265 | 评估报告收尾：① P1-3 `DictInstaller` 只落盘可写 SQLite 主库与小清单，其余 `.qj/.bin/.gram/.safetensors` 设为 APK 未压缩（`noCompress`），按 `AssetManager.openFd` 生成 `apk_assets.tsv` 偏移表（name/apk/offset/length）；Rust 新增 `msime_engine::map_asset_or_file` 统一只读映射入口（文件在场优先整文件 mmap，缺席则 mmap APK 切片），`.qj`/NWX1/IDXM/ngram/octagram/safetensors/CLM1/rerank 加载器全部切换，`runtime_dict_content_id` 不再整读 22 MB `.qj`，代次准备跳过 APK 资产副本并清理旧解压副本；`isInstalledFast` 校验偏移表 + `openFd` 长度 + `.qj` 魔数，`verifyInstalled` 流式 SHA-256 校验 APK 资产；② P2-3 `ImeService` 继续拆分 `ImeAuxTextController`（`pushLetter`/`commitAuxiliaryText`/`applyEditorAction`），`ImeService` 1779→1731 行；vendor 清理内联测试模块（-1.8 MB）、examples 与 `Cargo.toml.orig`；③ P2-5 重写 Git 历史，仅保留当前版本大资产 blob、剔除历史退役 `.idx`/旧 `.qj`/旧 `.db.gz` 快照并 `gc --prune=now` 强推；见 `docs/AUDIT_v0.9.265.md` |

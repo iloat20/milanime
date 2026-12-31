@@ -6,15 +6,16 @@ import kotlin.math.roundToInt
  * 玻璃外观纯策略：根据深/浅色、背景不透明度、模糊强度与模糊可用性，计算面板底色与透明度、
  * 是否启用背后毛玻璃。不依赖 Android 类，便于 JVM 单测。
  *
- * 规则：
- * - 深色模式（v0.9.249）：固定实色底板 #2C2E2F（alpha 255），不透明、不做毛玻璃；
- *   否则默认 50% 不透明度叠在深色宿主上会把 #2C2E2F 压成 #282B2A、键帽整体偏暗，与参考截图不符。
- * - 浅色模式：面板基色 #F8F8F8，不透明度直接映射 0~255，并可叠加毛玻璃。
- * - 模糊只在浅色液态玻璃主题启用（blurPx > 0 且系统/降级策略允许）。
+ * 规则（v0.9.268 起）：
+ * - 深色模式改为「透明磨砂背板」：面板基色 #0E0F11，不透明度直接映射 0~255，并启用背后毛玻璃；
+ *   键帽同时改为 15% 白色半透明（见 KeyboardPalette.DARK_GLASS_*），背景色透出形成染色玻璃。
+ * - 模糊不可用或关闭（blurPx<=0 / 系统不支持 / 被流畅度降级）时，深色面板抬到可读不透明度兜底，
+ *   仍保持半透明暗底，保证白字与键帽可读。
+ * - 浅色模式保持原液态玻璃映射（基色 #F8F8F8，可叠加毛玻璃）。
  */
 internal object GlassSettingsPolicy {
-    /** 深色面板基色 #060606（按用户截图实测） */
-    const val DARK_BASE_RGB = KeyboardPalette.DARK_PLATTER_RGB
+    /** 深色透明背板基色 #0E0F11 */
+    const val DARK_BASE_RGB = KeyboardPalette.DARK_GLASS_PANEL_RGB
 
     /** 浅色面板基色 #F8F8F8（用户白天键盘参考图实测） */
     const val LIGHT_BASE_RGB = KeyboardPalette.LIGHT_PLATTER_RGB
@@ -42,12 +43,15 @@ internal object GlassSettingsPolicy {
         val opacity = opacityPercent.coerceIn(0, 100)
         val useBlur = blurPx > 0 && blurAvailable
         return if (isDark) {
-            // 深色固定实色 #2C2E2F：与参考截图一致，不随玻璃不透明度/模糊变暗或透底
+            val rawAlpha = (opacity * 255 / 100).coerceIn(0, 255)
+            // 模糊不可用时抬到可读暗底（约 88%），避免透明底透出背景导致白字/键帽不可读；
+            // 模糊可用时完全跟随不透明度滑杆，默认 50 档得到约 50% 暗色遮罩 + 背景模糊。
+            val effectiveAlpha = if (useBlur) rawAlpha else rawAlpha.coerceAtLeast(MIN_DARK_FALLBACK_ALPHA)
             PanelStyle(
-                alpha = 255,
+                alpha = effectiveAlpha,
                 baseRgb = DARK_BASE_RGB,
-                useBlur = false,
-                readable = true,
+                useBlur = useBlur,
+                readable = effectiveAlpha >= MIN_DARK_FALLBACK_ALPHA || useBlur,
             )
         } else {
             val alpha = (opacity * 255 / 100).coerceIn(0, 255)
@@ -55,7 +59,16 @@ internal object GlassSettingsPolicy {
         }
     }
 
-    private fun minDarkAlpha() = MIN_DARK_OPACITY_PERCENT * 255 / 100
+    /** 深色无模糊兜底时的最低不透明度（%），此时接近实色暗底但仍略透背景 */
+    const val MIN_DARK_FALLBACK_ALPHA = 225
+
+    /**
+     * 深色透明背板上/下沿透明度（0~100 → 0~255）：50 档约 50% / 55% 暗罩，
+     * 下沿略深，避免底部背景色彩过亮干扰白色功能键文字；100 档为实色兜底。
+     */
+    fun darkGlassTopAlpha(opacityPercent: Int): Int = (opacityPercent.coerceIn(0, 100) * 255 / 100)
+    fun darkGlassBottomAlpha(opacityPercent: Int): Int =
+        (opacityPercent.coerceIn(0, 100) * 280 / 100).coerceAtMost(255)
 
     /** 玻璃面板渐变透明度：0% 全透、100% 实色（旧公式只到 3%~57%，滑杆后半段几乎无感）。 */
     fun glassTopAlpha(opacityPercent: Int): Int = (opacityPercent.coerceIn(0, 100) * 255 / 100)

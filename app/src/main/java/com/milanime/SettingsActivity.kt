@@ -311,7 +311,7 @@ class SettingsActivity : Activity() {
 
         // ---- 通透质感与透明度调节 ----
         root.addView(sectionTitle("通透质感与透明度调节"))
-        root.addView(hintText("背景不透明度：深色面板为 #060606、浅色为磨砂白，0% 全透 ~ 100% 实色，深浅色均生效。高斯模糊作用于面板背后，仅在系统支持局部窗口模糊的设备上生效；不可用或被流畅度降级时回退半透明暗底，保证白字可读。修改后返回聊天界面重新呼出键盘即刻生效。"))
+        root.addView(hintText("背景不透明度：深色为透明磨砂（半透明暗底 + 背后高斯模糊，键帽为半透明玻璃），浅色为磨砂白；0% 更通透 ~ 100% 实色，深浅色均生效。高斯模糊仅在系统支持局部窗口模糊的设备上生效；不可用或被流畅度降级时自动抬高深色底不透明度兜底，保证白字可读。修改后返回聊天界面重新呼出键盘即刻生效。"))
 
         fun sliderRow(labelFmt: String, min: Int, max: Int, cur: Int, suffix: String, onChange: (Int) -> Unit) {
             val label = TextView(this).apply {

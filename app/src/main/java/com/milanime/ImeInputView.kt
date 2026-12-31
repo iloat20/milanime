@@ -31,6 +31,8 @@ abstract class ImeInputView(context: Context) : FrameLayout(context) {
     open fun setAutoCaps(on: Boolean) {}
     open fun setPanelBg(color: Int) {}
     open fun setGlassMode(on: Boolean) {}
+    /** 切换深/浅色主题（透明磨砂模式下的键帽/文字配色由该状态决定） */
+    open fun setDarkTheme(dark: Boolean) {}
     open fun setGlassOpacity(opacityPercent: Int) {}
     open fun setChineseMode(chinese: Boolean) {}
     open fun setActionLabel(label: String) {}
