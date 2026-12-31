@@ -1142,6 +1142,65 @@ fn mixed_trailing_initial_segments(preedit: &str) -> Option<usize> {
     Some(count)
 }
 
+/// 混合前导声母输入：首段是声母缩写（单字母或 zh/ch/sh），其余各段都是完整音节。
+/// 例：s'chen、z'guo、sh'cheng。与「完整音节 + 末尾声母」（mixed_trailing_initial_segments）互为镜像；
+/// 简拼读法（深沉 shen'chen）与模糊音读法（生成 sheng'cheng）都读完了整条输入，是同级合法候选。
+fn mixed_leading_initial_full_tail(preedit: &str) -> bool {
+    if !preedit.contains('\'') {
+        return false;
+    }
+    let mut segs = preedit.split('\'');
+    let Some(first) = segs.next() else {
+        return false;
+    };
+    let first_is_initial = (first.len() == 1
+        && first.as_bytes()[0].is_ascii_lowercase()
+        && !matches!(first, "a" | "e" | "o"))
+        || matches!(first, "zh" | "ch" | "sh");
+    if !first_is_initial {
+        return false;
+    }
+    let mut tail = 0usize;
+    for seg in segs {
+        if seg.len() < 2
+            || !(matches!(seg, "zh" | "ch" | "sh") || msime_engine::is_complete_pinyin_input(seg))
+        {
+            return false;
+        }
+        tail += 1;
+    }
+    tail > 0
+}
+
+/// 混合前导声母输入下，把简拼（JIANPIN）与模糊音（FUZZY）整词按词频同台排序。
+/// 上游先把非模糊简拼词全部排在模糊词之前，会让「邵辰/水陈/神尘」这类低频词压住
+/// 「生成/声称/商城/速成」等高频模糊整词（s'chen）。仅在这两类候选之间按权重降序重排，
+/// 同权保持上游顺序（sort_by 稳定）。
+fn merge_jianpin_fuzzy_by_weight(snap: &mut UiSnapshot, weights: &[(u64, i64)]) {
+    let n = snap.candidates.len().min(snap.sources.len());
+    let mut positions: Vec<usize> = Vec::new();
+    let mut items: Vec<(String, u8, i64)> = Vec::new();
+    for i in 0..n {
+        let src = snap.sources[i];
+        if src == CAND_SOURCE_JIANPIN || src == CAND_SOURCE_FUZZY {
+            positions.push(i);
+            items.push((
+                snap.candidates[i].clone(),
+                src,
+                lookup_snapshot_weight(weights, snap.candidates[i].as_str()),
+            ));
+        }
+    }
+    if items.len() < 2 {
+        return;
+    }
+    items.sort_by(|a, b| b.2.cmp(&a.2));
+    for (pos, (word, src, _)) in positions.into_iter().zip(items) {
+        snap.candidates[pos] = word;
+        snap.sources[pos] = src;
+    }
+}
+
 /// 当前按键串的形状（每次快照只算一次，避免逐候选重复切分/分配）。
 struct InputShape {
     raw: String,
@@ -2225,19 +2284,39 @@ fn snapshot_of_into(engine: &mut Engine) {
         top_fuzzy_weight,
         has_jianpin_leader,
     );
-    let defer_fuzzy_weighted = crate::host_policy::should_defer_fuzzy_weighted(
-        shape.pure_initial,
-        shape.complete,
-        top_fuzzy_weight,
-        top_strong_weight,
-        fuzzy_whole_word_can_lead,
-    );
+    // v0.9.272：混合前导声母输入（如 s'chen = 声母 + 完整音节）没有精确全拼候选，
+    // 简拼读法与模糊整词都读完了整条输入：不让模糊整词一律后置，而是按词频与简拼整词同台排序。
+    let merge_leading_initial_mixed = mixed_leading_initial_full_tail(preedit)
+        && !out.sources.iter().any(|&s| {
+            matches!(
+                s,
+                CAND_SOURCE_EXACT
+                    | CAND_SOURCE_COMPLETION
+                    | CAND_SOURCE_CORRECTION
+                    | CAND_SOURCE_PREDICTION
+                    | CAND_SOURCE_MIXED
+            )
+        });
+    let defer_fuzzy_weighted = if merge_leading_initial_mixed {
+        false
+    } else {
+        crate::host_policy::should_defer_fuzzy_weighted(
+            shape.pure_initial,
+            shape.complete,
+            top_fuzzy_weight,
+            top_strong_weight,
+            fuzzy_whole_word_can_lead,
+        )
+    };
     if defer_fuzzy_weighted {
         for src in &mut out.sources {
             if *src == CAND_SOURCE_FUZZY {
                 *src = CAND_SOURCE_FUZZY_DEFERRED;
             }
         }
+    }
+    if merge_leading_initial_mixed {
+        merge_jianpin_fuzzy_by_weight(out, out_weights);
     }
     enforce_snapshot_layers(out);
     apply_short_jianpin_typo_alias(out, preedit);

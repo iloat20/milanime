@@ -579,3 +579,32 @@ fn mixed_initial_probe_and_alternate_split_sentence_stay_ordered() {
     milanime::engine::shutdown();
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[test]
+fn mixed_leading_initial_common_fuzzy_words_rank_before_rare_jianpin_words() {
+    // v0.9.272：s'chen = 前导声母 + 完整音节。简拼读法（深沉 shen'chen）与模糊音读法
+    // （生成 sheng'cheng、速成 su'cheng、上层 shang'ceng）都读完整条输入，必须按词频同台排序，
+    // 不能让「邵辰/水陈/神尘/寿辰」这类低频简拼词整体压住常用模糊整词。
+    let (work, dict) = setup_dict("leading-mixed");
+    assert!(milanime::engine::init(dict.to_str().unwrap()), "engine init failed");
+    let snap = type_snapshot("s'chen");
+    let words: Vec<&str> = snap.candidates.iter().map(String::as_str).collect();
+    let seat = |w: &str| {
+        words
+            .iter()
+            .position(|&x| x == w)
+            .unwrap_or_else(|| panic!("缺少 {w}: {words:?}"))
+    };
+    assert_eq!(words.first().copied(), Some("生成"), "s'chen 首选应为高频整词: {words:?}");
+    for common in ["生成", "声称", "商城", "速成", "说成", "上层", "俗称"] {
+        assert!(seat(common) < seat("邵辰"), "{common} 应排在低频简拼词 邵辰 前: {words:?}");
+    }
+    for rare in ["邵辰", "水陈", "神尘", "寿辰", "侍臣", "时臣"] {
+        assert!(seat(rare) >= 8, "低频简拼词 {rare} 不应挤进前 8: {words:?}");
+    }
+    // 同形的完整全拼输入保持原有语义（深沉为首选，模糊整词仍后置）。
+    let full = type_snapshot("shen'chen");
+    assert_eq!(full.candidates.first().map(String::as_str), Some("深沉"));
+    milanime::engine::shutdown();
+    let _ = std::fs::remove_dir_all(work);
+}
