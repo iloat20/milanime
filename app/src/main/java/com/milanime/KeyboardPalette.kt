@@ -44,8 +44,10 @@ internal object KeyboardPalette {
     const val DARK_GLASS_EXPANDED_BG: Int = 0xE60E0F11.toInt()
     /** 展开候选网格叠加原生 Backdrop 后的更透底 */
     const val DARK_GLASS_BACKDROP_BG: Int = 0x8C0E0F11.toInt()
-    /** 面板顶部发丝线 */
-    const val DARK_GLASS_HAIRLINE: Int = 0x22FFFFFF
+    /** 面板柔边（由外向内三层渐淡，替代会勾出亮弧的单条发丝线） */
+    const val DARK_GLASS_RIM_OUTER: Int = 0x0EFFFFFF
+    const val DARK_GLASS_RIM_MID: Int = 0x08FFFFFF
+    const val DARK_GLASS_RIM_INNER: Int = 0x04FFFFFF
 
     // 浅色（白天）模式：参考图像素实测
     const val LIGHT_PLATTER_RGB: Int = 0xF8F8F8

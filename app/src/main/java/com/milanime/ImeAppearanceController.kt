@@ -9,7 +9,9 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.util.Log
 import android.view.View
@@ -141,17 +143,21 @@ class ImeAppearanceController(
      * 面板背景：
      * - 真毛玻璃生效（glassBlurActive）→ 上圆角的磨砂玻璃板（半透明黑渐变，透出糊掉的背景）；
      * - 毛玻璃不可用 → 与参考输入法截图完全一致的实色 #060606 方底（无圆角、无渐变、无发丝线）。
+     *
+     * v0.9.270：深色玻璃面板去掉 0.8dp 的亮发丝描边——它在纯黑背景上会把顶部圆角勾成一条
+     * 生硬的亮弧；改为三层由外向内逐渐变淡的柔边（[DARK_GLASS_RIM_OUTER]/[MID]/[INNER]），
+     * 圆角半径逐层内缩保持同心，视觉上是参考图那种磨砂玻璃的柔和边缘。
      */
-    private fun panelDrawable(): GradientDrawable {
+    private fun panelDrawable(): Drawable {
         val ctx = host.context
         val density = ctx.resources.displayMetrics.density
         val glass = glassEnabled
-        // v0.9.268：深色模式也改用透明磨砂背板，并强制顶部 26dp 圆角（对齐参考截图）；
+        // v0.9.268：深色模式也改用透明磨砂背板，并强制顶部圆角（v0.9.269 起 19dp，对齐参考截图）；
         // 浅色液态玻璃保持方角，圆角完全交给设置项「开启键盘圆角」。
         val darkGlass = glass && darkTheme
         val corners = if (darkGlass) true else !glass && Prefs.corners(ctx)
         val r = if (corners) PANEL_CORNER_DP * density else 0f
-        return GradientDrawable().apply {
+        val base = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             if (glass) {
@@ -172,7 +178,6 @@ class ImeAppearanceController(
                         (botA shl 24) or KeyboardPalette.DARK_GLASS_PANEL_RGB,
                     )
                     orientation = GradientDrawable.Orientation.TOP_BOTTOM
-                    setStroke((0.8f * density).toInt().coerceAtLeast(1), KeyboardPalette.DARK_GLASS_HAIRLINE)
                 } else {
                     // 浅色半透明磨砂面板：保留方角、中性白，背后内容经模糊子窗口透出。
                     val topA = GlassSettingsPolicy.glassTopAlpha(opacity)
@@ -185,6 +190,31 @@ class ImeAppearanceController(
                 }
             } else {
                 setColor(panelColor())
+            }
+        }
+        if (!darkGlass || r <= 0f) return base
+        val rimSpecs = arrayOf(
+            // insetBaseDp, strokeDp, color
+            Triple(0f, 0.6f, KeyboardPalette.DARK_GLASS_RIM_OUTER),
+            Triple(0.8f, 0.9f, KeyboardPalette.DARK_GLASS_RIM_MID),
+            Triple(1.8f, 1.4f, KeyboardPalette.DARK_GLASS_RIM_INNER),
+        )
+        val layers = arrayOfNulls<Drawable>(1 + rimSpecs.size)
+        layers[0] = base
+        rimSpecs.forEachIndexed { i, (insetDp, strokeDp, color) ->
+            val inset = (insetDp * density).toInt()
+            val rr = (r - inset).coerceAtLeast(0f)
+            layers[i + 1] = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(0x00000000)
+                cornerRadii = floatArrayOf(rr, rr, rr, rr, 0f, 0f, 0f, 0f)
+                setStroke((strokeDp * density).toInt().coerceAtLeast(1), color)
+            }
+        }
+        return LayerDrawable(layers).apply {
+            rimSpecs.forEachIndexed { i, (insetDp, _, _) ->
+                val inset = (insetDp * density).toInt()
+                if (inset > 0) setLayerInset(i + 1, inset, inset, inset, inset)
             }
         }
     }
