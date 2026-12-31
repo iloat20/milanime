@@ -16,7 +16,7 @@ class ImeClipboardDelegationSourceTest {
         assertFalse(ime.contains("private var clipboardOpen"))
         assertFalse(ime.contains("private var clipListener"))
         assertFalse(ime.contains("private var clipboardManager"))
-        assertTrue(ime.contains("private val clipboardController by lazy"))
+        assertTrue(ime.contains("private val clipboardController: ImeClipboardController by lazy"))
         assertTrue(ime.contains("private fun unregisterClipboardListener() = clipboardController.unregisterListener()"))
     }
 

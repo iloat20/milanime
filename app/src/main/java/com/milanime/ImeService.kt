@@ -66,7 +66,7 @@ class ImeService : InputMethodService() {
     private val correctionWorker = EngineExecutor.newModelExecutor("milanime-correct")
     /**
      * msime-engine 的 Session 是线程亲和的（thread_local + !Send），因此所有 NativeBridge 引擎调用
-     * 统一串行到这个独立线程执行。队列固定容量 256：满时对提交方施加有界背压，绝不丢弃按键/选词任务，
+     * 统一串行到这个独立线程执行。队列固定容量 512：满时立即拒绝并累计 rejectedCount()，绝不丢弃已入队按键/选词任务，
      * 也绝不降级到调用线程执行（否则破坏 native 会话线程归属）。
      */
     private val engineWorker: java.util.concurrent.ThreadPoolExecutor = EngineExecutor.newEngineExecutor()
@@ -204,7 +204,7 @@ class ImeService : InputMethodService() {
     private var inputViewVisible = false
 
     /** 剪贴板子系统（历史/面板/监听）：实现见 ImeClipboardController，仅在首次使用时创建 */
-    private val clipboardController by lazy {
+    private val clipboardController: ImeClipboardController by lazy {
         ImeClipboardController(this, mainHandler, object : ImeClipboardController.Host {
             override val inputView: ImeInputView? get() = this@ImeService.inputView
             override val inputViewVisible: Boolean get() = this@ImeService.inputViewVisible
@@ -221,11 +221,30 @@ class ImeService : InputMethodService() {
             }
         })
     }
-    /** 空闲态本地助手：0 无 / 1 邮箱后缀 / 2 算式结果 */
-    private var auxMode = 0
-    private var auxEmailMatch: EmailSuffixPolicy.Match? = null
-    private var auxArith: ArithmeticResultPolicy.Result? = null
-    private val auxRefreshRunnable = Runnable { guarded("aux.refresh") { refreshIdleAssist() } }
+    /** 空闲态本地助手（邮箱后缀 / 算式结果）：实现见 ImeIdleAssistController */
+    private val idleAssistController: ImeIdleAssistController by lazy {
+        ImeIdleAssistController(this, mainHandler, object : ImeIdleAssistController.Host {
+            override val inputView: ImeInputView? get() = this@ImeService.inputView
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val actionCommitPending: Boolean get() = this@ImeService.actionCommitPending
+            override val composingNow: Boolean get() = this@ImeService.composingNow
+            override val clipboardOpen: Boolean get() = clipboardController.isOpen
+            override val privateInput: Boolean get() = this@ImeService.privateInput
+            override val chineseMode: Boolean get() = this@ImeService.chineseMode
+            override val hasInputConnection: Boolean get() = currentInputConnection != null
+            override fun readTextBeforeCursor(maxChars: Int): CharSequence? = this@ImeService.readTextBeforeCursor(maxChars)
+            override fun showAuxCandidates(candidates: List<String>) { this@ImeService.showAuxCandidates(candidates) }
+            override fun clearPresentation() { this@ImeService.clearPresentation() }
+            override fun updateActionEnabled() { this@ImeService.updateActionEnabled() }
+            override fun refreshCandidateBar() { this@ImeService.refreshCandidateBar() }
+            override fun restoreIdleBar() { this@ImeService.restoreIdleCandidateBar() }
+            override fun deleteBeforeCursor(count: Int) { this@ImeService.deleteBeforeCursor(count) }
+            override fun trimContextHistory(count: Int) { this@ImeService.trimContextHistory(count) }
+            override fun commitText(text: String) { this@ImeService.commitText(text) }
+            override fun logAux(msg: String) { logv { msg } }
+            override fun refreshAux() { guarded("aux.refresh") { idleAssistController.refresh() } }
+        })
+    }
 
     /** 发送键异步动作门控：commitText(原文) 之后、performEditorAction 之前的等待窗口内，旧引擎快照/光标回报不得冲掉预编辑态 */
     private var actionCommitPending = false
@@ -740,7 +759,7 @@ class ImeService : InputMethodService() {
         lastSelStart = -1
         selectionEchoTracker.reset()
         composingNow = false
-        clearRecentTouches()
+        clearCorrectionState()
         clearPresentation()
         if (NativeBridge.isLoaded) {
             inputSessionToken++
@@ -960,7 +979,7 @@ class ImeService : InputMethodService() {
         if (newSelStart != prevSelStart) {
             schemeCursorMovedState()
             // 光标移动后刷新邮箱/算式空闲候选（无组字时；密码框内部会跳过）
-            if (!composingNow && auxMode != 0) clearAuxState()
+            if (!composingNow && idleAssistController.isActive) clearAuxState()
             if (!composingNow) scheduleIdleAssistRefresh()
         }
         if (chineseMode) {
@@ -1152,7 +1171,6 @@ class ImeService : InputMethodService() {
         // 触摸/候选回调全部经过 guarded：任何一个按键路径的意外异常都只记现场，
         // 绝不让它冒泡到主线程消息循环把整个输入法进程打死（用户感知就是「键盘突然消失」）。
         input.onKeyListener = { key -> guarded("input.onKey") { onKey(key) } }
-        input.onKeyTouchListener = { key, dx, dy -> guarded("input.onKeyTouch") { onLetterTouch(key, dx, dy) } }
         input.onLongPressListener = { guarded("input.onLongPress") { openSettings() } }
         input.onCursorMoveListener = { dir -> guarded("input.onCursorMove") { moveCursor(dir) } }
         input.onSelectListener = { index -> guarded("input.onSelect") { onSelect(index) } }
@@ -1702,7 +1720,7 @@ class ImeService : InputMethodService() {
             when (op) {
                 "push_letter" -> if (rest.isNotEmpty()) pushLetter(rest[0])
                 "push_backspace" -> {
-                    popRecentTouch()
+                    clearCorrectionState()
                     pushSnapshotAsync(KeyboardUi.KEY_BACKSPACE)
                 }
                 "select_first" -> selectCandidate(0)
@@ -1903,8 +1921,8 @@ class ImeService : InputMethodService() {
                 } catch (t: Throwable) { Log.w(TAG, "切换语言 reset 失败", t) }
             }
         }
-        mainHandler.removeCallbacks(auxRefreshRunnable)
-        mainHandler.post { if (!destroyed) { if (auxMode != 0) clearAuxState(); restoreIdleCandidateBar() } }
+        idleAssistController.cancelRefresh()
+        mainHandler.post { if (!destroyed) { if (idleAssistController.isActive) clearAuxState(); restoreIdleCandidateBar() } }
         inputView?.setChineseMode(chineseMode)
         lastSelStart = -1
         updateAutoCaps()
@@ -2047,8 +2065,7 @@ class ImeService : InputMethodService() {
     private fun onSelect(index: Int) {
         if (clipboardController.isOpen) closeClipboard()
         // v0.9.232：空闲助手候选（邮箱后缀 / 算式结果）先于中文引擎候选处理
-        if (auxMode == AUX_EMAIL) { selectAuxEmail(index); return }
-        if (auxMode == AUX_ARITH) { selectAuxArithmetic(index); return }
+        if (idleAssistController.select(index)) return
         // v0.9.97：英文模式无候选栏，仅直上屏，不接受英文候选选择。
         if (!chineseMode) return
         if (!NativeBridge.isLoaded || !engineReady) return
@@ -2180,7 +2197,7 @@ class ImeService : InputMethodService() {
 
     private fun showLocalPredictions() {
         val bar = inputView ?: return
-        clearRecentTouches()
+        clearCorrectionState()
         clearPresentation()
         currentPreedit = ""
         val preds = if (predictionAllowed()) localPredictions(12) else emptyList()
@@ -2202,7 +2219,7 @@ class ImeService : InputMethodService() {
     private fun refreshCandidateBar() {
         val bar = inputView ?: return
         if (!chineseMode) {
-            if (auxMode == 0) bar.setState("", emptyList(), false)
+            if (!idleAssistController.isActive) bar.setState("", emptyList(), false)
             updateActionEnabled()
             return
         }
@@ -2298,7 +2315,7 @@ class ImeService : InputMethodService() {
             return
         }
         val composing = s[offset] == "1"
-        if (!composing) clearRecentTouches()
+        if (!composing) clearCorrectionState()
         val preeditForDigest = s[offset + 1]
         if (chineseMode) {
             var extra = if (predictionAllowed()) 1L else 0L
@@ -2329,7 +2346,7 @@ class ImeService : InputMethodService() {
             clearPresentation()
             bar.setState("", emptyList())
             updateActionEnabled()
-            if (auxMode != 0) clearAuxState()
+            if (idleAssistController.isActive) clearAuxState()
             scheduleIdleAssistRefresh()
             return
         }
@@ -2375,9 +2392,6 @@ class ImeService : InputMethodService() {
      */
     private var displayMap: IntArray? = null
 
-    /** 最近字母键的触点偏移（归一化到键宽/键高），与组字字母对齐，用于触点预解码纠错 */
-    private val recentTouchDx = ArrayDeque<Float>()
-    private val recentTouchDy = ArrayDeque<Float>()
     /** 上次纠错探测对应的 preedit 与结果，避免重绘/重复刷新时反复 JNI 探测 */
     private var correctionPreedit: String = ""
     private var correctionWords: List<String> = emptyList()
@@ -2387,35 +2401,8 @@ class ImeService : InputMethodService() {
     }
     private val modelHintInFlight = HashSet<String>()
 
-    private fun onLetterTouch(key: String, dx: Float, dy: Float) {
-        if (key.length != 1) return
-        val c = key[0].lowercaseChar()
-        if (c !in 'a'..'z') return
-        if (!chineseMode) {
-            clearRecentTouches()
-            return
-        }
-        recentTouchDx.addLast(dx)
-        recentTouchDy.addLast(dy)
-        while (recentTouchDx.size > 32) {
-            recentTouchDx.removeFirst()
-            recentTouchDy.removeFirst()
-        }
-    }
-
-    private fun clearRecentTouches() {
-        recentTouchDx.clear()
-        recentTouchDy.clear()
-        if (correctionWords.isNotEmpty()) syncCorrectionStateToEngine("", emptyList())
-        correctionPreedit = ""
-        correctionWords = emptyList()
-    }
-
-    private fun popRecentTouch() {
-        if (recentTouchDx.isNotEmpty()) {
-            recentTouchDx.removeLast()
-            recentTouchDy.removeLast()
-        }
+    /** 清空纠错探测缓存；若此前给引擎同步过纠错词，同步清空 native 侧。 */
+    private fun clearCorrectionState() {
         if (correctionWords.isNotEmpty()) syncCorrectionStateToEngine("", emptyList())
         correctionPreedit = ""
         correctionWords = emptyList()
@@ -2690,69 +2677,24 @@ class ImeService : InputMethodService() {
         if (!composingNow) scheduleIdleAssistRefresh()
     }
 
-    // ---------- 空闲态本地助手（邮箱后缀 / 算式结果；v0.9.234 已移除本地工具面板） ----------
+    // ---------- 空闲态本地助手（薄委托，实现见 ImeIdleAssistController） ----------
 
-    private fun clearAuxState() {
-        auxMode = 0
-        auxEmailMatch = null
-        auxArith = null
+    private fun clearAuxState() = idleAssistController.clear()
+
+    private fun scheduleIdleAssistRefresh() = idleAssistController.scheduleRefresh()
+
+    private fun showAuxCandidates(candidates: List<String>) {
+        displayMap = null
+        localWordsByDisplay = null
+        currentPreedit = ""
+        clearPresentation()
+        inputView?.setState("", candidates, false)
+        updateActionEnabled()
     }
 
-    private fun scheduleIdleAssistRefresh() {
-        mainHandler.removeCallbacks(auxRefreshRunnable)
-        mainHandler.post(auxRefreshRunnable)
-    }
-
-    /**
-     * 空闲态本地助手：只读光标前 ≤64 字符，纯 Kotlin 策略计算邮箱后缀 / 算式结果；
-     * 命中时把候选栏临时切到辅助候选，点选由 [onSelect] 拦截；不写盘、不联网，密码框不触发。
-     * 未命中且当前不是辅助态时绝不触碰候选栏，保留原本的联想候选。
-     */
-    private fun refreshIdleAssist() {
-        val bar = inputView ?: return
-        if (destroyed || actionCommitPending || composingNow || clipboardController.isOpen) {
-            if (auxMode != 0) { clearAuxState(); restoreIdleCandidateBar() }
-            return
-        }
-        if (privateInput) {
-            if (auxMode != 0) { clearAuxState(); restoreIdleCandidateBar() }
-            return
-        }
-        val before = readTextBeforeCursor(EmailSuffixPolicy.MAX_CONTEXT)
-        if (Prefs.emailSuffixEnabled(this)) {
-            val match = EmailSuffixPolicy.match(before)
-            if (match != null) {
-                auxMode = AUX_EMAIL
-                auxEmailMatch = match
-                auxArith = null
-                displayMap = null
-                localWordsByDisplay = null
-                currentPreedit = ""
-                clearPresentation()
-                bar.setState("", match.suffixes, false)
-                updateActionEnabled()
-                return
-            }
-        }
-        if (Prefs.arithmeticResultEnabled(this)) {
-            val result = ArithmeticResultPolicy.evaluate(before)
-            if (result != null) {
-                auxMode = AUX_ARITH
-                auxArith = result
-                auxEmailMatch = null
-                displayMap = null
-                localWordsByDisplay = null
-                currentPreedit = ""
-                clearPresentation()
-                bar.setState("", listOf(result.label()), false)
-                updateActionEnabled()
-                return
-            }
-        }
-        if (auxMode != 0) {
-            clearAuxState()
-            restoreIdleCandidateBar()
-        }
+    private fun deleteBeforeCursor(count: Int) {
+        if (count <= 0) return
+        try { currentInputConnection?.deleteSurroundingText(count, 0) } catch (_: Throwable) {}
     }
 
     private fun restoreIdleCandidateBar() {
@@ -2762,30 +2704,6 @@ class ImeService : InputMethodService() {
             inputView?.setState("", emptyList(), false)
             updateActionEnabled()
         }
-    }
-
-    private fun selectAuxEmail(index: Int) {
-        val match = auxEmailMatch ?: return
-        val suffix = match.suffixes.getOrNull(index) ?: return
-        val rep = EmailSuffixPolicy.replacement(match, suffix) ?: return
-        val ic = currentInputConnection ?: return
-        clearAuxState()
-        try {
-            if (rep.deleteCount > 0) ic.deleteSurroundingText(rep.deleteCount, 0)
-        } catch (_: Throwable) {}
-        trimContextHistory(rep.deleteCount)
-        commitText(rep.insert)
-        scheduleIdleAssistRefresh()
-        logv { "邮箱后缀上屏 suffix=$suffix delete=${rep.deleteCount}" }
-    }
-
-    private fun selectAuxArithmetic(index: Int) {
-        val result = auxArith ?: return
-        if (index != 0) return
-        clearAuxState()
-        commitText(result.commitText())
-        scheduleIdleAssistRefresh()
-        logv { "算式结果上屏 len=${result.value.length}" }
     }
 
     private fun trimContextHistory(count: Int) {
@@ -3058,10 +2976,6 @@ class ImeService : InputMethodService() {
     companion object {
         private const val TAG = "milanime"
         const val ACTION_GLASS_PREFS_CHANGED = "com.milanime.ACTION_GLASS_PREFS_CHANGED"
-        private const val AUX_NONE = 0
-        private const val AUX_EMAIL = 1
-        private const val AUX_ARITH = 2
-
         /** 同进程内当前存活的输入法服务实例；设置页重置学习数据只允许路由到它的引擎线程。 */
         @Volatile
         private var activeInstance: ImeService? = null

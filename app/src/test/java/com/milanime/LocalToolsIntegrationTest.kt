@@ -18,14 +18,16 @@ class LocalToolsIntegrationTest {
 
     @Test fun idleAssistWiringKeepsPrivacyAndSelectionInterception() {
         val s = src("ImeService.kt")
-        assertTrue(s.contains("private fun refreshIdleAssist()"))
-        assertTrue(s.contains("EmailSuffixPolicy.match(before)"))
-        assertTrue(s.contains("ArithmeticResultPolicy.evaluate(before)"))
-        assertTrue(s.contains("if (privateInput)"))
-        assertTrue(s.contains("if (auxMode == AUX_EMAIL) { selectAuxEmail(index); return }"))
-        assertTrue(s.contains("if (auxMode == AUX_ARITH) { selectAuxArithmetic(index); return }"))
-        assertTrue(s.contains("bar.setState(\"\", match.suffixes, false)"))
-        assertTrue(s.contains("bar.setState(\"\", listOf(result.label()), false)"))
+        val c = src("ImeIdleAssistController.kt")
+        assertTrue(c.contains("fun refresh()"))
+        assertTrue(c.contains("EmailSuffixPolicy.match(before)"))
+        assertTrue(c.contains("ArithmeticResultPolicy.evaluate(before)"))
+        assertTrue(c.contains("if (host.privateInput)"))
+        assertTrue(c.contains("host.showAuxCandidates(match.suffixes)"))
+        assertTrue(c.contains("host.showAuxCandidates(listOf(result.label()))"))
+        assertTrue(s.contains("if (idleAssistController.select(index)) return"))
+        assertTrue(s.contains("inputView?.setState(\"\", candidates, false)"))
+        assertTrue(s.contains("private val idleAssistController: ImeIdleAssistController by lazy"))
     }
 
     @Test fun toolsPanelRemovedAndSchemeWired() {
