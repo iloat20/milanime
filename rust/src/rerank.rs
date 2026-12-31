@@ -69,6 +69,8 @@ mod mapping {
 
     pub enum Backing {
         Mapped { ptr: *mut u8, len: usize },
+        /// v0.9.265：APK 资产切片或普通文件的统一直读映射（`msime_engine::map_asset_or_file`）。
+        External(msime_engine::MappedFile),
         Owned(Vec<u8>),
     }
 
@@ -76,6 +78,7 @@ mod mapping {
         fn as_ref(&self) -> &[u8] {
             match self {
                 Backing::Mapped { ptr, len } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
+                Backing::External(map) => map.as_ref(),
                 Backing::Owned(v) => v.as_slice(),
             }
         }
@@ -92,6 +95,10 @@ mod mapping {
     }
 
     pub fn open_readonly(path: &Path) -> Option<Backing> {
+        // v0.9.265：优先走共享映射入口，支持 APK 未压缩资产切片；仍回退原始 mmap/read。
+        if let Some(map) = msime_engine::map_asset_or_file(path) {
+            return Some(Backing::External(map));
+        }
         let mut file = File::open(path).ok()?;
         let len = file.metadata().ok()?.len() as usize;
         if len == 0 {

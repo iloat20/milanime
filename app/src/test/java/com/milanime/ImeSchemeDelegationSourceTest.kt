@@ -40,6 +40,9 @@ class ImeSchemeDelegationSourceTest {
     @Test fun serviceKeepsColdStartFallbackAndAuxCommit() {
         assertTrue(ime.contains("handleNotReadyKey(key: String)"))
         assertTrue(ime.contains("ImeEngineController.KeyQueueResult.QUEUED"))
+        val aux = File("src/main/java/com/milanime/ImeAuxTextController.kt").readText()
+        assertTrue(aux.contains("fun commitAuxiliaryText(text: String, pairedClosing: String? = null)"))
+        assertTrue(aux.contains("fun pushLetter(c: Char)"))
         assertTrue(ime.contains("private fun commitAuxiliaryText(text: String, pairedClosing: String? = null)"))
         assertTrue(ime.contains("private fun pushLetter(c: Char)"))
         assertTrue(ime.contains("override fun dismissPrediction()"))

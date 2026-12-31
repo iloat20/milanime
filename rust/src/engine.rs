@@ -35,7 +35,9 @@ fn runtime_dict_content_id(resources: &Path) -> Option<String> {
     const QJ_FILE: &str = "msime-pinyin.qj";
     const HEADER_SIZE: usize = 32;
     const SECTION_ENTRY_SIZE: usize = 24;
-    let data = std::fs::read(resources.join(QJ_FILE)).ok()?;
+    // v0.9.265：APK 资产按切片 mmap，只触碰 header/META 页；桌面/旧安装仍映射私有文件。
+    let map = msime_engine::map_asset_or_file(&resources.join(QJ_FILE))?;
+    let data: &[u8] = &map;
     if data.len() < HEADER_SIZE || &data[0..8] != b"QINGJIAN" {
         return None;
     }
@@ -709,6 +711,8 @@ pub fn hot_vendor_reset() {
 /// 可由后台线程调用；完成后再在主线程 init 会命中已就绪代次快速路径，避免主线程复制大词库。
 pub fn prepare(dict_dir: &str) -> bool {
     let resources = Path::new(dict_dir);
+    // v0.9.265：先登记宿主写入的 APK 资产偏移表，后续词库/模型读取直接 mmap APK 切片。
+    msime_engine::register_apk_asset_map(&resources.join("apk_assets.tsv"));
     let Some(base) = resources.parent() else {
         return false;
     };
@@ -780,6 +784,7 @@ pub fn init(dict_dir: &str) -> bool {
     );
 
     let resources = Path::new(dict_dir);
+    msime_engine::register_apk_asset_map(&resources.join("apk_assets.tsv"));
     // dict_dir 约定为 <filesDir>/dict，父目录即应用私有目录
     let Some(base) = resources.parent() else {
         return false;

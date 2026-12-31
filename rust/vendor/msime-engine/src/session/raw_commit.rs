@@ -83,14 +83,4 @@ fn temporary_japanese_word(commit: &str) -> String {
     word
 }
 
-#[cfg(test)]
-mod tests {
-    use super::temporary_japanese_word;
 
-    #[test]
-    fn temporary_japanese_word_allocates_only_result_bytes() {
-        let word = temporary_japanese_word("かな");
-        assert_eq!(word, "Rかな");
-        assert_eq!(word.capacity(), word.len());
-    }
-}

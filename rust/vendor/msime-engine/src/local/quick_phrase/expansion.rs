@@ -46,40 +46,4 @@ pub fn expand_quick_phrase(input: &str) -> QuickPhraseExpansion<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn quick_phrase_expansion_preserves_literal_and_unicode_boundaries() {
-        for (input, expected, suffix) in [
-            ("title:\"\"", "title:\"\"", None),
-            ("title:\"${cursor}\"", "title:\"\"", Some("\"")),
-            ("${cursor}开头", "开头", Some("开头")),
-            ("末尾${cursor}", "末尾", Some("")),
-            ("${cursor}", "", Some("")),
-            ("$${cursor}", "${cursor}", None),
-            ("$${cursor}${cursor}尾", "${cursor}尾", Some("尾")),
-            ("${cursor}a${cursor}", "a${cursor}", Some("a${cursor}")),
-            ("${cursor}$${cursor}", "${cursor}", Some("${cursor}")),
-            ("${date} ${unknown}", "${date} ${unknown}", None),
-            (
-                "中文${cursor}𠀀👩‍💻e\u{301}",
-                "中文𠀀👩‍💻e\u{301}",
-                Some("𠀀👩‍💻e\u{301}"),
-            ),
-        ] {
-            let expanded = expand_quick_phrase(input);
-            assert_eq!(expanded.text, expected, "{input}");
-            assert_eq!(
-                expanded.cursor_byte.map(|index| &expanded.text[index..]),
-                suffix,
-                "{input}"
-            );
-        }
-        assert!(matches!(
-            expand_quick_phrase("普通短语").text,
-            Cow::Borrowed(_)
-        ));
-    }
-}

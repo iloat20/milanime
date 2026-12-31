@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.263` / `versionCode 304`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.265` / `versionCode 306`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -21,7 +21,7 @@
 
 | 能力 | 说明 |
 |---|---|
-| 全拼输入 | 26 键全键盘 + 10 组模糊音默认开启；v0.9.237 补入多音姓氏单字读音（曾/单/解/区/查/仇/乐/缪/覃/朴/尉/万/俟/仝/缴/笪）、复姓/称呼与易错地名（单县/歙县/黟县/鄄城/浚县/蔚县/乐清/乐亭/番禺/大埔/犍为/尉氏/洪洞/解州/繁峙/会稽/尉迟/万俟），除 `zeng` 按姓氏场景把「曾」提到首选外不改写既有高频词首选（zh/z、ch/c、sh/s、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 取消 n/l，v0.9.229 取消 f/h；设置页可整体开关）；首帧后后台初始化引擎，词典首次后台解压 + fsync 原子落盘 |
+| 全拼输入 | 26 键全键盘 + 10 组模糊音默认开启；v0.9.237 补入多音姓氏单字读音（曾/单/解/区/查/仇/乐/缪/覃/朴/尉/万/俟/仝/缴/笪）、复姓/称呼与易错地名（单县/歙县/黟县/鄄城/浚县/蔚县/乐清/乐亭/番禺/大埔/犍为/尉氏/洪洞/解州/繁峙/会稽/尉迟/万俟），除 `zeng` 按姓氏场景把「曾」提到首选外不改写既有高频词首选（zh/z、ch/c、sh/s、r/l、an/ang、en/eng、in/ing、ian/iang、uan/uang、un/ong；v0.9.228 取消 n/l，v0.9.229 取消 f/h；设置页可整体开关）；首帧后后台初始化引擎，SQLite 主词库首次后台原子落盘 + fsync；`.qj/.bin/.gram/.safetensors` 以 APK 未压缩资产直接 mmap 切片，不再整份解压 |
 | 中文标点后按空格转换 | v0.9.230 学习水杉输入法 0.11.0（默认关闭，设置页「标点」开关）：中文空闲时刚上屏的单个中文标点（`，。！？；：`）后紧接按空格，删除中文标点并改写为 ASCII 标点 + 一个空格，括号、引号、书名号、顿号只转 ASCII 不补空格；v0.9.231 补齐顿号 `、` 与直角引号 `「」『』〖〗〈〉`；仅在会话一致、未组字、光标前真实字符仍是该标点时触发，其他按键/上屏、切换输入框、真实光标移动都会清除，删除后同步选区回声与 `contextHistory` |
 | 智能标点上下文 | v0.9.231 学习水杉输入法 0.11.0（默认开启，设置页「标点」开关）：中文空闲且光标紧跟 ASCII 数字/字母时，`,` `.` `:` 保持半角（`3.14`、`12:30`、`v1.2`、`gmail.com`）；其余标点仍中文映射；2 秒内再按同一键把刚输出的半角 `, . :` 改为中文 `，。：`，仅当光标前仍是该半角字符、无组字、无候选且会话未切换时生效 |
 | 中文双击空格补句号 | v0.9.231（中文默认关闭，设置页「标点」开关；英文始终启用）：空闲时 500ms 内连按两次空格，若前文为非空白字符加一个半角空格，则删除该空格并写回 `。`（英文 `. `）；组字、空格转换、行首/空白后、切换输入框、真实光标移动、退格或其他上屏都会清除状态 |
@@ -68,6 +68,7 @@ milanime/  （应用名：米兰键盘；英文标识 milanime；包名 com.mila
 │       │   ├── ImeTextController.kt   # v0.9.261 从 ImeService 拆出的上屏/退格/成对标点/上下文与本地记忆协调器
 │       │   ├── ImeSchemeController.kt # v0.9.262 从 ImeService 拆出的按键入口/Rust 方案命令/Rust scheme JNI 宿主
 │       │   ├── ImeActionController.kt # v0.9.262 从 ImeService 拆出的中英切换/动作键门控/候选选择控制器
+│       │   ├── ImeAuxTextController.kt # v0.9.265 从 ImeService 拆出的字母入队/组字收拢上屏/编辑器动作控制器
 │       │   ├── TextContextOps.kt      # v0.9.261 文本上下文 64 字符裁剪/代理对退格/末尾汉语词提取纯 JVM 辅助
 │       │   ├── NativeInputView.kt     # 默认键盘表面：候选栏 + 键盘 + 覆盖层宿主（折叠/展开/剪贴板三态等高）
 │       │   ├── KeyboardView.kt        # 自绘键盘（点按、长按连删、空格滑动移光标、按键预览）
@@ -153,6 +154,7 @@ bash scripts/verify-all.sh
 | v0.9.249 | 修复暗黑模式偏暗：默认 50% 不透明度此前把实色色板二次半透明（键帽 `#5C5E5F` 叠成 `#434645`、底板 `#2C2E2F` 叠成 `#282B2A`）。深色模式改为固定实色底板与键帽、不挂毛玻璃子窗口，不透明度滑杆仅作用于浅色玻璃主题；暗色外观与参考截图一致 |
 | v0.9.250 | 长拼音输入性能专项：词库最长 7 音节，长句逐键不再对 8+ 音节前缀做无效精确回查、模糊展开和近音整词查询；模糊前缀预算只花在 1..7 音节有效前缀上，并扩容整句解码缓存避免长句逐键循环未命中。68 字母长句 host 基准逐键平均 709→378us、p99 1.6–1.9ms→1.05ms、分配 4970→1493 次/键、内存分配 356→130KB/键；136 字母超长句平均 3254→535us；见 `docs/AUDIT_v0.9.250.md` |
 | v0.9.251 | 修复首次「完整音节 + 未完成声母」输入卡顿与错位生成整句抢首选：简拼索引由首次全库排序改为按首字母分桶惰性构建、首字母压 u64 整数二分并跳过含 i/u/v 的无效声母码（`ni'y` 末键 322ms→0.32ms、`ka'y` 310ms→1.8ms、`zgr/sgf` 首次 2.5–2.7ms）；生成整句 exact 判定要求音节切分与展示输入一致，`ka'yixia` 首位由「卡以西啊」修正为「看一下」；见 `docs/AUDIT_v0.9.251.md` |
+| v0.9.265 | 评估报告收尾：① P1-3 `DictInstaller` 只落盘可写 SQLite 主库与小清单，其余 `.qj/.bin/.gram/.safetensors` 设为 APK 未压缩（`noCompress`），按 `AssetManager.openFd` 生成 `apk_assets.tsv` 偏移表（name/apk/offset/length）；Rust 新增 `msime_engine::map_asset_or_file` 统一只读映射入口（文件在场优先整文件 mmap，缺席则 mmap APK 切片），`.qj`/NWX1/IDXM/ngram/octagram/safetensors/CLM1/rerank 加载器全部切换，`runtime_dict_content_id` 不再整读 22 MB `.qj`，代次准备跳过 APK 资产副本并清理旧解压副本；`isInstalledFast` 校验偏移表 + `openFd` 长度 + `.qj` 魔数，`verifyInstalled` 流式 SHA-256 校验 APK 资产；② P2-3 `ImeService` 继续拆分 `ImeAuxTextController`（`pushLetter`/`commitAuxiliaryText`/`applyEditorAction`），`ImeService` 1779→1731 行；vendor 清理内联测试模块（-1.8 MB）、examples 与 `Cargo.toml.orig`；③ P2-5 重写 Git 历史，仅保留当前版本大资产 blob、剔除历史退役 `.idx`/旧 `.qj`/旧 `.db.gz` 快照并 `gc --prune=now` 强推；见 `docs/AUDIT_v0.9.265.md` |
 | v0.9.263 | 评估报告 P1-1：接入 Robolectric 4.18.1 平台矩阵测试（仅 `testImplementation`，不进入 APK；`testOptions.unitTests.isIncludeAndroidResources=true`），在 Android 8.0（API 26，minSdk）与 Android 14（API 34）两档 SDK 上覆盖 SharedPreferences 偏好边界、`TypedHistoryStore`/`LocalPredictor` 持久化重载、`ImeTextController` 真实 `BaseInputConnection` 上屏/选区回声/上下文/成对标点；新增 `PlatformMatrixRobolectricTest` 6 个矩阵用例，`verify-all.sh` 增加接入校验，仓库依赖源顺序改为直连 Maven Central 失败再回退 Google 镜像；见 `docs/AUDIT_v0.9.263.md` |
 | v0.9.262 | 继续拆分 `ImeService`：① 按键方案子系统迁出到 `ImeSchemeController`——`onKey` 上下文收集（光标前后/偏好位/组字与联想态/会话代次）、`schemeKey` JNI 耗时计量与异常兜底、方案命令脚本顺序执行（组字/选首选/上屏/辅助文本/成对跨过/退格/替换/关闭预测）、`schemeReset/schemeCursorMoved/schemeExternalCommit` 全部收敛；② 交互子系统迁出到 `ImeActionController`——中英切换、动作键 `ActionKeyCommitPolicy` 计划执行与门控（`actionCommitPending/pendingActionToken`）、`onSelect/selectCandidate` 异步选词与在途/会话防重、本地联想词上屏全部收敛，服务保留同名属性/薄方法委托；`ImeService` 1960→1779 行；新增 `ImeSchemeDelegationSourceTest`/`ImeActionDelegationSourceTest`，同步更新 `LocalToolsIntegrationTest`/`EngineOrderingTest`/`LongPressCancelAndSJMappingTest`/`ImeIdleAssistDelegationSourceTest` 断言；见 `docs/AUDIT_v0.9.262.md` |
 | v0.9.261 | 继续拆分 `ImeService`：文本编辑与上下文子系统迁出到 `ImeTextController`（Host 接口回连服务）——上屏提交（外部提交通知/选区回声预期/下一词学习/64 字符上下文裁剪/重排同步）、退格与上滑快删、成对标点自动补全与跨过、方案删除替换、光标前后文本读取、`LocalPredictor`/`TypedHistoryStore`/`lastCommittedToken` 懒加载与引擎同步全部收敛；纯 JVM 上下文逻辑抽到 `TextContextOps`（修正 `trimTail` 代理对边界判断为检查裁剪边界低位代理）并新增 `TextContextOpsTest`/`ImeTextDelegationSourceTest`；`ImeService` 2152→1960 行；见 `docs/AUDIT_v0.9.261.md` |

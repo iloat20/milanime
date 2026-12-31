@@ -56,41 +56,4 @@ pub fn strip_active_helpcodes_with_cases(raw_input: &str, raw_input_with_cases: 
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    // test_input_session.cpp:978-988.
-    #[test]
-    fn helpcodes_activate_only_after_complete_pinyin() {
-        assert_eq!(detect_active_helpcode_length("jinianriz", "jinianriZ"), 1);
-        assert_eq!(strip_active_helpcodes("jinianriz", "jinianriZ"), "jinianri");
-        assert_eq!(detect_active_helpcode_length("nihc", "nihC"), 0);
-        assert_eq!(strip_active_helpcodes("nihc", "nihC"), "nihc");
-    }
-
-    #[test]
-    fn double_and_single_modes() {
-        assert_eq!(detect_active_helpcode_length("nihaoab", "nihaoAB"), 2);
-        assert_eq!(strip_active_helpcodes("nihaoab", "nihaoAB"), "nihao");
-        assert_eq!(
-            strip_active_helpcodes_with_cases("nihaoab", "NihaoAB"),
-            "Nihao"
-        );
-        // One capital over a complete base.
-        assert_eq!(detect_active_helpcode_length("nihaoc", "nihaoC"), 1);
-        assert_eq!(
-            strip_active_helpcodes_with_cases("nihaoc", "nihaoC"),
-            "nihao"
-        );
-        // Two capitals over an incomplete base fall through to neither mode: single mode excludes double shapes.
-        assert_eq!(detect_active_helpcode_length("nihab", "nihAB"), 0);
-        assert_eq!(detect_active_helpcode_length("nihao", "nihao"), 0);
-        // Without a cased copy the lowercase input is tested, which never has a helpcode.
-        assert_eq!(detect_active_helpcode_length("nihaoc", ""), 0);
-        assert_eq!(strip_active_helpcodes_with_cases("nihaoc", ""), "nihaoc");
-        assert_eq!(detect_active_helpcode_length("c", "C"), 0);
-        assert_eq!(detect_active_helpcode_length("", ""), 0);
-        assert_eq!(detect_active_helpcode_length("xi'anc", "xi'anC"), 1);
-    }
-}

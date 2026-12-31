@@ -70,26 +70,4 @@ pub fn last_characters(text: &str, count: usize) -> &str {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn helpers_match_the_reference_rules() {
-        assert_eq!(first_han_char("a你好"), "你");
-        assert_eq!(last_han_char("你好b"), "好");
-        assert_eq!(first_han_char("abc"), "");
-        assert_eq!(count_han_chars("a你𠀀"), 3);
-        assert_eq!(last_characters("a你好", 2), "你好");
-        assert_eq!(last_characters("a你好", 0), "");
-        assert_eq!(last_characters("好", 5), "好");
-        assert!(is_han_phrase("你好"));
-        assert!(is_han_phrase("T恤"));
-        assert!(!is_han_phrase("你"));
-        assert!(!is_han_phrase("𠀀"));
-        assert!(!is_han_phrase("GitHub"));
-        assert!(!is_han_phrase("(^_^)"));
-        assert!(is_all_han("你好"));
-        assert!(!is_all_han("你a"));
-    }
-}

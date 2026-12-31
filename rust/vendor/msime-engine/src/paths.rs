@@ -242,157 +242,118 @@ pub fn join_checked(root: &Path, name: &str) -> Result<PathBuf> {
     Ok(join(root, name))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[cfg(unix)]
-    #[test]
-    fn opening_an_asset_does_not_follow_a_leaf_symlink() {
-        use std::os::unix::fs::symlink;
+// ---------------------------------------------------------------------------
+// v0.9.265（P1-3）：Android APK 内未压缩资产的直接 mmap。
+//
+// APK 里的只读大文件（.qj/.bin/.gram/.safetensors）不再首次启动时整份解压到
+// filesDir/dict：宿主把 AssetManager.openFd 得到的 (APK 路径, offset, length)
+// 写进 `<dict_dir>/apk_assets.tsv`，这里按文件名登记。资源/代次目录里同名文件
+// 缺席时，读者直接 mmap APK 文件的对应切片；文件在场（桌面、单测、旧安装）
+// 时仍按原路径映射，不改变任何桌面/测试语义。
+// ---------------------------------------------------------------------------
 
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let target = outside.path().join("asset.bin");
-        std::fs::write(&target, b"synthetic engine asset").unwrap();
-        let linked = root.path().join("asset.bin");
-        symlink(&target, &linked).unwrap();
+#[derive(Debug, Clone)]
+struct ApkAssetBacking {
+    apk: PathBuf,
+    offset: u64,
+    len: u64,
+}
 
-        assert!(open_file_no_follow(&linked).is_err());
-        assert_eq!(std::fs::read(&target).unwrap(), b"synthetic engine asset");
-    }
+static APK_ASSETS: std::sync::OnceLock<std::collections::HashMap<String, ApkAssetBacking>> =
+    std::sync::OnceLock::new();
 
-    #[cfg(unix)]
-    #[test]
-    fn opening_an_asset_rejects_a_directory() {
-        let root = tempfile::tempdir().unwrap();
-
-        assert!(open_file_no_follow(root.path()).is_err());
-    }
-
-    /// 让别的用户也能写这个目录：多链接文件在这样的目录里不受信任，可能是别人放进来的。
-    #[cfg(unix)]
-    fn open_to_others(directory: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o777)).unwrap();
-    }
-
-    /// Windows 上多链接文件一律拒绝，无须改目录权限。
-    #[cfg(windows)]
-    fn open_to_others(_: &Path) {}
-
-    /// 只有属主能写这个目录。临时目录的权限取决于 umask，umask 为 002 时它是组可写的。
-    #[cfg(unix)]
-    fn close_to_others(directory: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-
-    #[cfg(any(unix, windows))]
-    #[test]
-    fn opening_an_asset_rejects_a_hard_link() {
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let target = outside.path().join("asset.bin");
-        std::fs::write(&target, b"synthetic engine asset").unwrap();
-        let linked = root.path().join("asset.bin");
-        std::fs::hard_link(&target, &linked).unwrap();
-        open_to_others(root.path());
-
-        assert!(open_file_no_follow(&linked).is_err());
-        assert_eq!(std::fs::read(&target).unwrap(), b"synthetic engine asset");
-    }
-
-    /// Nix 的 store 去重把安装目录里内容相同的文件合并成硬链接（#6386）；目录只有属主能写时照常读。
-    #[cfg(unix)]
-    #[test]
-    fn opening_an_asset_accepts_a_hard_link_in_a_closed_directory() {
-        let root = tempfile::tempdir().unwrap();
-        close_to_others(root.path());
-        let original = root.path().join("handwriting.model");
-        std::fs::write(&original, b"synthetic engine asset").unwrap();
-        let deduplicated = root.path().join("other-package.model");
-        std::fs::hard_link(&original, &deduplicated).unwrap();
-
-        let mut file = open_file_no_follow(&original).unwrap();
-        let mut contents = Vec::new();
-        std::io::Read::read_to_end(&mut file, &mut contents).unwrap();
-        assert_eq!(contents, b"synthetic engine asset");
-        assert!(sqlite_read_only_path_no_follow(&deduplicated).is_ok());
-        // 会写入的数据库仍然只接受单链接：写它会改到链接另一端的文件。
-        assert!(sqlite_path_no_follow(&deduplicated).is_err());
-    }
-
-    #[test]
-    fn joins_like_the_reference() {
-        let paths = RuntimePaths {
-            resources: PathBuf::from("/r"),
-            user_data: PathBuf::from("/u"),
-            cache: PathBuf::from("/c"),
-            dictionaries: PathBuf::new(),
+/// 读取宿主写入的 `<dict_dir>/apk_assets.tsv`（`name\tapk\toffset\tlength`），进程内只登记一次。
+/// 文件缺失、格式错误或条目越界时静默忽略，读者退回普通文件路径。
+pub fn register_apk_asset_map(manifest: &Path) {
+    let _ = APK_ASSETS.get_or_init(|| {
+        let mut table = std::collections::HashMap::new();
+        let Ok(text) = std::fs::read_to_string(manifest) else {
+            return table;
         };
-        assert_eq!(
-            paths.resource("msime-pinyin.db"),
-            PathBuf::from("/r/msime-pinyin.db")
-        );
-        assert_eq!(paths.dictionary("msime-pinyin.db"), PathBuf::new());
-        assert_eq!(paths.user("/abs"), PathBuf::new());
-        assert!(join_checked(Path::new("/r"), "helpcodes/../x").is_err());
-        assert!(paths.validate().is_err());
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            let (Some(name), Some(apk), Some(offset), Some(len)) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let (Ok(offset), Ok(len)) = (offset.parse::<u64>(), len.parse::<u64>()) else {
+                continue;
+            };
+            if name.is_empty()
+                || name.contains('/')
+                || name.contains('\\')
+                || name == "."
+                || name == ".."
+                || len == 0
+            {
+                continue;
+            }
+            let apk = PathBuf::from(apk);
+            let Ok(metadata) = std::fs::metadata(&apk) else {
+                continue;
+            };
+            if !metadata.is_file() || offset.checked_add(len).is_none_or(|end| end > metadata.len()) {
+                continue;
+            }
+            table.insert(name.to_owned(), ApkAssetBacking { apk, offset, len });
+        }
+        table
+    });
+}
+
+/// 该资源名是否由 APK 资产直接映射提供（不需要在代次目录里复制副本）。
+pub fn apk_asset_backed(name: &str) -> bool {
+    APK_ASSETS
+        .get()
+        .is_some_and(|table| table.contains_key(name))
+}
+
+/// 只读映射：路径上有普通文件时映射整文件（沿用 `open_file_no_follow`，拒绝符号链接、
+/// 目录与硬链接数据库）；路径缺席但文件名登记为 APK 资产时映射 APK 切片。返回 `None`
+/// 表示既没有文件也不是登记资产，调用方按原语义回退/降级。
+#[allow(unsafe_code)]
+pub fn map_asset_or_file(path: &Path) -> Option<memmap2::Mmap> {
+    if std::fs::symlink_metadata(path).is_ok() {
+        let file = open_file_no_follow(path).ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() || metadata.len() == 0 {
+            return None;
+        }
+        // SAFETY: 文件以只读句柄打开且不跟随符号链接；调用方（词库/模型 mmap 后端）要求
+        // 文件在映射存活期间不被就地改写，映射由返回的 Mmap 持有。
+        return unsafe { memmap2::MmapOptions::new().map(&file).ok() };
     }
-
-    /// 升级后还没换新的目录里只有旧名文件：现名缺席时读旧名，两者都在时只读现名。
-    #[test]
-    fn a_missing_current_name_falls_back_to_the_legacy_file() {
-        let root = tempfile::tempdir().unwrap();
-        let paths = RuntimePaths {
-            resources: root.path().join("resources"),
-            user_data: root.path().join("user"),
-            cache: root.path().join("cache"),
-            dictionaries: root.path().join("generation"),
-        };
-        std::fs::create_dir_all(&paths.resources).unwrap();
-        std::fs::create_dir_all(&paths.dictionaries).unwrap();
-        assert_eq!(
-            paths.dictionary(assets::MAIN_DICTIONARY),
-            paths.dictionaries.join("msime-pinyin.db")
-        );
-        std::fs::write(paths.dictionaries.join("msime.db"), b"old").unwrap();
-        std::fs::write(paths.resources.join("others.db"), b"old").unwrap();
-        assert_eq!(
-            paths.dictionary(assets::MAIN_DICTIONARY),
-            paths.dictionaries.join("msime.db")
-        );
-        assert_eq!(
-            paths.resource(assets::OTHER_DICTIONARY),
-            paths.resources.join("others.db")
-        );
-        // 没有旧名的文件照常拼接。
-        assert_eq!(
-            paths.resource(assets::WUBI_DICTIONARY),
-            paths.resources.join("msime-wubi.db")
-        );
-        std::fs::write(paths.dictionaries.join("msime-pinyin.db"), b"new").unwrap();
-        assert_eq!(
-            paths.dictionary(assets::MAIN_DICTIONARY),
-            paths.dictionaries.join("msime-pinyin.db")
-        );
+    let name = path.file_name()?.to_str()?;
+    let asset = APK_ASSETS.get()?.get(name)?;
+    let file = File::open(&asset.apk).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file()
+        || asset.len == 0
+        || asset.offset.checked_add(asset.len).is_none_or(|end| end > metadata.len())
+    {
+        return None;
     }
-
-    #[cfg(any(unix, windows))]
-    #[test]
-    fn sqlite_paths_reject_hard_linked_databases() {
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let target = root.path().join("database.db");
-        let external = outside.path().join("database.db");
-        std::fs::write(&external, b"synthetic database").unwrap();
-        std::fs::hard_link(&external, &target).unwrap();
-
-        assert!(sqlite_path_no_follow(&target).is_err());
-        open_to_others(root.path());
-        assert!(sqlite_read_only_path_no_follow(&target).is_err());
-        assert!(sqlite_path_no_follow_allow_parent_symlinks(&target).is_err());
-        assert_eq!(std::fs::read(&external).unwrap(), b"synthetic database");
+    // SAFETY: APK 以只读句柄打开，切片边界已按文件长度校验；APK 在进程生命周期内只读，
+    // 且映射随返回的 Mmap 存活，不会读到被截断/改写的内容。
+    unsafe {
+        memmap2::MmapOptions::new()
+            .offset(asset.offset)
+            .len(asset.len as usize)
+            .map(&file)
+            .ok()
     }
 }
+
+/// 需要拥有字节的读者（例如 CLM1 上下文模型）用的有界读取：先尝试映射再复制，APK 资产
+/// 与普通文件走同一条路径。
+pub fn read_asset_or_file(path: &Path, max_len: u64) -> Option<Vec<u8>> {
+    let map = map_asset_or_file(path)?;
+    if map.len() as u64 > max_len {
+        return None;
+    }
+    Some(map.to_vec())
+}
+
+

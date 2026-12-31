@@ -13,12 +13,11 @@
 
 use std::collections::HashSet;
 use std::borrow::Cow;
-use std::fs::File;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use memmap2::{Mmap, MmapOptions};
+use memmap2::Mmap;
 
 use super::DictRow;
 
@@ -246,9 +245,8 @@ impl QjIndex {
     /// mmap 并校验 `.qj` 词库容器；任何一步失败返回 `None`，由调用方回退 IDXM / SQLite。
     #[allow(unsafe_code)]
     pub fn load(path: &Path) -> Option<Self> {
-        let file = File::open(path).ok()?;
-        // SAFETY: 词库文件在应用私有目录只读打开，整体替换（不就地改写）；映射由本结构持有。
-        let map = unsafe { MmapOptions::new().map(&file).ok()? };
+        // v0.9.265：APK 资产直接按切片 mmap；桌面/单测仍是私有目录整文件 mmap。
+        let map = crate::paths::map_asset_or_file(path)?;
         Self::from_map(map)
     }
 

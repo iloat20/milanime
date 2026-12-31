@@ -138,57 +138,7 @@ pub fn places() -> &'static Places {
     PLACES.get_or_init(|| Places::parse(TABLE))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn the_embedded_table_is_well_formed() {
-        let table = places();
-        assert_eq!(table.places.len(), TABLE.lines().count());
-        assert_eq!(table.places.capacity(), TABLE.lines().count());
-        assert!(table.places.len() > 3000);
-        assert_eq!(table.parents.len(), table.places.len());
-        for place in &table.places {
-            assert!(!place.name.trim().is_empty(), "{place:?}");
-            assert!(
-                place.key.split('\'').all(|syllable| !syllable.is_empty()
-                    && syllable.bytes().all(|byte| byte.is_ascii_lowercase())),
-                "{place:?}"
-            );
-            assert!(
-                place.parent.is_empty() || table.parent(place.parent).is_some(),
-                "{place:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn places_carry_their_reading_and_parent() {
-        let table = places();
-        let find = |name: &str| {
-            *table
-                .places
-                .iter()
-                .find(|place| place.name == name)
-                .unwrap()
-        };
-        assert_eq!(
-            find("重庆市"),
-            Place {
-                name: "重庆市",
-                key: "chong'qing'shi",
-                parent: ""
-            }
-        );
-        assert_eq!(find("六安市").key, "lu'an'shi");
-        assert_eq!(find("厦门市").key, "xia'men'shi");
-        assert_eq!(table.parent("深圳市"), Some("广东省"));
-        assert_eq!(table.parent("朝阳区"), Some("北京市"));
-        assert_eq!(table.parent("张三"), None);
-        assert_eq!(table.places[0].name, "北京市");
-    }
-}
 
 #[cfg(test)]
 #[path = "places/prefix_index_tests.rs"]

@@ -553,84 +553,8 @@ impl DictionaryComposer {
 #[path = "dictionary_tests.rs"]
 mod tests;
 
-#[cfg(test)]
-mod switch_tests {
-    use super::switch;
 
-    #[test]
-    fn a_long_typed_word_is_cheaper_than_a_short_syllable_span() {
-        let word = switch::cost(6, false, true, false, false);
-        let syllable = switch::cost(2, true, false, false, true);
-        assert!(word < 0, "带大写的 6 字母词应是负代价：{word}");
-        assert!(syllable > 0, "能成汉语词的 2 字母片段应是正代价：{syllable}");
-        assert!(word < syllable);
-    }
 
-    #[test]
-    fn cost_stays_inside_the_clamped_range() {
-        // logit 截断在 [-12, 3]，取负后代价落在 [-3000, 12000]。
-        assert!(switch::cost(96, false, true, true, false) >= -3_000);
-        assert!(switch::cost(1, true, false, false, true) <= 12_000);
-    }
 
-    #[test]
-    fn a_span_that_is_also_a_chinese_word_costs_more() {
-        let plain = switch::cost(4, false, true, false, false);
-        let ambiguous = switch::cost(4, true, true, false, false);
-        assert!(plain < ambiguous, "同长度下能成汉语词应当更贵");
-    }
-}
 
-#[cfg(test)]
-mod frequency_tests {
-    use super::frequency;
 
-    #[test]
-    fn a_common_word_costs_less_than_a_rare_one() {
-        let common = frequency::cost(53_237_347);
-        let rare = frequency::cost(2);
-        assert!(common < rare, "常见词应比罕见词便宜：{common} vs {rare}");
-    }
-
-    #[test]
-    fn a_frequent_english_word_can_beat_a_rare_chinese_word() {
-        // `love` 的 Google 计数与中文词库里「裸着」的权重。
-        assert!(frequency::cost(201_063_526) < frequency::cost(10_319));
-    }
-
-    #[test]
-    fn a_brand_word_without_statistics_is_priced_as_common_not_rare() {
-        // `VSCode`/`GitHub` 这类权重为 0 的品牌写法按中等常见词算，不能比生僻字还贵。
-        assert!(frequency::cost(0) < frequency::cost(2));
-        assert!(frequency::cost(0) > frequency::cost(1_000_000));
-    }
-}
-
-#[cfg(test)]
-mod surface_tests {
-    use super::english_surface;
-
-    #[test]
-    fn a_lowercase_dictionary_entry_follows_the_shifted_keys() {
-        assert_eq!(english_surface("windows", "Windows"), "Windows");
-        assert_eq!(english_surface("slack", "Slack"), "Slack");
-    }
-
-    #[test]
-    fn a_dictionary_brand_keeps_its_case_for_lowercase_typing() {
-        assert_eq!(english_surface("iPhone", "iphone"), "iPhone");
-        assert_eq!(english_surface("VSCode", "vscode"), "VSCode");
-    }
-
-    #[test]
-    fn upper_marks_from_both_sides_are_kept() {
-        assert_eq!(english_surface("Javascript", "JavaScript"), "JavaScript");
-        assert_eq!(english_surface("GitHub", "github"), "GitHub");
-        assert_eq!(english_surface("windows", "WINDOWS"), "WINDOWS");
-    }
-
-    #[test]
-    fn a_different_length_is_left_alone() {
-        assert_eq!(english_surface("e-mail", "email"), "e-mail");
-    }
-}

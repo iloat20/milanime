@@ -68,6 +68,8 @@ mod wubi;
 pub mod zhuyin;
 
 pub use access::DictionaryAccess;
+pub use memmap2::Mmap as MappedFile;
+pub use paths::{apk_asset_backed, map_asset_or_file, read_asset_or_file, register_apk_asset_map};
 pub use dictionary::nextword::NextWordIndex;
 pub use error::{EngineError, ErrorCode, Result};
 #[cfg(not(target_os = "android"))]

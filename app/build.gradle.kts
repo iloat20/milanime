@@ -49,8 +49,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 304
-        versionName = "0.9.263"
+        versionCode = 306
+        versionName = "0.9.265"
 
         // v0.9.255 起多 ABI：arm64-v8a（真机主目标）/ armeabi-v7a（32 位旧设备）/ x86_64（模拟器）
         // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；
@@ -97,6 +97,9 @@ android {
     androidResources {
         // 只保留中文与英文，防止第三方库带入多余语言的翻译资源
         localeFilters.addAll(listOf("zh", "en"))
+        // v0.9.265（P1-3）：词典/模型的只读大资产保持 APK 内未压缩，Rust 用 openFd 偏移直接 mmap，
+        // 不再首次启动时整份解压到 filesDir/dict（SQLite 主库仍单独落盘供可写工作副本）。
+        noCompress += listOf("qj", "bin", "gram", "safetensors")
     }
 
     packaging {

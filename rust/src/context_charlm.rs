@@ -35,11 +35,11 @@ pub struct CharLm {
 
 impl CharLm {
     pub fn load(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
-        if !meta.is_file() || meta.len() < HEADER_SIZE as u64 || meta.len() > MAX_ASSET_BYTES {
+        // v0.9.265：与其它只读资产共用 APK 切片/普通文件映射入口（约 900 KB）。
+        let data = msime_engine::read_asset_or_file(path, MAX_ASSET_BYTES)?;
+        if data.len() < HEADER_SIZE {
             return None;
         }
-        let data = std::fs::read(path).ok()?;
         Self::from_bytes(data)
     }
 

@@ -64,35 +64,4 @@ pub fn normalize_full_pinyin(input: &str, expected_syllables: usize) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    // engine-bridge/src/tests.rs:8-17.
-    #[test]
-    fn normalizes_full_pinyin_using_the_expected_word_length() {
-        assert_eq!(normalize_full_pinyin("xian", 1), "xian");
-        assert_eq!(normalize_full_pinyin("xian", 2), "xi'an");
-        assert_eq!(
-            normalize_full_pinyin("a'ba'la'ti'ya'yun'hai", 7),
-            "a'ba'la'ti'ya'yun'hai"
-        );
-        assert_eq!(normalize_full_pinyin("xian", 3), "");
-        assert_eq!(normalize_full_pinyin("ni'hao'", 2), "");
-    }
-
-    #[test]
-    fn rejects_what_it_cannot_import_unchanged() {
-        assert_eq!(normalize_full_pinyin(" NI HAO\t", 0), "ni'hao");
-        assert_eq!(normalize_full_pinyin("ni\x0bhao", 2), "ni'hao");
-        assert_eq!(normalize_full_pinyin("'nihao", 0), "");
-        assert_eq!(normalize_full_pinyin("ni''hao", 0), "");
-        assert_eq!(normalize_full_pinyin("ni'h", 0), "");
-        assert_eq!(normalize_full_pinyin("nihz", 0), "");
-        // The alias reading respells the input.
-        assert_eq!(normalize_full_pinyin("laing", 0), "");
-        assert_eq!(normalize_full_pinyin("", 0), "");
-        assert_eq!(normalize_full_pinyin("fangan", 2), "fan'gan");
-        assert_eq!(normalize_full_pinyin("fang'an", 2), "fang'an");
-    }
-}

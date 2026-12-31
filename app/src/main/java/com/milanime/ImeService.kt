@@ -349,6 +349,41 @@ class ImeService : InputMethodService() {
         })
     }
     /** 文本上下文与本地记忆薄委托：控制器持有真实状态，服务保留同名属性以兼容既有调用点 */
+    /** 辅助文本上屏/字母入队/编辑器动作子系统：实现见 ImeAuxTextController */
+    private val auxTextController: ImeAuxTextController by lazy {
+        ImeAuxTextController(object : ImeAuxTextController.Host {
+            override val chineseMode: Boolean get() = this@ImeService.chineseMode
+            override var composingNow: Boolean
+                get() = this@ImeService.composingNow
+                set(value) { this@ImeService.composingNow = value }
+            override var currentPreedit: String
+                get() = this@ImeService.currentPreedit
+                set(value) { this@ImeService.currentPreedit = value }
+            override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
+            override val inputView: ImeInputView? get() = this@ImeService.inputView
+            override fun pushSnapshotAsync(key: String) { this@ImeService.pushSnapshotAsync(key) }
+            override fun engineIndex(display: Int): Int = this@ImeService.engineIndex(display)
+            override fun invalidateEngineSnapshots() { this@ImeService.invalidateEngineSnapshots() }
+            override fun enginePost(block: () -> Unit) { this@ImeService.enginePost(block) }
+            override fun <T> enginePostResult(onMain: (Result<T>) -> Unit, block: () -> T) {
+                this@ImeService.enginePostResult(onMain, block)
+            }
+            override fun rememberTyped(preedit: String, text: String) { this@ImeService.rememberTyped(preedit, text) }
+            override fun commitText(text: String, fromScheme: Boolean) { this@ImeService.commitText(text, fromScheme) }
+            override fun applySnapshot(s: Array<String>, offset: Int) { this@ImeService.applySnapshot(s, offset) }
+            override fun clearPresentation() { this@ImeService.clearPresentation() }
+            override fun updateActionEnabled() { this@ImeService.updateActionEnabled() }
+            override fun appendPairedClosing(closing: String, session: Long) {
+                this@ImeService.appendPairedClosing(closing, session)
+            }
+            override fun scheduleActionState() { this@ImeService.scheduleActionState() }
+            override fun setMultiline(value: Boolean) { this@ImeService.multiline = value }
+            override fun setActionId(value: Int) { this@ImeService.actionId = value }
+            override fun setActionNeedsText(value: Boolean) { this@ImeService.actionNeedsText = value }
+            override fun actionLabel(action: Int): String = this@ImeService.resolveActionLabel(action)
+            override fun logWarn(message: String, t: Throwable) { Log.w(TAG, message, t) }
+        })
+    }
     private val contextHistory: StringBuilder get() = textController.contextHistory
     private var lastCommittedToken: String
         get() = textController.lastCommittedToken
@@ -1343,69 +1378,11 @@ class ImeService : InputMethodService() {
     /** 光标真实移动：清空空格转换/重复标点/成对栈（带会话校验，旧会话回调不生效）。 */
     private fun schemeCursorMovedState() = schemeController.schemeCursorMovedState()
 
-    /** 把一个字母推给引擎：词典查询/解码在 milanime-engine 线程异步完成，主线程不等待 */
-    private fun pushLetter(c: Char) {
-        // 乐观标记组字态，保证紧接着的空格/退格/标点按键能按组字语义进入引擎队列（顺序由单线程队列保证）
-        if (chineseMode) composingNow = true
-        pushSnapshotAsync(LETTER_KEYS[c - 'a'])
-    }
+    /** 字母入队（实现见 ImeAuxTextController） */
+    private fun pushLetter(c: Char) = auxTextController.pushLetter(c)
 
-    /**
-     * 上屏标点 / 数字 / 符号等辅助文本：若中文模式正在组字，先一次 JNI 选中首选上屏并收拢组字，
-     * 再提交辅助文本，避免「标点跑到首选词前面」或拼音组字一直悬挂。
-     * v0.9.234：空格转换/成对压栈状态由 Rust scheme 预先记好，这里只执行实际输入连接操作。
-     */
-    private fun commitAuxiliaryText(text: String, pairedClosing: String? = null) {
-        if (chineseMode && composingNow) {
-            val preeditBefore = currentPreedit
-            val session = inputSessionToken
-            val first = engineIndex(0).coerceAtLeast(0)
-            invalidateEngineSnapshots()
-            // 异步收拢：selectSnapshot 与此前已接收按键严格 FIFO；若仍有剩余字母同任务内 reset，再回主线程上屏标点
-            enginePostResult({ res ->
-                if (session != inputSessionToken) return@enginePostResult
-                var staleDiscarded = false
-                res.onSuccess { s ->
-                    if (s.isNotEmpty()) {
-                        if (s[0].isNotEmpty()) {
-                            rememberTyped(preeditBefore, s[0])
-                            commitText(s[0], fromScheme = true)
-                        }
-                        // s[1]=="1" 表示选首选后仍有剩余字母，引擎已在任务内 reset 丢弃；
-                        // 此时旧快照仍带剩余组字，不能回写到候选栏，否则标点之后会残留过期拼音候选
-                        staleDiscarded = s.size > 1 && s[1] == "1"
-                        if (!staleDiscarded) applySnapshot(s, 1)
-                    }
-                }.onFailure { t ->
-                    Log.w(TAG, "收拢组字失败", t)
-                    staleDiscarded = true
-                    enginePost { try { NativeBridge.reset() } catch (_: Throwable) {} }
-                }
-                if (staleDiscarded) {
-                    composingNow = false
-                    currentPreedit = ""
-                    displayMap = null
-                    localWordsByDisplay = null
-                    clearPresentation()
-                    inputView?.setState("", emptyList())
-                    updateActionEnabled()
-                }
-                composingNow = false
-                commitText(text, fromScheme = true)
-                if (pairedClosing != null) appendPairedClosing(pairedClosing, session)
-            }) {
-                val s = NativeBridge.selectSnapshot(first)
-                if (s.size > 1 && s[1] == "1") {
-                    // 选首选后仍有剩余字母：同任务内 reset 丢弃余下拼音，避免组字悬挂到标点之后
-                    NativeBridge.reset()
-                }
-                s
-            }
-            return
-        }
-        commitText(text, fromScheme = true)
-        if (pairedClosing != null) appendPairedClosing(pairedClosing, inputSessionToken)
-    }
+    /** 组字中上屏标点/数字/符号：先收拢组字（实现见 ImeAuxTextController） */
+    private fun commitAuxiliaryText(text: String, pairedClosing: String? = null) = auxTextController.commitAuxiliaryText(text, pairedClosing)
 
     private fun appendPairedClosing(closing: String, session: Long) =
         textController.appendPairedClosing(closing, session)
@@ -1425,37 +1402,12 @@ class ImeService : InputMethodService() {
     /** 动作键：先按策略上屏未完成预编辑，再执行编辑器动作（实现见 ImeActionController） */
     private fun performActionKey() = actionController.performActionKey()
 
-    /** 从 EditorInfo 取动作并同步到键盘右下角按钮 */
-    private fun applyEditorAction(attribute: EditorInfo?) {
-        val raw = (attribute?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
-        val type = attribute?.inputType ?: 0
-        multiline = (type and EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_TEXT &&
-            (type and EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE) != 0
-        // 多行输入框或未指定动作：动作键变成「换行」，插入换行符
-        if (multiline || raw == EditorInfo.IME_NULL) {
-            actionId = EditorInfo.IME_NULL
-            actionNeedsText = false
-            inputView?.setActionLabel(getString(R.string.action_enter))
-            inputView?.setActionEnabled(true)
-            return
-        }
-        actionId = when (raw) {
-            EditorInfo.IME_ACTION_SEND,
-            EditorInfo.IME_ACTION_SEARCH,
-            EditorInfo.IME_ACTION_GO,
-            EditorInfo.IME_ACTION_NEXT,
-            EditorInfo.IME_ACTION_PREVIOUS,
-            EditorInfo.IME_ACTION_DONE -> raw
-            // 未指定 / NONE 一律按「完成」处理
-            else -> EditorInfo.IME_ACTION_DONE
-        }
-        actionNeedsText = actionId == EditorInfo.IME_ACTION_SEND && !multiline
-        inputView?.setActionLabel(resolveActionLabel(actionId))
-        scheduleActionState()
-    }
+    /** 从 EditorInfo 取动作并同步到键盘右下角按钮（实现见 ImeAuxTextController） */
+    private fun applyEditorAction(attribute: EditorInfo?) = auxTextController.applyEditorAction(attribute)
 
     /** 动作 id → 按钮文案 */
     private fun resolveActionLabel(action: Int): String = when (action) {
+        EditorInfo.IME_NULL -> getString(R.string.action_enter)
         EditorInfo.IME_ACTION_SEND -> getString(R.string.action_send)
         EditorInfo.IME_ACTION_SEARCH -> getString(R.string.action_search)
         EditorInfo.IME_ACTION_GO -> getString(R.string.action_go)
@@ -1770,7 +1722,6 @@ class ImeService : InputMethodService() {
         /** 键盘抬高：在导航栏避让之外，再给底部留出的空隙（dp），等同系统的「键盘抬高」 */
 
         /** 26 个小写字母键的编码字符串缓存：按键热路径不再为每个字母新建 String */
-        private val LETTER_KEYS = Array(26) { ('a' + it).toString() }
         private const val VERBOSE = false
 
         /** 玻璃面板的上圆角（dp），做出悬浮玻璃板的观感 */

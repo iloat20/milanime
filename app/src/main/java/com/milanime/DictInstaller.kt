@@ -41,6 +41,12 @@ object DictInstaller {
     /** 安装完成标记文件名，内容为 DATA_VERSION */
     private const val MARKER_NAME = ".ready"
 
+    /** v0.9.265：APK 内未压缩只读大资产的偏移表（name\tapk\toffset\tlength）。 */
+    private const val APK_MAP_NAME = "apk_assets.tsv"
+
+    /** 唯一需要写入 filesDir 的运行时词库：SQLite 需要可写工作副本。 */
+    private const val MAIN_DICTIONARY_FILE = "msime-pinyin.db"
+
     /**
      * 已随版本退役的旧资源：v0.9.219 起不再随包携带 msime-english.db（引擎已改为可选英文库）及其 SCOWL 许可文本。
      * 升级安装时主动清掉 filesDir/dict 里的残留副本。
@@ -62,6 +68,16 @@ object DictInstaller {
 
     private val PINYIN_INDEX_EXPECTATION = RUNTIME_FINGERPRINTS.first { it.name == PINYIN_INDEX_FILE }
 
+    /**
+     * v0.9.265（P1-3）：除可写 SQLite 主库与清单外，其余大资产都设为 APK 未压缩资源，
+     * 由 Rust 按 openFd 的 (offset, length) 直接 mmap APK 切片，不再解压到 filesDir/dict。
+     */
+    internal val APK_BACKED_FINGERPRINTS: List<AssetFingerprint> =
+        (RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT).filter { it.name != MAIN_DICTIONARY_FILE }
+    internal val APK_BACKED_NAMES: List<String> = APK_BACKED_FINGERPRINTS.map { it.name }
+    private val FILE_BACKED_FINGERPRINTS: List<AssetFingerprint> =
+        (RUNTIME_FINGERPRINTS + MANIFEST_FINGERPRINT).filter { it.name == MAIN_DICTIONARY_FILE || it.name == MANIFEST_FINGERPRINT.name }
+
     /** 词典安装目标目录：filesDir/dict */
     fun targetDir(context: Context): File = File(context.filesDir, ASSET_DIR)
 
@@ -72,11 +88,18 @@ object DictInstaller {
     fun verifyInstalled(context: Context): Boolean {
         val dir = targetDir(context)
         if (!isMarkerCurrent(dir)) return false
-        if (!hasExpectedSizes(dir, RUNTIME_FINGERPRINTS + MANIFEST_FINGERPRINT)) return false
-        if (!isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE), PINYIN_INDEX_EXPECTATION.bytes)) return false
-        if (!verifyFingerprints(dir, RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT + MANIFEST_FINGERPRINT)) {
-            Log.w(TAG, "运行时资产 SHA-256 校验失败，将重新安装")
+        if (!hasExpectedSizes(dir, FILE_BACKED_FINGERPRINTS)) return false
+        if (!isPinyinIndexValidFromApk(context.assets, PINYIN_INDEX_EXPECTATION.bytes)) return false
+        if (!verifyApkMap(context, dir)) return false
+        if (!verifyFingerprints(dir, FILE_BACKED_FINGERPRINTS)) {
+            Log.w(TAG, "本地运行时资产 SHA-256 校验失败，将重新安装")
             return false
+        }
+        for (fp in APK_BACKED_FINGERPRINTS) {
+            if (!verifyApkAsset(context.assets, fp)) {
+                Log.w(TAG, "APK 资产 SHA-256 校验失败: ${fp.name}")
+                return false
+            }
         }
         return true
     }
@@ -88,8 +111,9 @@ object DictInstaller {
     fun isInstalledFast(context: Context): Boolean {
         val dir = targetDir(context)
         if (!isMarkerCurrent(dir)) return false
-        if (!hasExpectedSizes(dir, RUNTIME_FINGERPRINTS + MANIFEST_FINGERPRINT)) return false
-        return isPinyinIndexValid(File(dir, PINYIN_INDEX_FILE), PINYIN_INDEX_EXPECTATION.bytes)
+        if (!hasExpectedSizes(dir, FILE_BACKED_FINGERPRINTS)) return false
+        if (!isPinyinIndexValidFromApk(context.assets, PINYIN_INDEX_EXPECTATION.bytes)) return false
+        return verifyApkMap(context, dir)
     }
 
     private fun isMarkerCurrent(dir: File): Boolean {
@@ -105,6 +129,102 @@ object DictInstaller {
 
     private fun hasExpectedSizes(dir: File, list: List<AssetFingerprint>): Boolean =
         list.all { fp -> File(dir, fp.name).let { it.isFile && it.length() == fp.bytes } }
+
+    private fun isPinyinIndexValidFromApk(assets: AssetManager, expectedBytes: Long): Boolean {
+        return try {
+            assets.open("$ASSET_DIR/$PINYIN_INDEX_FILE").use { input ->
+                val head = ByteArray(PINYIN_INDEX_MAGIC.length)
+                var read = 0
+                while (read < head.size) {
+                    val n = input.read(head, read, head.size - read)
+                    if (n <= 0) return false
+                    read += n
+                }
+                String(head, Charsets.US_ASCII) == PINYIN_INDEX_MAGIC
+            } && assetLength(assets, PINYIN_INDEX_FILE) == expectedBytes
+        } catch (e: Exception) {
+            Log.w(TAG, "校验 APK 内拼音索引失败，将重新安装", e)
+            false
+        }
+    }
+
+    private fun assetLength(assets: AssetManager, name: String): Long? = try {
+        assets.openFd("$ASSET_DIR/$name").use { it.length }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 重新生成 APK 资产偏移表；openFd 失败（资源被压缩或缺失）返回 null。 */
+    private fun buildApkMap(context: Context, assets: AssetManager): String? {
+        val apk = File(context.applicationInfo.sourceDir).absolutePath
+        if (apk.contains('\t') || apk.contains('\n')) return null
+        val out = StringBuilder()
+        for (fp in APK_BACKED_FINGERPRINTS) {
+            try {
+                assets.openFd("$ASSET_DIR/${fp.name}").use { afd ->
+                    if (afd.startOffset < 0 || afd.length != fp.bytes) {
+                        Log.e(TAG, "APK 资产长度不符: ${fp.name} fd=${afd.length} manifest=${fp.bytes}")
+                        return null
+                    }
+                    out.append(fp.name).append('\t').append(apk).append('\t')
+                        .append(afd.startOffset).append('\t').append(afd.length).append('\n')
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "APK 资产未以未压缩方式打包或缺失: ${fp.name}", e)
+                return null
+            }
+        }
+        return out.toString()
+    }
+
+    /** 轻量校验：偏移表存在、条目齐全、APK 路径仍有效且每条 openFd 长度与清单一致。 */
+    private fun verifyApkMap(context: Context, dir: File): Boolean {
+        val map = File(dir, APK_MAP_NAME)
+        if (!map.isFile) return false
+        val entries = try {
+            map.readLines().filter { it.isNotBlank() }.associate { line ->
+                val parts = line.split('\t')
+                if (parts.size != 4) return false
+                val offset = parts[2].toLongOrNull() ?: return false
+                val length = parts[3].toLongOrNull() ?: return false
+                parts[0] to Triple(parts[1], offset, length)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "读取 APK 资产偏移表失败", e)
+            return false
+        }
+        if (entries.size != APK_BACKED_FINGERPRINTS.size) return false
+        val apk = File(context.applicationInfo.sourceDir).absolutePath
+        for (fp in APK_BACKED_FINGERPRINTS) {
+            val (path, offset, length) = entries[fp.name] ?: return false
+            if (path != apk || offset < 0 || length != fp.bytes) return false
+            if (assetLength(context.assets, fp.name) != fp.bytes) return false
+        }
+        return true
+    }
+
+    private fun verifyApkAsset(assets: AssetManager, fp: AssetFingerprint): Boolean {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            val buf = ByteArray(64 * 1024)
+            assets.open("$ASSET_DIR/${fp.name}").use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                    total += n
+                }
+            }
+            if (total != fp.bytes) return false
+            if (fp.name == PINYIN_INDEX_FILE && !isPinyinIndexValidFromApk(assets, fp.bytes)) return false
+            val hex = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+            hex == fp.sha256
+        } catch (e: Exception) {
+            Log.w(TAG, "读取 APK 资产失败: ${fp.name}", e)
+            false
+        }
+    }
 
     private fun verifyFingerprints(dir: File, list: List<AssetFingerprint>): Boolean {
         for (fp in list) {
@@ -163,6 +283,10 @@ object DictInstaller {
     /** 旧版已安装目录没有重排权重时，单独补齐这一小文件（不改变 .ready，不重装大词典）。后台线程调用。 */
     fun ensureRerankModel(context: Context): Boolean {
         val dir = targetDir(context)
+        // v0.9.265：新布局里重排权重也是 APK 未压缩资产，由偏移表直接 mmap，不落盘。
+        if (verifyApkMap(context, dir) && assetLength(context.assets, RERANK_FINGERPRINT.name) == RERANK_FINGERPRINT.bytes) {
+            return true
+        }
         val target = File(dir, RERANK_FINGERPRINT.name)
         if (verifyFile(target, RERANK_FINGERPRINT)) return true
         if (!dir.exists() && !dir.mkdirs()) return false
@@ -200,7 +324,8 @@ object DictInstaller {
         val totalStart = SystemClock.elapsedRealtime()
         var totalBytes = 0L
         try {
-            for (fp in ALL_FINGERPRINTS) {
+            // 只落盘可写 SQLite 主库与小清单；其余大资产直接 mmap APK 未压缩切片。
+            for (fp in FILE_BACKED_FINGERPRINTS) {
                 val start = SystemClock.elapsedRealtime()
                 val target = File(dir, fp.name)
                 val tmp = File(dir, "${fp.name}.tmp")
@@ -216,16 +341,33 @@ object DictInstaller {
                     "解压 ${fp.name} -> ${target.length() / 1024} KB，用时 ${SystemClock.elapsedRealtime() - start} ms"
                 )
             }
+            val mapText = buildApkMap(context, assets)
+            if (mapText == null) {
+                Log.e(TAG, "构建 APK 资产偏移表失败: APK 内词典资产必须未压缩")
+                return false
+            }
+            val mapTmp = File(dir, "$APK_MAP_NAME.tmp")
+            writeStringSync(mapTmp, mapText)
+            if (!replaceAtomically(mapTmp, File(dir, APK_MAP_NAME))) {
+                mapTmp.delete()
+                Log.e(TAG, "写入 APK 资产偏移表失败")
+                return false
+            }
         } catch (e: Exception) {
             Log.e(TAG, "解压词典失败", e)
             return false
         }
 
-        // 落地后再全量复核大小/魔数/SHA-256；不符则不写 .ready，下次启动强制重装
-        if (!verifyFingerprints(dir, ALL_FINGERPRINTS)) {
+        // 落地后再全量复核大小/魔数/SHA-256（APK 资产流式读取，不落盘）；不符则不写 .ready
+        if (!verifyFingerprints(dir, FILE_BACKED_FINGERPRINTS) ||
+            !verifyApkMap(context, dir) ||
+            APK_BACKED_FINGERPRINTS.any { !verifyApkAsset(assets, it) }
+        ) {
             Log.e(TAG, "词典安装后资产完整性校验失败: $dir")
             return false
         }
+        // 旧版本已解压到 filesDir/dict 或当前代次里的 APK 资产副本全部删除，释放约 60 MB。
+        for (name in APK_BACKED_NAMES) File(dir, name).delete()
 
         // 所有运行时文件就绪后，以“写临时文件 + fsync + 原子改名”方式写标记
         val markerTmp = File(dir, "$MARKER_NAME.tmp")
@@ -254,9 +396,13 @@ object DictInstaller {
         val generations = File(context.filesDir, "msime/user/dictionaries")
         val children = generations.listFiles() ?: return
         for (child in children) {
-            if (child.isDirectory && child.name != "dict-v${DATA_VERSION.replace('.', '_')}") {
+            if (!child.isDirectory) continue
+            if (child.name != "dict-v${DATA_VERSION.replace('.', '_')}") {
                 child.deleteRecursively()
+                continue
             }
+            // v0.9.265：当前代次里旧版本复制过的大资产副本也清掉；Rust 已改为直接 mmap APK。
+            for (name in APK_BACKED_NAMES) File(child, name).delete()
         }
     }
 

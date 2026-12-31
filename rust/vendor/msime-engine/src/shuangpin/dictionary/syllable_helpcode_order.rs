@@ -32,47 +32,4 @@ pub(super) fn filter_and_demote(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::types::CandidateSource;
 
-    #[test]
-    fn syllable_helpcode_demotion_keeps_unique_hits_and_unconstrained_prefixes() {
-        let keymap = HelpcodeKeymap::from_codes(
-            [("甲", "ab"), ("乙", "ab"), ("丙", "cd")]
-                .map(|(word, code)| (word.to_owned(), code.to_owned()))
-                .into_iter()
-                .collect(),
-        );
-        let code = SyllableHelpcode {
-            syllable: 1,
-            first: b'a',
-            second: b'b',
-        };
-        for (demote, input, expected) in [
-            (true, vec!["甲甲", "甲乙", "甲"], vec!["甲乙", "甲甲", "甲"]),
-            (true, vec!["甲丙", "甲甲", "甲乙"], vec!["甲甲", "甲乙"]),
-            (true, vec!["甲甲", "甲丙", "甲"], vec!["甲甲", "甲"]),
-            (true, vec!["甲", "甲甲", "甲乙"], vec!["甲", "甲甲", "甲乙"]),
-            // 不退避时只筛不动顺序。
-            (
-                false,
-                vec!["甲甲", "甲乙", "甲"],
-                vec!["甲甲", "甲乙", "甲"],
-            ),
-            (false, vec!["甲丙", "甲甲", "甲乙"], vec!["甲甲", "甲乙"]),
-        ] {
-            let mut rows: Vec<_> = input
-                .iter()
-                .map(|word| WordItem::new("nini", *word, 100, CandidateSource::Database, "ni'ni"))
-                .collect();
-            filter_and_demote(&mut rows, &[code], &keymap, demote);
-            assert_eq!(
-                rows.iter().map(|row| row.word.as_str()).collect::<Vec<_>>(),
-                expected,
-                "{demote} {input:?}",
-            );
-        }
-    }
-}

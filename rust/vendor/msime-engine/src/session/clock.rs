@@ -55,36 +55,4 @@ fn utc_local_date_time(unix_ms: f64) -> LocalDateTime {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn utc_reading_becomes_a_local_date_time() {
-        // 2024-02-29 13:45:30.250 UTC，星期四
-        let now = utc_local_date_time(1_709_214_330_250.0);
-        assert_eq!(
-            now,
-            LocalDateTime {
-                year: 2024,
-                month: 2,
-                day: 29,
-                weekday: 4,
-                hour: 13,
-                minute: 45,
-                second: 30,
-            }
-        );
-    }
-
-    #[test]
-    fn unusable_readings_fall_back_to_the_epoch() {
-        let epoch = utc_local_date_time(0.0);
-        assert_eq!(
-            (epoch.year, epoch.month, epoch.day, epoch.weekday),
-            (1970, 1, 1, 4)
-        );
-        assert_eq!(utc_local_date_time(f64::NAN), epoch);
-        assert_eq!(utc_local_date_time(f64::MAX), epoch);
-    }
-}

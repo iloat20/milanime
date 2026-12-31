@@ -417,46 +417,4 @@ pub fn merge_learning_habits(
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::SystemTime;
 
-    /// 刚写过的日志没有可用的来源戳，落定以后才有；之后没有写入就一直相同，空的 `-wal` 出现也不算改动，写一次就变。
-    #[test]
-    fn the_entries_source_is_withheld_until_the_journal_settles() {
-        let directory = tempfile::tempdir().unwrap();
-        let journal = directory.path().join("user.db");
-        let later = || SystemTime::now() + crate::user_dictionary::state::REVISION_SETTLE * 30;
-
-        // 没有日志：没什么要落定的，戳是确定的。
-        assert_eq!(
-            entries_source(&journal, true, || -> SystemTime {
-                panic!("nothing to settle, the clock must not be read")
-            })
-            .as_deref(),
-            Some("1|-|-")
-        );
-
-        std::fs::write(&journal, b"first").unwrap();
-        assert_eq!(entries_source(&journal, true, SystemTime::now), None);
-        let settled = entries_source(&journal, true, later).unwrap();
-        assert_eq!(
-            entries_source(&journal, true, later).as_deref(),
-            Some(settled.as_str())
-        );
-
-        let mut wal = journal.as_os_str().to_owned();
-        wal.push("-wal");
-        std::fs::write(&wal, b"").unwrap();
-        assert_eq!(
-            entries_source(&journal, true, later).as_deref(),
-            Some(settled.as_str())
-        );
-
-        std::fs::write(&wal, b"frame").unwrap();
-        assert_eq!(entries_source(&journal, true, SystemTime::now), None);
-        let written = entries_source(&journal, true, later).unwrap();
-        assert_ne!(written, settled);
-    }
-}

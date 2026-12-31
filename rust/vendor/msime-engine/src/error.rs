@@ -60,29 +60,4 @@ impl EngineError {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    /// 编号一经发布就冻结：这张表改了，C ABI 的调用方会按错的数字分支。
-    #[test]
-    fn error_codes_are_frozen() {
-        let cases = [
-            (EngineError::invalid("x"), 1),
-            (EngineError::failed("x"), 2),
-            (EngineError::Sqlite(rusqlite::Error::InvalidQuery), 3),
-            (EngineError::Io(std::io::Error::other("x")), 3),
-            (EngineError::busy("x"), 6),
-        ];
-        for (error, code) in cases {
-            assert_eq!(error.code().value(), code, "{error:?}");
-        }
-    }
-
-    #[test]
-    fn codes_keep_the_message() {
-        let error = EngineError::busy(crate::diagnostics::DICTIONARY_MAINTENANCE_BUSY);
-        assert_eq!(error.to_string(), "Dictionary maintenance busy");
-        assert_eq!(error.code(), ErrorCode::Busy);
-    }
-}

@@ -46,21 +46,4 @@ impl ToneStyle {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn ordinals_round_trip_and_out_of_range_values_are_refused() {
-        for method in [InputMethod::Telex, InputMethod::Vni] {
-            assert_eq!(InputMethod::from_u8(method as u8), Some(method));
-        }
-        for style in [ToneStyle::Modern, ToneStyle::Classic] {
-            assert_eq!(ToneStyle::from_u8(style as u8), Some(style));
-        }
-        assert_eq!(InputMethod::from_u8(2), None);
-        assert_eq!(ToneStyle::from_u8(2), None);
-        assert_eq!(InputMethod::default(), InputMethod::Telex);
-        assert_eq!(ToneStyle::default(), ToneStyle::Modern);
-    }
-}

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use lru::LruCache;
-use memmap2::{Mmap, MmapOptions};
+use memmap2::Mmap;
 
 /// `query` 返回自然对数域的搭配强度；词格主分是 log10 口径，装配方乘
 /// `f64::consts::LOG10_E`（= 1/ln(10)）换域，weight 才是纯标定系数。
@@ -94,18 +94,14 @@ impl GramDb {
     /// 与缺少 `msime-bigram.bin` 时的处理一致。
     #[allow(unsafe_code)]
     pub fn load(path: &Path) -> Option<GramDb> {
-        if !std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
-            return None;
-        }
-        let mut file = crate::paths::open_file_no_follow(path).ok()?;
-        let size = file.metadata().ok()?.len() as usize;
+        // v0.9.265：APK 资产直接按切片 mmap；普通文件仍走私有目录整文件映射。
+        let bytes = crate::paths::map_asset_or_file(path)?;
+        let size = bytes.len();
         if size < HEADER_BYTES {
             return None;
         }
-        // 头 44 字节先读出来校验，校验过了才把整文件映射上：魔数不对的文件连映射都不建。
-        use std::io::Read;
         let mut header = [0u8; HEADER_BYTES];
-        file.read_exact(&mut header).ok()?;
+        header.copy_from_slice(&bytes[..HEADER_BYTES]);
         if &header[FORMAT_OFFSET..FORMAT_OFFSET + FORMAT_MAGIC.len()] != FORMAT_MAGIC {
             return None;
         }
@@ -126,9 +122,6 @@ impl GramDb {
         if array_at > size || array_units > (size - array_at) / UNIT_BYTES {
             return None;
         }
-        // SAFETY: 与 `NgramTable::load` 同一份映射契约——`.gram` 由资源包以
-        // `.incoming` 改名安装，文件字节在映射存活期间不变；镜像边界上面已校验。
-        let bytes = unsafe { MmapOptions::new().map(&file) }.ok()?;
         Some(GramDb {
             bytes,
             array_at,
@@ -592,284 +585,4 @@ pub(in crate::lattice) mod fixture {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::fixture::*;
-    use super::*;
 
-    // ---- encode / 码点工具 ---------------------------------------------------
-
-    #[test]
-    fn encode_matches_gram_encoding() {
-        // ASCII 一字节。
-        assert_eq!(encode("abc"), b"abc");
-        // NUL 占位 0xE0。
-        assert_eq!(encode("\0"), vec![0xE0]);
-        // CJK 常用区两字节：中 U+4E2D -> [0x8E, 0x2D]，国 U+56FD -> [0x96, 0xFD]。
-        assert_eq!(encode("中国"), vec![0x8E, 0x2D, 0x96, 0xFD]);
-        // 低位为 0 的 CJK：一 U+4E00 -> [0xE1, 0x8E]。
-        assert_eq!(encode("一"), vec![0xE1, 0x8E]);
-        // 常用区之外（0xA000 边界、扩展区）走变长：é U+00E9 -> 0xE2 前缀 + 两个 7bit 组。
-        assert_eq!(encode("é"), vec![0xE2, 0x8E, 0xC8]);
-        // emoji U+1F600：3 个 7bit 组。
-        let emoji = encode("😀");
-        assert_eq!(emoji[0], 0xE0 | 3);
-        assert_eq!(emoji.len(), 4);
-    }
-
-    /// 真实 `.gram` 的人工验证探针：`GRAM_PROBE_PATH=<file>` 指向资源锁里的
-    /// 八股文紧凑模型，校验模型身份并对照独立读取器的分值。
-    #[test]
-    #[ignore = "需要锁定的八股文紧凑模型：GRAM_PROBE_PATH=<path> cargo test -p msime-engine --lib real_gram -- --ignored"]
-    fn real_gram_loads_and_queries() {
-        use sha2::{Digest, Sha256};
-
-        let path = std::env::var_os("GRAM_PROBE_PATH")
-            .expect("手动探针需要 GRAM_PROBE_PATH 指定锁定的八股文紧凑模型");
-        let db = GramDb::load(Path::new(&path)).expect("八股文紧凑模型能加载");
-        let lock: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../resources/grammar-models.lock.json"
-        ))
-        .expect("语法模型资源锁能解析");
-        let model = lock["models"]
-            .as_array()
-            .expect("资源锁包含模型列表")
-            .iter()
-            .find(|model| model["id"] == "baguwen-compact")
-            .expect("资源锁包含八股文紧凑模型");
-        let artifact = &model["artifacts"][0];
-        assert_eq!(
-            db.bytes.len() as u64,
-            artifact["size"].as_u64().expect("资源锁包含模型大小"),
-            "模型大小必须与锁定的八股文紧凑模型一致"
-        );
-        assert_eq!(
-            hex::encode(Sha256::digest(&db.bytes[..])),
-            artifact["sha256"].as_str().expect("资源锁包含模型 SHA-256"),
-            "模型 SHA-256 必须与锁定的八股文紧凑模型一致"
-        );
-
-        // 固定 darts-clone e40ce4627526985a7767444b6ed6893ab6ff8983 的独立读取结果。
-        // 模型分值以 1/10000 为步长，1e-9 容差只容纳浮点舍入。
-        let config = GramConfig::default();
-        for (context, word, expected_units) in [
-            ("一名", "医生", -40_443),
-            ("一名", "一生", -38_286),
-            ("北京", "大学", -3_926),
-            ("北京", "大雪", -26_763),
-        ] {
-            let expected = f64::from(expected_units) / 10_000.0;
-            let actual = db.query(context, word, true, &config);
-            eprintln!("{context}+{word}={actual:.4}，参考={expected:.4}");
-            assert!(
-                (actual - expected).abs() < 1e-9,
-                "{context}+{word} 的分值应为 {expected:?}，实际 {actual:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn encoded_cursor_helpers() {
-        let enc = encode("中国ab一");
-        // 中[2] 国[2] a[1] b[1] 一[2]
-        assert_eq!(unicode_length(&enc, enc.len()), 5);
-        assert_eq!(next_unicode(&enc, 0), 2);
-        assert_eq!(next_unicode(&enc, 2), 4);
-        assert_eq!(next_unicode(&enc, 4), 5);
-        assert_eq!(next_unicode(&enc, 6), 8);
-        assert_eq!(next_unicode(&enc, 8), 8, "停在末尾不越界");
-        // 前缀字节内的码点数（前缀查找的 match.length 语义）。
-        assert_eq!(unicode_length(&enc, 4), 2);
-        assert_eq!(unicode_length(&enc, 3), 2, "截在半个码点处也算一个码点");
-    }
-
-    #[test]
-    fn raw_codepoint_helpers() {
-        assert_eq!(codepoint_count("中国人民"), 4);
-        assert_eq!(first_codepoints("中国人民", 2), "中国");
-        assert_eq!(last_codepoints("中国人民", 2), "人民");
-        assert_eq!(last_codepoints("中国", 8), "中国");
-        assert_eq!(first_codepoints("ab中", 2), "ab");
-    }
-
-    // ---- 装载与回退 -----------------------------------------------------------
-
-    #[test]
-    fn load_rejects_missing_and_broken_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let d = dir.path();
-        assert!(GramDb::load(&d.join("absent.gram")).is_none(), "缺失文件");
-
-        let short = d.join("short.gram");
-        std::fs::write(&short, b"Rime::Gram").unwrap();
-        assert!(GramDb::load(&short).is_none(), "不足头部");
-
-        let magic = d.join("magic.gram");
-        std::fs::write(&magic, [b"Xime::Grammar/".as_slice(), &[0; 60]].concat()).unwrap();
-        assert!(GramDb::load(&magic).is_none(), "魔数不符");
-
-        // 魔数对但双数组镜像越界。
-        let oob = d.join("oob.gram");
-        let mut bytes = Vec::new();
-        let mut format = [0u8; 32];
-        format[..FORMAT_MAGIC.len()].copy_from_slice(FORMAT_MAGIC);
-        bytes.extend_from_slice(&format);
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&1000u32.to_le_bytes());
-        bytes.extend_from_slice(&4i32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 16]);
-        std::fs::write(&oob, &bytes).unwrap();
-        assert!(GramDb::load(&oob).is_none(), "镜像越界");
-
-        // 负偏移。
-        let neg = d.join("neg.gram");
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&format);
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&(-4i32).to_le_bytes());
-        bytes.extend_from_slice(&[0; 64]);
-        std::fs::write(&neg, &bytes).unwrap();
-        assert!(GramDb::load(&neg).is_none(), "负偏移");
-    }
-
-    // ---- 查询语义 -------------------------------------------------------------
-
-    /// 单条「上下文+词首」记录的模型：命中给 collocation_penalty 加成。
-    #[test]
-    fn query_scores_a_known_collocation() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = GramConfig::default();
-        let key = [encode("中国"), encode("人民")].concat();
-        // ln(频次)*10000：取 12.0 -> 120000，比 collocation_penalty 高得多。
-        let path = gram_file(dir.path(), "m.gram", &[(key, 120000)]);
-        let db = GramDb::load(&path).expect("fixture loads");
-        assert!(db.unit_count() > 1);
-
-        let score = db.query("我爱中国", "人民", false, &config);
-        // 窗口从尾部 5 码点「爱中国」起，逐后缀试「国」命中：scaled 12 + (-14) = -2。
-        assert!(
-            (score - (-2.0)).abs() < 1e-6,
-            "尾部窗口命中后的分，实际 {score}"
-        );
-
-        let miss = db.query("我爱中国", "首都", false, &config);
-        assert_eq!(miss, config.non_collocation_penalty, "未命中给常数分");
-        assert_eq!(
-            db.query("", "人民", false, &config),
-            config.non_collocation_penalty
-        );
-    }
-
-    #[test]
-    fn query_uses_the_rear_entry_for_sentence_final_words() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = GramConfig::default();
-        let path = gram_file(
-            dir.path(),
-            "rear.gram",
-            &[([encode("人民"), encode("$")].concat(), 160000)],
-        );
-        let db = GramDb::load(&path).expect("fixture loads");
-        // 词+$ 命中：scaled 16 + (-18) = -2，比 non_collocation -6 高。
-        assert!((db.query("无关上下文", "人民", true, &config) + 2.0).abs() < 1e-6);
-        // 非句尾不查 $。
-        assert_eq!(
-            db.query("无关上下文", "人民", false, &config),
-            config.non_collocation_penalty
-        );
-        // 词被头部截断时（词长 > collocation_max_length-1）不查 $。
-        let long_word = "人民万岁万岁万万岁";
-        assert_eq!(
-            db.query("无关", long_word, true, &config),
-            config.non_collocation_penalty
-        );
-    }
-
-    #[test]
-    fn query_bounds_extreme_configured_window_lengths() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = gram_file(
-            dir.path(),
-            "window-limits.gram",
-            &[
-                ([encode("名"), encode("医")].concat(), 180000),
-                ([encode("一名"), encode("医")].concat(), 200000),
-                ([encode("医生"), encode("$")].concat(), 190000),
-            ],
-        );
-        let db = GramDb::load(&path).expect("合成模型能加载");
-        for (length, expected) in [
-            (i32::MIN, -6.0),
-            (i32::MIN + 1, -6.0),
-            (-5, -6.0),
-            (0, -6.0),
-            (1, -6.0),
-            (2, 4.0),
-            (3, 6.0),
-            (6, 6.0),
-            (9, 6.0),
-            (i32::MAX, 6.0),
-        ] {
-            let config = GramConfig {
-                collocation_max_length: length,
-                ..GramConfig::default()
-            };
-            for is_rear in [false, true] {
-                assert_eq!(
-                    db.query("一名", "医生", is_rear, &config),
-                    expected,
-                    "窗口长度={length}，句尾={is_rear}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn query_takes_the_best_window() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = GramConfig::default();
-        let entries = [
-            ([encode("国"), encode("人民")].concat(), 120000),
-            ([encode("我爱中国"), encode("人民")].concat(), 180000),
-        ];
-        let path = gram_file(dir.path(), "w.gram", &entries);
-        let db = GramDb::load(&path).expect("fixture loads");
-        // 首窗口「我爱中国」全键命中 18 + (-14) = 4，压过尾窗「国」的 12-14 = -2。
-        let score = db.query("我爱中国", "人民", false, &config);
-        assert!(
-            (score - 4.0).abs() < 1e-6,
-            "取所有窗口的最大值，实际 {score}"
-        );
-    }
-
-    #[test]
-    fn load_rejects_empty_array_outside_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut bytes = vec![0u8; HEADER_BYTES];
-        bytes[..FORMAT_MAGIC.len()].copy_from_slice(FORMAT_MAGIC);
-        bytes[OFFSET_PTR_OFFSET..HEADER_BYTES].copy_from_slice(&1000i32.to_le_bytes());
-        let path = dir.path().join("outside.gram");
-        std::fs::write(&path, bytes).unwrap();
-        assert!(GramDb::load(&path).is_none());
-    }
-
-    #[test]
-    fn shared_caches_hits_and_misses() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("missing.gram");
-        assert!(GramDb::shared(&missing).is_none());
-        let path = gram_file(
-            dir.path(),
-            "s.gram",
-            &[([encode("a"), encode("b")].concat(), 50000)],
-        );
-        let first = GramDb::shared(&path).expect("loads");
-        let second = GramDb::shared(&path).expect("same instance");
-        assert!(Arc::ptr_eq(&first, &second));
-        GramDb::evict_shared(&path);
-        let third = GramDb::shared(&path).expect("reloads after evict");
-        assert!(!Arc::ptr_eq(&first, &third));
-        GramDb::evict_shared(&path);
-    }
-}

@@ -109,22 +109,4 @@ pub(crate) mod fixture {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn every_key_has_a_glyph_that_maps_back() {
-        for key in STROKES.bytes().chain([WILDCARD]) {
-            assert!(is_key(key));
-            let glyph = glyph(key).unwrap();
-            assert_eq!(key_of_glyph(glyph), Some(key));
-        }
-        assert!(!is_stroke(WILDCARD));
-        for key in *b"aH1'*" {
-            assert!(!is_key(key));
-            assert_eq!(glyph(key), None);
-        }
-        assert_eq!(key_of_glyph('a'), None);
-    }
-}

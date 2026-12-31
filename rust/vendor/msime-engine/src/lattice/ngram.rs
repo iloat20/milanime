@@ -54,25 +54,21 @@ impl NgramTable {
     /// `None` for a missing, short, wrong-magic, wrong-version, oversized or unsorted file; the decoder then runs without the table.
     #[allow(unsafe_code)]
     pub fn load(path: &Path) -> Option<NgramTable> {
-        if !std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
+        // v0.9.265：APK 资产直接按切片 mmap（或普通文件整文件 mmap），不再按路径打开。
+        // 表长只取 header 声明的 `needed`，尾部多余字节合法（NG:124-126）。
+        let bytes = crate::paths::map_asset_or_file(path)?;
+        let size = bytes.len();
+        if size < HEADER_BYTES {
             return None;
         }
-        let mut file = crate::paths::open_file_no_follow(path).ok()?;
-        let size = file.metadata().ok()?.len();
         let mut header = [0u8; HEADER_BYTES];
-        file.read_exact(&mut header).ok()?;
+        header.copy_from_slice(&bytes[..HEADER_BYTES]);
         if &header[..4] != MAGIC || read_u32(&header, 4) != VERSION {
             return None;
         }
         let count = read_u32(&header, 8) as usize;
         let needed = table_size(count)?;
-        if needed as u64 > size {
-            return None;
-        }
-        // Only `needed` bytes are mapped: trailing bytes are legal (NG:124-126), and the header alone bounds the mapping, so a foreign file cannot make it larger than the largest valid table.
-        // SAFETY: a mapping is only sound while nothing changes the file underneath it. Tables reach a generation as `<name>.incoming` and are renamed into place, never written in place (module doc, assets.rs), so the mapped inode keeps its bytes for as long as the map lives; `needed <= size` was checked above.
-        let bytes = unsafe { MmapOptions::new().len(needed).map(&file) }.ok()?;
-        if bytes.len() != needed {
+        if needed > size {
             return None;
         }
         let mut table = NgramTable {

@@ -3,10 +3,9 @@
 //! 与 `tools/build_nextword_index.py` 产物一一对应；缺失/损坏/版本不符返回 `None`，
 //! 调用方回退既有词典续词路径并继续过滤残片。
 
-use std::fs::File;
 use std::path::Path;
 
-use memmap2::{Mmap, MmapOptions};
+use memmap2::Mmap;
 
 use super::DictRow;
 
@@ -33,9 +32,8 @@ impl NextWordIndex {
     /// mmap 并校验 NWX1 索引；任何一步失败返回 `None`。
     #[allow(unsafe_code)]
     pub fn load(path: &Path) -> Option<Self> {
-        let file = File::open(path).ok()?;
-        // SAFETY: 资产/代次目录文件只读打开，构建后不被改写；映射生命周期由本结构持有。
-        let map = unsafe { MmapOptions::new().map(&file).ok()? };
+        // v0.9.265：APK 资产直接按切片 mmap；普通文件仍走私有目录整文件映射。
+        let map = crate::paths::map_asset_or_file(path)?;
         let len = map.len();
         if len < HEADER_SIZE || &map[0..4] != MAGIC {
             return None;

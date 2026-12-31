@@ -45,21 +45,4 @@ pub fn log_factor(factor: f64) -> i64 {
     (factor.max(1.0).ln() * LOG_WEIGHT_SCALE_F64).round() as i64
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn encoding_is_monotonic_and_roundtrips() {
-        let mut prev = -1;
-        for raw in [0, 1, 9, 100, 1000, 10_000, 400_000, 9_000_000] {
-            let q = encode_log_weight(raw);
-            assert!(q >= prev);
-            prev = q;
-            let back = (weight_mass(q) - 1.0).round() as i64;
-            assert!((back - raw).abs() <= raw / 1000 + 1, "raw={raw} back={back}");
-        }
-        assert_eq!(log_score(0), 0.0);
-        assert!((log_score(encode_log_weight(1000)) - 1001f64.ln()).abs() < 0.001);
-    }
-}

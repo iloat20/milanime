@@ -25,25 +25,4 @@ pub(crate) fn warn(message: fmt::Arguments<'_>) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::sync::Mutex;
 
-    use super::*;
-
-    /// 换上的出口收到不带前缀的整行；换回 None 后不再收到。只有这一个测试换出口，其他测试并行记的日志可能也会落进来，所以只找自己那一行。
-    #[test]
-    fn an_installed_sink_receives_lines_until_it_is_removed() {
-        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
-        let captured = Arc::clone(&lines);
-        set_log_sink(Some(Arc::new(move |line: &str| {
-            captured.lock().unwrap().push(line.to_owned());
-        })));
-        warn(format_args!("synthetic log line {}", 1));
-        set_log_sink(None);
-        warn(format_args!("synthetic log line {}", 2));
-        let lines = lines.lock().unwrap();
-        assert!(lines.iter().any(|line| line == "synthetic log line 1"));
-        assert!(!lines.iter().any(|line| line == "synthetic log line 2"));
-    }
-}

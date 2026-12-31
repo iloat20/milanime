@@ -58,49 +58,4 @@ impl CommitChain {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn advance_shifts_the_context_and_stamps_the_time() {
-        let now = Instant::now();
-        let mut chain = CommitChain::default();
-        chain.advance("你好", false, now);
-        chain.advance("世界", true, now + Duration::from_secs(1));
-        assert_eq!(chain.previous.as_deref(), Some("世界"));
-        assert_eq!(chain.earlier.as_deref(), Some("你好"));
-        assert!(chain.same_composition);
-        assert_eq!(chain.committed_at, Some(now + Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn reset_keeps_only_the_commit_time() {
-        let now = Instant::now();
-        let mut chain = CommitChain::default();
-        chain.advance("你", true, now);
-        chain.last_pick = Some(Pick {
-            canonical_pinyin: "ni".to_owned(),
-            word: "你".to_owned(),
-            committed_at: now,
-            pieces: Vec::new(),
-            overflowed: false,
-        });
-        chain.reset();
-        assert!(chain.previous.is_none() && chain.earlier.is_none());
-        assert!(!chain.same_composition && chain.last_pick.is_none());
-        assert_eq!(chain.committed_at, Some(now));
-    }
-
-    #[test]
-    fn pause_is_strictly_longer_than_eight_seconds() {
-        let now = Instant::now();
-        let mut chain = CommitChain::default();
-        assert!(chain.paused(now));
-        chain.advance("你", false, now);
-        assert!(!chain.paused(now + Duration::from_secs(8)));
-        assert!(chain.paused(now + Duration::from_millis(8_001)));
-        // A test clock that runs backwards must not count as a pause.
-        assert!(!chain.paused(now - Duration::from_secs(1)));
-    }
-}

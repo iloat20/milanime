@@ -12,7 +12,6 @@
 //! - 索引项 10B：`off u32, len u16, row u32`。
 
 use std::collections::HashSet;
-use std::fs::File;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -45,9 +44,8 @@ impl PrefixIndex {
     /// mmap 并校验索引文件；任何一步失败（缺文件、坏魔数、版本不符、越界）都返回 `None`，回退 SQLite。
     #[allow(unsafe_code)]
     pub fn load(path: &Path) -> Option<Self> {
-        let file = File::open(path).ok()?;
-        // SAFETY: 索引文件在应用私有目录只读打开、构建后不被改写；映射生命周期由本结构持有。
-        let map = unsafe { MmapOptions::new().map(&file).ok()? };
+        // v0.9.265：APK 资产直接按切片 mmap；普通文件仍走私有目录整文件映射。
+        let map = crate::paths::map_asset_or_file(path)?;
         let len = map.len();
         if len < HEADER_SIZE {
             return None;
