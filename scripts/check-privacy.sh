@@ -200,10 +200,20 @@ if [[ -n "$APK" ]]; then
       done <<< "$apk_perms"
     fi
     abi="$("$AAPT2" dump badging "$APK" 2>/dev/null | grep -E "^native-code" || true)"
-    if echo "$abi" | grep -q "arm64-v8a" && ! echo "$abi" | grep -qE "armeabi|x86"; then
-      ok "APK 原生库只有 arm64-v8a"
+    abi_list="$(echo "$abi" | sed -E "s/native-code://; s/'//g")"
+    abi_ok=1
+    abi_has_arm64=0
+    for token in $abi_list; do
+      case "$token" in
+        arm64-v8a) abi_has_arm64=1 ;;
+        armeabi-v7a|x86_64) ;;
+        *) abi_ok=0 ;;
+      esac
+    done
+    if [[ $abi_ok -eq 1 && $abi_has_arm64 -eq 1 ]]; then
+      ok "APK 原生库仅含白名单 ABI（arm64-v8a/armeabi-v7a/x86_64）且包含 arm64-v8a：$abi"
     else
-      bad "APK 原生库包含非 arm64-v8a：$abi"
+      bad "APK 原生库含非白名单 ABI 或缺少 arm64-v8a：$abi"
     fi
   fi
 else

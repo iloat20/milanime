@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.254` / `versionCode 295`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.255` / `versionCode 296`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -13,9 +13,9 @@
 - **Insets 驱动的显隐动效**：Android 17 QPR2 使用 `ViewTreeObserver.WindowInsetsAnimationListener`（仅 `onPrepare`/`onEnd`，无逐帧回调）观察键盘过渡，并通过 `InputMethodManager.setImeShow/HideAnimationDurationOverrideMillis()` 请求 220ms/180ms 显隐时长；API 30–36 回退到 `View.setWindowInsetsAnimationCallback`，`onProgress` 只透传 Insets 不触发布局
 - **内联自动填充建议**：`res/xml-v30/method.xml` 开启 `supportsInlineSuggestions`（API 26–29 使用不带该属性的 `res/xml/method.xml`）；Android 11+ 通过 `onCreateInlineSuggestionsRequest()` 请求最多 5 枚轻量芯片，`onInlineSuggestionsResponse()` 把系统自动填充服务返回的 `InlineContentView` 承载在候选栏位置，不新增权限、不读取/记录建议内容；开始输入、切换输入框或隐藏键盘时自动清空
 - **hintLocales 语言预切换**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；同一输入框内 `restarting=true` 不覆盖用户手动切换
-- **仅 arm64-v8a**
+- **多 ABI**：`arm64-v8a`（真机主目标）/ `armeabi-v7a`（32 位旧设备）/ `x86_64`（模拟器），三份预编译 `libmilanime.so` 均带源码指纹校验；TensorFlow Lite 依赖包同步提供对应 ABI 库
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象；错音提示随快照第 4 槽返回（`cuoyinHint` 导出已删除）；除 v0.9.234 起的轻量同步方案状态机 `schemeKey/schemeReset/schemeCursorMoved/schemeExternalCommit` 外主线程不直接调用 NativeBridge（这 4 个调用已带输入会话 token 校验并计入 schemeJni 耗时指标）
-- **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni 0.22.5`（全部导出使用 `EnvUnowned + with_env + ErrorPolicy`）、vendored `msime-engine 0.2.0`（`Cargo.toml` 声明 SPDX：MPL-2.0 AND BSD-3-Clause AND BSD-2-Clause AND CC-BY-3.0 AND Unicode-3.0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND MIT AND WTFPL；`metasequoiaime/msime` 主仓 `crates/engine` 基线 `d10a01bc` + 本地定制，离线路径依赖）、`rusqlite 0.43.0`（bundled SQLite 3.54.1，`THREADSAFE=1`）；`Cargo.lock` 共 115 个传递 crate，完整清单见 `THIRD_PARTY_NOTICES/rust-cargo-lock-sbom.json`（由 `tools/generate_rust_sbom.py` 生成）；无 Compose、无 Vitro、无 ONNX Runtime、无网络库
+- **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64-v8a / armeabi-v7a / x86_64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni 0.22.5`（全部导出使用 `EnvUnowned + with_env + ErrorPolicy`）、vendored `msime-engine 0.2.0`（`Cargo.toml` 声明 SPDX：MPL-2.0 AND BSD-3-Clause AND BSD-2-Clause AND CC-BY-3.0 AND Unicode-3.0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND MIT AND WTFPL；`metasequoiaime/msime` 主仓 `crates/engine` 基线 `d10a01bc` + 本地定制，离线路径依赖）、`rusqlite 0.43.0`（bundled SQLite 3.54.1，`THREADSAFE=1`）；`Cargo.lock` 共 115 个传递 crate，完整清单见 `THIRD_PARTY_NOTICES/rust-cargo-lock-sbom.json`（由 `tools/generate_rust_sbom.py` 生成）；无 Compose、无 Vitro、无 ONNX Runtime、无网络库
 
 ## 已实现能力
 
@@ -59,6 +59,7 @@ milanime/  （应用名：米兰键盘；英文标识 milanime；包名 com.mila
 │       │   └── models/          # pinyin_seq2seq.tflite（离线拼音纠错）
 │       ├── java/com/milanime/
 │       │   ├── ImeService.kt          # 生命周期、按键状态机、异步引擎线程、快照应用、后台预热
+│       │   ├── ImeClipboardController.kt # v0.9.255 从 ImeService 拆出的剪贴板历史/面板/监听协调器
 │       │   ├── NativeInputView.kt     # 默认键盘表面：候选栏 + 键盘 + 覆盖层宿主（折叠/展开/剪贴板三态等高）
 │       │   ├── KeyboardView.kt        # 自绘键盘（点按、长按连删、空格滑动移光标、按键预览）
 │       │   ├── SafeInputView.kt / ImeInputView.kt
@@ -70,7 +71,7 @@ milanime/  （应用名：米兰键盘；英文标识 milanime；包名 com.mila
 │       │   ├── ImeInsetsAnimation.kt / NativeBackdrop.kt / GlassBlurWindow.kt / LiquidGlassEffect.kt / InlineSuggestionCompat.kt
 │       │   ├── LocalPredictor.kt / TypedHistory.kt / PerformanceMetrics.kt / SelectionEchoTracker.kt / TrimMemoryPolicy.kt
 │       │   └── MilanimeApp.kt
-│       └── res/ + jniLibs/arm64-v8a/libmilanime.so
+│       └── res/ + jniLibs/{arm64-v8a,armeabi-v7a,x86_64}/libmilanime.so
 ├── rust/
 │   ├── src/lib.rs                     # JNI 导出（只做类型转换与转发）
 │   ├── src/engine.rs / rerank.rs      # msime-engine 适配层 + Rust 单元测试
@@ -143,6 +144,7 @@ bash scripts/verify-all.sh
 | v0.9.249 | 修复暗黑模式偏暗：默认 50% 不透明度此前把实色色板二次半透明（键帽 `#5C5E5F` 叠成 `#434645`、底板 `#2C2E2F` 叠成 `#282B2A`）。深色模式改为固定实色底板与键帽、不挂毛玻璃子窗口，不透明度滑杆仅作用于浅色玻璃主题；暗色外观与参考截图一致 |
 | v0.9.250 | 长拼音输入性能专项：词库最长 7 音节，长句逐键不再对 8+ 音节前缀做无效精确回查、模糊展开和近音整词查询；模糊前缀预算只花在 1..7 音节有效前缀上，并扩容整句解码缓存避免长句逐键循环未命中。68 字母长句 host 基准逐键平均 709→378us、p99 1.6–1.9ms→1.05ms、分配 4970→1493 次/键、内存分配 356→130KB/键；136 字母超长句平均 3254→535us；见 `docs/AUDIT_v0.9.250.md` |
 | v0.9.251 | 修复首次「完整音节 + 未完成声母」输入卡顿与错位生成整句抢首选：简拼索引由首次全库排序改为按首字母分桶惰性构建、首字母压 u64 整数二分并跳过含 i/u/v 的无效声母码（`ni'y` 末键 322ms→0.32ms、`ka'y` 310ms→1.8ms、`zgr/sgf` 首次 2.5–2.7ms）；生成整句 exact 判定要求音节切分与展示输入一致，`ka'yixia` 首位由「卡以西啊」修正为「看一下」；见 `docs/AUDIT_v0.9.251.md` |
+| v0.9.255 | 评估报告架构遗留项继续推进：① P2-3 拆分 `ImeService`：剪贴板历史/采集/落盘/覆盖面板/系统监听整体迁出到 `ImeClipboardController`（Host 接口回连服务），`ImeService` 只保留薄委托，3262→3108 行，隐私边界（默认关闭、仅可见且非敏感框采集、隐藏/离开/销毁即注销监听）不变；② P3-1 多 ABI：新增 `armeabi-v7a`（6,297,564 B）与 `x86_64`（9,711,856 B）预编译 `libmilanime.so`，与 `arm64-v8a`（8,614,064 B）一并打包，`build-rust.sh` 逐 ABI 构建并写源码指纹，`verify-rust-lib.sh/.py`、`check_dependency_provenance.py` 校验全部三份库，`check-privacy.sh` 改为白名单校验且强制包含 `arm64-v8a`；见 `docs/AUDIT_v0.9.255.md` |
 | v0.9.254 | 评估报告遗留项深化：① `EngineExecutor` 去掉队列满时 200ms 阻塞等待，改为有界队列（512）立即拒绝并计数 `rejectedCount()`，主线程不再被反压阻塞，保留严格 FIFO/同线程嵌套执行；② 新增 `GenerationLinker`，启动准备代次后把 `dictionary/<content_id>` 中 `msime-pinyin.qj`/`msime-nextword.bin`/`msime-bigram.bin`/`msime-trigram.bin`（45,441,101 B）替换为指向 `filesDir/dict` 的硬链接，已有安装下次启动自动回收约 45.4MB 重复存储，硬链接不可用时保留副本；③ `DictInstaller.replaceAtomically` 降级路径由「先删目标」改为 `.bak` 备份交换并失败回滚，消除无恢复窗口；④ `res/xml/method.xml` 与 `xml-v30/method.xml` 开启 `supportsSwitchingToNextInputMethod=true`；⑤ 设置页跟随系统深浅色（`SettingsPalette` + `values-night` 主题/颜色资源），修正兜底错误页仍外露异常 message/堆栈；⑥ 新增 `NativeBridge.diagnosticStats()`（29 个 JNI 导出），诊断 ZIP 增加 `native-stats.txt`，输出快照/句模型缓存命中与丢弃、`usage_write_dropped`、热路径与 vendor 阶段耗时；见 `docs/AUDIT_v0.9.254.md` |
 | v0.9.253 | 评估报告修复专项：① 剪贴板历史默认关闭、新增设置开关，仅键盘可见且非密码/纯数字/敏感框时采集，注销后台监听、`onFinishInput` 复位敏感态，过滤 4~8 位纯数字验证码；② 新增 `.gitattributes` 全仓 LF 与 Windows 友好 `verify-rust-lib.py`，`generate_dict_manifest.py --check` 改原始字节比对；③ 主线程 scheme JNI 补 session token 校验与 `schemeJni` 耗时指标并同步文档；④ CI 显式安装 NDK、移除 Gradle 3 次静默重试、接入性能/评测/纠错门禁；⑤ 学习库 prune 门禁修正、`ClipboardStore.save` 返回成功且仅成功后递增代次、诊断异常摘要彻底脱敏、设置页/兜底界面不再外露堆栈；⑥ 文档事实与许可口径补齐 115 crate SBOM，新增 `check_docs_consistency.py` 门禁；见 `docs/AUDIT_v0.9.253.md` |
 | v0.9.252 | 根治输入热路径惰性构建派生索引：`.qj` 新增离线只读段 `JPIX`（简拼排序键下标）/`NSIX`（去空格归一排序键下标）/`HANS`（单字码点表），词库升到 2.4.38；运行时 mmap 零拷贝二分，旧资产缺失段保留惰性回退。冷启动 `contains_single_char` 37.4ms→0.03–0.09ms、纠错 `decode` 465.5ms→26.6–29.3ms（去掉首次 34.6 万键全量排序）、`jp_exact` 0.5–0.7ms；1,643 个简拼码与 8 个纠错输入新旧结果逐项一致；见 `docs/AUDIT_v0.9.252.md` |

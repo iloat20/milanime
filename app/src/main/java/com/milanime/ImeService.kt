@@ -200,15 +200,27 @@ class ImeService : InputMethodService() {
     /** 输入框是否多行（动作键显示「换行」并插入换行符） */
     private var multiline = false
 
-    /** 剪贴板面板与历史 */
-    private var clipboardPanel: ClipboardPanel? = null
-    private val clipHistory = ArrayList<ClipEntry>()
-    private var clipGen = -1
-    private var clipLoaded = false
-    private var clipboardOpen = false
     /** 输入法视图当前是否可见：隐藏后不采集、不保留剪贴板监听 */
     private var inputViewVisible = false
-    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+
+    /** 剪贴板子系统（历史/面板/监听）：实现见 ImeClipboardController，仅在首次使用时创建 */
+    private val clipboardController by lazy {
+        ImeClipboardController(this, mainHandler, object : ImeClipboardController.Host {
+            override val inputView: ImeInputView? get() = this@ImeService.inputView
+            override val inputViewVisible: Boolean get() = this@ImeService.inputViewVisible
+            override val privateInput: Boolean get() = this@ImeService.privateInput
+            override val darkTheme: Boolean get() = this@ImeService.darkTheme
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val hasInputConnection: Boolean get() = currentInputConnection != null
+            override fun clearAuxState() { this@ImeService.clearAuxState() }
+            override fun scheduleIdleAssistRefresh() { this@ImeService.scheduleIdleAssistRefresh() }
+            override fun syncGlassBlur() { this@ImeService.syncGlassBlur() }
+            override fun commitClipboardText(text: String) { this@ImeService.commitClipboardText(text) }
+            override fun logClipboardOpened(count: Int) {
+                logv { "剪贴板面板打开，共 $count 条" }
+            }
+        })
+    }
     /** 空闲态本地助手：0 无 / 1 邮箱后缀 / 2 算式结果 */
     private var auxMode = 0
     private var auxEmailMatch: EmailSuffixPolicy.Match? = null
@@ -223,7 +235,6 @@ class ImeService : InputMethodService() {
     private var inputSessionToken = 0L
     /** 异步选词在途标记：防止连点重复提交同一/多个候选 */
     private var selectInFlight = false
-    private var clipboardManager: ClipboardManager? = null
 
     /** 键盘背后那层真毛玻璃（只盖键盘卡片的 TYPE_APPLICATION_MEDIA 子窗口），见 GlassBlurWindow */
     private var glassBlurWindow: GlassBlurWindow? = null
@@ -269,18 +280,7 @@ class ImeService : InputMethodService() {
         refreshCachedPrefs()
         logv { "onCreate" }
         // 剪贴板历史：JSON 读取/解析放后台，主线程只接收结果；加载完成前不 capture，避免空列表覆盖旧历史
-        val clipLoadGen = ClipboardStore.generation
-        initWorker.execute {
-            val loaded = ClipboardStore.load(applicationContext)
-            mainHandler.post {
-                if (destroyed) return@post
-                clipHistory.clear()
-                if (ClipboardStore.generation == clipLoadGen) clipHistory.addAll(loaded)
-                clipGen = ClipboardStore.generation
-                clipLoaded = true
-                if (clipboardOpen) refreshClipboardPanel()
-            }
-        }
+        clipboardController.loadAsync(initWorker)
         syncClipboardListener()
 
         if (!NativeBridge.isLoaded) Log.w(TAG, "native 未加载，稍后重试")
@@ -1206,8 +1206,7 @@ class ImeService : InputMethodService() {
     private fun createInputViewInternal(): View {
         logv { "onCreateInputView" }
         // 输入视图可能因主题/配置变化重建：丢弃旧面板引用与旧 decor 监听，避免新面板挂到已脱离的旧容器
-        clipboardPanel = null
-        clipboardOpen = false
+        clipboardController.resetPanel()
         clearAuxState()
         clearInlineSuggestions()
         decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
@@ -1349,7 +1348,7 @@ class ImeService : InputMethodService() {
             inputView?.setPanelBg(childBg)
         }
         syncGlassBlur()
-        clipboardPanel?.setDarkMode(darkTheme)
+        clipboardController.setDarkMode(darkTheme)
     }
 
     /** 面板顶部发丝线颜色：只有磨砂玻璃板才画；实色 #060606 时与参考截图一样没有线 */
@@ -1615,7 +1614,7 @@ class ImeService : InputMethodService() {
         clearInlineSuggestions()
         // 任何按键都退出空闲助手候选；若输入后仍满足条件（如继续打邮箱域名），commit/快照后再刷新
         clearAuxState()
-        if (clipboardOpen) closeClipboard()
+        if (clipboardController.isOpen) closeClipboard()
 
         // 中/英切换（不依赖引擎，冷启动期间也立即生效）
         if (key == KeyboardUi.KEY_LANG) {
@@ -2046,7 +2045,7 @@ class ImeService : InputMethodService() {
 
     /** CandidateBar 的点击回调：选中第 index 个候选并上屏 */
     private fun onSelect(index: Int) {
-        if (clipboardOpen) closeClipboard()
+        if (clipboardController.isOpen) closeClipboard()
         // v0.9.232：空闲助手候选（邮箱后缀 / 算式结果）先于中文引擎候选处理
         if (auxMode == AUX_EMAIL) { selectAuxEmail(index); return }
         if (auxMode == AUX_ARITH) { selectAuxArithmetic(index); return }
@@ -2711,7 +2710,7 @@ class ImeService : InputMethodService() {
      */
     private fun refreshIdleAssist() {
         val bar = inputView ?: return
-        if (destroyed || actionCommitPending || composingNow || clipboardOpen) {
+        if (destroyed || actionCommitPending || composingNow || clipboardController.isOpen) {
             if (auxMode != 0) { clearAuxState(); restoreIdleCandidateBar() }
             return
         }
@@ -2847,143 +2846,24 @@ class ImeService : InputMethodService() {
         }
     }
 
-    // ---------- 剪贴板 ----------
+    // ---------- 剪贴板（薄委托，状态与面板管理见 ImeClipboardController） ----------
 
-    /** 读取系统剪贴板并记入历史（输入法有焦点时可读，不需要权限） */
-    private fun captureClipboard() {
-        // 默认关闭；仅显式开启、输入视图可见、非敏感输入框且历史已加载完成时才采集，绝不在后台持续采集。
-        if (!ClipboardCapturePolicy.shouldCapture(
-                Prefs.clipboardHistoryEnabled(this), inputViewVisible, privateInput, clipLoaded
-            )
-        ) return
-        try {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-            val clip = cm.primaryClip ?: return
-            if (clip.itemCount <= 0) return
-            val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
-            if (ClipboardCapturePolicy.isLikelyOtpOrSecret(text)) return
-            if (!ClipboardStore.isStorable(text)) return
-            // 已在首条：每次弹键盘都重复写入同一条只会徒增 SharedPreferences 写盘与 generation 变更
-            if (clipHistory.firstOrNull()?.text == text) return
-            if (ClipboardStore.add(clipHistory, text, System.currentTimeMillis())) {
-                ClipboardStore.save(this, clipHistory)
-                clipGen = ClipboardStore.generation
-                if (clipboardOpen) refreshClipboardPanel()
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "读取剪贴板失败", t)
-        }
-    }
+    private fun captureClipboard() = clipboardController.capture()
 
-    /** 设置页清空剪贴板历史后，重新弹出键盘时把内存副本与本地存储对齐 */
-    private fun syncClipboardFromStore() {
-        if (clipGen == ClipboardStore.generation) return
-        clipHistory.clear()
-        clipHistory.addAll(ClipboardStore.load(this))
-        clipGen = ClipboardStore.generation
-        if (clipboardOpen) refreshClipboardPanel()
-    }
+    private fun syncClipboardFromStore() = clipboardController.syncFromStore()
 
-    private fun refreshClipboardPanel() {
-        clipboardPanel?.refresh(clipHistory)
-    }
+    private fun refreshClipboardPanel() = clipboardController.refreshPanel()
 
-    /** 候选栏右上角剪贴板图标：开/关剪贴板面板（盖在键盘区域上，高度和键盘一致） */
-    private fun toggleClipboard() {
-        if (clipboardOpen) closeClipboard() else openClipboard()
-    }
+    private fun toggleClipboard() = clipboardController.toggle()
 
-    /** 剪贴板面板首次打开时才创建（非核心模块懒加载，减轻键盘首帧的视图构建） */
-    private fun ensureClipboardPanel(): ClipboardPanel? {
-        clipboardPanel?.let { return it }
-        val input = inputView ?: return null
-        val panel = ClipboardPanel(this).apply {
-            visibility = View.GONE
-            onPick = { text -> pickClipboard(text) }
-            onClose = { closeClipboard() }
-            onClear = {
-                ClipboardStore.clear(clipHistory)
-                ClipboardStore.save(this@ImeService, clipHistory)
-                clipGen = ClipboardStore.generation
-                refreshClipboardPanel()
-            }
-            onDelete = { idx ->
-                if (idx in clipHistory.indices) {
-                    ClipboardStore.removeAt(clipHistory, idx)
-                    ClipboardStore.save(this@ImeService, clipHistory)
-                    clipGen = ClipboardStore.generation
-                    refreshClipboardPanel()
-                }
-            }
-            onPin = { idx ->
-                if (idx in clipHistory.indices) {
-                    ClipboardStore.togglePin(clipHistory, idx)
-                    ClipboardStore.save(this@ImeService, clipHistory)
-                    clipGen = ClipboardStore.generation
-                    refreshClipboardPanel()
-                }
-            }
-        }
-        clipboardPanel = panel
-        input.attachOverlay(panel)
-        return panel
-    }
+    private fun closeClipboard() = clipboardController.close()
 
-    private fun openClipboard() {
-        HidePolicy.onUserInteraction()
-        clearAuxState()
-        val input = inputView ?: run {
-            Log.e(TAG, "openClipboard 失败：inputView 为空")
-            return
-        }
-        val panel = try {
-            ensureClipboardPanel()
-        } catch (t: Throwable) {
-            Log.e(TAG, "剪贴板面板创建失败", t)
-            try { Toast.makeText(this, "剪贴板打开失败：" + t.javaClass.simpleName, Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
-            null
-        } ?: return
-        try { captureClipboard() } catch (t: Throwable) { Log.w(TAG, "剪贴板采集失败", t) }
-        try { panel.setDarkMode(darkTheme) } catch (t: Throwable) { Log.w(TAG, "剪贴板配色失败", t) }
-        refreshClipboardPanel()
-        try {
-            // 每次打开都确保 panel 挂在当前 inputView 的 overlay 上，再 VISIBLE/bringToFront/打开覆盖层
-            input.attachOverlay(panel)
-            panel.visibility = View.VISIBLE
-            panel.bringToFront()
-            input.setKeyboardHiddenForClipboard(true)
-            panel.requestLayout()
-            panel.invalidate()
-            input.requestLayout()
-            mainHandler.post {
-                panel.requestLayout()
-                panel.invalidate()
-                input.requestLayout()
-                input.invalidate()
-            }
-        } catch (t: Throwable) {
-            Log.e(TAG, "剪贴板面板显示失败", t)
-            try { Toast.makeText(this, "剪贴板显示失败：" + t.javaClass.simpleName, Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
-            return
-        }
-        clipboardOpen = true
-        mainHandler.post { syncGlassBlur() }
-        logv { "剪贴板面板打开，共 ${clipHistory.size} 条" }
-    }
+    private fun syncClipboardListener() = clipboardController.syncListener()
 
-    private fun closeClipboard() {
-        val panel = clipboardPanel ?: return
-        if (!clipboardOpen) return
-        clipboardOpen = false
-        panel.visibility = View.GONE
-        inputView?.setKeyboardHiddenForClipboard(false)
-        scheduleIdleAssistRefresh()
-        mainHandler.post { syncGlassBlur() }
-    }
+    private fun unregisterClipboardListener() = clipboardController.unregisterListener()
 
-    /** 点一条剪贴板内容：收回面板并把文字上屏到当前输入框 */
-    private fun pickClipboard(text: String) {
-        closeClipboard()
+    /** 剪贴板上屏：若正在组字先作废旧快照并复位引擎，再把文本提交到当前输入框。 */
+    private fun commitClipboardText(text: String) {
         if (currentInputConnection == null) return
         if (NativeBridge.isLoaded && composingNow) {
             invalidateEngineSnapshots()
@@ -2995,45 +2875,12 @@ class ImeService : InputMethodService() {
         logv { "剪贴板上屏 chars=${text.length}" }
     }
 
-    /** 仅当剪贴板历史开启、输入视图可见且当前不是敏感输入框时注册系统监听；其余时刻保持注销。 */
-    private fun syncClipboardListener() {
-        val wanted = Prefs.clipboardHistoryEnabled(this) && inputViewVisible && !privateInput
-        if (wanted) registerClipboardListener() else unregisterClipboardListener()
-    }
-
-    private fun registerClipboardListener() {
-        if (clipListener != null) return
-        try {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-            clipboardManager = cm
-            val l = ClipboardManager.OnPrimaryClipChangedListener {
-                mainHandler.post { captureClipboard() }
-            }
-            clipListener = l
-            cm.addPrimaryClipChangedListener(l)
-        } catch (t: Throwable) {
-            Log.w(TAG, "监听剪贴板失败", t)
-        }
-    }
-
-    private fun unregisterClipboardListener() {
-        val cm = clipboardManager
-        val l = clipListener
-        clipListener = null
-        if (cm != null && l != null) {
-            try {
-                cm.removePrimaryClipChangedListener(l)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
     /** 仅隐藏按钮可进入：时间窗抑制 + 隐藏窗口 + InputConnection.closeConnection() 断开编辑器取消焦点。 */
     private fun hideKeyboard() {
         cancelHealthCheck()
         HidePolicy.onUserHide()
         guarded("hideKeyboard") {
-            if (clipboardOpen) closeClipboard()
+            if (clipboardController.isOpen) closeClipboard()
                 val ic = currentInputConnection
             try { ic?.finishComposingText() } catch (_: Throwable) { }
             requestHideSelf(0)
@@ -3168,8 +3015,7 @@ class ImeService : InputMethodService() {
         decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
         decorLayoutListener = null
         decorBoundView = null
-        clipboardPanel = null
-        clipboardOpen = false
+        clipboardController.resetPanel()
         containerRef = null
         hairRef = null
         inputView = null

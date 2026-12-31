@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 交叉编译 Rust 引擎为 Android arm64-v8a 动态库，并输出到 app/src/main/jniLibs
+# 交叉编译 Rust 引擎为 Android 多 ABI 动态库（arm64-v8a / armeabi-v7a / x86_64），并输出到 app/src/main/jniLibs
 # 用法：在工程根目录执行 ./scripts/build-rust.sh
 set -euo pipefail
 
@@ -29,11 +29,19 @@ if [ -z "$MIN_SDK" ]; then
 fi
 
 cd "$ROOT/rust"
-# -t 指定 ABI；-P 显式 API level；-o 指定 jniLibs 输出目录（会生成 arm64-v8a/libmilanime.so）
-cargo ndk -t arm64-v8a -P "$MIN_SDK" -o "$OUT_DIR" build --release
+# 多 ABI：arm64-v8a 为真机主目标；armeabi-v7a 覆盖 32 位旧设备；x86_64 覆盖模拟器。
+ABIS=(arm64-v8a armeabi-v7a x86_64)
+for ABI in "${ABIS[@]}"; do
+  # -t 指定 ABI；-P 显式 API level；-o 指定 jniLibs 输出目录（生成 <abi>/libmilanime.so）
+  cargo ndk -t "$ABI" -P "$MIN_SDK" -o "$OUT_DIR" build --release
+done
 
-SO="$OUT_DIR/arm64-v8a/libmilanime.so"
-ls -lh "$SO"
-echo "构建完成：$SO"
+STAMP_TARGETS=()
+for ABI in "${ABIS[@]}"; do
+  SO="$OUT_DIR/$ABI/libmilanime.so"
+  ls -lh "$SO"
+  STAMP_TARGETS+=("$SO")
+done
+echo "构建完成：${STAMP_TARGETS[*]}"
 
-bash "$ROOT/scripts/write-rust-stamp.sh" "$SO"
+bash "$ROOT/scripts/write-rust-stamp.sh" "${STAMP_TARGETS[@]}"

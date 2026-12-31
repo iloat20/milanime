@@ -80,19 +80,20 @@ def main() -> int:
     check(min_sdk > 0, "无法解析 minSdk")
     build_rust = (ROOT / "scripts/build-rust.sh").read_text(encoding="utf-8")
     check('-P "$MIN_SDK"' in build_rust, "build-rust.sh 未显式把 minSdk 传给 cargo-ndk -P")
-    so_path = ROOT / "app/src/main/jniLibs/arm64-v8a/libmilanime.so"
-    if so_path.exists():
-        head = so_path.read_bytes()[:1 << 20]
-        idx = head.find(b"Android\x00")
-        api = None
-        if idx >= 12:
-            namesz, descsz, ntype = struct.unpack_from("<III", head, idx - 12)
-            if namesz == 8 and descsz > 0 and ntype == 1:
-                api = struct.unpack_from("<I", head, idx + 8)[0]
-        check(api == min_sdk, f"libmilanime.so Android API note={api} != minSdk={min_sdk}")
-        NOTES.append(f"ELF Android API {api} == minSdk {min_sdk}")
-    else:
-        ERRORS.append("缺少 libmilanime.so")
+    for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+        so_path = ROOT / f"app/src/main/jniLibs/{abi}/libmilanime.so"
+        if so_path.exists():
+            head = so_path.read_bytes()[:1 << 20]
+            idx = head.find(b"Android\x00")
+            api = None
+            if idx >= 12:
+                namesz, descsz, ntype = struct.unpack_from("<III", head, idx - 12)
+                if namesz == 8 and descsz > 0 and ntype == 1:
+                    api = struct.unpack_from("<I", head, idx + 8)[0]
+            check(api == min_sdk, f"{abi}/libmilanime.so Android API note={api} != minSdk={min_sdk}")
+            NOTES.append(f"{abi} ELF Android API {api} == minSdk {min_sdk}")
+        else:
+            ERRORS.append(f"缺少 {abi}/libmilanime.so")
 
     lock_json = json.loads((ROOT / "tools/lexicon/sources.lock.json").read_text(encoding="utf-8"))
     upstream = lock_json.get("upstream", {})

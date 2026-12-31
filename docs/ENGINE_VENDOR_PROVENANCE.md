@@ -107,3 +107,11 @@
 
 - 未修改 vendor 源码；运行时词库代次只读副本去重由宿主 `GenerationLinker` 在 `prepare` 之后以硬链接完成，硬链接不可用时保留 vendor 原副本。
 - JNI 导出新增 `diagnosticStats`（29 个导出），全部仍使用 `EnvUnowned` + `with_env` + `.resolve::<ThrowRuntimeExAndDefault>()`。
+
+## v0.9.255 说明
+
+- 未修改 vendor 源码；本版仅新增 `armeabi-v7a` 与 `x86_64` 两个交叉编译目标，三份 `libmilanime.so` 与同一 Rust 源码指纹一致：
+  - `arm64-v8a/libmilanime.so`：8,614,064 B / SHA-256 `e1c5f95cab32be0de9f84b9e605a8bf3b4bb1155b550a6eb05c96d30321898af`
+  - `armeabi-v7a/libmilanime.so`：6,297,564 B / SHA-256 `82bf3fa22309002c526d62fdb15d5b3938ce6b4277ed7dbee2089afd1a022f52`
+  - `x86_64/libmilanime.so`：9,711,856 B / SHA-256 `e52706c81153b644dc782079019085220013aebde5652cf081dbff3473305168`
+- `scripts/verify-rust-lib.sh` / `.py` 校验全部 ABI 的 `.rust-stamp`；`tools/check_dependency_provenance.py` 对三份 ELF 校验 Android API note 均等于 minSdk 26。

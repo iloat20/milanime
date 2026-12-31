@@ -10,6 +10,7 @@ class LifecycleCleanupSourceTest {
     private val bar = File("src/main/java/com/milanime/CandidateBar.kt").readText()
     private val keyboard = File("src/main/java/com/milanime/KeyboardView.kt").readText()
     private val ime = File("src/main/java/com/milanime/ImeService.kt").readText()
+    private val clipboard = File("src/main/java/com/milanime/ImeClipboardController.kt").readText()
 
     @Test fun candidateBarStopsAllDelayedCallbacksOnDetachAndHide() {
         val detach = bar.substringAfter("override fun onDetachedFromWindow()").substringBefore("private fun restartCaretBlink")
@@ -46,8 +47,9 @@ class LifecycleCleanupSourceTest {
         val warm = ime.substringAfter("private fun warmAuxiliaryDecoders()").substringBefore("private fun drainPendingEngineKeys")
         assertFalse("warm 不得无条件预热 TFLite", warm.contains("PinyinSeq2SeqCorrector.get("))
         assertFalse("warm 不得预热旧 NeuralProofreader", warm.contains("NeuralProofreader.get("))
-        assertTrue("剪贴板监听注册/注销成对存在", ime.contains("registerClipboardListener()") && ime.contains("private fun unregisterClipboardListener()"))
-        val unreg = ime.substringAfter("private fun unregisterClipboardListener()").take(400)
+        assertTrue("服务保留剪贴板监听注销入口", ime.contains("private fun unregisterClipboardListener() = clipboardController.unregisterListener()"))
+        assertTrue("剪贴板监听注册/注销成对存在", clipboard.contains("private fun registerListener()") && clipboard.contains("fun unregisterListener()"))
+        val unreg = clipboard.substringAfter("fun unregisterListener()").take(400)
         assertTrue(unreg.contains("removePrimaryClipChangedListener"))
         assertTrue("销毁 flush 本地联想", ime.substringAfter("override fun onDestroy()").contains("localPredictor.flush()"))
         assertTrue("销毁 flush 已上屏记忆", ime.substringAfter("override fun onDestroy()").contains("typedHistoryStore.flush()"))
