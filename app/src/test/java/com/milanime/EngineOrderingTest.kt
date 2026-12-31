@@ -8,13 +8,14 @@ import java.io.File
 
 class EngineOrderingTest {
     private val ime = File("src/main/java/com/milanime/ImeService.kt").readText()
+    private val pres = File("src/main/java/com/milanime/ImePresentationController.kt").readText()
 
     @Test fun keyCommandsNeverDroppedByGenerationBeforeJni() {
         // 按键是状态变更命令：单线程队列严格 FIFO，worker 内不得按 engineInputGeneration 丢弃
-        assertFalse(ime.contains("gen != engineInputGeneration) return@execute"))
-        val push = ime.substringAfter("private fun pushSnapshotAsync").substringBefore("private fun attachFrameMetrics")
+        assertFalse(pres.contains("gen != engineInputGeneration) return@execute"))
+        val push = pres.substringAfter("fun pushSnapshotAsync").substringBefore("private fun localPredictions")
         assertTrue(push.contains("NativeBridge.pushKeySnapshot(key)"))
-        assertTrue("仅主线程回写按 epoch 丢弃陈旧展示", push.contains("gen != engineInputGeneration) return@post"))
+        assertTrue("仅主线程回写按 epoch 丢弃陈旧展示", push.contains("gen != engineInputGeneration) return@mainPost"))
     }
 
     @Test fun selectAndAuxCommitAreAsyncOrderedAfterPriorKeys() {
@@ -22,7 +23,7 @@ class EngineOrderingTest {
         assertFalse(ime.contains("FutureTask("))
         assertFalse(ime.contains("task.get()"))
         assertFalse(ime.contains("private fun <T> engineCall"))
-        val select = ime.substringAfter("private fun selectCandidate").substringBefore("private fun localPredictions")
+        val select = ime.substringAfter("private fun selectCandidate").substringBefore("// ---------- 候选展示")
         assertTrue(select.contains("enginePostResult"))
         assertTrue(select.contains("NativeBridge.selectSnapshot(index)"))
         assertTrue("连点防重复", select.contains("selectInFlight"))

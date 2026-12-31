@@ -70,25 +70,11 @@ class ImeService : InputMethodService() {
      * 也绝不降级到调用线程执行（否则破坏 native 会话线程归属）。
      */
     private val engineWorker: java.util.concurrent.ThreadPoolExecutor = EngineExecutor.newEngineExecutor()
-    /** 预计先解码的按键序号：异步快照只应用最新一代，避免慢任务覆盖新输入 */
-    @Volatile
-    private var engineInputGeneration = 0L
-    /** v0.9.98：上一次已应用的快照摘要；同一状态重复 applySnapshot 直接跳过候选管线与候选栏刷新。 */
-    private var lastAppliedSnapshotDigest = 0L
-    private var lastAppliedSnapshotDigestValid = false
     /** 端侧性能基线（内存环形缓冲，不落盘、不记录输入内容） */
     private val performanceMetrics = PerformanceMetrics()
     private var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { r -> mainHandler.post(r) }
-
-    /** 展示代际：每次按键/清空展示递增，用于丢弃过期的长句空闲回填。 */
-    private var presentationSeq: Long = 0L
-    /** v0.9.151：整句空闲重排调度收口到 Rust（停键防抖 80ms / 轮询 20ms / 超时 2s）。 */
-    private val sentencePollIntervalMs = 20L
-    private var sentenceRefillSeq: Long = -1L
-    private var sentenceRefillPreedit: String = ""
-    private val sentencePollTask = Runnable { pollSentenceRefill() }
 
     /** 防止服务销毁后回主线程继续 init */
     @Volatile
@@ -107,12 +93,6 @@ class ImeService : InputMethodService() {
 
     /** 是否中文模式（false = 英文直输模式） */
     private var chineseMode = true
-
-    /**
-     * 当前是否处于引擎组字中：由每次快照的 composing 字段同步维护，
-     * 让空格/退格/标点/动作键/Shift 判断不再额外发 isComposing JNI 往返（Rust 侧还会多一次 display_snapshot）。
-     */
-    private var composingNow = false
 
     /** 选区回声跟踪：区分输入法自己提交后的迟到回报与用户真实移动光标 */
     private val selectionEchoTracker = SelectionEchoTracker()
@@ -285,6 +265,65 @@ class ImeService : InputMethodService() {
         })
     }
 
+    /** 候选展示子系统（快照解码/展示代次/长句轮询/联想回填/组字态）：实现见 ImePresentationController */
+    private val presentationController: ImePresentationController by lazy {
+        ImePresentationController(object : ImePresentationController.Host {
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val chineseMode: Boolean get() = this@ImeService.chineseMode
+            override val engineReady: Boolean get() = this@ImeService.engineReady
+            override val actionCommitPending: Boolean get() = this@ImeService.actionCommitPending
+            override val privateInput: Boolean get() = this@ImeService.privateInput
+            override val inputView: ImeInputView? get() = this@ImeService.inputView
+            override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
+            override val lastCommittedToken: String get() = this@ImeService.lastCommittedToken
+            override fun predictionAllowed(): Boolean = this@ImeService.predictionAllowed()
+            override fun updateActionEnabled() { this@ImeService.updateActionEnabled() }
+            override fun localPredictions(limit: Int): List<String> {
+                val token = this@ImeService.lastCommittedToken
+                return if (token.isEmpty()) emptyList() else localPredictor.predict(token, limit)
+            }
+            override fun clearCorrectionState() { this@ImeService.clearCorrectionState() }
+            override fun correctionPreeditHash(): Int = correctionController.preedit.hashCode()
+            override fun correctionWordsHash(): Int = correctionController.words.hashCode()
+            override fun correctionWordsFor(preedit: String) { correctionController.wordsFor(preedit) }
+            override fun typedHistoryAllowed(): Boolean = this@ImeService.typedHistoryAllowed()
+            override fun typedHistoryLookup(preedit: String): String? = typedHistoryStore.lookup(preedit)
+            override fun idleAssistActive(): Boolean = idleAssistController.isActive
+            override fun clearAuxState() { this@ImeService.clearAuxState() }
+            override fun scheduleIdleAssistRefresh() { this@ImeService.scheduleIdleAssistRefresh() }
+            override fun enginePost(block: () -> Unit) { this@ImeService.enginePost(block) }
+            override fun submitEngine(block: () -> Unit) { engineWorker.execute(block) }
+            override fun mainPost(block: () -> Unit) { mainHandler.post(block) }
+            override fun mainPostDelayed(block: () -> Unit, delayMs: Long) { mainHandler.postDelayed(block, delayMs) }
+            override fun mainPostTask(task: Runnable, delayMs: Long) { mainHandler.postDelayed(task, delayMs) }
+            override fun removeMainCallbacks(runnable: Runnable) { mainHandler.removeCallbacks(runnable) }
+            override fun recordDecode(ms: Double) { performanceMetrics.recordDecode(ms) }
+            override fun recordKeyLatency(ms: Double) { performanceMetrics.recordKeyLatency(ms) }
+            override fun logWarn(msg: String, t: Throwable) { Log.w(TAG, msg, t) }
+        })
+    }
+    // 展示状态薄委托：控制器持有真实状态，服务保留同名属性以兼容既有调用点
+    private var engineInputGeneration: Long
+        get() = presentationController.engineInputGeneration
+        set(value) { presentationController.engineInputGeneration = value }
+    /**
+     * 当前是否处于引擎组字中：由每次快照的 composing 字段同步维护，
+     * 让空格/退格/标点/动作键/Shift 判断不再额外发 isComposing JNI 往返（Rust 侧还会多一次 display_snapshot）。
+     */
+    private var composingNow: Boolean
+        get() = presentationController.composingNow
+        set(value) { presentationController.composingNow = value }
+    /** 当前组字的拼音（applySnapshot 同步），选候选上屏时用来记住「拼音→已打过的字」 */
+    private var currentPreedit: String
+        get() = presentationController.currentPreedit
+        set(value) { presentationController.currentPreedit = value }
+    private var displayMap: IntArray?
+        get() = presentationController.displayMap
+        set(value) { presentationController.displayMap = value }
+    private var localWordsByDisplay: Array<String?>?
+        get() = presentationController.localWordsByDisplay
+        set(value) { presentationController.localWordsByDisplay = value }
+
     private var actionCommitPending = false
     /** 动作代次：切换输入框/新动作时递增，使过期的延迟 performEditorAction 自动失效 */
     private var pendingActionToken = 0
@@ -428,44 +467,11 @@ class ImeService : InputMethodService() {
         }
     }
 
-    /** 仅作废尚未回主线程的旧 UI 快照展示；绝不丢弃已接收、尚未进入 JNI 的状态变更按键任务 */
-    private fun invalidateEngineSnapshots() {
-        engineInputGeneration++
-        lastAppliedSnapshotDigestValid = false
-    }
+    /** 仅作废尚未回主线程的旧 UI 快照展示；实现见 ImePresentationController */
+    private fun invalidateEngineSnapshots() = presentationController.invalidateSnapshots()
 
-    /**
-     * 按键热路径异步解码：词典查询与候选打分在 milanime-engine 线程执行，主线程立即返回。
-     * 结果回主线程时只接受最新一代，保证快速连打不会出现旧快照回写。
-     */
-    private fun pushSnapshotAsync(key: String) {
-        val gen = ++engineInputGeneration
-        val enqueuedNs = System.nanoTime()
-        try {
-            engineWorker.execute {
-                // 按键是状态变更命令：严格 FIFO 执行，永不因 UI 代次跳过（否则快速连打会丢字母）
-                if (destroyed) return@execute
-                val decodeStartNs = System.nanoTime()
-                val snap = try {
-                    NativeBridge.pushKeySnapshot(key)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "异步解码失败", t)
-                    null
-                }
-                performanceMetrics.recordDecode((System.nanoTime() - decodeStartNs) / 1_000_000.0)
-                if (snap == null) return@execute
-                mainHandler.post {
-                    // 仅 UI 展示按 epoch 丢弃陈旧快照；陈旧按键仍已在引擎里执行，保证状态完整
-                    if (destroyed || gen != engineInputGeneration) return@post
-                    performanceMetrics.recordKeyLatency((System.nanoTime() - enqueuedNs) / 1_000_000.0)
-                    applySnapshot(snap)
-                }
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "提交异步解码失败", t)
-            refreshCandidateBar()
-        }
-    }
+    /** 按键热路径异步解码；实现见 ImePresentationController */
+    private fun pushSnapshotAsync(key: String) = presentationController.pushSnapshotAsync(key)
 
     /** 采集系统 FrameMetrics（帧总耗时/主线程工作耗时），只保留聚合 P50/P99，不保存单帧内容 */
     private fun attachFrameMetrics() {
@@ -736,7 +742,7 @@ class ImeService : InputMethodService() {
         val want = HintLocalePolicy.resolve(tags, attribute?.inputType ?: 0, attribute?.imeOptions ?: 0) ?: return
         if (want == chineseMode) return
         chineseMode = want
-        lastAppliedSnapshotDigestValid = false
+        presentationController.invalidateSnapshots()
         composingNow = false
         inputView?.setChineseMode(chineseMode)
         logv { "hintLocales 预切换: ${if (chineseMode) "中文(全拼)" else "英文"}" }
@@ -1611,7 +1617,7 @@ class ImeService : InputMethodService() {
     /** 中/英切换：切换时丢弃未完成的拼音，避免中文拼音串带进英文模式 */
     private fun toggleLanguage() {
         chineseMode = !chineseMode
-        lastAppliedSnapshotDigestValid = false
+        presentationController.invalidateSnapshots()
         composingNow = false
         lastCommittedToken = ""
         resetSchemeState()
@@ -1833,124 +1839,21 @@ class ImeService : InputMethodService() {
     }
 
     /** 纯本地联想展示：无引擎快照时直接按最近上屏词给出学习到的下一词 */
-    private fun localPredictions(limit: Int): List<String> {
-        if (lastCommittedToken.isEmpty()) return emptyList()
-        return localPredictor.predict(lastCommittedToken, limit)
-    }
+    // ---------- 候选展示（薄委托，状态与轮询/回填实现见 ImePresentationController） ----------
 
-    /** 展示组字候选的统一入口：记录当前列表快照，并安排长句空闲回填（hint 来自 Rust 快照） */
-    private fun presentComposingCandidates(preedit: String, words: List<String>, map: IntArray?, local: Array<String?>?, hint: String) {
-        // 发送键等待窗口：旧快照/异步结果不得覆盖正在上屏的预编辑状态
-        if (actionCommitPending) return
-        displayMap = map
-        localWordsByDisplay = local
-        presentationSeq++
-        if (preedit.isNotEmpty()) currentPreedit = preedit
-        inputView?.setState(preedit, words, false, hint)
-        // 快照到达后立刻按最新预编辑重算发送键可用态（修 v0.9.85 首键 16ms 计时先到导致发送键一直灰）
-        updateActionEnabled()
-        scheduleSentenceRefill(preedit)
-    }
+    private fun refreshCandidateBar() = presentationController.refreshCandidateBar()
 
-    private fun cancelSentenceRefill() {
-        if (sentenceRefillSeq < 0L) return
-        mainHandler.removeCallbacks(sentencePollTask)
-        sentenceRefillSeq = -1L
-        sentenceRefillPreedit = ""
-    }
+    private fun clearPresentation() = presentationController.clearPresentation()
 
-    /**
-     * 长句句模型是空闲后台任务：Rust 负责停键 80ms 防抖、缓存/后台推理判断与 2s 超时；
-     * 宿主只每 20ms 问一次 `pollRescoring()`，返回 1 时才刷新候选栏。
-     * 轮询只读当前快照，不改输入状态，也不在按键线程等待模型。
-     */
-    private fun scheduleSentenceRefill(preedit: String) {
-        cancelSentenceRefill()
-        if (preedit.length < 5 || destroyed) return
-        sentenceRefillSeq = presentationSeq
-        sentenceRefillPreedit = preedit
-        mainHandler.postDelayed(sentencePollTask, sentencePollIntervalMs)
-    }
+    private fun showLocalPredictions() = presentationController.showLocalPredictions()
 
-    private fun pollSentenceRefill() {
-        if (destroyed || sentenceRefillSeq != presentationSeq || !composingNow || !chineseMode || actionCommitPending) return
-        if (sentenceRefillPreedit.isEmpty() || currentPreedit != sentenceRefillPreedit) return
-        val seq = sentenceRefillSeq
-        enginePost {
-            val status = try {
-                if (!NativeBridge.isLoaded || !engineReady) -1 else NativeBridge.pollRescoring()
-            } catch (t: Throwable) {
-                Log.w(TAG, "整句重排轮询失败", t)
-                -1
-            }
-            mainHandler.post {
-                if (destroyed || sentenceRefillSeq != seq || seq != presentationSeq) return@post
-                if (!composingNow || !chineseMode || actionCommitPending || currentPreedit != sentenceRefillPreedit) return@post
-                when (status) {
-                    1 -> refreshCandidateBar()
-                    0 -> mainHandler.postDelayed(sentencePollTask, sentencePollIntervalMs)
-                    else -> Unit
-                }
-            }
-        }
-    }
+    private fun cancelPredictionRefill() = presentationController.cancelPredictionRefill()
 
-    /** 清空当前候选展示代际并取消未执行的长句回填（隐藏/切换输入框/上屏时调用） */
-    private fun clearPresentation() {
-        cancelSentenceRefill()
-        presentationSeq++
-    }
+    private fun applySnapshot(s: Array<String>, offset: Int = 0) = presentationController.applySnapshot(s, offset)
 
-    private fun showLocalPredictions() {
-        val bar = inputView ?: return
-        clearCorrectionState()
-        clearPresentation()
-        currentPreedit = ""
-        val preds = if (predictionAllowed()) localPredictions(12) else emptyList()
-        if (preds.isEmpty()) {
-            displayMap = null
-            localWordsByDisplay = null
-            currentPreedit = ""
-            bar.setState("", emptyList())
-            updateActionEnabled()
-            return
-        }
-        displayMap = IntArray(preds.size) { -1 }
-        localWordsByDisplay = Array<String?>(preds.size) { preds[it] }
-        bar.setState("", preds, true)
-        updateActionEnabled()
-    }
+    private fun engineIndex(display: Int): Int = presentationController.engineIndex(display)
 
-    /** 用引擎当前快照刷新候选栏；未组字或未就绪时清空（自动隐藏） */
-    private fun refreshCandidateBar() {
-        val bar = inputView ?: return
-        if (!chineseMode) {
-            if (!idleAssistController.isActive) bar.setState("", emptyList(), false)
-            updateActionEnabled()
-            return
-        }
-        if (!NativeBridge.isLoaded || !engineReady) {
-            displayMap = null
-            localWordsByDisplay = null
-            composingNow = false
-            currentPreedit = ""
-            clearPresentation()
-            bar.setState("", emptyList())
-            updateActionEnabled()
-            return
-        }
-        val gen = engineInputGeneration
-        enginePost {
-            val snap = try { NativeBridge.snapshot() } catch (t: Throwable) {
-                Log.w(TAG, "读取引擎快照失败", t); null
-            }
-            if (snap == null) return@enginePost
-            mainHandler.post {
-                if (destroyed || gen != engineInputGeneration) return@post
-                applySnapshot(snap)
-            }
-        }
-    }
+    private fun localWordAt(display: Int): String? = presentationController.localWordAt(display)
 
     private fun typedHistoryAllowed(): Boolean = !privateInput && cachedLearning
 
@@ -1967,152 +1870,11 @@ class ImeService : InputMethodService() {
         }
     }
 
-    private var predictionRefill1: Runnable? = null
-    private var predictionRefill2: Runnable? = null
-    private var predictionRefill3: Runnable? = null
-
-    /** v0.9.122：切输入框/离开输入框/窗口隐藏时立即取消尚未执行的联想回填，避免为旧会话后台唤醒。 */
-    private fun cancelPredictionRefill() {
-        predictionRefill1?.let { mainHandler.removeCallbacks(it) }
-        predictionRefill2?.let { mainHandler.removeCallbacks(it) }
-        predictionRefill3?.let { mainHandler.removeCallbacks(it) }
-        predictionRefill1 = null
-        predictionRefill2 = null
-        predictionRefill3 = null
-    }
-
-    /** v0.9.138：异步联想就绪后回填候选栏（32ms/96ms/240ms 三次；同快照摘要命中时自动跳过，不闪不跳位）。 */
-    private fun schedulePredictionRefill() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val token = inputSessionToken
-        cancelPredictionRefill()
-        val r1 = Runnable {
-            if (!destroyed && token == inputSessionToken && !composingNow && chineseMode) refreshCandidateBar()
-        }
-        val r2 = Runnable {
-            if (!destroyed && token == inputSessionToken && !composingNow && chineseMode) refreshCandidateBar()
-        }
-        val r3 = Runnable {
-            if (!destroyed && token == inputSessionToken && !composingNow && chineseMode) refreshCandidateBar()
-        }
-        predictionRefill1 = r1
-        predictionRefill2 = r2
-        predictionRefill3 = r3
-        mainHandler.postDelayed(r1, 32L)
-        mainHandler.postDelayed(r2, 96L)
-        mainHandler.postDelayed(r3, 240L)
-    }
-
-    /** 解析 native 打包快照（从 offset 起 [composing, preedit, prediction, hint, 候选...]）并推给候选栏 */
-    private fun applySnapshot(s: Array<String>, offset: Int = 0) {
-        val bar = inputView ?: return
-        // 英文模式不复用中文引擎快照，避免异步旧快照覆盖英文候选栏/预编辑
-        if (!chineseMode) return
-        // 发送键等待窗口：作废的旧快照禁止回写（避免 currentPreedit/composingNow 被冲掉）
-        if (actionCommitPending) return
-        if (s.size < offset + 4) {
-            displayMap = null
-            localWordsByDisplay = null
-            composingNow = false
-            currentPreedit = ""
-            clearPresentation()
-            bar.setState("", emptyList())
-            updateActionEnabled()
-            return
-        }
-        val composing = s[offset] == "1"
-        if (!composing) clearCorrectionState()
-        val preeditForDigest = s[offset + 1]
-        if (chineseMode) {
-            var extra = if (predictionAllowed()) 1L else 0L
-            extra = 31 * extra + (if (privateInput) 1 else 0)
-            extra = 31 * extra + lastCommittedToken.hashCode()
-            extra = 31 * extra + correctionController.preedit.hashCode()
-            extra = 31 * extra + correctionController.words.hashCode()
-            if (typedHistoryAllowed()) extra = 31 * extra + (typedHistoryStore.lookup(preeditForDigest)?.hashCode() ?: 0)
-            val digest = SnapshotDigest.of(s, offset, extra)
-            if (lastAppliedSnapshotDigestValid && digest == lastAppliedSnapshotDigest) return
-            lastAppliedSnapshotDigest = digest
-            lastAppliedSnapshotDigestValid = true
-        }
-        composingNow = composing
-        val preedit = s[offset + 1]
-        currentPreedit = if (composing) preedit else ""
-        val predicting = s[offset + 2] == "1" && predictionAllowed()
-        // 第 4 槽（offset+3）：Rust 引擎线程按 preedit + 首选词算好的错音/错字提示，无则空串
-        val hint = s[offset + 3]
-        val localPreds = if (!composing && predictionAllowed()) localPredictions(12) else emptyList()
-        if (PredictionHygienePolicy.shouldScheduleRefill(composing, predictionAllowed(), predicting)) {
-            schedulePredictionRefill()
-        }
-        if (!composing && !predicting && localPreds.isEmpty()) {
-            displayMap = null
-            localWordsByDisplay = null
-            currentPreedit = ""
-            clearPresentation()
-            bar.setState("", emptyList())
-            updateActionEnabled()
-            if (idleAssistController.isActive) clearAuxState()
-            scheduleIdleAssistRefresh()
-            return
-        }
-        // v0.9.149：候选卫生过滤、候选重排、来源配额、纠错合并、已上屏记忆提升全部迁入 Rust
-        // 引擎快照尾声；Kotlin 这里只解码候选词面并展示，不再做任何候选排序/合并/提升。
-        val start = offset + 4
-        val rawCount = (s.size - start).coerceAtLeast(0)
-        // v0.9.129：快照候选用只读切片视图直接引用 JNI 数组，避免每键集合分配。
-        val list: List<String> = if (rawCount == 0) emptyList() else SnapshotWords(s, start, rawCount)
-        val baseMap: IntArray? = null
-        // 联想态：把本地学到的下一词排到前面；纯本地词用 map=-1 + localWordsByDisplay 记录，点选时直接上屏
-        if (!composing && localPreds.isNotEmpty()) {
-            val merged = PredictionMergePolicy.merge(list, baseMap, localPreds)
-            clearPresentation()
-            displayMap = merged.map
-            localWordsByDisplay = merged.localWords
-            bar.setState("", merged.words, true)
-            updateActionEnabled()
-            scheduleIdleAssistRefresh()
-            return
-        }
-        if (composing) {
-            // 触发异步纠错探测（结果经 setCorrectionWords 同步给 Rust，由 Rust 合并进快照）；
-            // 纠错/记忆提升已由 Rust 完成，Kotlin 不再合并或重排，Rust 合成的候选用显示下标直接交给 selectSnapshot。
-            correctionController.wordsFor(preedit)
-            presentComposingCandidates(preedit, list, baseMap, null, hint)
-        } else {
-            clearPresentation()
-            displayMap = baseMap
-            localWordsByDisplay = null
-            bar.setState("", list, (predicting || localPreds.isNotEmpty()) && !composing)
-            updateActionEnabled()
-        }
-        if (!composing) scheduleIdleAssistRefresh()
-    }
-
     /** 最近上屏的文字（最多保留 64 字符），供引擎做整句联想重排的上下文 */
     private val contextHistory = StringBuilder()
 
-    /**
-     * 展示下标 → 引擎候选下标 的映射：本地联想词以 -1 标记（直接上屏本地词），
-     * 其余候选按下标对应引擎快照，避免点选错位。
-     */
-    private var displayMap: IntArray? = null
-
     /** 清空纠错探测缓存；若此前给引擎同步过纠错词，同步清空 native 侧。 */
     private fun clearCorrectionState() = correctionController.clear()
-
-    /** 本地联想专属候选（不在引擎列表里）：display 下标 → 词；引擎候选位置为 null */
-    private var localWordsByDisplay: Array<String?>? = null
-
-    private fun engineIndex(display: Int): Int {
-        val map = displayMap ?: return display
-        return if (display in map.indices) map[display] else -1
-    }
-
-    private fun localWordAt(display: Int): String? {
-        val arr = localWordsByDisplay ?: return null
-        return if (display in arr.indices) arr[display] else null
-    }
 
     private val localPredictorLazy = lazy { LocalPredictor(this) }
     private val localPredictor by localPredictorLazy
@@ -2121,9 +1883,6 @@ class ImeService : InputMethodService() {
     private val typedHistoryLazy = lazy { TypedHistoryStore(this) }
     private val typedHistoryStore: TypedHistoryStore get() = typedHistoryLazy.value
     private val typedHistoryInitialized: Boolean get() = typedHistoryLazy.isInitialized()
-
-    /** 当前组字的拼音（applySnapshot 同步），选候选上屏时用来记住「拼音→已打过的字」 */
-    private var currentPreedit = ""
 
     /** 最近上屏的汉语词（用于本地联想查找）；遇到标点/空格/英文或切换输入框时清空 */
     private var lastCommittedToken = "" 

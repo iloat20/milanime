@@ -30,7 +30,7 @@ class CandidateCap40ProtocolTest {
     }
 
     @Test fun jniSnapshotCarriesCleanWordsAndCuoyinHintWithoutSourcesOrMainThreadJni() {
-        val ime = source("src/main/java/com/milanime/ImeService.kt")
+        val ime = source("src/main/java/com/milanime/ImePresentationController.kt")
         assertTrue(ime.contains("if (s.size < offset + 4)"))
         assertTrue(ime.contains("val start = offset + 4"))
         assertTrue("快照第 4 槽为错音提示", ime.contains("val hint = s[offset + 3]"))
