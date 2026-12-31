@@ -247,6 +247,35 @@ class ImeService : InputMethodService() {
     }
 
     /** 发送键异步动作门控：commitText(原文) 之后、performEditorAction 之前的等待窗口内，旧引擎快照/光标回报不得冲掉预编辑态 */
+    /** 拼音纠错子系统（纠错词缓存 / TFLite 提示预计算 / 异步探测）：实现见 ImeCorrectionController */
+    private val correctionController: ImeCorrectionController by lazy {
+        ImeCorrectionController(object : ImeCorrectionController.Host {
+            override val appContext: Context get() = applicationContext
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val privateInput: Boolean get() = this@ImeService.privateInput
+            override val engineAvailable: Boolean get() = NativeBridge.isLoaded && engineReady
+            override val cachedAutocorrect: Boolean get() = this@ImeService.cachedAutocorrect
+            override val currentPreedit: String get() = this@ImeService.currentPreedit
+            override val engineInputGeneration: Long get() = this@ImeService.engineInputGeneration
+            override val lastCommittedToken: String get() = this@ImeService.lastCommittedToken
+            override fun predictionAllowed(): Boolean = this@ImeService.predictionAllowed()
+            override fun enginePost(block: () -> Unit) { this@ImeService.enginePost(block) }
+            override fun mainPost(block: () -> Unit) { mainHandler.post(block) }
+            override fun submitModelHint(block: () -> Unit) { correctionWorker.execute(block) }
+            override fun syncCorrectionWords(preedit: String, words: Array<String>) {
+                if (!NativeBridge.isLoaded || !engineReady) return
+                enginePost {
+                    try { NativeBridge.setCorrectionWords(preedit, words) } catch (t: Throwable) {
+                        Log.w(TAG, "同步纠错状态失败", t)
+                    }
+                }
+            }
+            override fun refreshCandidateBar() { this@ImeService.refreshCandidateBar() }
+            override fun predictLocal(token: String, limit: Int): List<String> = localPredictor.predict(token, limit)
+            override fun logWarn(msg: String, t: Throwable) { Log.w(TAG, msg, t) }
+        })
+    }
+
     private var actionCommitPending = false
     /** 动作代次：切换输入框/新动作时递增，使过期的延迟 performEditorAction 自动失效 */
     private var pendingActionToken = 0
@@ -656,8 +685,7 @@ class ImeService : InputMethodService() {
             if (ok) {
                 autocorrectOn = want
                 if (!want) {
-                    correctionPreedit = ""
-                    correctionWords = emptyList()
+                    correctionController.resetLocal()
                 }
                 refreshCandidateBar()
             } else {
@@ -2321,8 +2349,8 @@ class ImeService : InputMethodService() {
             var extra = if (predictionAllowed()) 1L else 0L
             extra = 31 * extra + (if (privateInput) 1 else 0)
             extra = 31 * extra + lastCommittedToken.hashCode()
-            extra = 31 * extra + correctionPreedit.hashCode()
-            extra = 31 * extra + correctionWords.hashCode()
+            extra = 31 * extra + correctionController.preedit.hashCode()
+            extra = 31 * extra + correctionController.words.hashCode()
             if (typedHistoryAllowed()) extra = 31 * extra + (typedHistoryStore.lookup(preeditForDigest)?.hashCode() ?: 0)
             val digest = SnapshotDigest.of(s, offset, extra)
             if (lastAppliedSnapshotDigestValid && digest == lastAppliedSnapshotDigest) return
@@ -2371,7 +2399,7 @@ class ImeService : InputMethodService() {
         if (composing) {
             // 触发异步纠错探测（结果经 setCorrectionWords 同步给 Rust，由 Rust 合并进快照）；
             // 纠错/记忆提升已由 Rust 完成，Kotlin 不再合并或重排，Rust 合成的候选用显示下标直接交给 selectSnapshot。
-            correctionWordsFor(preedit)
+            correctionController.wordsFor(preedit)
             presentComposingCandidates(preedit, list, baseMap, null, hint)
         } else {
             clearPresentation()
@@ -2392,138 +2420,9 @@ class ImeService : InputMethodService() {
      */
     private var displayMap: IntArray? = null
 
-    /** 上次纠错探测对应的 preedit 与结果，避免重绘/重复刷新时反复 JNI 探测 */
-    private var correctionPreedit: String = ""
-    private var correctionWords: List<String> = emptyList()
-    /** 异步预计算的 TFLite 纠错结果（仅内存、最多 64 条；null 也缓存，避免反复调度） */
-    private val modelHintCache = object : LinkedHashMap<String, String?>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String?>?): Boolean = size > 64
-    }
-    private val modelHintInFlight = HashSet<String>()
-
     /** 清空纠错探测缓存；若此前给引擎同步过纠错词，同步清空 native 侧。 */
-    private fun clearCorrectionState() {
-        if (correctionWords.isNotEmpty()) syncCorrectionStateToEngine("", emptyList())
-        correctionPreedit = ""
-        correctionWords = emptyList()
-    }
+    private fun clearCorrectionState() = correctionController.clear()
 
-    /**
-     * 取模型纠错结果：有缓存直接返回；否则安排到后台线程预计算，完成后再刷新当前候选。
-     * 按键路径只走内存查表，TFLite 推理不占用主线程。
-     */
-    private fun pinyinModelHint(preedit: String): String? {
-        if (modelHintCache.containsKey(preedit)) return modelHintCache[preedit]
-        if (preedit !in modelHintInFlight) {
-            if (modelHintInFlight.size >= MAX_MODEL_HINT_IN_FLIGHT) {
-                // 低优先级模型提示满载：跳过本次预计算，按键路径继续走引擎/规则纠错，绝不阻塞输入。
-                return null
-            }
-            modelHintInFlight.add(preedit)
-            val appCtx = applicationContext
-            try {
-                correctionWorker.execute {
-                    val hint = try {
-                        PinyinSeq2SeqCorrector.get(appCtx).correct(preedit)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "异步拼音纠错失败", t)
-                        null
-                    }
-                    mainHandler.post {
-                        modelHintInFlight.remove(preedit)
-                        if (destroyed) return@post
-                        modelHintCache[preedit] = hint
-                        if (currentPreedit == preedit) {
-                            val hadCorrections = correctionWords.isNotEmpty()
-                            correctionPreedit = ""
-                            correctionWords = emptyList()
-                            if (hadCorrections) syncCorrectionStateToEngine(preedit, emptyList())
-                            refreshCandidateBar()
-                        }
-                    }
-                }
-            } catch (t: Throwable) {
-                modelHintInFlight.remove(preedit)
-                Log.w(TAG, "提交异步拼音纠错失败", t)
-            }
-        }
-        return null
-    }
-
-    /**
-     * 上下文感知拼音纠错：仅当当前 preedit 不是合法全拼/简拼时，生成含噪纠错候选串交给引擎原会话试算，
-     * 结合词频、本机上下文与触点预解码结果选出更优纠错词（map=-1 合成候选）。结果按 preedit 缓存。
-     *
-     * 纠错是低优先级补充：主线程先返回空列表用引擎首选上屏，探测在引擎线程异步执行；
-     * 结果回到主线程时校验代次与 preedit 仍一致才回填缓存并刷新候选栏，避免旧纠错串覆盖新组字。
-     */
-    private fun correctionWordsFor(preedit: String): List<String> {
-        if (privateInput || preedit.isEmpty()) return emptyList()
-        if (preedit == correctionPreedit) return correctionWords
-        val hadCorrections = correctionWords.isNotEmpty()
-        correctionPreedit = preedit
-        correctionWords = emptyList()
-        if (hadCorrections) syncCorrectionStateToEngine(preedit, emptyList())
-        scheduleCorrectionProbe(preedit)
-        return emptyList()
-    }
-
-    /** v0.9.149：纠错合并已迁入 Rust；把宿主探测到的纠错结果同步给 native（引擎线程 FIFO 执行） */
-    private fun syncCorrectionStateToEngine(preedit: String, words: List<String>) {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val arr = words.toTypedArray()
-        enginePost {
-            try { NativeBridge.setCorrectionWords(preedit, arr) } catch (t: Throwable) {
-                Log.w(TAG, "同步纠错状态失败", t)
-            }
-        }
-    }
-
-    private fun scheduleCorrectionProbe(preedit: String) {
-        if (!NativeBridge.isLoaded || !engineReady || !cachedAutocorrect) return
-        // 内置注意力 Seq2Seq 拼音纠错：只读预计算缓存，未命中时后台计算并在完成后刷新候选
-        val modelHint = pinyinModelHint(preedit).orEmpty()
-        val gen = engineInputGeneration
-        val predict = predictionAllowed()
-        val committedToken = lastCommittedToken
-        enginePost {
-            if (destroyed || gen != engineInputGeneration) return@enginePost
-            val arr = try {
-                // v0.9.151：变体生成（含一处编辑/代价排序）与探测都已迁入 Rust，Kotlin 不再主线程生成变体。
-                NativeBridge.probeAutoCorrection(modelHint)
-            } catch (t: Throwable) {
-                Log.w(TAG, "异步纠错探测失败", t)
-                null
-            }
-            mainHandler.post {
-                if (destroyed || gen != engineInputGeneration || currentPreedit != preedit) return@post
-                val out = ArrayList<String>(4)
-                if (arr != null && arr.size > 1) {
-                    for (i in 1 until arr.size) {
-                        val w = arr[i]
-                        if (w.isNotEmpty() && w !in out) out.add(w)
-                        if (out.size >= 4) break
-                    }
-                }
-                // 上下文感知：上一词的本机联想预测命中纠错候选时，把它提到纠错候选最前
-                if (out.size > 1 && predict && committedToken.isNotEmpty()) {
-                    val predicted = localPredictor.predict(committedToken, 12)
-                    if (predicted.isNotEmpty()) {
-                        var hit = -1
-                        for (i in out.indices) if (out[i] in predicted) { hit = i; break }
-                        if (hit > 0) {
-                            val w = out.removeAt(hit)
-                            out.add(0, w)
-                        }
-                    }
-                }
-                correctionPreedit = preedit
-                correctionWords = out
-                syncCorrectionStateToEngine(preedit, out)
-                refreshCandidateBar()
-            }
-        }
-    }
     /** 本地联想专属候选（不在引擎列表里）：display 下标 → 词；引擎候选位置为 null */
     private var localWordsByDisplay: Array<String?>? = null
 
@@ -2885,8 +2784,7 @@ class ImeService : InputMethodService() {
                     if (ok && !destroyed) {
                         composingNow = false
                         currentPreedit = ""
-                        correctionPreedit = ""
-                        correctionWords = emptyList()
+                        correctionController.resetLocal()
                         clearPresentation()
                         refreshCandidateBar()
                     }
@@ -2940,8 +2838,7 @@ class ImeService : InputMethodService() {
         clearPresentation()
         mainHandler.removeCallbacksAndMessages(null)
         correctionWorker.shutdownNow()
-        modelHintInFlight.clear()
-        modelHintCache.clear()
+        correctionController.clearCache()
         initWorker.shutdownNow()
         try {
             // 给后台 prepare/预热一个短等待窗口，尽量避免 native shutdown 与后台任务竞态
@@ -3007,9 +2904,6 @@ class ImeService : InputMethodService() {
 
         /** 引擎会话启动兜底等待（ms）：首帧回调异常时也会在建视图后启动 */
         private const val ENGINE_START_FALLBACK_MS = 500L
-
-        /** 低优先级纠错模型在途任务上限：与有界队列一致，满载跳过而不阻塞输入 */
-        private const val MAX_MODEL_HINT_IN_FLIGHT = EngineExecutor.MODEL_QUEUE_CAPACITY
 
         /** 26 个小写字母键的编码字符串缓存：按键热路径不再为每个字母新建 String */
         private val LETTER_KEYS = Array(26) { ('a' + it).toString() }
