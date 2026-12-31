@@ -461,6 +461,6 @@ class ImeAppearanceController(
         const val TAG = "milanime"
         val COLOR_PANEL_SOLID = 0xFF060606.toInt()
         const val LIFT_DP = 20f
-        const val PANEL_CORNER_DP = 26f
+        const val PANEL_CORNER_DP = 19f
     }
 }

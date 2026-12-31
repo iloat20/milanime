@@ -49,8 +49,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 309
-        versionName = "0.9.268"
+        versionCode = 310
+        versionName = "0.9.269"
 
         // v0.9.255 起多 ABI：arm64-v8a（真机主目标）/ armeabi-v7a（32 位旧设备）/ x86_64（模拟器）
         // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；

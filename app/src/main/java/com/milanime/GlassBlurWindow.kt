@@ -2,16 +2,19 @@ package com.milanime
 
 import android.app.Dialog
 import android.content.Context
-import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import android.graphics.Outline
 import android.view.Gravity
 import android.view.View
 import android.view.Window
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import java.util.function.Consumer
 
@@ -33,7 +36,7 @@ internal class GlassBlurWindow(
     private val parentDecor: () -> View?,
 ) {
     private var dialog: Dialog? = null
-    private var background: GradientDrawable? = null
+    private var background: BlurWindowBackground? = null
     private var boundToken: IBinder? = null
     private var failedToken: IBinder? = null
     private val bounds = Rect()
@@ -46,6 +49,19 @@ internal class GlassBlurWindow(
 
     private val appliedBounds = Rect()
     private var hasAppliedBounds = false
+    /** 子窗口轮廓：统一圆角矩形（系统背景模糊按 Outline 的圆角半径裁剪，不支持仅顶部圆角）。 */
+    private val outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            val w = view.width
+            val h = view.height
+            if (w <= 0 || h <= 0) {
+                outline.setEmpty()
+                return
+            }
+            val r = maxOf(cornerTopPx, cornerBottomPx).coerceAtMost(minOf(w, h) / 2f)
+            outline.setRoundRect(0, 0, w, h, r)
+        }
+    }
     private var appliedRadius = -1
     private var appliedCorners: FloatArray? = null
 
@@ -183,6 +199,41 @@ internal class GlassBlurWindow(
         }
     }
 
+    /**
+     * 模糊子窗口背景：只提供轮廓，不画任何内容。
+     * 系统按窗口背景 Drawable 的 Outline 决定背景模糊区域的圆角（Android 官方文档：
+     * 圆角模糊区域需用带圆角的 ShapeDrawable 作为窗口背景）；GradientDrawable 的非均匀
+     * cornerRadii 不会进入 Outline，因此这里显式输出统一圆角矩形 Outline。
+     */
+    private inner class BlurWindowBackground : Drawable() {
+        private var topR = 0f
+        private var bottomR = 0f
+
+        fun setCorners(top: Float, bottom: Float) {
+            topR = top
+            bottomR = bottom
+        }
+
+        override fun draw(canvas: Canvas) = Unit
+
+        override fun getOutline(outline: Outline) {
+            val b = bounds
+            if (b.isEmpty) {
+                outline.setEmpty()
+                return
+            }
+            val r = maxOf(topR, bottomR).coerceAtMost(minOf(b.width(), b.height()) / 2f)
+            // 必须用统一圆角：系统 BackgroundBlurDrawable 以 Outline.getRadius() 裁剪模糊，
+            // 仅顶部圆角的 Path 不会让模糊层变成圆角。底部圆角与屏幕圆角重合，视觉无感。
+            outline.setRoundRect(b, r)
+        }
+
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSPARENT
+    }
+
     private fun createWindow(parent: View, token: IBinder): Dialog {
         // View.getDisplay() 是 API 30(R) 引入；低版本直接用原 Context，不访问新方法
         val windowContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -196,10 +247,7 @@ internal class GlassBlurWindow(
         child.setCanceledOnTouchOutside(false)
         val window = child.window!!
         window.requestFeature(Window.FEATURE_NO_TITLE)
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(Color.TRANSPARENT)
-        }
+        background = BlurWindowBackground().also { it.setCorners(cornerTopPx, cornerBottomPx) }
         window.setBackgroundDrawable(background)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
@@ -227,6 +275,8 @@ internal class GlassBlurWindow(
             }
         }
         window.decorView.setPadding(0, 0, 0, 0)
+        window.decorView.outlineProvider = outlineProvider
+        window.decorView.clipToOutline = true
         window.decorView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         window.setContentView(View(windowContext))
         window.setWindowAnimations(0)
@@ -243,6 +293,7 @@ internal class GlassBlurWindow(
             }
             appliedBounds.set(rect)
             hasAppliedBounds = true
+            window.decorView.invalidateOutline()
         }
         val maxCorner = minOf(rect.width(), rect.height()) / 2f
         val ct = cornerTopPx.coerceAtMost(maxCorner)
@@ -251,7 +302,7 @@ internal class GlassBlurWindow(
         val cornersChanged = prev == null || prev[0] != ct || prev[4] != cb
         if (cornersChanged) {
             val radii = floatArrayOf(ct, ct, ct, ct, cb, cb, cb, cb)
-            background?.cornerRadii = radii
+            background?.setCorners(ct, cb)
             window.decorView.invalidateOutline()
             appliedCorners = radii
         }
