@@ -145,15 +145,6 @@ class ImeService : InputMethodService() {
     /** 发送键是否需要在输入框为空时显示灰色禁用态 */
     private var actionNeedsText = false
 
-    /** 面板根容器与顶部发丝线，用于玻璃模式换色和底部避让改 padding */
-    private var containerRef: View? = null
-    private var hairRef: View? = null
-
-    /** 是否处于透明玻璃外观：浅色模式为液态玻璃，系统深色模式自动切回实色黑夜键盘 */
-    private var glassEnabled = false
-    /** 当前是否为系统黑夜模式（跟随 Configuration.UI_MODE_NIGHT_YES） */
-    private var darkTheme = false
-
     /**
      * 热路径日志开关：正式使用关闭，避免每次按键拼字符串写 logcat 拖慢输入。
      * 用 inline lambda：VERBOSE=false 时字符串模板完全不会求值，按键热路径零字符串分配。
@@ -202,6 +193,24 @@ class ImeService : InputMethodService() {
 
     /** 输入法视图当前是否可见：隐藏后不采集、不保留剪贴板监听 */
     private var inputViewVisible = false
+
+    /** 外观/窗口避让子系统（深浅色、面板、毛玻璃子窗口、insets 底部避让）：实现见 ImeAppearanceController */
+    private val appearanceController: ImeAppearanceController by lazy {
+        ImeAppearanceController(object : ImeAppearanceController.Host {
+            override val context: Context get() = this@ImeService
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val inputView: ImeInputView? get() = this@ImeService.inputView
+            override val imeWindow: Window? get() = this@ImeService.window?.window
+            override fun refreshCachedPrefs() { this@ImeService.refreshCachedPrefs() }
+            override fun setClipboardDarkMode(dark: Boolean) { clipboardController.setDarkMode(dark) }
+            override fun mainPost(block: () -> Unit) { mainHandler.post(block) }
+            override fun mainPostDelayed(block: () -> Unit, delayMs: Long) { mainHandler.postDelayed(block, delayMs) }
+            override fun removeMainCallbacks(runnable: Runnable) { mainHandler.removeCallbacks(runnable) }
+            override fun logv(msg: () -> String) { this@ImeService.logv(msg) }
+        })
+    }
+    private val darkTheme: Boolean get() = appearanceController.darkTheme
+    private fun syncGlassBlur() = appearanceController.syncGlassBlur()
 
     /** 剪贴板子系统（历史/面板/监听）：实现见 ImeClipboardController，仅在首次使用时创建 */
     private val clipboardController: ImeClipboardController by lazy {
@@ -284,45 +293,14 @@ class ImeService : InputMethodService() {
     /** 异步选词在途标记：防止连点重复提交同一/多个候选 */
     private var selectInFlight = false
 
-    /** 键盘背后那层真毛玻璃（只盖键盘卡片的 TYPE_APPLICATION_MEDIA 子窗口），见 GlassBlurWindow */
-    private var glassBlurWindow: GlassBlurWindow? = null
-
-    /** 毛玻璃是否真的生效（决定面板画磨砂黑还是清晰透明玻璃） */
-    private var glassBlurActive = false
-
-    /** 窗口 navigationBars 底部 insets，和窗口实际重叠量一起决定底部避让 */
-    private var navInset = 0
-
-    /** Insets 动画期间挂起 padding 刷新，结束后补一次，避免每帧重排 */
-    private var insetsGate = InsetsRefreshGate()
-    /** 当前输入视图上的 Insets 动画观察器清理函数 */
-    private var insetsAnimationCleanup: (() -> Unit)? = null
-
     /** 内联自动填充建议的响应代次：新一轮响应/开始输入后丢弃旧 inflate 回调 */
     private var inlineGeneration = 0
-
-    /** 布局/窗口回调里复用坐标数组与矩形，避免窗口移动动画期间每帧分配 */
-    private val tmpLoc = IntArray(2)
-    private val glassBounds = Rect()
-    private var decorBoundView: View? = null
-    private var decorLayoutListener: View.OnLayoutChangeListener? = null
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
-        if (!glassReceiverRegistered) {
-            try {
-                val filter = IntentFilter(ACTION_GLASS_PREFS_CHANGED)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    // Android 13+ 必须显式声明是否导出；偏好广播只在本应用内使用，不对外导出
-                    registerReceiver(glassPrefsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    registerReceiver(glassPrefsReceiver, filter)
-                }
-                glassReceiverRegistered = true
-            } catch (_: Throwable) { }
-        }
+        appearanceController.registerPrefsReceiver()
         CrashJournal.markStage(applicationContext, "ImeService.onCreate")
         if (Prefs.consumeVersionToast(this, appVersionCode())) diagToast("已启动，请点输入框试键盘")
         refreshCachedPrefs()
@@ -946,16 +924,14 @@ class ImeService : InputMethodService() {
         clearInlineSuggestions()
         // 合并为一条主线程消息：视图挂到窗口后再量底部避让、同步词库与外观（少两次消息调度）
         mainHandler.post {
-            refreshBottomPaddingIfIdle()
+            appearanceController.refreshBottomPaddingIfIdle()
             syncClipboardFromStore()
             captureClipboard()
             refreshCachedPrefs()
             applyLearningMode()
             applyNeuralRerankMode()
             refreshCandidateBar()
-            val night = systemNightMode()
-            if (night != darkTheme) setupGlass(night)
-            applyAppearance()
+            appearanceController.syncNightModeAndApply()
             inputView?.applyPrefs()
             inputView?.setMaxVisible(Prefs.candMax(this))
             inputView?.setCandTextSize(Prefs.candFontSp(this))
@@ -963,7 +939,7 @@ class ImeService : InputMethodService() {
             updateAutoCaps()
             updateActionEnabled()
             scheduleIdleAssistRefresh()
-            if (!engineReady && !engineStarting) containerRef?.let { scheduleEngineStart(it) }
+            if (!engineReady && !engineStarting) appearanceController.currentContainer()?.let { scheduleEngineStart(it) }
         }
     }
 
@@ -1184,9 +1160,9 @@ class ImeService : InputMethodService() {
             try {
                 val safe = buildSafeInputView()
                 inputView = safe
-                containerRef = safe
+                appearanceController.setContainer(safe)
                 setInputView(safe)
-                applyAppearance()
+                appearanceController.applyAppearance()
                 safe.requestApplyInsets()
             } catch (t: Throwable) {
                 CrashJournal.record(applicationContext, t, "fallback.toSafeInputView")
@@ -1255,11 +1231,7 @@ class ImeService : InputMethodService() {
         clipboardController.resetPanel()
         clearAuxState()
         clearInlineSuggestions()
-        decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
-        decorBoundView = null
-        decorLayoutListener = null
-        insetsAnimationCleanup?.invoke()
-        insetsAnimationCleanup = null
+        appearanceController.resetDecorBindings()
 
         // 键盘表面固定为原生自绘 NativeInputView（Canvas，不依赖 Compose / View 树生命周期宿主）；
         // 首帧尺寸异常时上面的回调会兜底切换到纯原生 SafeInputView。
@@ -1268,244 +1240,21 @@ class ImeService : InputMethodService() {
         wireInputView(input)
         input.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurPx(this)))
         inputView = input
-        containerRef = input
-        hairRef = null
+        appearanceController.bindInputView(input)
         scheduleActionState()
         if (input is NativeInputView) CrashJournal.markStage(applicationContext, "nativeInputView.created")
-
-        // 先尝试打开整块面板的背景模糊（液态玻璃），再按结果决定面板是否半透明
-        setupGlass()
-        input.setGlassMode(glassEnabled)
-        applyAppearance()
-
-        // 底部避让：监听系统 insets 与窗口实际重叠，只补真正需要的高度。
-        // 动画进行中不在 onProgress 里改 padding，统一推迟到动画结束后的最终 Insets 再刷新一次。
-        val gate = InsetsRefreshGate()
-        insetsGate = gate
-        input.setOnApplyWindowInsetsListener { _, insets ->
-            if (gate !== insetsGate) return@setOnApplyWindowInsetsListener insets
-            navInset = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                insets.getInsets(WindowInsets.Type.navigationBars()).bottom
-            } else {
-                @Suppress("DEPRECATION")
-                insets.systemWindowInsetBottom
-            }
-            refreshBottomPaddingIfIdle()
-            insets
-        }
-        insetsAnimationCleanup = ImeInsetsAnimationCompat.install(
-            view = input,
-            gate = gate,
-            isCurrent = { gate === insetsGate },
-            onFinished = {
-                input.post {
-                    if (!destroyed && gate === insetsGate && containerRef === input && input.isAttachedToWindow) {
-                        updateBottomPadding()
-                    }
-                }
-            }
-        )
-        input.requestApplyInsets()
-        input.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or0, ob ->
-            if (l != ol || t != ot || r != or0 || b != ob) {
-                mainHandler.removeCallbacks(syncGlassRunnable)
-                mainHandler.post(syncGlassRunnable)
-            }
-        }
-        input.post(syncGlassRunnable)
         // 首帧之后再建立引擎会话（500ms 兜底）
         scheduleEngineStart(input)
-        // 系统抬高键盘会重新布局输入法窗口：窗口位置/尺寸一变就重算底部避让
-        val decor = window?.window?.decorView
-        if (decor != null && decorBoundView !== decor) {
-            decorBoundView = decor
-            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                refreshBottomPaddingIfIdle()
-            }
-            decorLayoutListener = listener
-            decor.addOnLayoutChangeListener(listener)
-        }
         return input
     }
-
-    /**
-     * 面板底色：深浅色 + 不透明度滑杆 + 模糊可用性统一由 [GlassSettingsPolicy] 计算。
-     * - 深色：#060606 半透明，模糊不可用/降级时压到可读底线，保证白字清晰；
-     * - 浅色：#F8F8F8 面板基色，按不透明度映射。
-     */
-    private fun panelColor(): Int {
-        val style = GlassSettingsPolicy.panelStyle(
-            isDark = darkTheme,
-            opacityPercent = Prefs.bgOpacity(this),
-            blurPx = Prefs.blurPx(this),
-            blurAvailable = glassBlurActive,
-        )
-        return (style.alpha shl 24) or (style.baseRgb and 0x00FFFFFF)
-    }
-
-    /**
-     * 面板背景：
-     * - 真毛玻璃生效（glassBlurActive）→ 上圆角的磨砂玻璃板（半透明黑渐变，透出糊掉的背景）；
-     * - 毛玻璃不可用 → 与参考输入法截图完全一致的实色 #060606 方底（无圆角、无渐变、无发丝线）。
-     */
-    private fun panelDrawable(): GradientDrawable {
-        // 液态玻璃为默认外观：面板保持完全透明感的极淡白色水光（不再用会发灰的冷蓝底板），
-        // 且默认不做顶部大圆角——圆角完全交给设置项「开启键盘圆角」，不再被 glass 强制覆盖。
-        val glass = glassEnabled
-        // 玻璃外观强制直角无圆角（即使旧版本保存过 kb_corners=true），实色深色模式仍尊重设置
-        val corners = !glass && Prefs.corners(this)
-        val r = if (corners) PANEL_CORNER_DP * resources.displayMetrics.density else 0f
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-            if (glass) {
-                // 半透明磨砂面板：保留方角、中性白，不再铺实色；背后内容经模糊子窗口透出。
-                // 透明度跟随设置滑杆（默认 50 档 → 顶部约 30% 白 / 底部约 23% 白）。
-                val topA = GlassSettingsPolicy.glassTopAlpha(Prefs.bgOpacity(this@ImeService))
-                val botA = GlassSettingsPolicy.glassBottomAlpha(Prefs.bgOpacity(this@ImeService))
-                colors = intArrayOf(
-                    (topA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
-                    (botA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
-                )
-                orientation = GradientDrawable.Orientation.TOP_BOTTOM
-            } else {
-                setColor(panelColor())
-            }
-        }
-    }
-
-    /** 透明度 / 圆角 / 模糊强度变化后刷新面板外观（返回输入法时调用） */
-    private fun applyAppearance() {
-        val glass = glassEnabled
-        containerRef?.background = panelDrawable()
-        hairRef?.setBackgroundColor(hairColor())
-        inputView?.setGlassMode(glass)
-        inputView?.setGlassOpacity(Prefs.bgOpacity(this))
-        inputView?.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurPx(this)))
-        if (!glass) {
-            val rounded = Prefs.corners(this)
-            val opaque = Prefs.bgOpacity(this) >= 100
-            val childBg = when {
-                // 深色：按不透明度滑杆给半透明暗底（模糊兜底时由 policy 压到可读底线）
-                darkTheme -> panelColor()
-                rounded || !opaque -> Color.TRANSPARENT
-                else -> COLOR_PANEL_SOLID
-            }
-            inputView?.setPanelBg(childBg)
-        }
-        syncGlassBlur()
-        clipboardController.setDarkMode(darkTheme)
-    }
-
-    /** 面板顶部发丝线颜色：只有磨砂玻璃板才画；实色 #060606 时与参考截图一样没有线 */
-    private fun hairColor(): Int = 0x00000000
-
-    /**
-     * 透明液态玻璃：面板与键帽都是半透明玻璃体，背后 App 清晰透出来。
-     *
-     * 这里刻意**不用**系统的窗口模糊（FLAG_BLUR_BEHIND / setBackgroundBlurRadius）：
-     * 这两个 API 按整个输入法窗口计算，而 Android 15+ 的输入法窗口铺满全屏，
-     * 一开就会把键盘上方整块屏幕一起糊掉。宁可要清晰的玻璃，也不要整屏起雾。
-     */
-    private fun systemNightMode(config: Configuration = resources.configuration): Boolean =
-        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     /** 系统深浅色切换时实时刷新（键盘正在显示也能立即换肤） */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // 旋转/进入全屏时系统可能重新布局 IME 窗口，延迟一帧纠正
         mainHandler.post { enforceBottomWrapWindow("onConfigurationChanged") }
-        val night = systemNightMode(newConfig)
-        if (night == darkTheme) return
-        setupGlass(night)
-        applyAppearance()
-        inputView?.invalidate()
+        if (appearanceController.onConfigurationChanged(newConfig)) inputView?.invalidate()
     }
-
-    private fun setupGlass(night: Boolean = systemNightMode()) {
-        darkTheme = night
-        // glassEnabled 只选择键帽/候选的配色主题：浅色走玻璃体（白键深字），深色走扁平深灰键白字。
-        // 面板透明度与背后毛玻璃不再由这里短路，统一由 applyAppearance/syncGlassBlur +
-        // GlassSettingsPolicy 按深浅色、opacity、blurPx 与模糊可用性计算。
-        glassEnabled = !night
-        // 关键三件套：窗口本身必须是「透明格式 + 透明背景 + 不压暗」，否则面板再怎么半透明，
-        // 底下也只是一块系统给的不透明窗口底，看不到 App。
-        val win = window?.window
-        if (win != null) {
-            try {
-                win.setFormat(PixelFormat.TRANSLUCENT)
-                win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                val lp = win.attributes
-                lp.dimAmount = 0f
-                win.attributes = lp
-            } catch (t: Throwable) {
-                Log.w(TAG, "设置透明窗口失败", t)
-            }
-        }
-        glassBlurActive = false
-        logv { "透明玻璃面板，准备毛玻璃子窗口" }
-    }
-
-    /**
-     * 真·毛玻璃：在输入法窗口下面挂一块只盖住键盘卡片的子窗口（TYPE_APPLICATION_MEDIA），
-     * 对它调 setBackgroundBlurRadius。模糊只落在这块矩形里，键盘上方完全不受影响。
-     * 深浅色都走这条路径；模糊强度为 0、系统不支持或被帧时间降级时回退半透明暗底。
-     * 细节与兜底见 GlassBlurWindow。
-     */
-    private fun syncGlassBlur() {
-        val blurPx = Prefs.blurPx(this)
-        // v0.9.249：深色模式为实色键盘，不挂毛玻璃子窗口（避免无谓 GPU 开销）
-        if (darkTheme || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurPx <= 0) {
-            glassBlurWindow?.setVisible(false)
-            glassBlurActive = false
-            return
-        }
-        val container = containerRef ?: return
-        if (container.width <= 0 || container.height <= 0 || !container.isAttachedToWindow) return
-        // 输入法主窗口是全屏的，取容器（键盘卡片）在窗口坐标系里的矩形
-        val loc = tmpLoc
-        container.getLocationInWindow(loc)
-        val bounds = glassBounds
-        bounds.set(loc[0], loc[1], loc[0] + container.width, loc[1] + container.height)
-        // 防御：万一容器被拉成全屏（高度接近屏幕），宁可不开模糊也不整屏糊
-        if (bounds.height() >= resources.displayMetrics.heightPixels * 3 / 5) {
-            glassBlurWindow?.setVisible(false)
-            if (glassBlurActive) {
-                glassBlurActive = false
-                applyGlassState()
-            }
-            return
-        }
-        val blur = glassBlurWindow ?: GlassBlurWindow(this) { window?.window?.decorView }
-            .also { glassBlurWindow = it }
-        blur.configure(
-            radiusPx = GlassSettingsPolicy.blurRadiusPx(blurPx).toInt(),
-            cornerTopPx = 0f,
-            cornerBottomPx = 0f
-        )
-        blur.setDegradeLevel(GlassPerfBridge.level)
-        blur.setBounds(bounds)
-        blur.setVisible(true)
-        val active = blur.isActive
-        if (active != glassBlurActive) {
-            glassBlurActive = active
-            logv { "毛玻璃子窗口 active=$active bounds=$bounds" }
-            applyGlassState()
-        }
-    }
-
-    private val syncGlassRunnable = Runnable { syncGlassBlur() }
-
-    private val glassPrefsReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == ACTION_GLASS_PREFS_CHANGED) {
-                refreshCachedPrefs()
-                applyAppearance()
-            }
-        }
-    }
-    private var glassReceiverRegistered = false
 
     override fun onWindowShown() {
         super.onWindowShown()
@@ -1515,7 +1264,7 @@ class ImeService : InputMethodService() {
         enforceBottomWrapWindow("onWindowShown")
         // 每次呼出键盘都重读透明度/模糊并刷新面板（跨进程设置改动即时生效，无需重开键盘）
         refreshCachedPrefs()
-        applyAppearance()
+        appearanceController.applyAppearance()
         inputView?.setWindowVisible(true)
         attachFrameMetrics()
         // Android 17 QPR2：请求与米兰键盘动效匹配的显隐时长（仅影响系统 IME 窗口过渡，不改应用侧 Insets 动画语义）
@@ -1526,8 +1275,7 @@ class ImeService : InputMethodService() {
             CrashJournal.record(applicationContext, t, "onWindowShown.insetsAnimation")
         }
         // 窗口刚显示时子窗口的 token 才可用；稍等一帧让布局稳定
-        mainHandler.removeCallbacks(syncGlassRunnable)
-        mainHandler.postDelayed(syncGlassRunnable, 60L)
+        appearanceController.scheduleGlassSync(60L)
     }
 
     override fun onWindowHidden() {
@@ -1536,7 +1284,7 @@ class ImeService : InputMethodService() {
         cancelHealthCheck()
         detachFrameMetrics()
         GlassPerfBridge.reset()
-        mainHandler.removeCallbacks(syncGlassRunnable)
+        appearanceController.cancelGlassSync()
         mainHandler.removeCallbacks(autoCapsRunnable)
         mainHandler.removeCallbacks(actionStateRunnable)
         inputView?.setWindowVisible(false)
@@ -1550,7 +1298,6 @@ class ImeService : InputMethodService() {
         if (typedHistoryInitialized) typedHistoryStore.flush()
         clearInlineSuggestions()
         closeClipboard()
-        glassBlurWindow?.setVisible(false)
         // 进程内首次隐藏时检查一次学习库容量（20 万条 / 20MB 上限）；超限才清理并重建会话，
         // 避免重活在按键路径或首次弹出时发生。post 到主线程队列，不阻塞 onWindowHidden 返回。
         if (!learningPruneChecked) {
@@ -1580,77 +1327,8 @@ class ImeService : InputMethodService() {
                 }
             }
         }
+        appearanceController.onWindowHidden()
         super.onWindowHidden()
-        if (glassBlurActive) {
-            glassBlurActive = false
-            applyGlassState()
-        }
-    }
-
-    /** 把玻璃状态推到面板与两个自绘 View 上（含深色模式下的实色面板与文字配色） */
-    private fun applyGlassState() {
-        applyAppearance()
-    }
-
-    /**
-     * Insets 动画中先挂起 padding 刷新，避免每帧 setPadding 触发输入视图重排；
-     * 动画结束后由回调补一次最终刷新。
-     */
-    private fun refreshBottomPaddingIfIdle() {
-        val gate = insetsGate
-        if (gate.onInsetsApply()) updateBottomPadding()
-    }
-
-    /**
-     * 底部导航栏避让：取「窗口底边与屏幕底边的重叠量」和「窗口 navigationBars insets」的较大值。
-     * 二者都是 0 说明系统已经把输入法窗口抬到导航栏之上（例如 ColorOS 的键盘抬高），此时不加任何内边距。
-     */
-    private fun updateBottomPadding() {
-        val container = containerRef ?: return
-        val decor = window?.window?.decorView
-        var overlap = 0
-        if (decor != null && decor.height > 0 && decor.isAttachedToWindow) {
-            val loc = tmpLoc
-            decor.getLocationOnScreen(loc)
-            val windowBottom = loc[1] + decor.height
-            val screenBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                getSystemService(WindowManager::class.java)?.currentWindowMetrics?.bounds?.bottom ?: 0
-            } else {
-                @Suppress("DEPRECATION")
-                resources.displayMetrics.heightPixels
-            }
-            if (screenBottom > 0) overlap = (screenBottom - windowBottom).coerceAtLeast(0)
-        }
-        // 系统导航栏高度（忽略可见性）：窗口是全屏时视图 inset 可能拿不到，这里直接读 WindowMetrics
-        val sysNav = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            getSystemService(WindowManager::class.java)
-                ?.currentWindowMetrics
-                ?.windowInsets
-                ?.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
-                ?.bottom ?: 0
-        } else {
-            navInset
-        }
-        // 系统资源里的导航栏高度：部分 ROM（ColorOS）上输入法窗口的 windowInsets 恒为 0，
-        // 只能靠这个资源值让最后一排键避开三键导航的返回 / 隐藏键盘图标。
-        val navRes = legacyNavigationBarHeightPx()
-        val lift = (LIFT_DP * resources.displayMetrics.density).toInt()
-        val pad = bottomPaddingPx(overlap, navInset, sysNav, navRes, lift)
-        if (container.paddingBottom != pad) {
-            container.setPadding(0, 0, 0, pad)
-            logv { "底部避让 overlap=$overlap inset=$navInset sysNav=$sysNav navRes=$navRes -> padding=$pad" }
-        }
-    }
-
-    /**
-     * 系统导航栏高度资源兜底：部分 ROM（ColorOS）上输入法窗口的 windowInsets 恒为 0，
-     * 只能读取框架资源 `navigation_bar_height` 让最后一排键避开三键导航。该读取仅作无 inset 时的兜底，
-     * 正常路径仍优先使用 WindowInsets/WindowMetrics，因此在此局部抑制内部资源与反射 API 的 Lint 提示。
-     */
-    @SuppressLint("DiscouragedApi", "InternalInsetResource")
-    private fun legacyNavigationBarHeightPx(): Int {
-        val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        return if (id > 0) resources.getDimensionPixelSize(id) else (32f * resources.displayMetrics.density).toInt()
     }
 
     /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
@@ -2819,21 +2497,9 @@ class ImeService : InputMethodService() {
         if (localPredictorInitialized) localPredictor.flush()
         if (typedHistoryInitialized) typedHistoryStore.flush()
         unregisterClipboardListener()
-        if (glassReceiverRegistered) {
-            try { unregisterReceiver(glassPrefsReceiver) } catch (_: Throwable) { }
-            glassReceiverRegistered = false
-        }
-        glassBlurWindow?.dispose()
-        glassBlurWindow = null
-        insetsAnimationCleanup?.invoke()
-        insetsAnimationCleanup = null
+        appearanceController.dispose()
         detachFrameMetrics()
-        decorLayoutListener?.let { decorBoundView?.removeOnLayoutChangeListener(it) }
-        decorLayoutListener = null
-        decorBoundView = null
         clipboardController.resetPanel()
-        containerRef = null
-        hairRef = null
         inputView = null
         clearPresentation()
         mainHandler.removeCallbacksAndMessages(null)
@@ -2893,14 +2559,12 @@ class ImeService : InputMethodService() {
         }
 
         /** 不透明面板底色 */
-        private val COLOR_PANEL_SOLID = 0xFF060606.toInt()
 
         /** 透明玻璃（模糊生效时）：面板只压一层很淡的暗 */
         private val COLOR_PANEL_CLEAR = 0x33000000
         private val COLOR_HAIR_GLASS = 0x33FFFFFF
 
         /** 键盘抬高：在导航栏避让之外，再给底部留出的空隙（dp），等同系统的「键盘抬高」 */
-        private const val LIFT_DP = 20f
 
         /** 引擎会话启动兜底等待（ms）：首帧回调异常时也会在建视图后启动 */
         private const val ENGINE_START_FALLBACK_MS = 500L
@@ -2910,7 +2574,6 @@ class ImeService : InputMethodService() {
         private const val VERBOSE = false
 
         /** 玻璃面板的上圆角（dp），做出悬浮玻璃板的观感 */
-        private const val PANEL_CORNER_DP = 26f
         private const val COLOR_PANEL_GLASS = 0xFFF5F5F5.toInt()
 
     }

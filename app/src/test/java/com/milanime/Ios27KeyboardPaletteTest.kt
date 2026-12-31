@@ -47,7 +47,7 @@ class Ios27KeyboardPaletteTest {
         assertEquals(KeyboardPalette.LIGHT_PLATTER and 0xFFFFFF, GlassSettingsPolicy.LIGHT_BASE_RGB)
         val keyboard = File("src/main/java/com/milanime/KeyboardView.kt").readText()
         val bar = File("src/main/java/com/milanime/CandidateBar.kt").readText()
-        val service = File("src/main/java/com/milanime/ImeService.kt").readText()
+        val appearance = File("src/main/java/com/milanime/ImeAppearanceController.kt").readText()
         assertTrue(keyboard.contains("KeyboardPalette.DARK_PLATTER"))
         assertTrue(keyboard.contains("KeyboardPalette.DARK_KEY_FILL"))
         assertTrue(keyboard.contains("KeyboardPalette.SYSTEM_ACTION_BLUE"))
@@ -55,7 +55,7 @@ class Ios27KeyboardPaletteTest {
         assertTrue(bar.contains("KeyboardPalette.DARK_DIVIDER"))
         assertTrue(bar.contains("KeyboardPalette.LIGHT_CANDIDATE_TEXT"))
         assertTrue(bar.contains("KeyboardPalette.LIGHT_DIVIDER"))
-        assertTrue(service.contains("KeyboardPalette.LIGHT_PLATTER_RGB"))
+        assertTrue(appearance.contains("KeyboardPalette.LIGHT_PLATTER_RGB"))
         assertTrue("白天键帽应为不透明参考色", keyboard.contains("private fun glassWhiteColor(): Int = KeyboardPalette.LIGHT_KEY_FILL"))
     }
 }

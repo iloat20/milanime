@@ -50,7 +50,7 @@ else
 fi
 if grep -q "ViewTreeObserver.WindowInsetsAnimationListener" app/src/main/java/com/milanime/ImeInsetsAnimation.kt && \
    grep -q "setImeShowAnimationDurationOverrideMillis" app/src/main/java/com/milanime/ImeInsetsAnimation.kt && \
-   grep -q "ImeInsetsAnimationCompat.install" app/src/main/java/com/milanime/ImeService.kt; then
+   grep -q "ImeInsetsAnimationCompat.install" app/src/main/java/com/milanime/ImeAppearanceController.kt; then
   ok "Android 17 QPR2 (SDK 37.2) Insets 动画观察器与显隐时长覆盖已接入"
 else
   bad "缺少 Android 17 QPR2 Insets 动画接入"
@@ -72,7 +72,7 @@ else
 fi
 
 if [ -s app/src/main/assets/models/pinyin_seq2seq.tflite ] && \
-   grep -q "PinyinSeq2SeqCorrector" app/src/main/java/com/milanime/ImeService.kt && \
+   grep -q "PinyinSeq2SeqCorrector" app/src/main/java/com/milanime/ImeCorrectionController.kt && \
    grep -q "tensorflow-lite" app/build.gradle.kts; then
   ok "离线注意力 Seq2Seq 拼音纠错模型已内置并接入（$(stat -c%s app/src/main/assets/models/pinyin_seq2seq.tflite) B）"
 else

@@ -11,6 +11,7 @@ class LifecycleCleanupSourceTest {
     private val keyboard = File("src/main/java/com/milanime/KeyboardView.kt").readText()
     private val ime = File("src/main/java/com/milanime/ImeService.kt").readText()
     private val clipboard = File("src/main/java/com/milanime/ImeClipboardController.kt").readText()
+    private val appearance = File("src/main/java/com/milanime/ImeAppearanceController.kt").readText()
 
     @Test fun candidateBarStopsAllDelayedCallbacksOnDetachAndHide() {
         val detach = bar.substringAfter("override fun onDetachedFromWindow()").substringBefore("private fun restartCaretBlink")
@@ -27,7 +28,8 @@ class LifecycleCleanupSourceTest {
         val cancel = keyboard.substringAfter("fun cancelPendingInput()").substringBefore("override fun onDetachedFromWindow()")
         assertTrue("取消按压时清理待合并的抬起重绘回调", cancel.contains("cancelPendingReleaseClear()"))
         val hidden = ime.substringAfter("override fun onWindowHidden()").substringBefore("super.onWindowHidden()")
-        assertTrue("隐藏停止 syncGlass", hidden.contains("mainHandler.removeCallbacks(syncGlassRunnable)"))
+        assertTrue("隐藏停止 syncGlass", hidden.contains("appearanceController.cancelGlassSync()"))
+        assertTrue("外观控制器取消 syncGlass 回调", appearance.contains("host.removeMainCallbacks(syncGlassRunnable)"))
         assertTrue("隐藏停止 autoCaps 延迟", hidden.contains("mainHandler.removeCallbacks(autoCapsRunnable)"))
         assertTrue("隐藏停止 actionState 延迟", hidden.contains("mainHandler.removeCallbacks(actionStateRunnable)"))
         assertTrue("隐藏取消键盘按压任务", hidden.contains("inputView?.cancelPendingInput()"))
