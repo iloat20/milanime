@@ -29,3 +29,26 @@ rust-test-*.log
 keystore.properties
 *.keystore
 *.jks
+
+# v0.9.266（P2-5 仓库瘦身）：大体积二进制资产/预编译库/词库源数据不入 Git 历史，
+# 克隆后执行 scripts/fetch-repo-assets.sh 从 GitHub Release 资产恢复（SHA-256 校验）。
+app/src/main/assets/dict/*.bin
+app/src/main/assets/dict/*.qj
+app/src/main/assets/dict/*.gram
+app/src/main/assets/dict/*.db
+app/src/main/assets/dict/*.safetensors
+app/src/main/jniLibs/*/libmilanime.so
+app/src/main/jniLibs/*/*.rust-stamp
+tools/lexicon/sources/
+tools/lexicon/raw/
+tools/lexicon/msime-pinyin.full.db.gz
+tools/lexicon/common_words_benchmark.tsv
+tools/lexicon/context_bigram_v12.tsv
+tools/lexicon/context_bigram_v13.tsv
+tools/lexicon/context_bigram_v14.tsv
+tools/lexicon/context_homophones_long_v12.tsv
+tools/lexicon/context_homophones_v11.tsv
+tools/lexicon/idioms_benchmark.tsv
+tools/lexicon/project_category_reference_v2.tsv
+tools/lexicon/sogou_supplement_v2.tsv
+tools/lexicon/sogou_supplement_v3.tsv

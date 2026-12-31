@@ -9,6 +9,7 @@ import java.io.File
 class ImeEngineDelegationSourceTest {
     private val ime = File("src/main/java/com/milanime/ImeService.kt").readText()
     private val engine = File("src/main/java/com/milanime/ImeEngineController.kt").readText()
+    private val session = File("src/main/java/com/milanime/ImeInputSessionController.kt").readText()
 
     @Test fun imeServiceNoLongerOwnsEngineLifecycle() {
         assertFalse(ime.contains("private var engineStarting = false"))
@@ -41,7 +42,7 @@ class ImeEngineDelegationSourceTest {
 
     @Test fun serviceDelegatesQueueAndPrune() {
         assertTrue(ime.contains("when (engineController.queuePendingKey(key))"))
-        assertTrue(ime.contains("engineController.clearPendingKeys(resetOverflow = true)"))
+        assertTrue(session.contains("host.clearPendingKeys(resetOverflow = true)"))
         assertTrue(ime.contains("engineController.maybePruneLearning()"))
         val hidden = ime.substringAfter("override fun onWindowHidden()").substringBefore("super.onWindowHidden()")
         assertTrue(hidden.contains("engineController.clearPendingKeys()"))

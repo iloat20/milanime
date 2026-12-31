@@ -37,10 +37,12 @@ class EngineOrderingTest {
     }
 
     @Test fun destroyUsesBoundedLatchInsteadOfMainThreadWait() {
-        val destroy = ime.substringAfter("override fun onDestroy()").substringBefore("companion object")
+        val lifecycle = File("src/main/java/com/milanime/ImeLifecycleController.kt").readText()
+        val destroy = lifecycle.substringAfter("fun onDestroy()").substringBefore("companion object")
         assertTrue(destroy.contains("CountDownLatch"))
         assertTrue(destroy.contains("done.await("))
         assertFalse(destroy.contains("engineCall"))
+        assertTrue("服务销毁委托生命周期控制器", ime.contains("lifecycleController.onDestroy()"))
     }
 
     @Test fun runtimeAssetsRestoreSentenceModelAndKeepPrivacy() {

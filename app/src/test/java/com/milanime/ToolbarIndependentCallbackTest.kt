@@ -17,7 +17,8 @@ class ToolbarIndependentCallbackTest {
         assertFalse("剪贴板回调不得调用 requestHideSelf/hideKeyboard/hideSoftInput", line.contains("requestHideSelf") || line.contains("hideKeyboard") || line.contains("hideSoftInput"))
         assertTrue("设置独立回调", s.contains("input.onSettingsClick"))
         assertTrue("隐藏独立回调", s.contains("input.onHideClick"))
-        assertTrue("隐藏使用 closeConnection", s.contains("ic?.closeConnection()"))
+        val lifecycle = File("src/main/java/com/milanime/ImeLifecycleController.kt").readText()
+        assertTrue("隐藏使用 closeConnection", lifecycle.contains("ic?.closeConnection()"))
         val hp = listOf(File("src/main/java/com/milanime/HidePolicy.kt"), File("app/src/main/java/com/milanime/HidePolicy.kt")).first { it.exists() }
         assertTrue("HidePolicy 为时间窗", hp.readText().contains("SUPPRESS_WINDOW_MS"))
     }

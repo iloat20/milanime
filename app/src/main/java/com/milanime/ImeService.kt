@@ -67,7 +67,6 @@ class ImeService : InputMethodService() {
     private val correctionWorker = EngineExecutor.newModelExecutor("milanime-correct")
     /** 端侧性能基线（内存环形缓冲，不落盘、不记录输入内容） */
     private val performanceMetrics = PerformanceMetrics()
-    private var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { r -> mainHandler.post(r) }
 
@@ -91,14 +90,7 @@ class ImeService : InputMethodService() {
     /** 当前输入框是否敏感（密码等）：关闭学习、联想与上下文提交 */
     private var privateInput = false
 
-    /** 当前引擎会话的学习开关状态（与 learningAllowed() 同步，只在变化时重建会话） */
-    @Volatile private var learningOn = true
-    /** 当前引擎会话的神经整句重排开关（null 表示尚未与引擎同步） */
-    private var neuralRerankOn: Boolean? = null
-    /** 当前引擎会话的模糊音开关（与设置页 Prefs.fuzzyPinyinEnabled 同步） */
-    private var fuzzyOn: Boolean? = null
-    /** 当前引擎会话的自动纠错开关（与设置页 Prefs.autocorrectEnabled 同步） */
-    private var autocorrectOn: Boolean? = null
+    /** 引擎模式偏好（学习/联想/模糊音/纠错/神经重排开关同步）：实现见 ImePrefsController */
 
     /** 学习/联想偏好缓存：按键、上屏与候选刷新热路径只读字段，进入输入框时刷新一次，避免每键读 SharedPreferences */
     @Volatile private var cachedLearning = true
@@ -179,6 +171,195 @@ class ImeService : InputMethodService() {
     private val darkTheme: Boolean get() = appearanceController.darkTheme
     private fun syncGlassBlur() = appearanceController.syncGlassBlur()
 
+    /** 偏好开关同步子系统：实现见 ImePrefsController */
+    private val prefsController: ImePrefsController by lazy {
+        ImePrefsController(object : ImePrefsController.Host {
+            override val context: Context get() = this@ImeService
+            override val engineReady: Boolean get() = this@ImeService.engineReady
+            override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
+            override val privateInput: Boolean get() = this@ImeService.privateInput
+            override val cachedLearning: Boolean get() = this@ImeService.cachedLearning
+            override fun learningAllowed(): Boolean = this@ImeService.learningAllowed()
+            override fun predictionAllowed(): Boolean = this@ImeService.predictionAllowed()
+            override fun setCachedAutocorrect(value: Boolean) { this@ImeService.cachedAutocorrect = value }
+            override fun enginePost(block: () -> Unit) { this@ImeService.enginePost(block) }
+            override fun <T> enginePostResult(onMain: (Result<T>) -> Unit, block: () -> T) {
+                this@ImeService.enginePostResult(onMain, block)
+            }
+            override fun refreshCandidateBar() { this@ImeService.refreshCandidateBar() }
+            override fun resetCorrectionCache() { correctionController.resetLocal() }
+            override fun logv(msg: () -> String) { this@ImeService.logv(msg) }
+        })
+    }
+    /** 输入会话/选区/动作键可用态子系统：实现见 ImeInputSessionController */
+    private val inputSessionController: ImeInputSessionController by lazy {
+        ImeInputSessionController(object : ImeInputSessionController.Host {
+            override val context: Context get() = this@ImeService
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val inputView: ImeInputView? get() = this@ImeService.inputView
+            override val inputConnection: InputConnection? get() = this@ImeService.currentInputConnection
+            override val engineReady: Boolean get() = this@ImeService.engineReady
+            override val engineStarting: Boolean get() = this@ImeService.engineStarting
+            override val contextHistory: StringBuilder get() = this@ImeService.contextHistory
+            override val selectionEchoTracker: SelectionEchoTracker get() = this@ImeService.selectionEchoTracker
+            override val localPredictor: LocalPredictor get() = this@ImeService.localPredictor
+            override val localPredictorInitialized: Boolean get() = this@ImeService.localPredictorInitialized
+            override val typedHistoryStore: TypedHistoryStore get() = this@ImeService.typedHistoryStore
+            override val typedHistoryInitialized: Boolean get() = this@ImeService.typedHistoryInitialized
+            override var privateInput: Boolean get() = this@ImeService.privateInput
+                set(value) { this@ImeService.privateInput = value }
+            override var inputViewVisible: Boolean get() = this@ImeService.inputViewVisible
+                set(value) { this@ImeService.inputViewVisible = value }
+            override var chineseMode: Boolean get() = this@ImeService.chineseMode
+                set(value) { this@ImeService.chineseMode = value }
+            override var composingNow: Boolean get() = this@ImeService.composingNow
+                set(value) { this@ImeService.composingNow = value }
+            override var currentPreedit: String get() = this@ImeService.currentPreedit
+                set(value) { this@ImeService.currentPreedit = value }
+            override var lastCommittedToken: String get() = this@ImeService.lastCommittedToken
+                set(value) { this@ImeService.lastCommittedToken = value }
+            override var actionId: Int get() = this@ImeService.actionId
+                set(value) { this@ImeService.actionId = value }
+            override var actionNeedsText: Boolean get() = this@ImeService.actionNeedsText
+                set(value) { this@ImeService.actionNeedsText = value }
+            override var actionCommitPending: Boolean get() = this@ImeService.actionCommitPending
+                set(value) { this@ImeService.actionCommitPending = value }
+            override var selectInFlight: Boolean get() = this@ImeService.selectInFlight
+                set(value) { this@ImeService.selectInFlight = value }
+            override var inputSessionToken: Long get() = this@ImeService.inputSessionToken
+                set(value) { this@ImeService.inputSessionToken = value }
+            override var localWordsByDisplay: Array<String?>? get() = this@ImeService.localWordsByDisplay
+                set(value) { this@ImeService.localWordsByDisplay = value }
+            override fun refreshCachedPrefs() { this@ImeService.refreshCachedPrefs() }
+            override fun applyEditorAction(attribute: EditorInfo?) { this@ImeService.applyEditorAction(attribute) }
+            override fun applyLearningMode() { this@ImeService.applyLearningMode() }
+            override fun applyFuzzyMode() { this@ImeService.applyFuzzyMode() }
+            override fun applyAutocorrectMode() { this@ImeService.applyAutocorrectMode() }
+            override fun applyNeuralRerankMode() { this@ImeService.applyNeuralRerankMode() }
+            override fun clearPendingKeys(resetOverflow: Boolean) { engineController.clearPendingKeys(resetOverflow) }
+            override fun cancelPredictionRefill() { this@ImeService.cancelPredictionRefill() }
+            override fun clearAuxState() { this@ImeService.clearAuxState() }
+            override fun invalidatePendingAction() { pendingActionToken++ }
+            override fun clearCorrectionState() { this@ImeService.clearCorrectionState() }
+            override fun clearPresentation() { this@ImeService.clearPresentation() }
+            override fun resetSchemeState() { this@ImeService.resetSchemeState() }
+            override fun schemeCursorMovedState() { this@ImeService.schemeCursorMovedState() }
+            override fun invalidateEngineSnapshots() { this@ImeService.invalidateEngineSnapshots() }
+            override fun refreshCandidateBar() { this@ImeService.refreshCandidateBar() }
+            override fun scheduleIdleAssistRefresh() { this@ImeService.scheduleIdleAssistRefresh() }
+            override fun idleAssistActive(): Boolean = idleAssistController.isActive
+            override fun unregisterClipboardListener() { this@ImeService.unregisterClipboardListener() }
+            override fun syncClipboardListener() { this@ImeService.syncClipboardListener() }
+            override fun clearInlineSuggestions() { this@ImeService.clearInlineSuggestions() }
+            override fun refreshNativeDiagnostics() { this@ImeService.refreshNativeDiagnostics() }
+            override fun syncTypedHistoryToEngine() { this@ImeService.syncTypedHistoryToEngine() }
+            override fun enginePost(block: () -> Unit) { this@ImeService.enginePost(block) }
+            override fun postMain(block: () -> Unit) { mainHandler.post(block) }
+            override fun postMainDelayed(runnable: Runnable, delayMs: Long) { mainHandler.postDelayed(runnable, delayMs) }
+            override fun removeMainCallbacks(runnable: Runnable) { mainHandler.removeCallbacks(runnable) }
+            override fun requestHideSelf() { this@ImeService.requestHideSelf(0) }
+            override fun suppressStartView(): Boolean = HidePolicy.shouldSuppressStartView()
+            override fun ensureBottomPaddingIfIdle() { appearanceController.refreshBottomPaddingIfIdle() }
+            override fun syncClipboardFromStore() { this@ImeService.syncClipboardFromStore() }
+            override fun captureClipboard() { this@ImeService.captureClipboard() }
+            override fun syncNightModeAndApply() { appearanceController.syncNightModeAndApply() }
+            override fun applyInputPrefs(view: ImeInputView) {
+                view.applyPrefs()
+                view.setMaxVisible(Prefs.candMax(this@ImeService))
+                view.setCandTextSize(Prefs.candFontSp(this@ImeService))
+            }
+            override fun startEngineIfNeeded() {
+                if (!engineReady && !engineStarting) appearanceController.currentContainer()?.let { scheduleEngineStart(it) }
+            }
+            override fun sendCursorKey(direction: Int) {
+                try {
+                    sendDownUpKeyEvents(if (direction < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
+                } catch (_: Throwable) {}
+            }
+            override fun logv(msg: () -> String) { this@ImeService.logv(msg) }
+        })
+    }
+    /** 输入视图创建/首帧守门/窗口兜底子系统：实现见 ImeInputViewController */
+    private val inputViewController: ImeInputViewController by lazy {
+        ImeInputViewController(object : ImeInputViewController.Host {
+            override val context: Context get() = this@ImeService
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val isFullscreenMode: Boolean get() = this@ImeService.isFullscreenMode
+            override val displayHeightPx: Int get() = resources.displayMetrics.heightPixels
+            override val density: Float get() = resources.displayMetrics.density
+            override val mainExecutor: java.util.concurrent.Executor get() = this@ImeService.mainExecutor
+            override val imeWindow: Window? get() = this@ImeService.window?.window
+            override var inputView: ImeInputView? get() = this@ImeService.inputView
+                set(value) { this@ImeService.inputView = value }
+            override fun markStage(stage: String) { CrashJournal.markStage(applicationContext, stage) }
+            override fun wireInputView(view: ImeInputView) { this@ImeService.wireInputView(view) }
+            override fun bindInputView(view: ImeInputView) { appearanceController.bindInputView(view) }
+            override fun resetDecorBindings() { appearanceController.resetDecorBindings() }
+            override fun resetClipboardPanel() { clipboardController.resetPanel() }
+            override fun clearAuxState() { this@ImeService.clearAuxState() }
+            override fun clearInlineSuggestions() { this@ImeService.clearInlineSuggestions() }
+            override fun scheduleActionState() { this@ImeService.scheduleActionState() }
+            override fun scheduleEngineStart(container: View) { this@ImeService.scheduleEngineStart(container) }
+            override fun setContainer(view: View) { appearanceController.setContainer(view) }
+            override fun applyAppearance() { appearanceController.applyAppearance() }
+            override fun setInputView(view: View) { this@ImeService.inputView = view as ImeInputView }
+            override fun diagToastFailure(message: String) { this@ImeService.diagToastFailure(message) }
+            override fun openSettings() { this@ImeService.openSettings() }
+            override fun fallbackInitError(t: Throwable): String = getString(R.string.fallback_init_error, t.javaClass.simpleName)
+            override fun windowHeightAttr(): Int? = this@ImeService.window?.window?.attributes?.height
+        })
+    }
+
+    /** 生命周期/销毁清理/壳层动作子系统：实现见 ImeLifecycleController */
+    private val lifecycleController: ImeLifecycleController by lazy {
+        ImeLifecycleController(object : ImeLifecycleController.Host {
+            override val context: Context get() = this@ImeService
+            override var destroyed: Boolean get() = this@ImeService.destroyed
+                set(value) { this@ImeService.destroyed = value }
+            override val engineReady: Boolean get() = this@ImeService.engineReady
+            override val engineWorker: java.util.concurrent.ThreadPoolExecutor get() = this@ImeService.engineWorker
+            override val initWorker: java.util.concurrent.ThreadPoolExecutor get() = this@ImeService.initWorker
+            override val correctionWorker: java.util.concurrent.ThreadPoolExecutor get() = this@ImeService.correctionWorker
+            override val inputConnection: InputConnection? get() = this@ImeService.currentInputConnection
+            override val localPredictorInitialized: Boolean get() = this@ImeService.localPredictorInitialized
+            override val typedHistoryInitialized: Boolean get() = this@ImeService.typedHistoryInitialized
+            override val localPredictor: LocalPredictor get() = this@ImeService.localPredictor
+            override val typedHistoryStore: TypedHistoryStore get() = this@ImeService.typedHistoryStore
+            override val imeWindowToken: android.os.IBinder? get() = this@ImeService.window?.window?.decorView?.windowToken
+            override val imeWindow: Window? get() = this@ImeService.window?.window
+            override val mainHandler: Handler get() = this@ImeService.mainHandler
+            override val performanceMetrics: PerformanceMetrics get() = this@ImeService.performanceMetrics
+            override var composingNow: Boolean get() = this@ImeService.composingNow
+                set(value) { this@ImeService.composingNow = value }
+            override var currentPreedit: String get() = this@ImeService.currentPreedit
+                set(value) { this@ImeService.currentPreedit = value }
+            override var inputView: ImeInputView? get() = this@ImeService.inputView
+                set(value) { this@ImeService.inputView = value }
+            override fun clearActiveInstance() { if (activeInstance === this@ImeService) activeInstance = null }
+            override fun resetCommittedToken() { lastCommittedToken = "" }
+            override fun cancelHealthCheck() { inputViewController.cancelHealthCheck() }
+            override fun clearPresentation() { this@ImeService.clearPresentation() }
+            override fun refreshCandidateBar() { this@ImeService.refreshCandidateBar() }
+            override fun refreshNativeDiagnostics() { this@ImeService.refreshNativeDiagnostics() }
+            override fun invalidateEngineSnapshots() { this@ImeService.invalidateEngineSnapshots() }
+            override fun resetCorrectionLocal() { correctionController.resetLocal() }
+            override fun clearCorrectionCache() { correctionController.clearCache() }
+            override fun unregisterClipboardListener() { this@ImeService.unregisterClipboardListener() }
+            override fun closeClipboard() { this@ImeService.closeClipboard() }
+            override fun clipboardOpen(): Boolean = clipboardController.isOpen
+            override fun disposeAppearance() { appearanceController.dispose() }
+            override fun resetClipboardPanel() { clipboardController.resetPanel() }
+            override fun clearMainCallbacks() { mainHandler.removeCallbacksAndMessages(null) }
+            override fun enginePost(block: () -> Unit) { this@ImeService.enginePost(block) }
+            override fun postMain(block: () -> Unit) { mainHandler.post(block) }
+            override fun syncTypedHistoryToEngine() { this@ImeService.syncTypedHistoryToEngine() }
+            override fun syncContextPredictionsToEngine() { this@ImeService.syncContextPredictionsToEngine() }
+            override fun commitText(text: String) { this@ImeService.commitText(text) }
+            override fun requestHideSelf() { this@ImeService.requestHideSelf(0) }
+            override fun startSettingsActivity(intent: Intent) { this@ImeService.startActivity(intent) }
+            override fun logv(msg: () -> String) { this@ImeService.logv(msg) }
+        })
+    }
     /** 剪贴板子系统（历史/面板/监听）：实现见 ImeClipboardController，仅在首次使用时创建 */
     private val clipboardController: ImeClipboardController by lazy {
         ImeClipboardController(this, mainHandler, object : ImeClipboardController.Host {
@@ -323,14 +504,11 @@ class ImeService : InputMethodService() {
             override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
             override val actionNeedsText: Boolean get() = this@ImeService.actionNeedsText
             override val inputConnection: InputConnection? get() = this@ImeService.currentInputConnection
-            override var lastSelStart: Int
-                get() = this@ImeService.lastSelStart
+            override var lastSelStart: Int get() = this@ImeService.lastSelStart
                 set(value) { this@ImeService.lastSelStart = value }
-            override var composingNow: Boolean
-                get() = this@ImeService.composingNow
+            override var composingNow: Boolean get() = this@ImeService.composingNow
                 set(value) { this@ImeService.composingNow = value }
-            override var currentPreedit: String
-                get() = this@ImeService.currentPreedit
+            override var currentPreedit: String get() = this@ImeService.currentPreedit
                 set(value) { this@ImeService.currentPreedit = value }
             override fun predictionAllowed(): Boolean = this@ImeService.predictionAllowed()
             override fun expectCursorAfterCommit(cursor: Int, committedLength: Int) {
@@ -353,11 +531,9 @@ class ImeService : InputMethodService() {
     private val auxTextController: ImeAuxTextController by lazy {
         ImeAuxTextController(object : ImeAuxTextController.Host {
             override val chineseMode: Boolean get() = this@ImeService.chineseMode
-            override var composingNow: Boolean
-                get() = this@ImeService.composingNow
+            override var composingNow: Boolean get() = this@ImeService.composingNow
                 set(value) { this@ImeService.composingNow = value }
-            override var currentPreedit: String
-                get() = this@ImeService.currentPreedit
+            override var currentPreedit: String get() = this@ImeService.currentPreedit
                 set(value) { this@ImeService.currentPreedit = value }
             override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
             override val inputView: ImeInputView? get() = this@ImeService.inputView
@@ -397,20 +573,15 @@ class ImeService : InputMethodService() {
     private val actionController: ImeActionController by lazy {
         ImeActionController(object : ImeActionController.Host {
             override val destroyed: Boolean get() = this@ImeService.destroyed
-            override var chineseMode: Boolean
-                get() = this@ImeService.chineseMode
+            override var chineseMode: Boolean get() = this@ImeService.chineseMode
                 set(value) { this@ImeService.chineseMode = value }
-            override var composingNow: Boolean
-                get() = this@ImeService.composingNow
+            override var composingNow: Boolean get() = this@ImeService.composingNow
                 set(value) { this@ImeService.composingNow = value }
-            override var currentPreedit: String
-                get() = this@ImeService.currentPreedit
+            override var currentPreedit: String get() = this@ImeService.currentPreedit
                 set(value) { this@ImeService.currentPreedit = value }
-            override var lastCommittedToken: String
-                get() = this@ImeService.lastCommittedToken
+            override var lastCommittedToken: String get() = this@ImeService.lastCommittedToken
                 set(value) { this@ImeService.lastCommittedToken = value }
-            override var lastSelStart: Int
-                get() = this@ImeService.lastSelStart
+            override var lastSelStart: Int get() = this@ImeService.lastSelStart
                 set(value) { this@ImeService.lastSelStart = value }
             override val engineReady: Boolean get() = this@ImeService.engineReady
             override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
@@ -469,11 +640,9 @@ class ImeService : InputMethodService() {
     private val schemeController: ImeSchemeController by lazy {
         ImeSchemeController(object : ImeSchemeController.Host {
             override val chineseMode: Boolean get() = this@ImeService.chineseMode
-            override var composingNow: Boolean
-                get() = this@ImeService.composingNow
+            override var composingNow: Boolean get() = this@ImeService.composingNow
                 set(value) { this@ImeService.composingNow = value }
-            override var currentPreedit: String
-                get() = this@ImeService.currentPreedit
+            override var currentPreedit: String get() = this@ImeService.currentPreedit
                 set(value) { this@ImeService.currentPreedit = value }
             override val cachedSmartPunct: Boolean get() = this@ImeService.cachedSmartPunct
             override val cachedPairedPunct: Boolean get() = this@ImeService.cachedPairedPunct
@@ -545,11 +714,7 @@ class ImeService : InputMethodService() {
                 autocorrect = Prefs.autocorrectEnabled(this@ImeService),
             )
             override fun onEngineInitSucceeded(prefs: ImeEngineController.InitPrefs) {
-                learningOn = prefs.learning
-                neuralRerankOn = prefs.neuralRerank
-                fuzzyOn = prefs.fuzzy
-                autocorrectOn = prefs.autocorrect
-                cachedAutocorrect = prefs.autocorrect
+                prefsController.onEngineInit(prefs)
                 applyLearningMode()
                 applyFuzzyMode()
                 syncContextPredictionsToEngine()
@@ -575,7 +740,6 @@ class ImeService : InputMethodService() {
     private var inputSessionToken = 0L
 
     /** 内联自动填充建议的响应代次：新一轮响应/开始输入后丢弃旧 inflate 回调 */
-    private var inlineGeneration = 0
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onCreate() {
@@ -608,43 +772,8 @@ class ImeService : InputMethodService() {
     /** 按键热路径异步解码；实现见 ImePresentationController */
     private fun pushSnapshotAsync(key: String) = presentationController.pushSnapshotAsync(key)
 
-    /** 采集系统 FrameMetrics（帧总耗时/主线程工作耗时），只保留聚合 P50/P99，不保存单帧内容 */
-    private fun attachFrameMetrics() {
-        if (frameMetricsListener != null) return
-        try {
-            val w = window?.window ?: return
-            // v0.9.122：按真实刷新率判定掉帧（120Hz 单帧预算 8.33ms，不再一律按 16.67ms）。
-            val refreshHz = try {
-                val dm = w.context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
-                @Suppress("DEPRECATION")
-                dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.refreshRate ?: 60f
-            } catch (_: Throwable) { 60f }
-            val frameBudgetMs = PerformanceMetrics.frameBudgetMs(refreshHz)
-            val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
-                try {
-                    val totalMs = metrics.getMetric(FrameMetrics.TOTAL_DURATION) / 1_000_000.0
-                    performanceMetrics.recordFrame(totalMs, frameBudgetMs)
-                    // 驱动液态玻璃降级/恢复策略（纯逻辑，异常在桥接层内部吞掉）
-                    GlassPerfBridge.recordFrame(totalMs)
-                    if (VERBOSE) logv { performanceMetrics.formatSummary() }
-                } catch (_: Throwable) {
-                }
-            }
-            w.addOnFrameMetricsAvailableListener(listener, mainHandler)
-            frameMetricsListener = listener
-        } catch (t: Throwable) {
-            Log.w(TAG, "注册帧指标监听失败", t)
-        }
-    }
-
-    private fun detachFrameMetrics() {
-        val listener = frameMetricsListener ?: return
-        frameMetricsListener = null
-        try {
-            window?.window?.removeOnFrameMetricsAvailableListener(listener)
-        } catch (_: Throwable) {
-        }
-    }
+    private fun attachFrameMetrics() = lifecycleController.attachFrameMetrics()
+    private fun detachFrameMetrics() = lifecycleController.detachFrameMetrics()
 
     /**
      * 后台预热轻量辅助组件（本地联想 LocalPredictor 与已上屏记忆 TypedHistoryStore）；
@@ -674,92 +803,10 @@ class ImeService : InputMethodService() {
         }
     }
 
-    /** 按当前输入框类型切换学习写入（密码等敏感输入框静音学习写入并关闭联想；读取与候选排序不变） */
-    private fun applyLearningMode() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val want = learningAllowed()
-        val predictionWant = predictionAllowed()
-        val typedAllowed = !privateInput && cachedLearning
-        val clearCorrection = privateInput
-        enginePost {
-            if (learningOn != want) {
-                val ok = try { NativeBridge.setLearningEnabled(want) } catch (t: Throwable) {
-                    Log.w(TAG, "切换学习开关失败", t); false
-                }
-                if (ok) learningOn = want else Log.w(TAG, "切换学习开关未生效 want=$want")
-            }
-            try { NativeBridge.setPredictionAllowed(predictionWant) } catch (t: Throwable) {
-                Log.w(TAG, "切换联想开关失败", t)
-            }
-            try { NativeBridge.setTypedHistoryAllowed(typedAllowed) } catch (t: Throwable) {
-                Log.w(TAG, "切换已上屏记忆开关失败", t)
-            }
-            if (clearCorrection) {
-                // 私有输入不应用任何纠错合并（探测路径本身也不运行）；清掉上一输入框的纠错状态
-                try { NativeBridge.setCorrectionWords("", emptyArray()) } catch (_: Throwable) {}
-            }
-        }
-    }
-
-    /** 同步设置页的全拼模糊音开关；变化时重建会话（保留当前学习状态） */
-    private fun applyFuzzyMode() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val want = Prefs.fuzzyPinyinEnabled(this)
-        if (fuzzyOn == want) return
-        val session = inputSessionToken
-        enginePostResult({ res ->
-            val ok = res.getOrDefault(false)
-            if (session != inputSessionToken) return@enginePostResult
-            if (ok) { fuzzyOn = want; refreshCandidateBar() } else Log.w(TAG, "切换模糊音未生效 want=$want")
-        }) { NativeBridge.setFuzzyEnabled(want) }
-    }
-
-    /** 同步设置页的自动纠错开关；变化时重建会话，关闭后清空当前纠错缓存 */
-    private fun applyAutocorrectMode() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val want = Prefs.autocorrectEnabled(this)
-        cachedAutocorrect = want
-        if (autocorrectOn == want) return
-        val session = inputSessionToken
-        enginePostResult({ res ->
-            val ok = res.getOrDefault(false)
-            if (session != inputSessionToken) return@enginePostResult
-            if (ok) {
-                autocorrectOn = want
-                if (!want) {
-                    correctionController.resetLocal()
-                }
-                refreshCandidateBar()
-            } else {
-                Log.w(TAG, "切换自动纠错未生效 want=$want")
-            }
-        }) {
-            val ok = NativeBridge.setAutocorrectEnabled(want)
-            if (ok && !want) {
-                try { NativeBridge.setCorrectionWords("", emptyArray()) } catch (_: Throwable) {}
-            }
-            ok
-        }
-    }
-
-    /** 同步设置页的神经整句重排开关；变化时重建会话，模型缺失时引擎自动回退 */
-    private fun applyNeuralRerankMode() {
-        if (!NativeBridge.isLoaded || !engineReady) return
-        val want = Prefs.neuralRerankEnabled(this)
-        if (neuralRerankOn == want) return
-        val session = inputSessionToken
-        enginePostResult({ res ->
-            val ok = res.getOrDefault(false)
-            if (session != inputSessionToken) return@enginePostResult
-            if (ok) {
-                neuralRerankOn = want
-                refreshCandidateBar()
-                logv { "神经整句重排 -> $want" }
-            } else {
-                Log.w(TAG, "神经整句重排切换未生效 want=$want")
-            }
-        }) { NativeBridge.setNeuralRerankEnabled(want) }
-    }
+    private fun applyLearningMode() = prefsController.applyLearningMode()
+    private fun applyFuzzyMode() = prefsController.applyFuzzyMode()
+    private fun applyAutocorrectMode() = prefsController.applyAutocorrectMode()
+    private fun applyNeuralRerankMode() = prefsController.applyNeuralRerankMode()
 
     /** 进入输入框/视图显示时刷新偏好缓存；热路径（按键、上屏、候选刷新）只读缓存字段 */
     private fun refreshCachedPrefs() {
@@ -779,154 +826,28 @@ class ImeService : InputMethodService() {
     /** 当前是否允许联想：中文模式 + 非敏感输入框 + 设置未关闭 */
     private fun predictionAllowed(): Boolean = chineseMode && !privateInput && cachedPrediction
 
-    /** 判断输入框是否属于不应学习/联想的敏感类型（密码、IME_FLAG_NO_PERSONALIZED_LEARNING） */
-    private fun isSensitiveInput(attribute: EditorInfo?): Boolean {
-        if (attribute == null) return false
-        return SensitiveInputPolicy.isSensitive(attribute.inputType, attribute.imeOptions)
-    }
-
-    /**
-     * 按 EditorInfo.hintLocales（及邮箱/URI/FORCE_ASCII 兜底）预切换中英文链路。
-     * 只在进入新输入框（restarting=false）时应用，避免覆盖用户在同一输入框内手动切换的语言。
-     */
-    private fun applyHintedLanguage(attribute: EditorInfo?, restarting: Boolean) {
-        if (restarting) return
-        val locales = attribute?.hintLocales
-        val tags = if (locales != null && !locales.isEmpty) {
-            (0 until locales.size()).map { locales[it].toLanguageTag() }
-        } else {
-            null
-        }
-        val want = HintLocalePolicy.resolve(tags, attribute?.inputType ?: 0, attribute?.imeOptions ?: 0) ?: return
-        if (want == chineseMode) return
-        chineseMode = want
-        presentationController.invalidateSnapshots()
-        composingNow = false
-        inputView?.setChineseMode(chineseMode)
-        logv { "hintLocales 预切换: ${if (chineseMode) "中文(全拼)" else "英文"}" }
-    }
-
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        // 敏感输入框（密码等）：关闭引擎学习与联想，且不上报任何上下文
-        privateInput = isSensitiveInput(attribute)
-        refreshCachedPrefs()
-
-        // 新输入框：按 hintLocales 预切换语言（手动切换后同输入框 restart 不会被覆盖）
-        applyHintedLanguage(attribute, restarting)
-        // 切换输入框时丢弃上一次的未完成组字与联想上下文，避免拼音串/上下文带到新输入框
-        contextHistory.setLength(0)
-        lastCommittedToken = ""
-        localWordsByDisplay = null
-        engineController.clearPendingKeys(resetOverflow = true)
-        cancelPredictionRefill()
-        cancelPendingAction()
-        clearAuxState()
-        // 已初始化时只做轻量版本检查；首次加载已放到 initWorker 预热，避免 onStartInput 主线程读盘。
-        if (localPredictorInitialized) localPredictor.reload()
-        if (typedHistoryInitialized) typedHistoryStore.reload()
-        lastSelStart = -1
-        selectionEchoTracker.reset()
-        composingNow = false
-        clearCorrectionState()
-        clearPresentation()
-        if (NativeBridge.isLoaded) {
-            inputSessionToken++
-            resetSchemeState()
-            selectInFlight = false
-            invalidateEngineSnapshots()
-            enginePost {
-                try { NativeBridge.reset() } catch (t: Throwable) { Log.w(TAG, "输入框切换 reset 失败", t) }
-                if (engineReady) try {
-                    NativeBridge.setRescoringContext("")
-                    NativeBridge.setContextPredictions(emptyArray())
-                    NativeBridge.setCorrectionWords("", emptyArray())
-                } catch (_: Throwable) {}
-            }
-            syncTypedHistoryToEngine()
-            applyLearningMode()
-            // inputSessionToken 已递增后再同步模式开关，避免刚发出的回包被旧会话校验丢弃
-            applyFuzzyMode()
-            applyAutocorrectMode()
-        }
-        // 根据输入框的 imeOptions 决定右下角动作键的文字与动作
-        applyEditorAction(attribute)
-        refreshCandidateBar()
-        scheduleIdleAssistRefresh()
-        logv { "onStartInput restarting=$restarting action=$actionId" }
+        inputSessionController.onStartInput(attribute, restarting)
     }
 
     override fun onFinishInput() {
         super.onFinishInput()
-        // 离开输入框：敏感态与可见态必须复位，并注销剪贴板监听，避免把密码框状态带到下一个输入框或后台持续采集
-        inputViewVisible = false
-        privateInput = false
-        unregisterClipboardListener()
-        // 离开输入框：丢弃未完成组字、上下文与候选栏，并取消旧会话的联想回填
-        cancelPredictionRefill()
-        cancelPendingAction()
-        contextHistory.setLength(0)
-        lastCommittedToken = ""
-        lastSelStart = -1
-        selectionEchoTracker.reset()
-        composingNow = false
-        resetSchemeState()
-        engineController.clearPendingKeys()
-        clearPresentation()
-        if (localPredictorInitialized) localPredictor.flush()
-        if (typedHistoryInitialized) typedHistoryStore.flush()
-        currentPreedit = ""
-        if (NativeBridge.isLoaded) {
-            inputSessionToken++
-            selectInFlight = false
-            invalidateEngineSnapshots()
-            enginePost {
-                try { NativeBridge.reset() } catch (t: Throwable) { Log.w(TAG, "离开输入框 reset 失败", t) }
-                if (engineReady) try {
-                    NativeBridge.setRescoringContext("")
-                    NativeBridge.setContextPredictions(emptyArray())
-                    NativeBridge.setCorrectionWords("", emptyArray())
-                } catch (_: Throwable) {}
-                refreshNativeDiagnostics()
-            }
-        }
-        clearInlineSuggestions()
-        clearAuxState()
-        refreshCandidateBar()
-        logv { "onFinishInput" }
+        inputSessionController.onFinishInput()
     }
 
-    // ---------- Android 11+ 内联自动填充建议 ----------
+    // ---------- Android 11+ 内联自动填充建议（实现见 ImeInputViewController） ----------
 
     @Suppress("NewApi")
-    override fun onCreateInlineSuggestionsRequest(extras: Bundle): InlineSuggestionsRequest? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        // 只请求 5 个轻量芯片；不读取/不记录建议内容，由系统自动填充服务直接渲染
-        return InlineSuggestionCompat.buildRequest(resources.displayMetrics.density)
-    }
+    override fun onCreateInlineSuggestionsRequest(extras: Bundle): InlineSuggestionsRequest? =
+        inputViewController.createInlineSuggestionsRequest()
 
     @Suppress("NewApi")
-    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-        val suggestions = InlineSuggestionCompat.suggestionsOf(response)
-        val host = inputView ?: return true
-        val gen = ++inlineGeneration
-        host.beginInlineSuggestions()
-        if (suggestions.isEmpty()) return true
-        for (suggestion in suggestions) {
-            InlineSuggestionCompat.inflate(this, suggestion, mainExecutor) { view ->
-                if (destroyed || gen != inlineGeneration || host !== inputView) return@inflate
-                host.addInlineSuggestionView(view)
-            }
-        }
-        return true
-    }
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean =
+        inputViewController.onInlineSuggestionsResponse(response)
 
     /** 清空内联建议并作废尚未完成的膨胀回调 */
-    private fun clearInlineSuggestions() {
-        inlineGeneration++
-        inputView?.clearInlineSuggestions()
-    }
+    private fun clearInlineSuggestions() = inputViewController.clearInlineSuggestions()
 
     /**
      * 禁用系统全屏提取模式（横屏 / 全屏 App 会触发）：
@@ -936,7 +857,6 @@ class ImeService : InputMethodService() {
      */
     override fun onEvaluateFullscreenMode(): Boolean = false
 
-
     /**
      * 即使框架/OEM 仍按全屏模式回调，也强制输入法窗口保持底部 WRAP_CONTENT。
      * 部分 ColorOS / 全屏 App 会忽略 onEvaluateFullscreenMode 的返回值，
@@ -944,294 +864,40 @@ class ImeService : InputMethodService() {
      */
     override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
         super.onConfigureWindow(win, false, isCandidatesOnly)
-        try {
-            win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
-            win.setGravity(Gravity.BOTTOM)
-        } catch (t: Throwable) {
-            CrashJournal.record(applicationContext, t, "onConfigureWindow.forceWrap")
-        }
+        inputViewController.forceBottomWrap(win, "onConfigureWindow.forceWrap")
     }
 
     /** 把输入法窗口从误设的全屏高度纠正回底部 WRAP_CONTENT（仅属性异常时触发）。 */
-    private fun enforceBottomWrapWindow(note: String) {
-        try {
-            val win = window?.window ?: return
-            val lp = win.attributes
-            if (lp.height != WindowManager.LayoutParams.WRAP_CONTENT || isFullscreenMode) {
-                win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
-                win.setGravity(Gravity.BOTTOM)
-                CrashJournal.markStage(
-                    applicationContext,
-                    "$note oldH=${lp.height} oldGravity=${lp.gravity} fullscreen=$isFullscreenMode"
-                )
-            }
-        } catch (t: Throwable) {
-            CrashJournal.record(applicationContext, t, "enforceBottomWrapWindow")
-        }
-    }
+    private fun enforceBottomWrapWindow(note: String) = inputViewController.enforceBottomWrapWindow(note)
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        if (HidePolicy.shouldSuppressStartView()) {
-            requestHideSelf(0)
-            return
-        }
-        inputViewVisible = true
-        if (info != null) privateInput = isSensitiveInput(info)
-        syncClipboardListener()
-        CrashJournal.markStage(applicationContext, "ImeService.onStartInputView")
-        if (engineReady) {
-            applyFuzzyMode()
-            applyAutocorrectMode()
-        }
-        clearInlineSuggestions()
-        // 合并为一条主线程消息：视图挂到窗口后再量底部避让、同步词库与外观（少两次消息调度）
-        mainHandler.post {
-            appearanceController.refreshBottomPaddingIfIdle()
-            syncClipboardFromStore()
-            captureClipboard()
-            refreshCachedPrefs()
-            applyLearningMode()
-            applyNeuralRerankMode()
-            refreshCandidateBar()
-            appearanceController.syncNightModeAndApply()
-            inputView?.applyPrefs()
-            inputView?.setMaxVisible(Prefs.candMax(this))
-            inputView?.setCandTextSize(Prefs.candFontSp(this))
-            applyInputType(info?.inputType)
-            updateAutoCaps()
-            updateActionEnabled()
-            scheduleIdleAssistRefresh()
-            if (!engineReady && !engineStarting) appearanceController.currentContainer()?.let { scheduleEngineStart(it) }
-        }
+        inputSessionController.onStartInputView(info)
     }
 
-    /** 输入框类型联动：纯数字/电话输入框自动切到九宫格数字键盘，其余回 26 键 */
-    private fun applyInputType(type: Int?) {
-        val kb = inputView ?: return
-        val cls = type?.and(EditorInfo.TYPE_MASK_CLASS)
-        if (cls == EditorInfo.TYPE_CLASS_NUMBER || cls == EditorInfo.TYPE_CLASS_PHONE) {
-            kb.setPage(KeyboardUi.PAGE_NUM)
-        } else {
-            kb.setPage(KeyboardUi.PAGE_LETTERS)
-        }
-    }
+    private var lastSelStart: Int
+        get() = inputSessionController.lastSelStart
+        set(value) { inputSessionController.lastSelStart = value }
 
-    private var lastSelStart = -1
-    private val autoCapsRunnable = Runnable { updateAutoCaps() }
-
-    /**
-     * 英文句首自动大写：光标前为空、换行或句末标点时打开。
-     * getTextBeforeCursor 是跨进程调用，每次光标变化都同步查会拖慢输入：
-     * 只在英文模式、光标位置真的变了才查，并合并到下一帧（16ms）。
-     */
     override fun onUpdateSelection(
         oldSelStart: Int, oldSelEnd: Int,
         newSelStart: Int, newSelEnd: Int,
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        // 发送键等待窗口：commitText/finishComposingText 引起的迟到光标回报绝不能取消组字或清空预编辑
-        if (actionCommitPending) {
-            if (newSelStart == newSelEnd) lastSelStart = newSelStart
-            return
-        }
-        val echo = selectionEchoTracker.isEcho(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        if (actionNeedsText) scheduleActionState()
-        val prevSelStart = lastSelStart
-        if (newSelStart == newSelEnd) lastSelStart = newSelStart
-        // 命中预期回声：这是输入法自己编辑的迟到回报，直接忽略，绝不能让它取消刚开始的新组字
-        if (echo) return
-        // 用户真实移动了光标（非输入法提交后的回声）：刚上屏标点不再位于空格触发位置
-        if (newSelStart != prevSelStart) {
-            schemeCursorMovedState()
-            // 光标移动后刷新邮箱/算式空闲候选（无组字时；密码框内部会跳过）
-            if (!composingNow && idleAssistController.isActive) clearAuxState()
-            if (!composingNow) scheduleIdleAssistRefresh()
-        }
-        if (chineseMode) {
-            // 只有系统给出有效组字范围、且光标明确落到范围之外，才认为是用户真正移动光标并取消组字
-            if (composingNow && selectionEchoTracker.isCursorOutsideRange(newSelStart, candidatesStart, candidatesEnd)) {
-                cancelComposingForCursorMove()
-            }
-            return
-        }
-        if (newSelStart != newSelEnd || newSelStart == prevSelStart) return
-        mainHandler.removeCallbacks(autoCapsRunnable)
-        mainHandler.postDelayed(autoCapsRunnable, 16L)
+        inputSessionController.onUpdateSelection(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
     }
 
-    /** 用户真实把光标移出组字范围：丢弃未完成拼音，避免旧组字悬挂在新光标位置 */
-    private fun cancelComposingForCursorMove() {
-        if (!chineseMode || !composingNow) return
-        invalidateEngineSnapshots()
-        composingNow = false
-        currentPreedit = ""
-        enginePost { NativeBridge.reset() }
-        refreshCandidateBar()
-        updateActionEnabled()
-        logv { "光标移出组字范围，已取消组字" }
-    }
+    private fun updateAutoCaps() = inputSessionController.updateAutoCaps()
+    private fun scheduleActionState() = inputSessionController.scheduleActionState()
+    private fun hasInputText(): Boolean = inputSessionController.hasInputText()
+    private fun updateActionEnabled() = inputSessionController.updateActionEnabled()
+    private fun effectivePreedit(): String = inputSessionController.effectivePreedit()
+    private fun cancelPendingAction() = inputSessionController.cancelPendingAction()
+    private fun moveCursor(dir: Int) = inputSessionController.moveCursor(dir)
 
-    private fun updateAutoCaps() {
-        val kb = inputView ?: return
-        if (chineseMode || privateInput) {
-            kb.setAutoCaps(false)
-            return
-        }
-        val before = try {
-            currentInputConnection?.getTextBeforeCursor(1, 0)?.toString()
-        } catch (_: Throwable) {
-            null
-        }
-        val start = before.isNullOrEmpty() || before.last() in ".!?。！？\n"
-        kb.setAutoCaps(start)
-    }
-
-    /** 空输入时禁用发送键：16ms 合并查询输入框文本，避免每次光标变化都跨进程查询 */
-    private val actionStateRunnable = Runnable { updateActionEnabled() }
-
-    private fun scheduleActionState() {
-        mainHandler.removeCallbacks(actionStateRunnable)
-        mainHandler.postDelayed(actionStateRunnable, 16L)
-    }
-
-    private fun hasInputText(): Boolean {
-        val ic = currentInputConnection ?: return false
-        return try {
-            val before = ic.getTextBeforeCursor(1, 0)
-            val after = ic.getTextAfterCursor(1, 0)
-            !before.isNullOrEmpty() || !after.isNullOrEmpty()
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private fun updateActionEnabled() {
-        val kb = inputView ?: return
-        // 兜底：currentPreedit 可能被异步快照竞态清空，而候选栏仍展示拼音/英文原文；
-        // 此时发送键必须保持可用，否则用户点发送会被置灰拦截（v0.9.85 真机复现）。
-        val shownPreedit = effectivePreedit()
-        // 有可见预编辑/组字态时直接可用（顺带避免无谓的跨进程 hasInputText 查询）
-        val enabled = !actionNeedsText || shownPreedit.isNotBlank() || composingNow || hasInputText()
-        kb.setActionEnabled(enabled)
-    }
-
-    /** 当前要上屏的预编辑原文：优先 currentPreedit，空则兜底取候选栏实际展示的预编辑 */
-    private fun effectivePreedit(): String =
-        ActionKeyCommitPolicy.resolvePreedit(currentPreedit, inputView?.displayedPreedit())
-
-    /** 使尚未触发的延迟发送动作失效（切换输入框/离开输入框） */
-    private fun cancelPendingAction() {
-        pendingActionToken++
-        actionCommitPending = false
-    }
-
-    /** 空格滑动移光标：每次一格（左右方向键） */
-    private fun moveCursor(dir: Int) {
-        try {
-            sendDownUpKeyEvents(if (dir < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
-        } catch (_: Throwable) {
-        }
-    }
-
-    /** 系统请求输入视图时创建键盘表面（默认原生自绘，可选 Compose 实验外观） */
-    override fun onCreateInputView(): View {
-        return try {
-            CrashJournal.markStage(applicationContext, "ImeService.onCreateInputView.start")
-            cancelHealthCheck()
-            val gen = healthCheckGeneration
-            val view = createInputViewInternal()
-            CrashJournal.markStage(applicationContext, "ImeService.onCreateInputView.end ${view.javaClass.simpleName}")
-            verifyInputViewShown(view, 0, gen)
-            view
-        } catch (t: Throwable) {
-            CrashJournal.record(this, t, "ImeService.onCreateInputView")
-            diagToastFailure("界面初始化失败 " + t.javaClass.simpleName)
-            buildFallbackInputView(t)
-        }
-    }
-
-    /**
-     * 首帧尺寸自检 —— 输入法窗口是 WRAP_CONTENT，这一条最容易出致命回归：
-     * 只要某个输入视图把键盘写成「height=0 + weight=1」，LinearLayout 在 AT_MOST 下会先把自身
-     * 高度算成「非权重子 View 之和」（≈一条候选栏），再把剩余空间（≈0）分给权重子 View，
-     * 于是键盘量成 0 高 —— 窗口弹出来了但用户只看到一条细线，感知就是「键盘弹不出来」。
-     * v0.9.81 的 SafeInputView 与 v0.9.82 的 NativeInputView 都栽在这里，所以这里加一道
-     * 运行期守门：高度为 0/不可见/异常占满整屏时，记录现场并自动换纯原生安全键盘。
-     */
-    @Volatile private var healthCheckGeneration: Long = 0L
-
-    /** 使尚未触发的首帧健康检查失效（切设置/隐藏窗口/切换视图） */
-    private fun cancelHealthCheck() { healthCheckGeneration++ }
-
-    private fun verifyInputViewShown(
-        view: View,
-        attempt: Int = 0,
-        gen: Long = healthCheckGeneration,
-        tallHealAttempts: Int = 0,
-    ) {
-        view.postDelayed({
-            if (destroyed || gen != healthCheckGeneration) return@postDelayed
-            val current: View? = inputView
-            if (current !== view) return@postDelayed
-            // 还没挂到窗口（系统延迟显示）时最多重试 2 次，不记录异常、不切换
-            if (!view.isAttachedToWindow) {
-                if (attempt < 2) verifyInputViewShown(view, attempt + 1, gen)
-                return@postDelayed
-            }
-            // 过渡态/不见：直接放行或最多重试，绝不因 isShown=false 判失败
-            val winVisible = view.windowVisibility == View.VISIBLE
-            if (!view.isShown || !winVisible) {
-                if (attempt < 2) verifyInputViewShown(view, attempt + 1, gen)
-                return@postDelayed
-            }
-            val w = view.width
-            val h = view.height
-            val screenH = resources.displayMetrics.heightPixels
-            val tooTall = InputViewHealthPolicy.isTooTall(h, screenH)
-            val shouldFallback = InputViewHealthPolicy.shouldFallback(w, h, view.isShown, screenH, winVisible)
-            CrashJournal.markStage(applicationContext, "inputview.firstFrame ${w}x$h shown=${view.isShown} tooTall=$tooTall fallback=$shouldFallback fullscreen=$isFullscreenMode")
-            // 高度异常先纠正窗口高度（全屏/横屏时系统可能把 IME 窗口设成 MATCH_PARENT），
-            // 等一帧重新测量后再判断，避免直接切到同样会被拉高的安全键盘。
-            if (tooTall && tallHealAttempts < 1 && view !is SafeInputView) {
-                enforceBottomWrapWindow("inputview.firstFrame.tooTall")
-                view.requestLayout()
-                view.postDelayed({
-                    if (destroyed || gen != healthCheckGeneration) return@postDelayed
-                    verifyInputViewShown(view, 0, gen, tallHealAttempts + 1)
-                }, 120L)
-                return@postDelayed
-            }
-            if (!shouldFallback) return@postDelayed
-            // 记录/切换前再次确认仍处于当前输入态、仍是当前视图、窗口可见
-            if (destroyed || gen != healthCheckGeneration || inputView !== view || !view.isShown || view.windowVisibility != View.VISIBLE) return@postDelayed
-            if (!InputViewHealthPolicy.canRecordFailure(w, h, view.isShown, winVisible)) return@postDelayed
-            CrashJournal.record(
-                applicationContext,
-                IllegalStateException(
-                    "输入视图尺寸异常 ${w}x$h shown=${view.isShown} tooTall=$tooTall " +
-                        "screenH=$screenH fullscreen=$isFullscreenMode winH=${window?.window?.attributes?.height}"
-                ),
-                "inputview.firstFrame"
-            )
-            if (view is SafeInputView) {
-                diagToastFailure("键盘高度异常 ${h}px，已尽力兜底")
-                return@postDelayed
-            }
-            diagToastFailure("键盘高度异常 ${h}px，已切换安全键盘")
-            try {
-                val safe = buildSafeInputView()
-                inputView = safe
-                appearanceController.setContainer(safe)
-                setInputView(safe)
-                appearanceController.applyAppearance()
-                safe.requestApplyInsets()
-            } catch (t: Throwable) {
-                CrashJournal.record(applicationContext, t, "fallback.toSafeInputView")
-            }
-        }, 700L)
-    }
+    /** 系统请求输入视图时创建键盘表面（原生自绘，首帧异常自动兜底）：实现见 ImeInputViewController */
+    override fun onCreateInputView(): View = inputViewController.onCreateInputView()
 
     /** 把 ImeService 的按键/候选/工具栏回调统一接到任意输入视图上（原生与兜底键盘共用）。 */
     private fun wireInputView(input: ImeInputView) {
@@ -1260,55 +926,6 @@ class ImeService : InputMethodService() {
         } catch (t: Throwable) {
             CrashJournal.record(applicationContext, t, note)
         }
-    }
-
-    /** 纯原生安全键盘：不依赖 Compose、不依赖自绘 Canvas，最后一道兜底。 */
-    private fun buildSafeInputView(): SafeInputView = SafeInputView(this).also { wireInputView(it) }
-
-    /** onCreateInputView 兜底：即使输入视图初始化抛出异常，也让系统仍能弹出一个可读的错误面板并进入设置页。 */
-    private fun buildFallbackInputView(t: Throwable): View {
-        val box = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(48, 72, 48, 72)
-            setBackgroundColor(0xFF101010.toInt())
-        }
-        val tv = android.widget.TextView(this).apply {
-            // 面向普通用户只展示友好提示 + 异常类型；完整脱敏栈写入本机诊断，不直接暴露 message/堆栈。
-            text = getString(R.string.fallback_init_error, t.javaClass.simpleName)
-            setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextIsSelectable(true)
-        }
-        box.addView(tv)
-        val btn = android.widget.Button(this).apply {
-            text = "打开米兰键盘设置 / 查看日志"
-            setOnClickListener { openSettings() }
-        }
-        box.addView(btn)
-        return box
-    }
-
-    private fun createInputViewInternal(): View {
-        logv { "onCreateInputView" }
-        // 输入视图可能因主题/配置变化重建：丢弃旧面板引用与旧 decor 监听，避免新面板挂到已脱离的旧容器
-        clipboardController.resetPanel()
-        clearAuxState()
-        clearInlineSuggestions()
-        appearanceController.resetDecorBindings()
-
-        // 键盘表面固定为原生自绘 NativeInputView（Canvas，不依赖 Compose / View 树生命周期宿主）；
-        // 首帧尺寸异常时上面的回调会兜底切换到纯原生 SafeInputView。
-        // v0.9.84 起已整条移除实验性 ComposeInputView 路径与 androidx.compose 依赖。
-        val input: ImeInputView = NativeInputView(this)
-        wireInputView(input)
-        input.setBackdropBlur(GlassSettingsPolicy.blurRadiusPx(Prefs.blurPx(this)))
-        inputView = input
-        appearanceController.bindInputView(input)
-        scheduleActionState()
-        if (input is NativeInputView) CrashJournal.markStage(applicationContext, "nativeInputView.created")
-        // 首帧之后再建立引擎会话（500ms 兜底）
-        scheduleEngineStart(input)
-        return input
     }
 
     /** 系统深浅色切换时实时刷新（键盘正在显示也能立即换肤） */
@@ -1344,12 +961,11 @@ class ImeService : InputMethodService() {
     override fun onWindowHidden() {
         inputViewVisible = false
         unregisterClipboardListener()
-        cancelHealthCheck()
+        inputViewController.cancelHealthCheck()
         detachFrameMetrics()
         GlassPerfBridge.reset()
         appearanceController.cancelGlassSync()
-        mainHandler.removeCallbacks(autoCapsRunnable)
-        mainHandler.removeCallbacks(actionStateRunnable)
+        inputSessionController.cancelPendingChecks()
         inputView?.setWindowVisible(false)
         inputView?.cancelPendingInput()
         // 键盘隐藏说明用户已离开当前输入态：丢弃尚未回放的冷启动按键，避免下次弹出时突然插入旧字符
@@ -1512,53 +1128,9 @@ class ImeService : InputMethodService() {
 
     private fun unregisterClipboardListener() = clipboardController.unregisterListener()
 
-    /** 剪贴板上屏：若正在组字先作废旧快照并复位引擎，再把文本提交到当前输入框。 */
-    private fun commitClipboardText(text: String) {
-        if (currentInputConnection == null) return
-        if (NativeBridge.isLoaded && composingNow) {
-            invalidateEngineSnapshots()
-            enginePost { try { NativeBridge.reset() } catch (_: Throwable) {} }
-            composingNow = false
-            refreshCandidateBar()
-        }
-        commitText(text)
-        logv { "剪贴板上屏 chars=${text.length}" }
-    }
-
-    /** 仅隐藏按钮可进入：时间窗抑制 + 隐藏窗口 + InputConnection.closeConnection() 断开编辑器取消焦点。 */
-    private fun hideKeyboard() {
-        cancelHealthCheck()
-        HidePolicy.onUserHide()
-        guarded("hideKeyboard") {
-            if (clipboardController.isOpen) closeClipboard()
-                val ic = currentInputConnection
-            try { ic?.finishComposingText() } catch (_: Throwable) { }
-            requestHideSelf(0)
-            try {
-                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-                imm?.hideSoftInputFromWindow(window?.window?.decorView?.windowToken, 0)
-            } catch (t: Throwable) { Log.w(TAG, "hideSoftInput 失败", t) }
-            try { ic?.closeConnection() } catch (t: Throwable) { Log.w(TAG, "closeConnection 失败", t) }
-        }
-    }
-
-    /** 打开极简关于页：输入法是 Service，必须带 NEW_TASK 才能启动 Activity */
-    private fun openSettings() {
-        cancelHealthCheck()
-        HidePolicy.onUserInteraction()
-        try {
-            CrashJournal.markStage(applicationContext, "ImeService.openSettings")
-            Log.d(TAG, "openSettings: startActivity SettingsActivity")
-            startActivity(
-                Intent(this, SettingsActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (e: Throwable) {
-            Log.w(TAG, "打开关于页失败", e)
-            CrashJournal.record(applicationContext, e, "openSettings")
-            try { Toast.makeText(this, "打开设置失败：" + e.javaClass.simpleName, Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
-        }
-    }
+    private fun commitClipboardText(text: String) = lifecycleController.commitClipboardText(text)
+    private fun hideKeyboard() = lifecycleController.hideKeyboard()
+    private fun openSettings() = lifecycleController.openSettings()
 
     /**
      * 在引擎线程采集 native 统计（只含计数器，不含输入内容），写入进程内快照供设置页诊断 ZIP 使用。
@@ -1573,120 +1145,16 @@ class ImeService : InputMethodService() {
         }
     }
 
-    /** 键盘收起停止展示代际与未执行的长句回填；系统内存吃紧/退后台时释放 native 纯查询缓存。 */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (TrimMemoryPolicy.isHidden(level)) {
-            clearPresentation()
-        }
-        if (TrimMemoryPolicy.shouldTrimNativeCaches(level) && engineReady && !destroyed && !engineWorker.isShutdown) {
-            try {
-                engineWorker.execute {
-                    if (!destroyed && NativeBridge.isLoaded) {
-                        try {
-                            NativeBridge.trimMemory()
-                            refreshNativeDiagnostics()
-                        } catch (t: Throwable) {
-                            Log.w(TAG, "释放 native 查询缓存失败", t)
-                        }
-                    }
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "提交 native 缓存回收失败", t)
-            }
-        }
+        lifecycleController.onTrimMemory(level)
     }
 
     enum class LearningResetDispatch { ACCEPTED, SERVICE_NOT_READY, NO_SERVICE }
 
-    /**
-     * 在拥有 native Session 的引擎线程执行重置：Rust 会先释放当前会话/共享租约，再取独占维护租约清空学习库并重建会话。
-     * 设置页绝不能在自己的主线程直接调用 NativeBridge.init/resetLearning，否则会创建第二个 Engine 并因租约互斥失败。
-     */
-    private fun queueLearningReset(onResult: (Boolean) -> Unit): Boolean {
-        if (destroyed || !engineReady || !NativeBridge.isLoaded || engineWorker.isShutdown) return false
-        return try {
-            engineWorker.execute {
-                val ok = try {
-                    NativeBridge.resetLearning()
-                } catch (t: Throwable) {
-                    Log.w(TAG, "重置学习数据失败", t)
-                    false
-                }
-                mainHandler.post {
-                    if (ok && !destroyed) {
-                        composingNow = false
-                        currentPreedit = ""
-                        correctionController.resetLocal()
-                        clearPresentation()
-                        refreshCandidateBar()
-                    }
-                    onResult(ok)
-                }
-            }
-            true
-        } catch (t: Throwable) {
-            Log.w(TAG, "提交重置学习任务失败", t)
-            false
-        }
-    }
-
-    /**
-     * 设置页递增 hidden_words_ver（兼容旧键名，仅作重置代次版本号）后通知服务：
-     * 本地联想词对与已上屏记忆立即失效并重新同步给引擎，避免重置后仍从内存/旧缓存里冒出旧候选。
-     */
-    private fun applyExternalLearningReset() {
-        if (destroyed) return
-        try { if (localPredictorInitialized) localPredictor.reload() } catch (t: Throwable) { Log.w(TAG, "重载本地预测失败", t) }
-        try { if (typedHistoryInitialized) typedHistoryStore.reload() } catch (t: Throwable) { Log.w(TAG, "重载已上屏记忆失败", t) }
-        lastCommittedToken = ""
-        contextHistory.setLength(0)
-        syncTypedHistoryToEngine()
-        syncContextPredictionsToEngine()
-        refreshCandidateBar()
-    }
-
     override fun onDestroy() {
         destroyed = true
-        if (activeInstance === this) activeInstance = null
-        if (localPredictorInitialized) localPredictor.flush()
-        if (typedHistoryInitialized) typedHistoryStore.flush()
-        unregisterClipboardListener()
-        appearanceController.dispose()
-        detachFrameMetrics()
-        clipboardController.resetPanel()
-        inputView = null
-        clearPresentation()
-        mainHandler.removeCallbacksAndMessages(null)
-        correctionWorker.shutdownNow()
-        correctionController.clearCache()
-        initWorker.shutdownNow()
-        try {
-            // 给后台 prepare/预热一个短等待窗口，尽量避免 native shutdown 与后台任务竞态
-            correctionWorker.awaitTermination(100, TimeUnit.MILLISECONDS)
-            initWorker.awaitTermination(300, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-        }
-        if (NativeBridge.isLoaded) {
-            // 丢弃会话（写下学习）并停掉引擎后台写线程；必须在专用引擎线程上执行，用有界 latch 而非主线程 FutureTask.get
-            val done = java.util.concurrent.CountDownLatch(1)
-            try {
-                if (!engineWorker.isShutdown) {
-                    engineWorker.execute {
-                        try {
-                            refreshNativeDiagnostics()
-                            NativeBridge.shutdown()
-                        } catch (t: Throwable) { Log.w(TAG, "关闭引擎失败", t) }
-                        finally { done.countDown() }
-                    }
-                    engineWorker.shutdown()
-                    done.await(400, TimeUnit.MILLISECONDS)
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "关闭引擎失败", t)
-            }
-        }
-        engineWorker.shutdownNow()
+        lifecycleController.onDestroy()
         super.onDestroy()
         logv { "onDestroy" }
     }
@@ -1704,13 +1172,13 @@ class ImeService : InputMethodService() {
          */
         fun requestLearningReset(onResult: (Boolean) -> Unit): LearningResetDispatch {
             val svc = activeInstance ?: return LearningResetDispatch.NO_SERVICE
-            return if (svc.queueLearningReset(onResult)) LearningResetDispatch.ACCEPTED
+            return if (svc.lifecycleController.queueLearningReset(onResult)) LearningResetDispatch.ACCEPTED
             else LearningResetDispatch.SERVICE_NOT_READY
         }
 
         /** 设置页清掉隐藏词并递增版本后调用，让服务内存缓存与 native 侧同步失效。 */
         fun notifyLearningReset() {
-            activeInstance?.applyExternalLearningReset()
+            activeInstance?.lifecycleController?.applyExternalLearningReset()
         }
 
         /** 不透明面板底色 */

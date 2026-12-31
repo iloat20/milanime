@@ -260,54 +260,65 @@ struct ApkAssetBacking {
     len: u64,
 }
 
-static APK_ASSETS: std::sync::OnceLock<std::collections::HashMap<String, ApkAssetBacking>> =
-    std::sync::OnceLock::new();
+static APK_ASSETS: std::sync::RwLock<Option<std::collections::HashMap<String, ApkAssetBacking>>> =
+    std::sync::RwLock::new(None);
 
-/// 读取宿主写入的 `<dict_dir>/apk_assets.tsv`（`name\tapk\toffset\tlength`），进程内只登记一次。
-/// 文件缺失、格式错误或条目越界时静默忽略，读者退回普通文件路径。
+/// 读取宿主写入的 `<dict_dir>/apk_assets.tsv`（`name\tapk\toffset\tlength`）。
+/// v0.9.266：改为可重复登记（带替换语义），支持测试/运行时切换词库目录/未来热更新，
+/// 不再被进程内第一个目录永久钉死；损坏或缺失的文件登记为空表，读者退回普通文件路径。
 pub fn register_apk_asset_map(manifest: &Path) {
-    let _ = APK_ASSETS.get_or_init(|| {
-        let mut table = std::collections::HashMap::new();
-        let Ok(text) = std::fs::read_to_string(manifest) else {
-            return table;
-        };
-        for line in text.lines() {
-            let mut fields = line.split('\t');
-            let (Some(name), Some(apk), Some(offset), Some(len)) =
-                (fields.next(), fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            let (Ok(offset), Ok(len)) = (offset.parse::<u64>(), len.parse::<u64>()) else {
-                continue;
-            };
-            if name.is_empty()
-                || name.contains('/')
-                || name.contains('\\')
-                || name == "."
-                || name == ".."
-                || len == 0
-            {
-                continue;
+    let mut table = std::collections::HashMap::new();
+    let metadata = std::fs::symlink_metadata(manifest).ok();
+    let readable = metadata.as_ref().is_some_and(|m| m.file_type().is_file() && m.len() <= 64 * 1024);
+    if readable {
+        if let Ok(text) = std::fs::read_to_string(manifest) {
+            for line in text.lines() {
+                let fields: Vec<&str> = line.split('\t').collect();
+                if fields.len() != 4 {
+                    continue;
+                }
+                let (name, apk, offset, len) = (fields[0], fields[1], fields[2], fields[3]);
+                let (Ok(offset), Ok(len)) = (offset.parse::<u64>(), len.parse::<u64>()) else {
+                    continue;
+                };
+                if name.is_empty()
+                    || name.contains('/')
+                    || name.contains('\\')
+                    || name == "."
+                    || name == ".."
+                    || len == 0
+                    || apk.is_empty()
+                {
+                    continue;
+                }
+                let apk = PathBuf::from(apk);
+                if !apk.is_absolute() {
+                    continue;
+                }
+                let Ok(apk_meta) = std::fs::symlink_metadata(&apk) else {
+                    continue;
+                };
+                if !apk_meta.file_type().is_file()
+                    || offset.checked_add(len).is_none_or(|end| end > apk_meta.len())
+                {
+                    continue;
+                }
+                table.insert(name.to_owned(), ApkAssetBacking { apk, offset, len });
             }
-            let apk = PathBuf::from(apk);
-            let Ok(metadata) = std::fs::metadata(&apk) else {
-                continue;
-            };
-            if !metadata.is_file() || offset.checked_add(len).is_none_or(|end| end > metadata.len()) {
-                continue;
-            }
-            table.insert(name.to_owned(), ApkAssetBacking { apk, offset, len });
         }
-        table
-    });
+    }
+    if let Ok(mut slot) = APK_ASSETS.write() {
+        *slot = Some(table);
+    }
 }
 
 /// 该资源名是否由 APK 资产直接映射提供（不需要在代次目录里复制副本）。
 pub fn apk_asset_backed(name: &str) -> bool {
     APK_ASSETS
-        .get()
-        .is_some_and(|table| table.contains_key(name))
+        .read()
+        .ok()
+        .and_then(|slot| slot.as_ref().map(|table| table.contains_key(name)))
+        .unwrap_or(false)
 }
 
 /// 只读映射：路径上有普通文件时映射整文件（沿用 `open_file_no_follow`，拒绝符号链接、
@@ -326,7 +337,10 @@ pub fn map_asset_or_file(path: &Path) -> Option<memmap2::Mmap> {
         return unsafe { memmap2::MmapOptions::new().map(&file).ok() };
     }
     let name = path.file_name()?.to_str()?;
-    let asset = APK_ASSETS.get()?.get(name)?;
+    let asset = {
+        let slot = APK_ASSETS.read().ok()?;
+        slot.as_ref()?.get(name)?.clone()
+    };
     let file = File::open(&asset.apk).ok()?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file()

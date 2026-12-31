@@ -72,11 +72,19 @@ object DictInstaller {
      * v0.9.265（P1-3）：除可写 SQLite 主库与清单外，其余大资产都设为 APK 未压缩资源，
      * 由 Rust 按 openFd 的 (offset, length) 直接 mmap APK 切片，不再解压到 filesDir/dict。
      */
+    private val APK_DIRECT_NAMES: Set<String> = setOf(
+        PINYIN_INDEX_FILE,
+        "msime-bigram.bin",
+        "msime-trigram.bin",
+        "qwen14b-zh-hans.gram",
+        "sentence-model.safetensors",
+        DictManifestData.RERANK_FINGERPRINT.name,
+    )
     internal val APK_BACKED_FINGERPRINTS: List<AssetFingerprint> =
-        (RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT).filter { it.name != MAIN_DICTIONARY_FILE }
+        (RUNTIME_FINGERPRINTS + RERANK_FINGERPRINT).filter { it.name in APK_DIRECT_NAMES }
     internal val APK_BACKED_NAMES: List<String> = APK_BACKED_FINGERPRINTS.map { it.name }
     private val FILE_BACKED_FINGERPRINTS: List<AssetFingerprint> =
-        (RUNTIME_FINGERPRINTS + MANIFEST_FINGERPRINT).filter { it.name == MAIN_DICTIONARY_FILE || it.name == MANIFEST_FINGERPRINT.name }
+        (RUNTIME_FINGERPRINTS + MANIFEST_FINGERPRINT).filter { it.name !in APK_DIRECT_NAMES }
 
     /** 词典安装目标目录：filesDir/dict */
     fun targetDir(context: Context): File = File(context.filesDir, ASSET_DIR)
@@ -181,6 +189,11 @@ object DictInstaller {
     private fun verifyApkMap(context: Context, dir: File): Boolean {
         val map = File(dir, APK_MAP_NAME)
         if (!map.isFile) return false
+        try {
+            if (Files.isSymbolicLink(map.toPath())) return false
+        } catch (_: Throwable) {
+            return false
+        }
         val entries = try {
             map.readLines().filter { it.isNotBlank() }.associate { line ->
                 val parts = line.split('\t')
@@ -194,10 +207,14 @@ object DictInstaller {
             return false
         }
         if (entries.size != APK_BACKED_FINGERPRINTS.size) return false
-        val apk = File(context.applicationInfo.sourceDir).absolutePath
+        val apkFile = File(context.applicationInfo.sourceDir)
+        val apk = apkFile.absolutePath
+        if (!apkFile.isFile || !apkFile.canRead()) return false
+        val apkLength = apkFile.length()
         for (fp in APK_BACKED_FINGERPRINTS) {
             val (path, offset, length) = entries[fp.name] ?: return false
             if (path != apk || offset < 0 || length != fp.bytes) return false
+            if (offset > Long.MAX_VALUE - length || offset + length > apkLength) return false
             if (assetLength(context.assets, fp.name) != fp.bytes) return false
         }
         return true

@@ -49,8 +49,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 306
-        versionName = "0.9.265"
+        versionCode = 307
+        versionName = "0.9.266"
 
         // v0.9.255 起多 ABI：arm64-v8a（真机主目标）/ armeabi-v7a（32 位旧设备）/ x86_64（模拟器）
         // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；
@@ -97,9 +97,10 @@ android {
     androidResources {
         // 只保留中文与英文，防止第三方库带入多余语言的翻译资源
         localeFilters.addAll(listOf("zh", "en"))
-        // v0.9.265（P1-3）：词典/模型的只读大资产保持 APK 内未压缩，Rust 用 openFd 偏移直接 mmap，
-        // 不再首次启动时整份解压到 filesDir/dict（SQLite 主库仍单独落盘供可写工作副本）。
-        noCompress += listOf("qj", "bin", "gram", "safetensors")
+        // v0.9.266（P1-3/P2 体积）：仅把最常访问的大资产保持 APK 内未压缩供 Rust 直接 mmap；
+        // nextword/contextlm 体积大且压缩收益高，改为首次落盘（约 12 MB，仍远小于旧版 60 MB），
+        // 用精确文件名而非 `.bin` 整个扩展名，避免 bigram/trigram/rerank 也被误压缩。
+        noCompress += listOf("qj", "gram", "safetensors", "msime-bigram.bin", "msime-trigram.bin", "msime-rerank.bin")
     }
 
     packaging {
