@@ -64,12 +64,6 @@ class ImeService : InputMethodService() {
     private val initWorker = EngineExecutor.newModelExecutor("milanime-init")
     /** 单线程后台执行器：拼音纠错模型预计算（有界队列，调用方按在途上限限流） */
     private val correctionWorker = EngineExecutor.newModelExecutor("milanime-correct")
-    /**
-     * msime-engine 的 Session 是线程亲和的（thread_local + !Send），因此所有 NativeBridge 引擎调用
-     * 统一串行到这个独立线程执行。队列固定容量 512：满时立即拒绝并累计 rejectedCount()，绝不丢弃已入队按键/选词任务，
-     * 也绝不降级到调用线程执行（否则破坏 native 会话线程归属）。
-     */
-    private val engineWorker: java.util.concurrent.ThreadPoolExecutor = EngineExecutor.newEngineExecutor()
     /** 端侧性能基线（内存环形缓冲，不落盘、不记录输入内容） */
     private val performanceMetrics = PerformanceMetrics()
     private var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
@@ -79,10 +73,6 @@ class ImeService : InputMethodService() {
     /** 防止服务销毁后回主线程继续 init */
     @Volatile
     private var destroyed = false
-
-    /** 引擎是否初始化成功；未就绪时按键直接忽略（不崩溃） */
-    @Volatile
-    private var engineReady = false
 
     /** 候选栏与键盘引用；onCreateInputView 之前为 null */
     private var inputView: ImeInputView? = null
@@ -324,6 +314,47 @@ class ImeService : InputMethodService() {
         get() = presentationController.localWordsByDisplay
         set(value) { presentationController.localWordsByDisplay = value }
 
+    /** 引擎生命周期与执行器子系统（启动单飞/初始化/冷启动按键暂存/学习库维护）：实现见 ImeEngineController */
+    private val engineController: ImeEngineController by lazy {
+        ImeEngineController(object : ImeEngineController.Host {
+            override val context: Context get() = applicationContext
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val privateInput: Boolean get() = this@ImeService.privateInput
+            override val initWorker: java.util.concurrent.ThreadPoolExecutor get() = this@ImeService.initWorker
+            override fun learningAllowed(): Boolean = this@ImeService.learningAllowed()
+            override fun prefsSnapshot(): ImeEngineController.InitPrefs = ImeEngineController.InitPrefs(
+                learning = learningAllowed(),
+                neuralRerank = Prefs.neuralRerankEnabled(this@ImeService),
+                fuzzy = Prefs.fuzzyPinyinEnabled(this@ImeService),
+                autocorrect = Prefs.autocorrectEnabled(this@ImeService),
+            )
+            override fun onEngineInitSucceeded(prefs: ImeEngineController.InitPrefs) {
+                learningOn = prefs.learning
+                neuralRerankOn = prefs.neuralRerank
+                fuzzyOn = prefs.fuzzy
+                autocorrectOn = prefs.autocorrect
+                cachedAutocorrect = prefs.autocorrect
+                applyLearningMode()
+                applyFuzzyMode()
+                syncContextPredictionsToEngine()
+                syncTypedHistoryToEngine()
+                refreshCandidateBar()
+                updateAutoCaps()
+            }
+            override fun warmAuxiliaryDecoders() { this@ImeService.warmAuxiliaryDecoders() }
+            override fun refreshNativeDiagnostics() { this@ImeService.refreshNativeDiagnostics() }
+            override fun markStage(stage: String) { CrashJournal.markStage(applicationContext, stage) }
+            override fun dispatchKey(key: String) { this@ImeService.onKey(key) }
+            override fun mainPost(block: () -> Unit) { mainHandler.post(block) }
+            override fun mainPostTask(task: Runnable, delayMs: Long) { mainHandler.postDelayed(task, delayMs) }
+            override fun removeMainCallbacks(runnable: Runnable) { mainHandler.removeCallbacks(runnable) }
+            override fun logv(msg: () -> String) { this@ImeService.logv(msg) }
+        })
+    }
+    private val engineReady: Boolean get() = engineController.engineReady
+    private val engineStarting: Boolean get() = engineController.engineStarting
+    private val engineWorker: java.util.concurrent.ThreadPoolExecutor get() = engineController.engineWorker
+
     private var actionCommitPending = false
     /** 动作代次：切换输入框/新动作时递增，使过期的延迟 performEditorAction 自动失效 */
     private var pendingActionToken = 0
@@ -353,119 +384,12 @@ class ImeService : InputMethodService() {
         // 避免键盘弹出首帧被 Session::new 或首次词典解压阻塞。
     }
 
-    /** 引擎启动状态：单飞控制，避免首帧回调与 500ms 兜底重复建会话 */
-    private var engineStarting = false
-    private var engineEnsurePosted = false
-    /** 冷启动窗口内的按键先入队，引擎就绪后按原顺序回放，避免键盘刚弹出时首字丢失 */
-    private val pendingEngineKeys = ArrayDeque<String>()
-    private val maxPendingEngineKeys = 64
-    /** 冷启动队列满只提示一次，避免静默丢键或连续刷屏 */
-    private var pendingOverflowNotified = false
-    private val engineEnsureRunnable = Runnable { ensureEngineStarted() }
+    /** 首帧后调度引擎启动（500ms 兜底）；实现见 ImeEngineController */
+    private fun scheduleEngineStart(container: View) = engineController.scheduleEngineStart(container)
 
-    /**
-     * 首帧后再建会话：postOnAnimation 让输入法窗口先完成一次布局/绘制并提交首帧，
-     * 再 post 到主线程队列执行 ensureEngineStarted；同时 500ms 兜底，防止首帧回调丢失时引擎永不启动。
-     */
-    private fun scheduleEngineStart(container: View) {
-        if (destroyed || engineReady || engineStarting || engineEnsurePosted) return
-        engineEnsurePosted = true
-        mainHandler.removeCallbacks(engineEnsureRunnable)
-        container.postOnAnimation {
-            if (!destroyed) mainHandler.post(engineEnsureRunnable)
-        }
-        mainHandler.postDelayed(engineEnsureRunnable, ENGINE_START_FALLBACK_MS)
-    }
+    private fun <T> enginePostResult(onMain: (Result<T>) -> Unit, block: () -> T) = engineController.enginePostResult(onMain, block)
 
-    /**
-     * 启动引擎（主线程调用）：
-     * 1. 词典安装/版本校验与原生运行目录准备（代次复制、日志回放、索引）全部放到 initWorker，
-     *    避免首次启用时 64 MB 级文件 IO 落在主线程；
-     * 2. 准备完成后回主线程做轻量 Session::new 并刷新候选栏。
-     */
-    private fun ensureEngineStarted() {
-        engineEnsurePosted = false
-        mainHandler.removeCallbacks(engineEnsureRunnable)
-        if (destroyed || engineReady || engineStarting) return
-        if (!NativeBridge.isLoaded) {
-            Log.w(TAG, "native 未加载，无法初始化引擎")
-            return
-        }
-        engineStarting = true
-        val start = SystemClock.elapsedRealtime()
-        initWorker.execute {
-            val t0 = SystemClock.elapsedRealtime()
-            var installed = DictInstaller.isInstalledFast(applicationContext)
-            if (!installed) {
-                installed = DictInstaller.install(applicationContext)
-                logv { "词典解压 ok=$installed 用时 ${SystemClock.elapsedRealtime() - t0} ms" }
-            }
-            if (!installed) {
-                mainHandler.post {
-                    engineStarting = false
-                    Log.e(TAG, "词典安装失败，引擎未初始化")
-                }
-                return@execute
-            }
-            if (destroyed) return@execute
-            // 旧安装目录可能缺 msime-rerank.bin 或长度不符：只补这一 36 KB 小文件，不触发大词典重装
-            DictInstaller.ensureRerankModel(applicationContext)
-            val dictDir = DictInstaller.targetDir(applicationContext).absolutePath
-            val prepared = try {
-                NativeBridge.prepare(dictDir)
-            } catch (t: Throwable) {
-                Log.w(TAG, "后台准备运行目录失败", t); false
-            }
-            if (prepared) {
-                // 代次里只读索引/模型与 filesDir/dict 原始资产内容一致：改硬链接，省掉 45.4MB 重复副本
-                try {
-                    val linked = GenerationLinker.linkImmutableCopies(filesDir)
-                    if (linked > 0) logv { "词库代次只读副本已去重: $linked 个硬链接" }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "词库代次硬链接去重失败（保留原副本）", t)
-                }
-            }
-            logv { "后台准备运行目录 ok=$prepared 用时 ${SystemClock.elapsedRealtime() - t0} ms" }
-            mainHandler.post {
-                if (destroyed) return@post
-                doInit(t0)
-            }
-        }
-    }
-
-    /**
-     * 在专用引擎线程按 FIFO 执行并异步回主线程提交结果；主线程永不 FutureTask.get()。
-     * 状态变更命令（按键/选词/重置/标点收拢/模式切换）全部走同一单线程队列，严格按接收顺序执行。
-     */
-    private fun <T> enginePostResult(onMain: (Result<T>) -> Unit, block: () -> T) {
-        try {
-            engineWorker.execute {
-                val result = try { Result.success(block()) } catch (t: Throwable) { Result.failure(t) }
-                mainHandler.post {
-                    if (destroyed) return@post
-                    onMain(result)
-                }
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "提交引擎结果任务失败", t)
-            if (!destroyed) onMain(Result.failure(t))
-        }
-    }
-
-    /** 投递到专用引擎线程执行，不阻塞调用线程；同一线程保证 native thread_local 会话归属 */
-    private fun enginePost(block: () -> Unit) {
-        try {
-            engineWorker.execute {
-                try {
-                    block()
-                } catch (t: Throwable) {
-                    Log.w(TAG, "引擎线程任务失败", t)
-                }
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "提交引擎线程任务失败", t)
-        }
-    }
+    private fun enginePost(block: () -> Unit) = engineController.enginePost(block)
 
     /** 仅作废尚未回主线程的旧 UI 快照展示；实现见 ImePresentationController */
     private fun invalidateEngineSnapshots() = presentationController.invalidateSnapshots()
@@ -511,71 +435,6 @@ class ImeService : InputMethodService() {
         }
     }
 
-    /** 每个输入法进程只检查一次学习库容量，避免每次隐藏都打开 SQLite */
-    private var learningPruneChecked = false
-
-    /**
-     * 异步初始化引擎：NativeBridge.init 可能耗时较长，绝不能阻塞主线程等待 FutureTask；
-     * 放到专用引擎线程执行，完成后回主线程切 engineReady 并回放冷启动按键。
-     */
-    private fun doInit(startTime: Long) {
-        val dictDir = DictInstaller.targetDir(this).absolutePath
-        // 建会话前先传学习写入偏好（未 init 时只记偏好）；init 会保留学习读取并静音/恢复写入，不重建会话
-        val wantLearning = learningAllowed()
-        val wantNeural = Prefs.neuralRerankEnabled(this)
-        val wantFuzzy = Prefs.fuzzyPinyinEnabled(this)
-        val wantAutocorrect = Prefs.autocorrectEnabled(this)
-        CrashJournal.markStage(applicationContext, "engine.init.start")
-        try {
-            engineWorker.execute {
-                var ok = false
-                try {
-                    try {
-                        NativeBridge.setLearningEnabled(wantLearning)
-                        NativeBridge.setNeuralRerankEnabled(wantNeural)
-                        NativeBridge.setFuzzyEnabled(wantFuzzy)
-                        NativeBridge.setAutocorrectEnabled(wantAutocorrect)
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "预设引擎开关失败", t)
-                    }
-                    ok = NativeBridge.init(dictDir)
-                    if (ok) refreshNativeDiagnostics()
-                } catch (t: Throwable) {
-                    Log.w(TAG, "引擎初始化失败", t)
-                }
-                val finalOk = ok
-                CrashJournal.markStage(applicationContext, "engine.init.end:$finalOk")
-                mainHandler.post {
-                    if (destroyed) return@post
-                    engineReady = finalOk
-                    engineStarting = false
-                    logv { "native init($dictDir) -> $finalOk 用时 ${SystemClock.elapsedRealtime() - startTime} ms" }
-                    if (finalOk) {
-                        learningOn = wantLearning
-                        neuralRerankOn = wantNeural
-                        fuzzyOn = wantFuzzy
-                        autocorrectOn = wantAutocorrect
-                        cachedAutocorrect = wantAutocorrect
-                        applyLearningMode()
-                        applyFuzzyMode()
-                        syncContextPredictionsToEngine()
-                        syncTypedHistoryToEngine()
-                        refreshCandidateBar()
-                        updateAutoCaps()
-                        drainPendingEngineKeys()
-                        warmAuxiliaryDecoders()
-                    } else {
-                        pendingEngineKeys.clear()
-                    }
-                }
-            }
-        } catch (t: Throwable) {
-            engineStarting = false
-            Log.w(TAG, "提交引擎初始化失败", t)
-            pendingEngineKeys.clear()
-        }
-    }
-
     /**
      * 后台预热轻量辅助组件（本地联想 LocalPredictor 与已上屏记忆 TypedHistoryStore）；
      * ONNX Runtime 会话与旧英文神经校对组件早已移除，TFLite 纠错模型仍按需懒加载。
@@ -601,18 +460,6 @@ class ImeService : InputMethodService() {
             }
         } catch (t: Throwable) {
             Log.w(TAG, "提交预热任务失败", t)
-        }
-    }
-
-    /** 引擎就绪后回放冷启动窗口内暂存的按键 */
-    private fun drainPendingEngineKeys() {
-        if (pendingEngineKeys.isEmpty() || destroyed) return
-        val pending = ArrayList<String>(pendingEngineKeys.size)
-        while (pendingEngineKeys.isNotEmpty()) pending.add(pendingEngineKeys.removeFirst())
-        logv { "回放启动期间按键 ${pending.size} 个" }
-        for (k in pending) {
-            if (destroyed) break
-            onKey(k)
         }
     }
 
@@ -760,8 +607,7 @@ class ImeService : InputMethodService() {
         contextHistory.setLength(0)
         lastCommittedToken = ""
         localWordsByDisplay = null
-        pendingEngineKeys.clear()
-        pendingOverflowNotified = false
+        engineController.clearPendingKeys(resetOverflow = true)
         cancelPredictionRefill()
         cancelPendingAction()
         clearAuxState()
@@ -814,7 +660,7 @@ class ImeService : InputMethodService() {
         selectionEchoTracker.reset()
         composingNow = false
         resetSchemeState()
-        pendingEngineKeys.clear()
+        engineController.clearPendingKeys()
         clearPresentation()
         if (localPredictorInitialized) localPredictor.flush()
         if (typedHistoryInitialized) typedHistoryStore.flush()
@@ -1296,7 +1142,7 @@ class ImeService : InputMethodService() {
         inputView?.setWindowVisible(false)
         inputView?.cancelPendingInput()
         // 键盘隐藏说明用户已离开当前输入态：丢弃尚未回放的冷启动按键，避免下次弹出时突然插入旧字符
-        pendingEngineKeys.clear()
+        engineController.clearPendingKeys()
         // 键盘隐藏只停异步重排任务，保留已加载模型暖缓存（UI_HIDDEN 不是内存压力）
         cancelPredictionRefill()
         clearPresentation()
@@ -1304,35 +1150,7 @@ class ImeService : InputMethodService() {
         if (typedHistoryInitialized) typedHistoryStore.flush()
         clearInlineSuggestions()
         closeClipboard()
-        // 进程内首次隐藏时检查一次学习库容量（20 万条 / 20MB 上限）；超限才清理并重建会话，
-        // 避免重活在按键路径或首次弹出时发生。post 到主线程队列，不阻塞 onWindowHidden 返回。
-        if (!learningPruneChecked) {
-            mainHandler.post {
-                if (destroyed || !engineReady || privateInput || !Prefs.learningEnabled(this)) {
-                    // 条件不满足（如首次隐藏仍停在密码框）时不置位，下次隐藏仍会尝试；避免永久跳过容量清理。
-                    return@post
-                }
-                learningPruneChecked = true
-                enginePost {
-                    try {
-                        val removed = NativeBridge.pruneLearning()
-                        mainHandler.post {
-                            if (removed < 0) {
-                                learningPruneChecked = false
-                                engineReady = false
-                                engineStarting = false
-                                Log.w(TAG, "学习库清理后重建会话失败")
-                            } else if (removed > 0) {
-                                logv { "学习库超限，已清理 $removed 条旧记录并重建会话" }
-                            }
-                        }
-                    } catch (t: Throwable) {
-                        learningPruneChecked = false
-                        Log.w(TAG, "学习库容量维护失败", t)
-                    }
-                }
-            }
-        }
+        engineController.maybePruneLearning()
         appearanceController.onWindowHidden()
         super.onWindowHidden()
     }
@@ -1357,17 +1175,16 @@ class ImeService : InputMethodService() {
             return
         }
         if (!NativeBridge.isLoaded || !engineReady) {
-            if (NativeBridge.isLoaded && pendingEngineKeys.size < maxPendingEngineKeys &&
-                (key == KeyboardUi.KEY_SPACE || key == KeyboardUi.KEY_BACKSPACE || key.length == 1)
-            ) {
-                pendingEngineKeys.addLast(key)
-                logv { "引擎启动中，按键入队 len=${key.length} queue=${pendingEngineKeys.size}" }
+            if (NativeBridge.isLoaded) {
+                when (engineController.queuePendingKey(key)) {
+                    ImeEngineController.KeyQueueResult.QUEUED ->
+                        logv { "引擎启动中，按键入队 len=${key.length} queue=${engineController.pendingCount}" }
+                    ImeEngineController.KeyQueueResult.OVERFLOW ->
+                        diagToastFailure("键盘初始化较慢，暂存按键已满，请稍候再输入")
+                    ImeEngineController.KeyQueueResult.IGNORED -> logv { "引擎未就绪，忽略按键 len=${key.length}" }
+                }
             } else {
                 logv { "引擎未就绪，忽略按键 len=${key.length}" }
-                if (NativeBridge.isLoaded && pendingEngineKeys.size >= maxPendingEngineKeys && !pendingOverflowNotified) {
-                    pendingOverflowNotified = true
-                    diagToastFailure("键盘初始化较慢，暂存按键已满，请稍候再输入")
-                }
             }
             return
         }
@@ -2324,9 +2141,6 @@ class ImeService : InputMethodService() {
         private val COLOR_HAIR_GLASS = 0x33FFFFFF
 
         /** 键盘抬高：在导航栏避让之外，再给底部留出的空隙（dp），等同系统的「键盘抬高」 */
-
-        /** 引擎会话启动兜底等待（ms）：首帧回调异常时也会在建视图后启动 */
-        private const val ENGINE_START_FALLBACK_MS = 500L
 
         /** 26 个小写字母键的编码字符串缓存：按键热路径不再为每个字母新建 String */
         private val LETTER_KEYS = Array(26) { ('a' + it).toString() }
