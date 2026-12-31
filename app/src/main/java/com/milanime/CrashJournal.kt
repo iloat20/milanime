@@ -3,8 +3,6 @@ package com.milanime
 import android.content.Context
 import android.os.Build
 import java.io.File
-import java.io.PrintWriter
-import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,21 +78,54 @@ object CrashJournal {
     fun record(context: Context, error: Throwable, note: String = "caught") {
         try {
             val app = context.applicationContext
-            val sw = StringWriter()
-            PrintWriter(sw).use { pw ->
-                pw.println("time=" + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date()))
-                pw.println("version=" + appVersion(app))
-                pw.println("device=" + Build.MANUFACTURER + " " + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT)
-                pw.println(note)
-                error.printStackTrace(pw)
-            }
-            val text = sw.toString().take(16_000)
+            val sb = StringBuilder()
+            sb.appendLine("time=" + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date()))
+            sb.appendLine("version=" + appVersion(app))
+            sb.appendLine("device=" + Build.MANUFACTURER + " " + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT)
+            sb.appendLine(note)
+            sb.append(sanitizedStackTrace(error))
+            val text = sb.toString().take(16_000)
             try { File(app.filesDir, FILE_NAME).writeText(text) } catch (_: Throwable) {}
             try {
                 val ext = app.getExternalFilesDir(null)
                 if (ext != null) File(ext, FILE_NAME).writeText(text)
             } catch (_: Throwable) {}
         } catch (_: Throwable) {}
+    }
+
+    /**
+     * 异常摘要脱敏：只保留异常类名 + 栈帧的类/方法/文件/行号，绝不写入 [Throwable.message]，
+     * 防止校验异常等消息里夹带的用户输入进入本地诊断文件或导出的 ZIP。
+     */
+    internal fun sanitizedStackTrace(error: Throwable): String = buildString {
+        appendLine("exception=" + error.javaClass.name)
+        error.stackTrace.take(8).forEach { frame ->
+            append("  at ").append(frame.className).append('.').append(frame.methodName)
+            if (frame.fileName != null) append('(').append(frame.fileName).append(':').append(frame.lineNumber).append(')')
+            appendLine()
+        }
+    }
+
+    /** 兼容旧版本已落盘、可能带异常 message 的诊断文本：导出前只保留安全行，异常头只留类名。 */
+    internal fun sanitizeSummaryText(text: String): String {
+        val out = ArrayList<String>()
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            when {
+                line.startsWith("time=") || line.startsWith("version=") ||
+                    line.startsWith("device=") || line.startsWith("thread=") ||
+                    line.startsWith("caught") || line.startsWith("exception=") -> out.add(line)
+                line.startsWith("at ") -> out.add(line)
+                line.contains("Exception") || line.contains("Error") -> {
+                    // 旧格式 "java.lang.IllegalStateException: 敏感消息" → 只保留冒号前的类名。
+                    val name = line.substringBefore(':').substringAfterLast(' ').trim()
+                    if (name.isNotEmpty()) out.add("exception=" + name)
+                }
+            }
+            if (out.size >= 6) break
+        }
+        return if (out.isEmpty()) "启动诊断：暂无异常记录" else out.joinToString("\n")
     }
 
     private fun appVersion(context: Context): String = runCatching {
@@ -109,8 +140,7 @@ object CrashJournal {
             if (!f.isFile || f.length() <= 0L) "启动诊断：暂无异常记录"
             else {
                 val text = f.readText().take(4_000)
-                val lines = text.lineSequence().filter { it.isNotBlank() }.take(6).joinToString("\n")
-                "上次异常记录（仅本机）：\n$lines"
+                "上次异常记录（仅本机）：\n" + sanitizeSummaryText(text)
             }
         } catch (_: Throwable) {
             "启动诊断：暂无异常记录"

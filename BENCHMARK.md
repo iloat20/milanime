@@ -11,6 +11,6 @@
 
 现行性能设计要点：
 
-- 热路径在 Rust 引擎内完成候选生成/排序，JNI 契约只传 `String`/`String[]`/`int`/`boolean`；v0.9.219 起主线程零 JNI（错音提示随快照第 4 槽返回）。
+- 热路径在 Rust 引擎内完成候选生成/排序，JNI 契约只传 `String`/`String[]`/`int`/`boolean`；错音提示随快照第 4 槽返回；主线程只保留带 session 校验的轻量方案状态机 JNI（`schemeKey/schemeReset/schemeCursorMoved/schemeExternalCommit`），解码/学习/词典调用仍全部在专用引擎线程。
 - 重排权重 `msime-rerank.bin`（36,944 B int8 mmap + 前缀 KV 缓存）与 4.5 MiB `sentence-model.safetensors` 在后台线程评分/缓存，按键线程不等待长推理。
-- 词典与索引全部只读 mmap；完整词库为 414,745 条（v2.4.27 仅 bump 版本，不增删词条）。
+- 词典与索引全部只读 mmap；完整词库为 415,126 条（词典版本 2.4.38，v2.4.38 仅增加离线派生索引段 `JPIX/NSIX/HANS`，不增删词条）。

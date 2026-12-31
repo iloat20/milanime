@@ -71,9 +71,9 @@ object NativeBridge {
     external fun pollRescoring(): Int
 
     // ---- v0.9.234 输入方案状态机（全部按键路由/标点/空格状态在 Rust） ----
-    external fun schemeReset()
+    external fun schemeReset(session: Long)
     external fun schemeExternalCommit()
-    external fun schemeCursorMoved()
+    external fun schemeCursorMoved(session: Long)
     external fun schemeKey(
         key: String,
         flags: Int,

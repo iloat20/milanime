@@ -150,10 +150,13 @@ def main() -> int:
     kotlin_text = build_kotlin(version, manifest_text, entries)
 
     if args.check:
+        # 原始字节比对：不允许 read_text() 归一化换行掩盖 Windows CRLF 漂移（JVM 运行时按原始字节校验）。
         errors = []
-        if not MANIFEST_PATH.is_file() or MANIFEST_PATH.read_text(encoding="utf-8") != manifest_text:
+        manifest_expected = manifest_text.encode("utf-8")
+        kotlin_expected = kotlin_text.encode("utf-8")
+        if not MANIFEST_PATH.is_file() or MANIFEST_PATH.read_bytes() != manifest_expected:
             errors.append(f"{MANIFEST_PATH.relative_to(ROOT)} 过期，请运行 python3 tools/generate_dict_manifest.py")
-        if not KOTLIN_PATH.is_file() or KOTLIN_PATH.read_text(encoding="utf-8") != kotlin_text:
+        if not KOTLIN_PATH.is_file() or KOTLIN_PATH.read_bytes() != kotlin_expected:
             errors.append(f"{KOTLIN_PATH.relative_to(ROOT)} 过期，请运行 python3 tools/generate_dict_manifest.py")
         if errors:
             print("\n".join(errors), file=sys.stderr)
@@ -161,8 +164,9 @@ def main() -> int:
         print(f"词典清单与生成代码一致: version={version}, assets={len(entries)} + manifest")
         return 0
 
-    MANIFEST_PATH.write_text(manifest_text, encoding="utf-8")
-    KOTLIN_PATH.write_text(kotlin_text, encoding="utf-8")
+    # 显式写 LF：即使在 Windows 也不让文本模式把 \n 变成 \r\n。
+    MANIFEST_PATH.write_bytes(manifest_text.encode("utf-8"))
+    KOTLIN_PATH.write_bytes(kotlin_text.encode("utf-8"))
     print(f"已生成 {MANIFEST_PATH.relative_to(ROOT)} 与 {KOTLIN_PATH.relative_to(ROOT)}: version={version}, assets={len(entries)} + manifest")
     return 0
 

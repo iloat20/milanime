@@ -49,8 +49,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 293
-        versionName = "0.9.252"
+        versionCode = 294
+        versionName = "0.9.253"
 
         // 第一版只支持 arm64-v8a（AGP 9 新 DSL 中 abiFilters 放在 defaultConfig.ndk 下）
         // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；
@@ -120,7 +120,13 @@ val verifyRustNativeLib = tasks.register<Exec>("verifyRustNativeLib") {
     group = "verification"
     description = "Verify libmilanime.so matches current Rust source fingerprint"
     workingDir = rootProject.projectDir
-    commandLine("bash", "scripts/verify-rust-lib.sh")
+    // Windows 不依赖 bash：使用同口径 Python 校验脚本，避免 WSL stub/安全策略拦截 preBuild。
+    val isWindows = System.getProperty("os.name").lowercase().contains("win")
+    if (isWindows) {
+        commandLine("python3", "scripts/verify-rust-lib.py")
+    } else {
+        commandLine("bash", "scripts/verify-rust-lib.sh")
+    }
 }
 tasks.named("preBuild") {
     dependsOn(verifyRustNativeLib)

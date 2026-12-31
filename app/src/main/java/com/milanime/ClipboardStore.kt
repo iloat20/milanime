@@ -53,14 +53,16 @@ object ClipboardStore {
         return decode(raw)
     }
 
-    fun save(context: Context, items: List<ClipEntry>) {
-        try {
-            Prefs.prefs(context, PREFS).edit()
+    /** 同步落盘并返回是否成功；只有真实写入成功才递增 generation，避免内存副本与磁盘代次错位。 */
+    fun save(context: Context, items: List<ClipEntry>): Boolean {
+        return try {
+            val ok = Prefs.prefs(context, PREFS).edit()
                 .putString(KEY, encode(items))
-                .apply()
-            generation++
+                .commit()
+            if (ok) generation++
+            ok
         } catch (_: Throwable) {
-            // 写盘失败不影响内存副本，下次打开再试
+            false
         }
     }
 

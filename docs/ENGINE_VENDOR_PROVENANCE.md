@@ -44,7 +44,7 @@
 
 ## 外部审查核对项（2026-12-27）
 
-- **JNI 0.22.5**：`rust/src/lib.rs` 的 24 个 `Java_com_milanime_NativeBridge_*` 导出全部使用
+- **JNI 0.22.5**：`rust/src/lib.rs` 的 28 个 `Java_com_milanime_NativeBridge_*` 导出全部使用
   `EnvUnowned<'local>` + `.with_env(...)` + `.resolve::<ThrowRuntimeExAndDefault>()`，
   辅助函数接收 `&mut Env`；不是仅升级 crate 版本号。
 - **NDK 30.0.16248370 + cargo-ndk 4.1.2**：`scripts/build-rust.sh` 从

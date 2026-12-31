@@ -82,6 +82,9 @@ fi
 # 3) 词典发布单一真源：DICT_VERSION ↔ dict_manifest.json ↔ 生成 Kotlin ↔ .qj META ↔ assets/dict
 if python3 tools/check_dict_manifest.py; then ok "词典发布单一真源与 SHA-256 清单"; else bad "词典发布单一真源与 SHA-256 清单"; fi
 
+# 3.1) 文档事实单一真源（版本号/词典版本/过期架构表述/许可口径）
+if python3 tools/check_docs_consistency.py; then ok "文档事实一致性门禁"; else bad "文档事实一致性门禁"; fi
+
 # 3.3) 依赖来源、vendor 引擎基线、JNI 0.22 迁移、NDK API level 与外部词库锁定
 if python3 tools/check_dependency_provenance.py; then ok "依赖来源与外部锁定"; else bad "依赖来源与外部锁定"; fi
 

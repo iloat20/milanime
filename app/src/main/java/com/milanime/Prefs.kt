@@ -38,6 +38,7 @@ object Prefs {
     private const val KEY_EMAIL_SUFFIX = "email_suffix_enabled"
     private const val KEY_ARITHMETIC_RESULT = "arithmetic_result_enabled"
     private const val KEY_QUICK_DELETE = "backspace_quick_delete_enabled"
+    private const val KEY_CLIPBOARD_HISTORY = "clipboard_history_enabled"
     private const val KEY_CORNER_QUOTES = "corner_quotes_enabled"
     private const val KEY_DIAG_TOAST = "diag_toast"
     private const val KEY_DIAG_TOAST_COUNT = "diag_toast_count"
@@ -130,6 +131,14 @@ object Prefs {
 
     fun setPredictionEnabled(ctx: Context, v: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_PREDICTION, v).apply()
+    }
+
+    /** 剪贴板历史采集开关：默认关闭；用户显式开启后才在输入视图可见且非敏感输入框时采集。 */
+    fun clipboardHistoryEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_CLIPBOARD_HISTORY, false)
+
+    fun setClipboardHistoryEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_CLIPBOARD_HISTORY, v).apply()
     }
 
     /** 是否允许本地学习（词频、自动造词、本地联想词对）；默认开，敏感输入框始终临时关闭 */

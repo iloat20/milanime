@@ -38,8 +38,8 @@ class LocalToolsIntegrationTest {
         // v0.9.234：按键方案状态机全部在 Rust，宿主只执行返回命令
         assertTrue(svc.contains("NativeBridge.schemeKey("))
         assertTrue(svc.contains("private fun executeSchemeCommands(commands: Array<String>)"))
-        assertTrue(svc.contains("NativeBridge.schemeReset()"))
-        assertTrue(svc.contains("NativeBridge.schemeCursorMoved()"))
+        assertTrue(svc.contains("NativeBridge.schemeReset(inputSessionToken)"))
+        assertTrue(svc.contains("NativeBridge.schemeCursorMoved(inputSessionToken)"))
         assertFalse(svc.contains("lastSpaceAt"))
         assertFalse(svc.contains("spaceConvertMark"))
         assertFalse(svc.contains("pairedPunctuationStack"))

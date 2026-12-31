@@ -512,15 +512,16 @@ pub extern "system" fn Java_com_milanime_NativeBridge_setRescoringContext<'local
 }
 
 
-/// schemeReset()：输入框切换/语言切换/完成输入时清空输入方案状态机全部状态。
+/// schemeReset(session)：输入框切换/语言切换/完成输入时清空输入方案状态机全部状态并绑定会话。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_schemeReset<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
+    session: jlong,
 ) {
     unowned_env
         .with_env(|_env| -> JniResult<()> {
-            scheme::reset_global();
+            scheme::reset_global(session);
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>();
@@ -540,15 +541,16 @@ pub extern "system" fn Java_com_milanime_NativeBridge_schemeExternalCommit<'loca
         .resolve::<ThrowRuntimeExAndDefault>();
 }
 
-/// schemeCursorMoved()：光标/选区真实移动时清空空格转换/重复标点/成对栈。
+/// schemeCursorMoved(session)：光标/选区真实移动时清空空格转换/重复标点/成对栈（仅当前会话）。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_milanime_NativeBridge_schemeCursorMoved<'local>(
     mut unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
+    session: jlong,
 ) {
     unowned_env
         .with_env(|_env| -> JniResult<()> {
-            scheme::cursor_moved_global();
+            scheme::cursor_moved_global(session);
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>();

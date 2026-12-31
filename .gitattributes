@@ -1,0 +1,26 @@
+# 全仓默认 LF，避免 Windows core.autocrlf=true 改动清单/源码字节导致指纹失配
+* text=auto eol=lf
+
+# 清单与生成 Kotlin/脚本必须按原始字节参与校验
+app/src/main/assets/dict/dict_manifest.json text eol=lf
+app/src/main/java/com/milanime/DictManifestData.kt text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.kt text eol=lf
+*.rs text eol=lf
+
+# 二进制资产不做换行转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.so binary
+*.qj binary
+*.db binary
+*.gz binary
+*.tflite binary
+*.bin binary
+*.safetensors binary
+*.apk binary
+*.keystore binary
+*.jks binary

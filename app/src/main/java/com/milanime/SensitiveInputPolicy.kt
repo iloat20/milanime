@@ -3,7 +3,8 @@ package com.milanime
 /**
  * 敏感输入框判定（纯 Kotlin，JVM 单测可覆盖）。
  * 与 android.text.InputType / android.view.inputmethod.EditorInfo 的常量值保持一致：
- * 命中密码类 variation 或 IME_FLAG_NO_PERSONALIZED_LEARNING 时，禁用学习、联想、上下文与校对。
+ * 命中密码类 variation、任何纯数字输入框（常见短信验证码/金额/号码）或 IME_FLAG_NO_PERSONALIZED_LEARNING 时，
+ * 禁用学习、联想、上下文、校对与剪贴板采集。
  */
 object SensitiveInputPolicy {
     const val IME_FLAG_NO_PERSONALIZED_LEARNING = 0x01000000
@@ -26,7 +27,8 @@ object SensitiveInputPolicy {
                 variation == TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         }
         if (cls == TYPE_CLASS_NUMBER) {
-            return variation == TYPE_NUMBER_VARIATION_PASSWORD
+            // 纯数字输入框（含无 password variation 的短信验证码框）一律按敏感处理，宁可少采集也不落盘凭据。
+            return true
         }
         return false
     }

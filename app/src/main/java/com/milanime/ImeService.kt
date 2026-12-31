@@ -45,8 +45,9 @@ import java.util.concurrent.TimeUnit
  * 初始化流程：
  * 1. 后台 initWorker 校验/解压 assets/dict，并执行 NativeBridge.prepare 准备运行目录；
  * 2. 回到主线程后把 NativeBridge.init 投递到专用 milanime-engine 线程（适配层用 thread_local
- *    保存引擎，所有有状态 native 调用严格串行在该线程，主线程永不直接调用引擎；唯一例外是
- *    v0.9.219 起主线程零 JNI：错音提示随 Rust 快照第 4 槽返回，不再在主线程调用任何 NativeBridge 方法）。
+ *    保存引擎，有状态解码/词典/学习 native 调用严格串行在该线程；错音提示随 Rust 快照第 4 槽返回。
+ *    主线程仅同步调用轻量输入方案状态机 schemeKey/schemeReset/schemeCursorMoved/schemeExternalCommit，
+ *    它们带 inputSessionToken 校验并计入 PerformanceMetrics 的 schemeJni 耗时，不再宣称「主线程零 JNI」）。
  *
  * 按键语义：
  * - 中文模式（默认，全拼 + 常见模糊音）：
@@ -205,6 +206,8 @@ class ImeService : InputMethodService() {
     private var clipGen = -1
     private var clipLoaded = false
     private var clipboardOpen = false
+    /** 输入法视图当前是否可见：隐藏后不采集、不保留剪贴板监听 */
+    private var inputViewVisible = false
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     /** 空闲态本地助手：0 无 / 1 邮箱后缀 / 2 算式结果 */
     private var auxMode = 0
@@ -278,7 +281,7 @@ class ImeService : InputMethodService() {
                 if (clipboardOpen) refreshClipboardPanel()
             }
         }
-        registerClipboardListener()
+        syncClipboardListener()
 
         if (!NativeBridge.isLoaded) Log.w(TAG, "native 未加载，稍后重试")
         // 会话建立推迟到输入视图首帧之后（scheduleEngineStart），onCreate 不再做词典检查/建会话，
@@ -291,6 +294,8 @@ class ImeService : InputMethodService() {
     /** 冷启动窗口内的按键先入队，引擎就绪后按原顺序回放，避免键盘刚弹出时首字丢失 */
     private val pendingEngineKeys = ArrayDeque<String>()
     private val maxPendingEngineKeys = 64
+    /** 冷启动队列满只提示一次，避免静默丢键或连续刷屏 */
+    private var pendingOverflowNotified = false
     private val engineEnsureRunnable = Runnable { ensureEngineStarted() }
 
     /**
@@ -530,8 +535,8 @@ class ImeService : InputMethodService() {
     }
 
     /**
-     * 后台预热英文神经校对组件：ONNX Runtime 会话创建放到 initWorker，
-     * 首次在英文模式按空格时不再临时构造导致掉帧。
+     * 后台预热轻量辅助组件（本地联想 LocalPredictor 与已上屏记忆 TypedHistoryStore）；
+     * ONNX Runtime 会话与旧英文神经校对组件早已移除，TFLite 纠错模型仍按需懒加载。
      */
     private fun warmAuxiliaryDecoders() {
         if (auxWarmed || destroyed) return
@@ -715,6 +720,7 @@ class ImeService : InputMethodService() {
         lastCommittedToken = ""
         localWordsByDisplay = null
         pendingEngineKeys.clear()
+        pendingOverflowNotified = false
         cancelPredictionRefill()
         cancelPendingAction()
         clearAuxState()
@@ -754,6 +760,10 @@ class ImeService : InputMethodService() {
 
     override fun onFinishInput() {
         super.onFinishInput()
+        // 离开输入框：敏感态与可见态必须复位，并注销剪贴板监听，避免把密码框状态带到下一个输入框或后台持续采集
+        inputViewVisible = false
+        privateInput = false
+        unregisterClipboardListener()
         // 离开输入框：丢弃未完成组字、上下文与候选栏，并取消旧会话的联想回填
         cancelPredictionRefill()
         cancelPendingAction()
@@ -866,6 +876,9 @@ class ImeService : InputMethodService() {
             requestHideSelf(0)
             return
         }
+        inputViewVisible = true
+        if (info != null) privateInput = isSensitiveInput(info)
+        syncClipboardListener()
         CrashJournal.markStage(applicationContext, "ImeService.onStartInputView")
         if (engineReady) {
             applyFuzzyMode()
@@ -1163,12 +1176,8 @@ class ImeService : InputMethodService() {
             setBackgroundColor(0xFF101010.toInt())
         }
         val tv = android.widget.TextView(this).apply {
-            text = getString(
-                R.string.fallback_init_error,
-                t.javaClass.simpleName,
-                t.message ?: "",
-                t.stackTrace.take(4).joinToString("\n") { it.toString() },
-            )
+            // 面向普通用户只展示友好提示 + 异常类型；完整脱敏栈写入本机诊断，不直接暴露 message/堆栈。
+            text = getString(R.string.fallback_init_error, t.javaClass.simpleName)
             setTextColor(0xFFFFFFFF.toInt())
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextIsSelectable(true)
@@ -1443,6 +1452,8 @@ class ImeService : InputMethodService() {
 
     override fun onWindowShown() {
         super.onWindowShown()
+        inputViewVisible = true
+        syncClipboardListener()
         // 兜底纠正：窗口刚显示时再确认一次不是 MATCH_PARENT 全屏高度
         enforceBottomWrapWindow("onWindowShown")
         // 每次呼出键盘都重读透明度/模糊并刷新面板（跨进程设置改动即时生效，无需重开键盘）
@@ -1463,6 +1474,8 @@ class ImeService : InputMethodService() {
     }
 
     override fun onWindowHidden() {
+        inputViewVisible = false
+        unregisterClipboardListener()
         cancelHealthCheck()
         detachFrameMetrics()
         GlassPerfBridge.reset()
@@ -1484,14 +1497,18 @@ class ImeService : InputMethodService() {
         // 进程内首次隐藏时检查一次学习库容量（20 万条 / 20MB 上限）；超限才清理并重建会话，
         // 避免重活在按键路径或首次弹出时发生。post 到主线程队列，不阻塞 onWindowHidden 返回。
         if (!learningPruneChecked) {
-            learningPruneChecked = true
             mainHandler.post {
-                if (destroyed || !engineReady || privateInput || !Prefs.learningEnabled(this)) return@post
+                if (destroyed || !engineReady || privateInput || !Prefs.learningEnabled(this)) {
+                    // 条件不满足（如首次隐藏仍停在密码框）时不置位，下次隐藏仍会尝试；避免永久跳过容量清理。
+                    return@post
+                }
+                learningPruneChecked = true
                 enginePost {
                     try {
                         val removed = NativeBridge.pruneLearning()
                         mainHandler.post {
                             if (removed < 0) {
+                                learningPruneChecked = false
                                 engineReady = false
                                 engineStarting = false
                                 Log.w(TAG, "学习库清理后重建会话失败")
@@ -1500,6 +1517,7 @@ class ImeService : InputMethodService() {
                             }
                         }
                     } catch (t: Throwable) {
+                        learningPruneChecked = false
                         Log.w(TAG, "学习库容量维护失败", t)
                     }
                 }
@@ -1605,6 +1623,10 @@ class ImeService : InputMethodService() {
                 logv { "引擎启动中，按键入队 len=${key.length} queue=${pendingEngineKeys.size}" }
             } else {
                 logv { "引擎未就绪，忽略按键 len=${key.length}" }
+                if (NativeBridge.isLoaded && pendingEngineKeys.size >= maxPendingEngineKeys && !pendingOverflowNotified) {
+                    pendingOverflowNotified = true
+                    diagToastFailure("键盘初始化较慢，暂存按键已满，请稍候再输入")
+                }
             }
             return
         }
@@ -1616,14 +1638,16 @@ class ImeService : InputMethodService() {
         val before = if (needContext) readTextBeforeCursor(2)?.toString().orEmpty() else ""
         val after = if (needContext) readTextAfterCursor(1)?.toString().orEmpty() else ""
         val commands = try {
-            NativeBridge.schemeKey(
-                key = key,
-                flags = schemeFlags(),
-                before = before,
-                after = after,
-                nowMs = SystemClock.uptimeMillis(),
-                session = inputSessionToken,
-            )
+            measureSchemeJni {
+                NativeBridge.schemeKey(
+                    key = key,
+                    flags = schemeFlags(),
+                    before = before,
+                    after = after,
+                    nowMs = SystemClock.uptimeMillis(),
+                    session = inputSessionToken,
+                )
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "输入方案状态机失败 key.len=${key.length}", t)
             schemeFallback(key)
@@ -1708,16 +1732,26 @@ class ImeService : InputMethodService() {
         commitText(text, fromScheme = true)
     }
 
-    /** 重置 Rust 输入方案状态机（输入框切换/语言切换/完成输入）。 */
-    private fun resetSchemeState() {
-        if (!NativeBridge.isLoaded) return
-        try { NativeBridge.schemeReset() } catch (t: Throwable) { Log.w(TAG, "schemeReset 失败", t) }
+    /** 主线程同步 scheme JNI 耗时统一计入性能环形缓冲，便于发现主线程 JNI 回归。 */
+    private inline fun <T> measureSchemeJni(block: () -> T): T {
+        val t0 = System.nanoTime()
+        try {
+            return block()
+        } finally {
+            performanceMetrics.recordSchemeJni((System.nanoTime() - t0) / 1_000_000.0)
+        }
     }
 
-    /** 光标真实移动：清空空格转换/重复标点/成对栈。 */
+    /** 重置 Rust 输入方案状态机（输入框切换/语言切换/完成输入），并绑定当前输入会话。 */
+    private fun resetSchemeState() {
+        if (!NativeBridge.isLoaded) return
+        try { measureSchemeJni { NativeBridge.schemeReset(inputSessionToken) } } catch (t: Throwable) { Log.w(TAG, "schemeReset 失败", t) }
+    }
+
+    /** 光标真实移动：清空空格转换/重复标点/成对栈（带会话校验，旧会话回调不生效）。 */
     private fun schemeCursorMovedState() {
         if (!NativeBridge.isLoaded) return
-        try { NativeBridge.schemeCursorMoved() } catch (t: Throwable) { Log.w(TAG, "schemeCursorMoved 失败", t) }
+        try { measureSchemeJni { NativeBridge.schemeCursorMoved(inputSessionToken) } } catch (t: Throwable) { Log.w(TAG, "schemeCursorMoved 失败", t) }
     }
 
     /** 把一个字母推给引擎：词典查询/解码在 milanime-engine 线程异步完成，主线程不等待 */
@@ -2552,7 +2586,7 @@ class ImeService : InputMethodService() {
     /** 把文本提交到当前输入框，并同步上屏历史给引擎。fromScheme=true 表示由 Rust 方案脚本驱动，不再重置方案状态。 */
     private fun commitText(text: String, fromScheme: Boolean = false) {
         if (!fromScheme && NativeBridge.isLoaded) {
-            try { NativeBridge.schemeExternalCommit() } catch (_: Throwable) {}
+            try { measureSchemeJni { NativeBridge.schemeExternalCommit() } } catch (_: Throwable) {}
         }
         HidePolicy.onUserInteraction()
         val ic = currentInputConnection ?: return
@@ -2805,16 +2839,18 @@ class ImeService : InputMethodService() {
 
     /** 读取系统剪贴板并记入历史（输入法有焦点时可读，不需要权限） */
     private fun captureClipboard() {
-        // 后台也持续采集剪贴板（不依赖键盘可见性）；仅在历史加载完成前跳过，避免空列表覆盖旧数据
-        if (!clipLoaded) return
-        // 隐私红线：密码/验证码等敏感输入框里，用户很可能刚复制过凭据，这一段不采集也不落盘
-        if (privateInput) return
+        // 默认关闭；仅显式开启、输入视图可见、非敏感输入框且历史已加载完成时才采集，绝不在后台持续采集。
+        if (!ClipboardCapturePolicy.shouldCapture(
+                Prefs.clipboardHistoryEnabled(this), inputViewVisible, privateInput, clipLoaded
+            )
+        ) return
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
             val clip = cm.primaryClip ?: return
             if (clip.itemCount <= 0) return
             val text = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
-            if (text.isEmpty() || !ClipboardStore.isStorable(text)) return
+            if (ClipboardCapturePolicy.isLikelyOtpOrSecret(text)) return
+            if (!ClipboardStore.isStorable(text)) return
             // 已在首条：每次弹键盘都重复写入同一条只会徒增 SharedPreferences 写盘与 generation 变更
             if (clipHistory.firstOrNull()?.text == text) return
             if (ClipboardStore.add(clipHistory, text, System.currentTimeMillis())) {
@@ -2947,7 +2983,14 @@ class ImeService : InputMethodService() {
         logv { "剪贴板上屏 chars=${text.length}" }
     }
 
+    /** 仅当剪贴板历史开启、输入视图可见且当前不是敏感输入框时注册系统监听；其余时刻保持注销。 */
+    private fun syncClipboardListener() {
+        val wanted = Prefs.clipboardHistoryEnabled(this) && inputViewVisible && !privateInput
+        if (wanted) registerClipboardListener() else unregisterClipboardListener()
+    }
+
     private fun registerClipboardListener() {
+        if (clipListener != null) return
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
             clipboardManager = cm

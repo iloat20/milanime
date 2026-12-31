@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.252` / `versionCode 293`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.253` / `versionCode 294`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -14,8 +14,8 @@
 - **内联自动填充建议**：`res/xml-v30/method.xml` 开启 `supportsInlineSuggestions`（API 26–29 使用不带该属性的 `res/xml/method.xml`）；Android 11+ 通过 `onCreateInlineSuggestionsRequest()` 请求最多 5 枚轻量芯片，`onInlineSuggestionsResponse()` 把系统自动填充服务返回的 `InlineContentView` 承载在候选栏位置，不新增权限、不读取/记录建议内容；开始输入、切换输入框或隐藏键盘时自动清空
 - **hintLocales 语言预切换**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；同一输入框内 `restarting=true` 不覆盖用户手动切换
 - **仅 arm64-v8a**
-- **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象；v0.9.219 起主线程零 JNI（错音提示随快照第 4 槽返回，`cuoyinHint` 导出已删除）
-- **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni 0.22.5`（全部导出使用 `EnvUnowned + with_env + ErrorPolicy`）、vendored `msime-engine 0.2.0`（MPL-2.0，`metasequoiaime/msime` 主仓 `crates/engine` 基线 `d10a01bc` + 本地定制，离线路径依赖）、`rusqlite 0.43.0`（bundled SQLite 3.54.1，`THREADSAFE=1`）；无 Compose、无 Vitro、无 ONNX Runtime、无网络库
+- **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象；错音提示随快照第 4 槽返回（`cuoyinHint` 导出已删除）；除 v0.9.234 起的轻量同步方案状态机 `schemeKey/schemeReset/schemeCursorMoved/schemeExternalCommit` 外主线程不直接调用 NativeBridge（这 4 个调用已带输入会话 token 校验并计入 schemeJni 耗时指标）
+- **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni 0.22.5`（全部导出使用 `EnvUnowned + with_env + ErrorPolicy`）、vendored `msime-engine 0.2.0`（`Cargo.toml` 声明 SPDX：MPL-2.0 AND BSD-3-Clause AND BSD-2-Clause AND CC-BY-3.0 AND Unicode-3.0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND MIT AND WTFPL；`metasequoiaime/msime` 主仓 `crates/engine` 基线 `d10a01bc` + 本地定制，离线路径依赖）、`rusqlite 0.43.0`（bundled SQLite 3.54.1，`THREADSAFE=1`）；`Cargo.lock` 共 115 个传递 crate，完整清单见 `THIRD_PARTY_NOTICES/rust-cargo-lock-sbom.json`（由 `tools/generate_rust_sbom.py` 生成）；无 Compose、无 Vitro、无 ONNX Runtime、无网络库
 
 ## 已实现能力
 
@@ -42,7 +42,7 @@
 | 触摸韧性 | 画布级多点触控；按键间隙/行间距由最近键命中兜底（16dp 容差内按最近矩形边），抬手仍在容差内时始终按初始按下键生效，消除布局 margin 死区；多指独立跟踪，不依赖 View pressed 状态 |
 | 按键反馈与动效（v0.9.233 / v0.9.236） | 所有键（字母/功能/数字/标点/动作）按下只播放前 140ms 从键心扩散的短涟漪（多指各自独立、只重绘按键脏区），v0.9.236 起不再叠灰色/白色按压底色；系统 `ANIMATOR_DURATION_SCALE=0` 或设置关闭时不绘制反馈；不发声、不震动 |
 | 字母上滑符号与逗号标点层（v0.9.233） | 字母键按住向上滑过 14dp 输出键顶符号/数字（预览气泡同步显示将输入字符），组字中自动禁用避免选词误触；长按逗号 450ms 弹 `。！？、；：` 浮层，默认 `。`，手指右滑每 18dp 切换、松手上屏；TalkBack 描述同步补充新手势 |
-| 按键/解码线程 | 所有 `NativeBridge` 引擎调用串行到专用 `milanime-engine` 线程（Rust `thread_local` 会话固定归属该线程）；按键热路径异步提交并只应用最新一代快照，主线程零 JNI（v0.9.219 起错音提示由 Rust 快照携带）；`SelectionEchoTracker` 忽略自己提交后的迟到选区回声，只有光标明确移出有效组字范围才取消组字；键间空隙由 `KeyboardView` 最近键命中兜底 |
+| 按键/解码线程 | 词典/解码/学习等 `NativeBridge` 引擎调用串行到专用 `milanime-engine` 线程（Rust `thread_local` 会话固定归属该线程）；按键热路径异步提交并只应用最新一代快照，错音提示由 Rust 快照携带；主线程只同步调用轻量 Rust 输入方案状态机（`schemeKey/schemeReset/schemeCursorMoved/schemeExternalCommit`，带 session token 校验，耗时计入 PerformanceMetrics.schemeJni）；`SelectionEchoTracker` 忽略自己提交后的迟到选区回声，只有光标明确移出有效组字范围才取消组字；键间空隙由 `KeyboardView` 最近键命中兜底 |
 | 性能基线 | 端侧 `PerformanceMetrics` 内存环形缓冲记录每键延迟、引擎解码耗时与 `FrameMetrics` 帧总耗时，输出 P50/P99 与 jank 比例（不写盘、不记录输入内容）；`scripts/perf-baseline.sh` 提供 adb FrameTimeline/Perfetto 真机采集流程（无设备输出 BLOCKED）；`scripts/perf-regression.sh` 跑主机确定性 FrameTimeline 夹具 + 重排 held-out 评估并对照 `perf/host-frame-baseline.json` 做 P50/P99/掉帧回归门禁 |
 | 行为 | 无震动、无音效、不做简繁转换、无统计；候选与上屏固定简体 |
 
@@ -119,12 +119,12 @@ bash scripts/verify-all.sh
 ## 许可证
 
 - 本仓库整体按 GNU GPL v3.0（`LICENSE`）分发。
-- 内置 Rust 引擎 `rust/vendor/msime-engine` 以水杉主仓 `metasequoiaime/msime` 的 `crates/engine`（提交 `d10a01bc5710b853a979da911535c09ed5b21283`，版本仍为 0.2.0）为上游基线，三方合并保留本项目本地定制，按 MPL-2.0 分发（Exhibit B 未附加，可与 GPL-3.0 代码组合；许可文本 `rust/vendor/msime-engine/LICENSE`，来源与修改见 `docs/ENGINE_VENDOR_PROVENANCE.md`、`THIRD_PARTY_NOTICES/msime-engine-NOTICE.md`）。
+- 内置 Rust 引擎 `rust/vendor/msime-engine` 以水杉主仓 `metasequoiaime/msime` 的 `crates/engine`（提交 `d10a01bc5710b853a979da911535c09ed5b21283`，版本仍为 0.2.0）为上游基线，三方合并保留本项目本地定制，按 vendor `Cargo.toml` 声明的多许可组合分发（MPL-2.0 AND BSD-3-Clause AND BSD-2-Clause AND CC-BY-3.0 AND Unicode-3.0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND MIT AND WTFPL；MPL-2.0 的 Exhibit B 未附加，可与 GPL-3.0 代码组合；完整传递依赖见 `THIRD_PARTY_NOTICES/rust-cargo-lock-sbom.json`；许可文本 `rust/vendor/msime-engine/LICENSE`，来源与修改见 `docs/ENGINE_VENDOR_PROVENANCE.md`、`THIRD_PARTY_NOTICES/msime-engine-NOTICE.md`）。
 - 随包词典与模型的逐项来源、署名和许可保存在 `app/src/main/assets/dict/licenses/` 与 `THIRD_PARTY_NOTICES/`：当前词源为 rime-frost（GPL-3.0）、rime-qwen-freq（MIT，含 octagram 模型与 v8~v12 派生产物）、rime-wanxiang（CC-BY-4.0，仅少量派生校准词）、中文维基语料（CC BY-SA 4.0，ngram/上下文统计）及项目原创 TSV；GPL-3.0 与 CC-BY-SA 4.0 数据对再分发有同许可/署名要求，闭源发布前必须先替换这些数据。`msime-english.db` 与 SCOWL 许可文本已自 v0.9.219 起移除。
 
 ## 离线数据与体积
 
-- 词典来源：白霜拼音 `gaboolic/rime-frost`（上游提交 `bd804bd6bc95c02b3b3dcc6e2018725841f13992`，2026-12-27）核心表（8105/base/ext/others）与 21 个领域细胞词库正权重词条，叠加项目原创 TSV 词表；基线库 `tools/lexicon/sources/base-rime-frost-bd804bd.db.gz` 内嵌 `hotword_batches`（31 个批次共 275 条「知乎热榜缺词」weight=0 热词）与 `hotword_qwen_signals`（Qwen 通用四源 zhwiki/zhwiktionary/moegirl/web_slang 对每条热词的多源信号），构建期自动识别并按保守权重分配/同音保护；Qwen 侧使用 rime-qwen-freq v0.4.1 资产，通过 `tools/lexicon/build_qwen_pipeline.py` 统一可重跑 v8~v12 补充/校准（v12 67 条），`check_qwen_calibration.py` 做指纹/可选重算门禁。当前 `DICT_VERSION` 2.4.36，完整词库 415,077 条（v2.4.36 补入 通义千问/胖东来/新型工业化 并抬升 数智化/干饭/风电，同键 Top1 调整 2 处（`gan'fan` 干翻→干饭、`feng'dian` 疯癫→风电）；v2.4.35 补入现代语境词 团播/深度求索/前置仓/基因编辑 并抬升 山姆/智谱，同键 Top1 仅 1 处调整；v2.4.34 新增 32 条姓氏/地名读音与称呼词，同键 Top1 仅 9 处调整、其中高权重首选 1 处（`zeng` 增→曾），姓氏/地名/未打完韵母评测集 23/23 进 Top8；v2.4.33 将「等急了」补入日常口语并提升权重，`deng'ji'le` 全拼首选改为「等急了」，`deng'ji'l` 混合末声母输入同时给出 等急了/登记了/登机了；v2.4.32 新增 167 条聊天口语与常用词；v2.4.30/2.4.31 已补入口语与「嗯嗯 / 嗯呢 / 嗯呐」）；版本/指纹/清单由 `tools/lexicon/DICT_VERSION` → `tools/generate_dict_manifest.py` 单一真源生成；上游更新执行 `python3 tools/update_upstream_lexicon.py`（`--check-only` 有更新返回 2、已最新返回 0）。
+- 词典来源：白霜拼音 `gaboolic/rime-frost`（上游提交 `bd804bd6bc95c02b3b3dcc6e2018725841f13992`，2026-12-27）核心表（8105/base/ext/others）与 21 个领域细胞词库正权重词条，叠加项目原创 TSV 词表；基线库 `tools/lexicon/sources/base-rime-frost-bd804bd.db.gz` 内嵌 `hotword_batches`（31 个批次共 275 条「知乎热榜缺词」weight=0 热词）与 `hotword_qwen_signals`（Qwen 通用四源 zhwiki/zhwiktionary/moegirl/web_slang 对每条热词的多源信号），构建期自动识别并按保守权重分配/同音保护；Qwen 侧使用 rime-qwen-freq v0.4.1 资产，通过 `tools/lexicon/build_qwen_pipeline.py` 统一可重跑 v8~v12 补充/校准（v12 67 条），`check_qwen_calibration.py` 做指纹/可选重算门禁。当前 `DICT_VERSION` 2.4.38，完整词库 415,126 条（v2.4.38 为离线派生索引段 `JPIX/NSIX/HANS`，不增删词条；v2.4.37 校准 415,077→415,126；v2.4.36 补入 通义千问/胖东来/新型工业化 并抬升 数智化/干饭/风电，同键 Top1 调整 2 处（`gan'fan` 干翻→干饭、`feng'dian` 疯癫→风电）；v2.4.35 补入现代语境词 团播/深度求索/前置仓/基因编辑 并抬升 山姆/智谱，同键 Top1 仅 1 处调整；v2.4.34 新增 32 条姓氏/地名读音与称呼词，同键 Top1 仅 9 处调整、其中高权重首选 1 处（`zeng` 增→曾），姓氏/地名/未打完韵母评测集 23/23 进 Top8；v2.4.33 将「等急了」补入日常口语并提升权重，`deng'ji'le` 全拼首选改为「等急了」，`deng'ji'l` 混合末声母输入同时给出 等急了/登记了/登机了；v2.4.32 新增 167 条聊天口语与常用词；v2.4.30/2.4.31 已补入口语与「嗯嗯 / 嗯呢 / 嗯呐」）；版本/指纹/清单由 `tools/lexicon/DICT_VERSION` → `tools/generate_dict_manifest.py` 单一真源生成；上游更新执行 `python3 tools/update_upstream_lexicon.py`（`--check-only` 有更新返回 2、已最新返回 0）。
 - 整句模型：`msime-bigram.bin` + `msime-trigram.bin`（各 6,000,016 B，中文维基词序列统计，CC BY-SA 4.0）；缺失时引擎自动降级。上下文二级特征 `msime-contextlm.bin`（921,440 B，v0.9.222 起纯 CLM1 字符 bigram，已移除 WFQ1 维基词频先验，中文维基语料 CC BY-SA 4.0）。
 - octagram 搭配模型（v0.9.186）：`qwen14b-zh-hans.gram`（11,935,788 B，SHA-256 `386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d`，Rime octagram Darts 只读 mmap，MIT，许可文本 `licenses/rime-qwen-freq-MIT.txt`）；默认作为 `SentenceAssociationOptions.collocation_model` 注入整句词格，不引入运行时大模型，文件缺失或 `MILANIME_NO_GRAM=1` 自动回退。
 - 整句重排：`sentence-model.safetensors`（4,486,280 B，4.5 MiB，后台异步评分 + 结果记忆化缓存）；`msime-rerank.bin`（36,944 B，VOCAB=1024 / D32 / 1 层 / 2 头，int8 mmap + 前缀 KV 缓存）默认开启（设置页可关闭）。
@@ -143,6 +143,7 @@ bash scripts/verify-all.sh
 | v0.9.249 | 修复暗黑模式偏暗：默认 50% 不透明度此前把实色色板二次半透明（键帽 `#5C5E5F` 叠成 `#434645`、底板 `#2C2E2F` 叠成 `#282B2A`）。深色模式改为固定实色底板与键帽、不挂毛玻璃子窗口，不透明度滑杆仅作用于浅色玻璃主题；暗色外观与参考截图一致 |
 | v0.9.250 | 长拼音输入性能专项：词库最长 7 音节，长句逐键不再对 8+ 音节前缀做无效精确回查、模糊展开和近音整词查询；模糊前缀预算只花在 1..7 音节有效前缀上，并扩容整句解码缓存避免长句逐键循环未命中。68 字母长句 host 基准逐键平均 709→378us、p99 1.6–1.9ms→1.05ms、分配 4970→1493 次/键、内存分配 356→130KB/键；136 字母超长句平均 3254→535us；见 `docs/AUDIT_v0.9.250.md` |
 | v0.9.251 | 修复首次「完整音节 + 未完成声母」输入卡顿与错位生成整句抢首选：简拼索引由首次全库排序改为按首字母分桶惰性构建、首字母压 u64 整数二分并跳过含 i/u/v 的无效声母码（`ni'y` 末键 322ms→0.32ms、`ka'y` 310ms→1.8ms、`zgr/sgf` 首次 2.5–2.7ms）；生成整句 exact 判定要求音节切分与展示输入一致，`ka'yixia` 首位由「卡以西啊」修正为「看一下」；见 `docs/AUDIT_v0.9.251.md` |
+| v0.9.253 | 评估报告修复专项：① 剪贴板历史默认关闭、新增设置开关，仅键盘可见且非密码/纯数字/敏感框时采集，注销后台监听、`onFinishInput` 复位敏感态，过滤 4~8 位纯数字验证码；② 新增 `.gitattributes` 全仓 LF 与 Windows 友好 `verify-rust-lib.py`，`generate_dict_manifest.py --check` 改原始字节比对；③ 主线程 scheme JNI 补 session token 校验与 `schemeJni` 耗时指标并同步文档；④ CI 显式安装 NDK、移除 Gradle 3 次静默重试、接入性能/评测/纠错门禁；⑤ 学习库 prune 门禁修正、`ClipboardStore.save` 返回成功且仅成功后递增代次、诊断异常摘要彻底脱敏、设置页/兜底界面不再外露堆栈；⑥ 文档事实与许可口径补齐 115 crate SBOM，新增 `check_docs_consistency.py` 门禁；见 `docs/AUDIT_v0.9.253.md` |
 | v0.9.252 | 根治输入热路径惰性构建派生索引：`.qj` 新增离线只读段 `JPIX`（简拼排序键下标）/`NSIX`（去空格归一排序键下标）/`HANS`（单字码点表），词库升到 2.4.38；运行时 mmap 零拷贝二分，旧资产缺失段保留惰性回退。冷启动 `contains_single_char` 37.4ms→0.03–0.09ms、纠错 `decode` 465.5ms→26.6–29.3ms（去掉首次 34.6 万键全量排序）、`jp_exact` 0.5–0.7ms；1,643 个简拼码与 8 个纠错输入新旧结果逐项一致；见 `docs/AUDIT_v0.9.252.md` |
 | v0.9.245 | 质量专项：长句候选池 6→16、领域词扩充与同音校准（词典 2.4.37，415,077→415,126）、联想搭配 +204 条、纠错加入高频词两处编辑召回并按对数域 ln3 门槛保护一处编辑修复；长句 Top1 60.9%→65.6%、Top8 78.1%，纠错 Top1 11/18→14/18、Top5 18/18，联想候选 +17.6% |
 | v0.9.244 | 性能收尾：漏元音路径搜索改为静态前缀/漏元音匹配表（每节点一次哈希查找，替代线性扫 400 音节）、稀疏路径走 `.qj` 逐个完整键二分（不再回退 SQLite）。`zh_typo_physical_v1` 800 例延迟 p50 3.1ms / p95 10.2ms / p99 16.8ms（进入单帧）/ max 29.3ms；典型 5 字母简拼模糊查询 `shi'y'l'n'g` 25.7ms → 0.2ms（>100x）；所有评测集命中率持平 |

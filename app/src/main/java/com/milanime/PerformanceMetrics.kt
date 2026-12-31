@@ -11,6 +11,8 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
     private val keyLatencyMs = ArrayDeque<Double>()
     private val decodeMs = ArrayDeque<Double>()
     private val frameTotalMs = ArrayDeque<Double>()
+    /** 主线程上同步 scheme JNI（schemeKey/schemeReset/schemeCursorMoved/schemeExternalCommit）耗时 */
+    private val schemeJniMs = ArrayDeque<Double>()
     private var totalFrames = 0L
     private var jankFrames = 0L
 
@@ -25,7 +27,10 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
         val frameP50Ms: Double,
         val frameP90Ms: Double,
         val frameP99Ms: Double,
-        val jankRate: Double
+        val jankRate: Double,
+        val schemeJniSamples: Int = 0,
+        val schemeJniP50Ms: Double = 0.0,
+        val schemeJniP99Ms: Double = 0.0
     )
 
     @Synchronized
@@ -41,6 +46,12 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
     }
 
     @Synchronized
+    fun recordSchemeJni(ms: Double) {
+        if (!ms.isFinite() || ms < 0.0) return
+        push(schemeJniMs, ms)
+    }
+
+    @Synchronized
     fun recordFrame(totalMs: Double, jankThresholdMs: Double = 16.67) {
         if (!totalMs.isFinite() || totalMs < 0.0) return
         push(frameTotalMs, totalMs)
@@ -53,6 +64,7 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
         val key = keyLatencyMs.toList()
         val dec = decodeMs.toList()
         val frames = frameTotalMs.toList()
+        val scheme = schemeJniMs.toList()
         return Summary(
             keySamples = key.size,
             keyP50Ms = percentile(key, 50.0),
@@ -64,7 +76,10 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
             frameP50Ms = percentile(frames, 50.0),
             frameP90Ms = percentile(frames, 90.0),
             frameP99Ms = percentile(frames, 99.0),
-            jankRate = if (totalFrames == 0L) 0.0 else jankFrames.toDouble() / totalFrames.toDouble()
+            jankRate = if (totalFrames == 0L) 0.0 else jankFrames.toDouble() / totalFrames.toDouble(),
+            schemeJniSamples = scheme.size,
+            schemeJniP50Ms = percentile(scheme, 50.0),
+            schemeJniP99Ms = percentile(scheme, 99.0)
         )
     }
 
@@ -73,7 +88,8 @@ internal class PerformanceMetrics(private val capacity: Int = 512) {
         val s = snapshot()
         return "key(ms) n=${s.keySamples} P50=${"%.2f".format(s.keyP50Ms)} P99=${"%.2f".format(s.keyP99Ms)}; " +
             "decode(ms) n=${s.decodeSamples} P50=${"%.2f".format(s.decodeP50Ms)} P99=${"%.2f".format(s.decodeP99Ms)}; " +
-            "frame(ms) n=${s.frameSamples} P50=${"%.2f".format(s.frameP50Ms)} P90=${"%.2f".format(s.frameP90Ms)} P99=${"%.2f".format(s.frameP99Ms)} jank=${"%.2f".format(s.jankRate * 100.0)}%"
+            "frame(ms) n=${s.frameSamples} P50=${"%.2f".format(s.frameP50Ms)} P90=${"%.2f".format(s.frameP90Ms)} P99=${"%.2f".format(s.frameP99Ms)} jank=${"%.2f".format(s.jankRate * 100.0)}%; " +
+            "schemeJni(ms) n=${s.schemeJniSamples} P50=${"%.3f".format(s.schemeJniP50Ms)} P99=${"%.3f".format(s.schemeJniP99Ms)}"
     }
 
     private fun push(q: ArrayDeque<Double>, value: Double) {

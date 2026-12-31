@@ -434,9 +434,14 @@ fn lock_scheme() -> std::sync::MutexGuard<'static, SchemeSession> {
     }
 }
 
-/// JNI 入口：重置会话（输入框切换/语言切换/完成输入）。
-pub fn reset_global() {
-    lock_scheme().reset_all();
+/// JNI 入口：重置会话（输入框切换/语言切换/完成输入），并把新输入会话绑定到状态机。
+pub fn reset_global(session: i64) {
+    let mut s = lock_scheme();
+    s.reset_all();
+    if session > 0 {
+        s.session = session;
+        s.session_bound = true;
+    }
 }
 
 /// JNI 入口：宿主侧外部上屏（候选/剪贴板/动作键）。
@@ -444,9 +449,13 @@ pub fn external_commit_global() {
     lock_scheme().external_commit();
 }
 
-/// JNI 入口：光标/选区移动。
-pub fn cursor_moved_global() {
-    lock_scheme().cursor_moved();
+/// JNI 入口：光标/选区移动；只接受当前输入会话，迟到的旧会话回调直接忽略。
+pub fn cursor_moved_global(session: i64) {
+    let mut s = lock_scheme();
+    if session > 0 && s.session_bound && s.session != session {
+        return;
+    }
+    s.cursor_moved();
 }
 
 /// JNI 入口：按键路由。
@@ -724,4 +733,18 @@ mod tests {
         assert_eq!(key(&mut s, "》", flags, "", "》", 4, 2), vec!["commit_aux\t》"]);
     }
 
+
+    #[test]
+    fn reset_binds_session_and_stale_cursor_move_is_ignored() {
+        reset_global(5);
+        let f = ZH | FLAG_PAIRED;
+        assert_eq!(key(&mut lock_scheme(), "（", f, "", "", 100, 5), vec!["commit_aux\t（\t）"]);
+        // 旧会话的 cursor move 不得清掉新会话的成对栈
+        cursor_moved_global(4);
+        assert!(lock_scheme().paired.len() == 1);
+        cursor_moved_global(5);
+        assert!(lock_scheme().paired.is_empty());
+        reset_global(6);
+        assert_eq!(key(&mut lock_scheme(), "（", f, "", "", 110, 6), vec!["commit_aux\t（\t）"]);
+    }
 }

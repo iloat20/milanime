@@ -253,13 +253,8 @@ class SettingsActivity : Activity() {
             CrashJournal.markStage(applicationContext, "SettingsActivity.preview.ok")
         } catch (t: Throwable) {
             CrashJournal.record(this, t, "SettingsActivity.preview")
-            val detail = t.stackTrace.take(3).joinToString("\n") { it.toString() }
-            val brief = if (detail.length > 600) detail.take(600) + "…" else detail
-            previewResult.text = StringBuilder()
-                .append("❌ 键盘视图构建失败：").append(t.javaClass.simpleName)
-                .append('\n').append(t.message ?: "")
-                .append("\n\n").append(brief)
-                .toString()
+            // 普通设置页只显示可读结论，不把异常 message 或堆栈直接摊给用户；脱敏诊断见“现场诊断”。
+            previewResult.text = "❌ 键盘视图构建失败：${t.javaClass.simpleName}\n详情已写入本机诊断，可通过上方「复制现场诊断」查看。"
             previewResult.setTextColor(0xFFFF8A80.toInt())
             previewResult.setTextIsSelectable(true)
         }
@@ -602,7 +597,19 @@ class SettingsActivity : Activity() {
             bottomMargin = dp(8)
         })
 
-        // ---- 清空剪贴板历史 ----
+        // ---- 剪贴板历史开关与清空 ----
+        val clipSw = Switch(this).apply {
+            text = "剪贴板历史（默认关闭）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.clipboardHistoryEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setClipboardHistoryEnabled(this@SettingsActivity, checked)
+            }
+        }
+        root.addView(clipSw, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
+        root.addView(hintText("默认关闭，不读取系统剪贴板。开启后只在键盘可见且非密码/纯数字/敏感输入框时记录最近复制的文本；纯 4~8 位数字验证码也不会收录。可随时关闭或清空历史。"))
         root.addView(actionButton("清空剪贴板历史") {
             showManagedDialog(AlertDialog.Builder(this)
                 .setTitle("清空剪贴板历史")
@@ -626,7 +633,7 @@ class SettingsActivity : Activity() {
             append(getString(R.string.about_dict, DictInstaller.DATA_VERSION,
                 getString(if (installed) R.string.about_dict_ready else R.string.about_dict_pending))).append("\n\n")
             append(getString(R.string.about_license))
-            append("\n\n第三方/上游边界：核心引擎 msime-engine 以其原有 MPL-2.0 许可随包分发；Android 宿主壳层为米兰键盘自有实现，未复制上游 GPL-3.0 Java 代码。词库/模型来源与哈希见 docs/ 下审计记录。")
+            append("\n\n第三方/上游边界：核心引擎 msime-engine 按 vendor Cargo.toml 声明的多许可组合分发（MPL-2.0 为主，另含 BSD/CC-BY-3.0/Unicode-3.0/Apache-2.0/MIT/WTFPL，详见 THIRD_PARTY_NOTICES）；Android 宿主壳层为米兰键盘自有实现，未复制上游 GPL-3.0 Java 代码。词库/模型来源与哈希见 docs/ 下审计记录。")
         }
         root.addView(actionButton("关于与开源许可") { showInfoDialog("关于与开源许可", aboutText) }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -706,7 +713,11 @@ class SettingsActivity : Activity() {
         try {
             val diag = CrashJournal.diagText(this)
             val summary = CrashJournal.summary(this)
-            val readme = "米兰键盘诊断包（v0.9.232）\n\n内容：diagnostics.txt（设备信息、启动阶段、最近异常摘要）、summary.txt（本机状态摘要）。\n不包含：输入内容、剪贴板正文、个人词频、账号/凭据或任何聊天记录。\n"
+            val vName = runCatching {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName, 0).versionName
+            }.getOrNull() ?: "?"
+            val readme = "米兰键盘诊断包（v$vName）\n\n内容：diagnostics.txt（设备信息、启动阶段、最近异常摘要）、summary.txt（本机状态摘要）。\n不包含：输入内容、剪贴板正文、个人词频、账号/凭据或任何聊天记录。\n"
             val bytes = DiagnosticsZipBuilder.build(linkedMapOf(
                 "README.txt" to readme,
                 "diagnostics.txt" to (diag + "\n\n" + summary),
