@@ -110,11 +110,7 @@ class ImeService : InputMethodService() {
     @Volatile private var cachedSpaceConvert = false
     @Volatile private var cachedDoubleSpace = false
 
-    /** 当前输入框期望的动作（发送/搜索/完成…），由 onStartInput 的 EditorInfo 决定 */
-    private var actionId: Int = EditorInfo.IME_ACTION_DONE
-
-    /** 发送键是否需要在输入框为空时显示灰色禁用态 */
-    private var actionNeedsText = false
+    /** 当前输入框期望的动作（发送/搜索/完成…）与发送键禁用态：状态归 ImeActionController */
 
     /**
      * 热路径日志开关：正式使用关闭，避免每次按键拼字符串写 logcat 拖慢输入。
@@ -346,11 +342,7 @@ class ImeService : InputMethodService() {
             override fun resetSchemeState() { this@ImeService.resetSchemeState() }
             override fun restoreIdleCandidateBar() { this@ImeService.restoreIdleCandidateBar() }
             override fun invalidateEngineSnapshots() { this@ImeService.invalidateEngineSnapshots() }
-            override fun schemeExternalCommit() {
-                if (NativeBridge.isLoaded) {
-                    try { measureSchemeJni { NativeBridge.schemeExternalCommit() } } catch (_: Throwable) {}
-                }
-            }
+            override fun schemeExternalCommit() { schemeController.schemeExternalCommit() }
             override fun sendDeleteKeyEvent() { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }
             override fun enginePost(block: () -> Unit) { this@ImeService.enginePost(block) }
             override fun logv(msg: () -> String) { this@ImeService.logv(msg) }
@@ -365,6 +357,143 @@ class ImeService : InputMethodService() {
     private val localPredictorInitialized: Boolean get() = textController.localPredictorInitialized
     private val typedHistoryStore: TypedHistoryStore get() = textController.typedHistoryStore
     private val typedHistoryInitialized: Boolean get() = textController.typedHistoryInitialized
+
+    /** 语言切换/动作键/候选选择子系统（动作门控/异步选词/会话结果丢弃）：实现见 ImeActionController */
+    private val actionController: ImeActionController by lazy {
+        ImeActionController(object : ImeActionController.Host {
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override var chineseMode: Boolean
+                get() = this@ImeService.chineseMode
+                set(value) { this@ImeService.chineseMode = value }
+            override var composingNow: Boolean
+                get() = this@ImeService.composingNow
+                set(value) { this@ImeService.composingNow = value }
+            override var currentPreedit: String
+                get() = this@ImeService.currentPreedit
+                set(value) { this@ImeService.currentPreedit = value }
+            override var lastCommittedToken: String
+                get() = this@ImeService.lastCommittedToken
+                set(value) { this@ImeService.lastCommittedToken = value }
+            override var lastSelStart: Int
+                get() = this@ImeService.lastSelStart
+                set(value) { this@ImeService.lastSelStart = value }
+            override val engineReady: Boolean get() = this@ImeService.engineReady
+            override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
+            override val inputConnection: InputConnection? get() = this@ImeService.currentInputConnection
+            override val inputView: ImeInputView? get() = this@ImeService.inputView
+            override val contextHistory: StringBuilder get() = this@ImeService.contextHistory
+            override fun predictionAllowed(): Boolean = this@ImeService.predictionAllowed()
+            override fun effectivePreedit(): String = this@ImeService.effectivePreedit()
+            override fun hasInputText(): Boolean = this@ImeService.hasInputText()
+            override fun resetSchemeState() { this@ImeService.resetSchemeState() }
+            override fun clearAuxState() { this@ImeService.clearAuxState() }
+            override fun restoreIdleCandidateBar() { this@ImeService.restoreIdleCandidateBar() }
+            override fun clearPresentation() { this@ImeService.clearPresentation() }
+            override fun invalidateSnapshots() { presentationController.invalidateSnapshots() }
+            override fun invalidateEngineSnapshots() { this@ImeService.invalidateEngineSnapshots() }
+            override fun refreshCandidateBar() { this@ImeService.refreshCandidateBar() }
+            override fun showLocalPredictions() { this@ImeService.showLocalPredictions() }
+            override fun updateActionEnabled() { this@ImeService.updateActionEnabled() }
+            override fun scheduleActionState() { this@ImeService.scheduleActionState() }
+            override fun updateAutoCaps() { this@ImeService.updateAutoCaps() }
+            override fun applySnapshot(s: Array<String>, offset: Int) { this@ImeService.applySnapshot(s, offset) }
+            override fun engineIndex(display: Int): Int = this@ImeService.engineIndex(display)
+            override fun localWordAt(display: Int): String? = this@ImeService.localWordAt(display)
+            override fun commitText(text: String, fromScheme: Boolean) { this@ImeService.commitText(text, fromScheme) }
+            override fun rememberTyped(preedit: String, text: String) { this@ImeService.rememberTyped(preedit, text) }
+            override fun selectIdleAssist(index: Int): Boolean = idleAssistController.select(index)
+            override fun closeClipboardIfOpen() { if (clipboardController.isOpen) closeClipboard() }
+            override fun cancelIdleAssistRefresh() { idleAssistController.cancelRefresh() }
+            override fun isIdleAssistActive(): Boolean = idleAssistController.isActive
+            override fun enginePost(block: () -> Unit) { this@ImeService.enginePost(block) }
+            override fun <T> enginePostResult(onMain: (Result<T>) -> Unit, block: () -> T) {
+                this@ImeService.enginePostResult(onMain, block)
+            }
+            override fun mainPost(block: () -> Unit) { mainHandler.post(block) }
+            override fun postDelayed(delayMs: Long, block: () -> Unit) { mainHandler.postDelayed(block, delayMs) }
+            override fun logv(msg: () -> String) { this@ImeService.logv(msg) }
+        })
+    }
+    private var actionId: Int
+        get() = actionController.actionId
+        set(value) { actionController.actionId = value }
+    private var actionNeedsText: Boolean
+        get() = actionController.actionNeedsText
+        set(value) { actionController.actionNeedsText = value }
+    private var actionCommitPending: Boolean
+        get() = actionController.actionCommitPending
+        set(value) { actionController.actionCommitPending = value }
+    private var pendingActionToken: Int
+        get() = actionController.pendingActionToken
+        set(value) { actionController.pendingActionToken = value }
+    private var selectInFlight: Boolean
+        get() = actionController.selectInFlight
+        set(value) { actionController.selectInFlight = value }
+
+    /** 按键方案子系统（schemeKey 上下文收集/命令脚本执行/方案 JNI 入口）：实现见 ImeSchemeController */
+    private val schemeController: ImeSchemeController by lazy {
+        ImeSchemeController(object : ImeSchemeController.Host {
+            override val chineseMode: Boolean get() = this@ImeService.chineseMode
+            override var composingNow: Boolean
+                get() = this@ImeService.composingNow
+                set(value) { this@ImeService.composingNow = value }
+            override var currentPreedit: String
+                get() = this@ImeService.currentPreedit
+                set(value) { this@ImeService.currentPreedit = value }
+            override val cachedSmartPunct: Boolean get() = this@ImeService.cachedSmartPunct
+            override val cachedPairedPunct: Boolean get() = this@ImeService.cachedPairedPunct
+            override val cachedCornerQuotes: Boolean get() = this@ImeService.cachedCornerQuotes
+            override val cachedSpaceConvert: Boolean get() = this@ImeService.cachedSpaceConvert
+            override val cachedDoubleSpace: Boolean get() = this@ImeService.cachedDoubleSpace
+            override val engineReady: Boolean get() = this@ImeService.engineReady
+            override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
+            override val inputView: ImeInputView? get() = this@ImeService.inputView
+            override fun readTextBeforeCursor(maxChars: Int): CharSequence? = this@ImeService.readTextBeforeCursor(maxChars)
+            override fun readTextAfterCursor(maxChars: Int): CharSequence? = this@ImeService.readTextAfterCursor(maxChars)
+            override fun toggleLanguage() { this@ImeService.toggleLanguage() }
+            override fun performActionKey() { this@ImeService.performActionKey() }
+            override fun clearPreKeyState() {
+                clearInlineSuggestions()
+                this@ImeService.clearAuxState()
+            }
+            override fun closeClipboardIfOpen() { if (clipboardController.isOpen) closeClipboard() }
+            override fun handleNotReadyKey(key: String) {
+                if (NativeBridge.isLoaded) {
+                    when (engineController.queuePendingKey(key)) {
+                        ImeEngineController.KeyQueueResult.QUEUED ->
+                            logv { "引擎启动中，按键入队 len=${key.length} queue=${engineController.pendingCount}" }
+                        ImeEngineController.KeyQueueResult.OVERFLOW ->
+                            diagToastFailure("键盘初始化较慢，暂存按键已满，请稍候再输入")
+                        ImeEngineController.KeyQueueResult.IGNORED -> logv { "引擎未就绪，忽略按键 len=${key.length}" }
+                    }
+                } else {
+                    logv { "引擎未就绪，忽略按键 len=${key.length}" }
+                }
+            }
+            override fun recordSchemeJni(ms: Double) { performanceMetrics.recordSchemeJni(ms) }
+            override fun clearCorrectionState() { this@ImeService.clearCorrectionState() }
+            override fun pushSnapshotAsync(key: String) { this@ImeService.pushSnapshotAsync(key) }
+            override fun selectCandidate(displayIndex: Int) { this@ImeService.selectCandidate(displayIndex) }
+            override fun commitText(text: String, fromScheme: Boolean) {
+                this@ImeService.commitText(text, fromScheme)
+            }
+            override fun pushLetter(c: Char) { this@ImeService.pushLetter(c) }
+            override fun commitAuxiliaryText(text: String, pairedClosing: String?) {
+                this@ImeService.commitAuxiliaryText(text, pairedClosing)
+            }
+            override fun replaceBeforeForScheme(text: String, fallback: String, expected: Char?) {
+                this@ImeService.replaceBeforeForScheme(text, fallback, expected)
+            }
+            override fun deleteBackward() { this@ImeService.deleteBackward() }
+            override fun stepOverPairedClosing(closing: String): Boolean =
+                this@ImeService.stepOverPairedClosing(closing)
+            override fun dismissPrediction() {
+                inputView?.dismissPrediction()
+                lastCommittedToken = ""
+            }
+            override fun logv(msg: () -> String) { this@ImeService.logv(msg) }
+        })
+    }
 
     /** 引擎生命周期与执行器子系统（启动单飞/初始化/冷启动按键暂存/学习库维护）：实现见 ImeEngineController */
     private val engineController: ImeEngineController by lazy {
@@ -407,13 +536,8 @@ class ImeService : InputMethodService() {
     private val engineStarting: Boolean get() = engineController.engineStarting
     private val engineWorker: java.util.concurrent.ThreadPoolExecutor get() = engineController.engineWorker
 
-    private var actionCommitPending = false
-    /** 动作代次：切换输入框/新动作时递增，使过期的延迟 performEditorAction 自动失效 */
-    private var pendingActionToken = 0
     /** 当前输入会话代次：切换输入框/结束时递增，异步选词/标点回主线程时据此放弃旧会话结果 */
     private var inputSessionToken = 0L
-    /** 异步选词在途标记：防止连点重复提交同一/多个候选 */
-    private var selectInFlight = false
 
     /** 内联自动填充建议的响应代次：新一轮响应/开始输入后丢弃旧 inflate 回调 */
     private var inlineGeneration = 0
@@ -1207,149 +1331,17 @@ class ImeService : InputMethodService() {
         super.onWindowHidden()
     }
 
-    /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程 */
-    private fun onKey(key: String) {
-        HidePolicy.onUserInteraction()
-        logv { "onKey len=${key.length}" }
-        clearInlineSuggestions()
-        // 任何按键都退出空闲助手候选；若输入后仍满足条件（如继续打邮箱域名），commit/快照后再刷新
-        clearAuxState()
-        if (clipboardController.isOpen) closeClipboard()
-
-        // 中/英切换（不依赖引擎，冷启动期间也立即生效）
-        if (key == KeyboardUi.KEY_LANG) {
-            toggleLanguage()
-            return
-        }
-        // 动作键：发送 / 搜索 / 前往 / 完成…
-        if (key == KeyboardUi.KEY_ACTION) {
-            performActionKey()
-            return
-        }
-        if (!NativeBridge.isLoaded || !engineReady) {
-            if (NativeBridge.isLoaded) {
-                when (engineController.queuePendingKey(key)) {
-                    ImeEngineController.KeyQueueResult.QUEUED ->
-                        logv { "引擎启动中，按键入队 len=${key.length} queue=${engineController.pendingCount}" }
-                    ImeEngineController.KeyQueueResult.OVERFLOW ->
-                        diagToastFailure("键盘初始化较慢，暂存按键已满，请稍候再输入")
-                    ImeEngineController.KeyQueueResult.IGNORED -> logv { "引擎未就绪，忽略按键 len=${key.length}" }
-                }
-            } else {
-                logv { "引擎未就绪，忽略按键 len=${key.length}" }
-            }
-            return
-        }
-        // v0.9.234：按键方案状态机（全拼路由/标点映射/空格转换/成对/重复/双击空格）全部在 Rust。
-        // 宿主只收集光标上下文与偏好标志、送键、顺序执行返回命令。
-        val single = key.length == 1
-        val letter = single && (key[0] in 'a'..'z' || key[0] in 'A'..'Z')
-        val needContext = key == KeyboardUi.KEY_SPACE || (single && !letter)
-        val before = if (needContext) readTextBeforeCursor(2)?.toString().orEmpty() else ""
-        val after = if (needContext) readTextAfterCursor(1)?.toString().orEmpty() else ""
-        val commands = try {
-            measureSchemeJni {
-                NativeBridge.schemeKey(
-                    key = key,
-                    flags = schemeFlags(),
-                    before = before,
-                    after = after,
-                    nowMs = SystemClock.uptimeMillis(),
-                    session = inputSessionToken,
-                )
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "输入方案状态机失败 key.len=${key.length}", t)
-            schemeFallback(key)
-            return
-        }
-        executeSchemeCommands(commands)
-    }
-
-    /** 组装 Rust 输入方案状态机所需的上下文位：模式/偏好/组字/联想态。 */
-    private fun schemeFlags(): Int {
-        var f = 0
-        if (chineseMode) f = f or 1
-        if (cachedSmartPunct) f = f or 2
-        if (cachedPairedPunct) f = f or 4
-        if (cachedCornerQuotes) f = f or 8
-        if (cachedSpaceConvert) f = f or 16
-        if (!chineseMode || cachedDoubleSpace) f = f or 32
-        if (composingNow) f = f or 64
-        if (inputView?.isPredictionShowing() == true) f = f or 128
-        return f
-    }
-
-    /** 极简兜底：仅当 JNI 调用异常（不应发生）时保证字母/空格/退格仍可用。 */
-    private fun schemeFallback(key: String) {
-        when {
-            key == KeyboardUi.KEY_SPACE -> commitText(" ", fromScheme = true)
-            key == KeyboardUi.KEY_BACKSPACE -> {
-                if (chineseMode && composingNow) pushSnapshotAsync(KeyboardUi.KEY_BACKSPACE) else deleteBackward()
-            }
-            key.length == 1 && key[0] in 'a'..'z' -> if (chineseMode) pushLetter(key[0]) else commitText(key, fromScheme = true)
-            key.length == 1 -> commitText(key, fromScheme = true)
-        }
-    }
-
-    /** 顺序执行 Rust 方案状态机返回的动作脚本。 */
-    private fun executeSchemeCommands(commands: Array<String>) {
-        for (cmd in commands) {
-            val tab = cmd.indexOf('\t')
-            val op = if (tab < 0) cmd else cmd.substring(0, tab)
-            val rest = if (tab < 0) "" else cmd.substring(tab + 1)
-            when (op) {
-                "push_letter" -> if (rest.isNotEmpty()) pushLetter(rest[0])
-                "push_backspace" -> {
-                    clearCorrectionState()
-                    pushSnapshotAsync(KeyboardUi.KEY_BACKSPACE)
-                }
-                "select_first" -> selectCandidate(0)
-                "commit" -> commitText(rest, fromScheme = true)
-                "commit_aux" -> {
-                    val sep = rest.indexOf('\t')
-                    if (sep < 0) commitAuxiliaryText(rest, null)
-                    else commitAuxiliaryText(rest.substring(0, sep), rest.substring(sep + 1).takeIf { it.isNotEmpty() })
-                }
-                "replace_before" -> {
-                    val a = rest.split('\t', limit = 3)
-                    replaceBeforeForScheme(a.getOrNull(0).orEmpty(), a.getOrNull(1).orEmpty(), a.getOrNull(2).orEmpty().firstOrNull())
-                }
-                "delete_backward" -> deleteBackward()
-                "dismiss_prediction" -> {
-                    inputView?.dismissPrediction()
-                    lastCommittedToken = ""
-                }
-                "step_over" -> stepOverPairedClosing(rest)
-                else -> Log.w(TAG, "未知方案命令 op=$op")
-            }
-        }
-    }
+    /** KeyboardView 的按键回调入口：所有按键都在主线程，与 native 调用同线程（实现见 ImeSchemeController） */
+    private fun onKey(key: String) = schemeController.onKey(key)
 
     private fun replaceBeforeForScheme(text: String, fallback: String, expected: Char?) =
         textController.replaceBeforeForScheme(text, fallback, expected)
 
-    /** 主线程同步 scheme JNI 耗时统一计入性能环形缓冲，便于发现主线程 JNI 回归。 */
-    private inline fun <T> measureSchemeJni(block: () -> T): T {
-        val t0 = System.nanoTime()
-        try {
-            return block()
-        } finally {
-            performanceMetrics.recordSchemeJni((System.nanoTime() - t0) / 1_000_000.0)
-        }
-    }
-
     /** 重置 Rust 输入方案状态机（输入框切换/语言切换/完成输入），并绑定当前输入会话。 */
-    private fun resetSchemeState() {
-        if (!NativeBridge.isLoaded) return
-        try { measureSchemeJni { NativeBridge.schemeReset(inputSessionToken) } } catch (t: Throwable) { Log.w(TAG, "schemeReset 失败", t) }
-    }
+    private fun resetSchemeState() = schemeController.resetSchemeState()
 
     /** 光标真实移动：清空空格转换/重复标点/成对栈（带会话校验，旧会话回调不生效）。 */
-    private fun schemeCursorMovedState() {
-        if (!NativeBridge.isLoaded) return
-        try { measureSchemeJni { NativeBridge.schemeCursorMoved(inputSessionToken) } } catch (t: Throwable) { Log.w(TAG, "schemeCursorMoved 失败", t) }
-    }
+    private fun schemeCursorMovedState() = schemeController.schemeCursorMovedState()
 
     /** 把一个字母推给引擎：词典查询/解码在 milanime-engine 线程异步完成，主线程不等待 */
     private fun pushLetter(c: Char) {
@@ -1428,124 +1420,10 @@ class ImeService : InputMethodService() {
         textController.readTextAfterCursor(maxChars)
 
     /** 中/英切换：切换时丢弃未完成的拼音，避免中文拼音串带进英文模式 */
-    private fun toggleLanguage() {
-        chineseMode = !chineseMode
-        presentationController.invalidateSnapshots()
-        composingNow = false
-        lastCommittedToken = ""
-        resetSchemeState()
-        clearAuxState()
-        if (NativeBridge.isLoaded) {
-            invalidateEngineSnapshots()
-            val predictionWant = predictionAllowed()
-            enginePost {
-                try {
-                    NativeBridge.reset()
-                    // 英文模式/敏感输入框/手动关闭时关掉下一词预测（预测只对上屏汉字有意义），普通中文再开
-                    NativeBridge.setPredictionAllowed(predictionWant)
-                } catch (t: Throwable) { Log.w(TAG, "切换语言 reset 失败", t) }
-            }
-        }
-        idleAssistController.cancelRefresh()
-        mainHandler.post { if (!destroyed) { if (idleAssistController.isActive) clearAuxState(); restoreIdleCandidateBar() } }
-        inputView?.setChineseMode(chineseMode)
-        lastSelStart = -1
-        updateAutoCaps()
-        refreshCandidateBar()
-        logv { "输入语言: ${if (chineseMode) "中文(全拼)" else "英文"}" }
-    }
+    private fun toggleLanguage() = actionController.toggleLanguage()
 
-    /**
-     * 动作键：先把未上屏预编辑原文上屏（commitText 必须发生在任何 reset/动作之前），再触发编辑器动作。
-     * v0.9.85 P0 修复：未选候选点发送时提交的是空串——改为按 ActionKeyCommitPolicy 显式快照原文并先行提交，
-     * 无 EditorInfo action 时提交原文后再补换行。
-     */
-    private fun performActionKey() {
-        val ic = currentInputConnection
-        if (ic == null) {
-            Log.w(TAG, "performEditorAction: 无输入连接")
-            return
-        }
-        // 可见预编辑原文快照：currentPreedit 可能被异步快照竞态清空，兜底读候选栏当前展示的 preedit
-        val preeditNow = effectivePreedit()
-        val composingEffective = composingNow || preeditNow.isNotBlank()
-        val needSurrounding = preeditNow.isBlank() && !composingNow
-        val plan = ActionKeyCommitPolicy.plan(
-            preedit = preeditNow,
-            composingNow = composingEffective,
-            actionId = actionId,
-            actionNeedsText = actionNeedsText,
-            hasSurroundingText = needSurrounding && hasInputText()
-        )
-        if (plan == null) {
-            // 空输入框的发送键为禁用态：不触发发送
-            updateActionEnabled()
-            return
-        }
-        val token = ++pendingActionToken
-        ActionKeyCommitPolicy.execute(plan, object : ActionKeyCommitPolicy.Sink {
-            override fun beginPendingCommit() {
-                // 打开门控并作废在途快照代次（不 clear currentPreedit / 不 reset 引擎）
-                actionCommitPending = true
-                invalidateEngineSnapshots()
-            }
-
-            override fun commitPending(text: String) {
-                // 必须走 commitText(原文)：原样字母/拼音串不被首选候选替换
-                commitText(text)
-                logv { "action 先上屏预编辑 len=${text.length}" }
-            }
-
-            override fun finishComposing() {
-                // 显式结束组字，让编辑器把原文确认为已落盘文本（WebView/Compose 时序关键）
-                try {
-                    ic.finishComposingText()
-                } catch (t: Throwable) {
-                    Log.w(TAG, "finishComposingText 失败", t)
-                }
-            }
-
-            override fun commitNewline() {
-                if (token != pendingActionToken) return
-                ic.commitText("\n", 1)
-                logv { "上屏换行" }
-            }
-
-            override fun performEditorAction(actionId: Int) {
-                if (destroyed || token != pendingActionToken) return
-                if (currentInputConnection !== ic) {
-                    logv { "action 取消：输入连接已切换" }
-                    return
-                }
-                ic.performEditorAction(actionId)
-                logv { "performEditorAction($actionId)" }
-            }
-
-            override fun finishPendingCommit() {
-                if (token == pendingActionToken) actionCommitPending = false
-                composingNow = false
-                currentPreedit = ""
-                clearPresentation()
-                inputView?.setState("", emptyList())
-                updateActionEnabled()
-            }
-
-            override fun resetEngine() {
-                if (NativeBridge.isLoaded && engineReady) {
-                    enginePost { try { NativeBridge.reset() } catch (_: Throwable) {} }
-                    // 必须在 reset 之后再取快照（引擎队列 FIFO），避免旧组字快照把预编辑写回来
-                    refreshCandidateBar()
-                }
-            }
-
-            override fun schedule(delayMs: Long, block: () -> Unit) {
-                // 主线程 postDelayed(24~48ms)：等编辑器把 commitText 写进自身文本缓冲之后再发动作
-                mainHandler.postDelayed({
-                    if (token == pendingActionToken) block()
-                }, delayMs)
-            }
-        })
-    }
+    /** 动作键：先按策略上屏未完成预编辑，再执行编辑器动作（实现见 ImeActionController） */
+    private fun performActionKey() = actionController.performActionKey()
 
     /** 从 EditorInfo 取动作并同步到键盘右下角按钮 */
     private fun applyEditorAction(attribute: EditorInfo?) {
@@ -1586,70 +1464,11 @@ class ImeService : InputMethodService() {
         else -> getString(R.string.action_done)
     }
 
-    /** CandidateBar 的点击回调：选中第 index 个候选并上屏 */
-    private fun onSelect(index: Int) {
-        if (clipboardController.isOpen) closeClipboard()
-        // v0.9.232：空闲助手候选（邮箱后缀 / 算式结果）先于中文引擎候选处理
-        if (idleAssistController.select(index)) return
-        // v0.9.97：英文模式无候选栏，仅直上屏，不接受英文候选选择。
-        if (!chineseMode) return
-        if (!NativeBridge.isLoaded || !engineReady) return
-        selectCandidate(index)
-    }
+    /** CandidateBar 的点击回调：选中第 index 个候选并上屏（实现见 ImeActionController） */
+    private fun onSelect(index: Int) = actionController.onSelect(index)
 
-    /** 异步取出 select 结果与选后快照：排在此前全部已接收按键之后，结果回主线程再上屏 */
-    private fun selectCandidate(displayIndex: Int) {
-        if (!NativeBridge.isLoaded || !engineReady || selectInFlight) return
-        val preeditForHistory = currentPreedit
-        val session = inputSessionToken
-        val index = engineIndex(displayIndex)
-        if (index < 0) {
-            val localWord = localWordAt(displayIndex)
-            if (localWord != null) {
-                rememberTyped(preeditForHistory, localWord)
-                commitText(localWord)
-                // 引擎里没有这条本地联想，选后丢弃旧联想态；随后按新词展示本地可衔接的下一词
-                if (NativeBridge.isLoaded && engineReady) {
-                    invalidateEngineSnapshots()
-                    val ctx = contextHistory.toString()
-                    enginePost {
-                        try {
-                            NativeBridge.reset()
-                            NativeBridge.setRescoringContext(ctx)
-                        } catch (_: Throwable) {}
-                    }
-                }
-                composingNow = false
-                showLocalPredictions()
-                return
-            }
-            refreshCandidateBar()
-            return
-        }
-        selectInFlight = true
-        invalidateEngineSnapshots()
-        enginePostResult({ res ->
-            selectInFlight = false
-            // 输入框/会话已切换：放弃旧会话选择结果，不把词错上屏到新输入框
-            if (session != inputSessionToken) return@enginePostResult
-            res.onFailure { t ->
-                Log.w(TAG, "selectSnapshot 失败", t)
-                refreshCandidateBar()
-                return@enginePostResult
-            }
-            val s = res.getOrNull()
-            if (s.isNullOrEmpty()) {
-                refreshCandidateBar()
-                return@enginePostResult
-            }
-            val text = s[0]
-            if (text.isNotEmpty()) {
-                rememberTyped(preeditForHistory, text)
-                commitText(text)
-            }
-            applySnapshot(s, 1)
-        }) { NativeBridge.selectSnapshot(index) }
-    }
+    /** 异步取出 select 结果与选后快照（实现见 ImeActionController） */
+    private fun selectCandidate(displayIndex: Int) = actionController.selectCandidate(displayIndex)
 
     /** 纯本地联想展示：无引擎快照时直接按最近上屏词给出学习到的下一词 */
     // ---------- 候选展示（薄委托，状态与轮询/回填实现见 ImePresentationController） ----------

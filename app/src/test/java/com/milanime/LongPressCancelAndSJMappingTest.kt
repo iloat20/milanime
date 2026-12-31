@@ -31,17 +31,19 @@ class LongPressCancelAndSJMappingTest {
         assertTrue(bar.contains("targetIndex = di"))
         assertTrue(bar.contains("onSelectListener?.onSelect(targetIndex)"))
         // onSelect → selectCandidate 经过同一 displayMap/localWordsByDisplay 映射
-        val select = ime.substringAfter("private fun selectCandidate").substringBefore("// ---------- 候选展示")
-        assertTrue(select.contains("val index = engineIndex(displayIndex)"))
+        val action = File("src/main/java/com/milanime/ImeActionController.kt").readText()
+        val select = action.substringAfter("fun selectCandidate(displayIndex: Int)").substringBefore("private companion object")
+        assertTrue(select.contains("val index = host.engineIndex(displayIndex)"))
         assertTrue(select.contains("NativeBridge.selectSnapshot(index)"))
         assertTrue("本地联想候选直接上屏不走引擎下标", select.contains("localWordAt(displayIndex)"))
     }
 
     @Test fun asyncSelectGuardsKeepDisplayAndCommitOnSameSessionAndEpoch() {
-        val select = ime.substringAfter("private fun selectCandidate").substringBefore("// ---------- 候选展示")
+        val action = File("src/main/java/com/milanime/ImeActionController.kt").readText()
+        val select = action.substringAfter("fun selectCandidate(displayIndex: Int)").substringBefore("private companion object")
         assertTrue("点击时立即取当前展示映射", select.indexOf("engineIndex(displayIndex)") < select.indexOf("enginePostResult"))
         assertTrue("异步返回前作废旧展示 epoch", select.contains("invalidateEngineSnapshots()"))
-        assertTrue("输入框切换丢弃旧结果", select.contains("session != inputSessionToken"))
+        assertTrue("输入框切换丢弃旧结果", select.contains("session != host.inputSessionToken"))
         assertTrue("在途防连点", select.contains("selectInFlight = true"))
         // 展示快照回写按 epoch 丢弃；select 结果只按会话 token 判断，避免选词后被自己 +1 的 epoch 误丢
         val push = pres.substringAfter("fun pushSnapshotAsync").substringBefore("private fun localPredictions")

@@ -16,7 +16,8 @@ class ImeIdleAssistDelegationSourceTest {
         assertFalse(ime.contains("private var auxArith"))
         assertFalse(ime.contains("private val auxRefreshRunnable"))
         assertTrue(ime.contains("private val idleAssistController: ImeIdleAssistController by lazy"))
-        assertTrue(ime.contains("if (idleAssistController.select(index)) return"))
+        val action = File("src/main/java/com/milanime/ImeActionController.kt").readText()
+        assertTrue(action.contains("if (host.selectIdleAssist(index)) return"))
     }
 
     @Test fun controllerOwnsPoliciesAndPrivacyGates() {

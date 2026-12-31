@@ -25,7 +25,7 @@ class LocalToolsIntegrationTest {
         assertTrue(c.contains("if (host.privateInput)"))
         assertTrue(c.contains("host.showAuxCandidates(match.suffixes)"))
         assertTrue(c.contains("host.showAuxCandidates(listOf(result.label()))"))
-        assertTrue(s.contains("if (idleAssistController.select(index)) return"))
+        assertTrue(src("ImeActionController.kt").contains("if (host.selectIdleAssist(index)) return"))
         assertTrue(s.contains("inputView?.setState(\"\", candidates, false)"))
         assertTrue(s.contains("private val idleAssistController: ImeIdleAssistController by lazy"))
     }
@@ -37,11 +37,12 @@ class LocalToolsIntegrationTest {
         assertFalse(svc.contains("performTextEditAction"))
         assertTrue(svc.contains("input.onQuickDeleteListener"))
         assertTrue(svc.contains("private fun quickDeleteBeforeCursor()"))
-        // v0.9.234：按键方案状态机全部在 Rust，宿主只执行返回命令
-        assertTrue(svc.contains("NativeBridge.schemeKey("))
-        assertTrue(svc.contains("private fun executeSchemeCommands(commands: Array<String>)"))
-        assertTrue(svc.contains("NativeBridge.schemeReset(inputSessionToken)"))
-        assertTrue(svc.contains("NativeBridge.schemeCursorMoved(inputSessionToken)"))
+        // v0.9.234：按键方案状态机全部在 Rust，宿主只执行返回命令（v0.9.262 起宿主实现位于 ImeSchemeController）
+        val scheme = src("ImeSchemeController.kt")
+        assertTrue(scheme.contains("NativeBridge.schemeKey("))
+        assertTrue(scheme.contains("private fun executeSchemeCommands(commands: Array<String>)"))
+        assertTrue(scheme.contains("NativeBridge.schemeReset(host.inputSessionToken)"))
+        assertTrue(scheme.contains("NativeBridge.schemeCursorMoved(host.inputSessionToken)"))
         assertFalse(svc.contains("lastSpaceAt"))
         assertFalse(svc.contains("spaceConvertMark"))
         assertFalse(svc.contains("pairedPunctuationStack"))
