@@ -126,10 +126,27 @@ android {
 
 }
 
+// 仓库瘦身（v0.9.266）后词典/模型与预编译 .so 不入 Git：新克隆或 CI 首次构建时自动补齐，
+// 已有资产时任务直接跳过，不触碰本地已构建产物。
+val ensureRepoAssets = tasks.register<Exec>("ensureRepoAssets") {
+    group = "verification"
+    description = "Restore gitignored dictionary/model assets and rebuild native libs when missing"
+    workingDir = rootProject.projectDir
+    val required = listOf(
+        "src/main/assets/dict/msime-pinyin.qj",
+        "src/main/jniLibs/arm64-v8a/libmilanime.so",
+        "src/main/jniLibs/armeabi-v7a/libmilanime.so",
+        "src/main/jniLibs/x86_64/libmilanime.so",
+    )
+    onlyIf { required.any { !file(it).exists() } }
+    commandLine("bash", "scripts/bootstrap-assets.sh")
+}
+
 // 预编译 Rust 引擎归属校验：Rust 源码或 .so 与 stamp 不一致时阻止 release/单测构建，防止旧引擎随包。
 val verifyRustNativeLib = tasks.register<Exec>("verifyRustNativeLib") {
     group = "verification"
     description = "Verify libmilanime.so matches current Rust source fingerprint"
+    dependsOn(ensureRepoAssets)
     workingDir = rootProject.projectDir
     // Windows 不依赖 bash：使用同口径 Python 校验脚本，避免 WSL stub/安全策略拦截 preBuild。
     val isWindows = System.getProperty("os.name").lowercase().contains("win")
@@ -140,7 +157,7 @@ val verifyRustNativeLib = tasks.register<Exec>("verifyRustNativeLib") {
     }
 }
 tasks.named("preBuild") {
-    dependsOn(verifyRustNativeLib)
+    dependsOn(ensureRepoAssets, verifyRustNativeLib)
 }
 
 dependencies {
