@@ -97,10 +97,10 @@ android {
     androidResources {
         // 只保留中文与英文，防止第三方库带入多余语言的翻译资源
         localeFilters.addAll(listOf("zh", "en"))
-        // v0.9.266（P1-3/P2 体积）：仅把最常访问的大资产保持 APK 内未压缩供 Rust 直接 mmap；
-        // nextword/contextlm 体积大且压缩收益高，改为首次落盘（约 12 MB，仍远小于旧版 60 MB），
-        // 用精确文件名而非 `.bin` 整个扩展名，避免 bigram/trigram/rerank 也被误压缩。
-        noCompress += listOf("qj", "gram", "safetensors", "msime-bigram.bin", "msime-trigram.bin", "msime-rerank.bin")
+        // v0.9.266（P1-3/P2 体积）：仅把最常访问且压缩收益低的资产保持 APK 内未压缩供 Rust 直接 mmap；
+        // nextword/contextlm/qwen gram 体积大且压缩收益高，改为首次落盘（约 24 MB，仍远小于旧版 60 MB），
+        // 用精确文件名而非扩展名，避免 bigram/trigram/rerank 也被误压缩。
+        noCompress += listOf("qj", "safetensors", "msime-bigram.bin", "msime-trigram.bin", "msime-rerank.bin")
     }
 
     packaging {

@@ -63,8 +63,8 @@ if grep -q "supportsInlineSuggestions" app/src/main/res/xml-v30/method.xml && \
 else
   bad "缺少内联自动填充建议接入"
 fi
-if grep -q "hintLocales" app/src/main/java/com/milanime/ImeService.kt && \
-   grep -q "HintLocalePolicy" app/src/main/java/com/milanime/ImeService.kt && \
+if grep -q "hintLocales" app/src/main/java/com/milanime/ImeInputSessionController.kt && \
+   grep -q "HintLocalePolicy" app/src/main/java/com/milanime/ImeInputSessionController.kt && \
    grep -q "HintLocalePolicy" app/src/main/java/com/milanime/HintLocalePolicy.kt; then
   ok "EditorInfo.hintLocales 语言预切换已接入"
 else

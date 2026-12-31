@@ -12,18 +12,18 @@ class DictApkMmapContractTest {
         assertTrue(DictInstaller.APK_BACKED_NAMES.contains("msime-pinyin.qj"))
         assertTrue(DictInstaller.APK_BACKED_NAMES.contains("msime-bigram.bin"))
         assertTrue(DictInstaller.APK_BACKED_NAMES.contains("msime-trigram.bin"))
-        assertTrue(DictInstaller.APK_BACKED_NAMES.contains("qwen14b-zh-hans.gram"))
+        assertFalse("qwen gram 压缩后首次落盘，压缩省约 2.1 MB", DictInstaller.APK_BACKED_NAMES.contains("qwen14b-zh-hans.gram"))
         assertTrue(DictInstaller.APK_BACKED_NAMES.contains("sentence-model.safetensors"))
         assertTrue(DictInstaller.APK_BACKED_NAMES.contains("msime-rerank.bin"))
         assertFalse("nextword 压缩后首次落盘，压缩省 6.9 MB", DictInstaller.APK_BACKED_NAMES.contains("msime-nextword.bin"))
         assertFalse("contextlm 压缩后首次落盘", DictInstaller.APK_BACKED_NAMES.contains("msime-contextlm.bin"))
         assertFalse(DictInstaller.APK_BACKED_NAMES.contains("msime-pinyin.db"))
-        assertEquals(6, DictInstaller.APK_BACKED_NAMES.size)
+        assertEquals(5, DictInstaller.APK_BACKED_NAMES.size)
     }
 
     @Test fun gradleKeepsMmapAssetsUncompressed() {
         val gradle = File("../app/build.gradle.kts").readText()
-        assertTrue(gradle.contains("noCompress += listOf(\"qj\", \"gram\", \"safetensors\", \"msime-bigram.bin\", \"msime-trigram.bin\", \"msime-rerank.bin\")"))
+        assertTrue(gradle.contains("noCompress += listOf(\"qj\", \"safetensors\", \"msime-bigram.bin\", \"msime-trigram.bin\", \"msime-rerank.bin\")"))
         val installer = File("src/main/java/com/milanime/DictInstaller.kt").readText()
         assertTrue(installer.contains("assets.openFd("))
         assertTrue(installer.contains("apk_assets.tsv"))

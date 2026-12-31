@@ -76,7 +76,6 @@ object DictInstaller {
         PINYIN_INDEX_FILE,
         "msime-bigram.bin",
         "msime-trigram.bin",
-        "qwen14b-zh-hans.gram",
         "sentence-model.safetensors",
         DictManifestData.RERANK_FINGERPRINT.name,
     )
