@@ -277,14 +277,19 @@ fn two_char_word_coverage_expands_for_mixed_initial_and_sparse_exact_keys() {
         .position(|w| w.chars().count() == 1)
         .unwrap_or(nihao.candidates.len());
     assert!(nihao_two >= 2, "ni'hao 两字词至少应含精确/生成候选（n/l 已取消，不再有 li 声母模糊词），实际 {nihao_two}: {:?}", nihao.candidates);
-    // v0.9.229 取消 f/h 后不再生成「你发哦」，多字词由 24 变为 23。
-    assert!(nihao_words >= 23, "ni'hao 多字词应不少于 23 个，实际 {nihao_words}: {:?}", nihao.candidates);
-    assert!(nihao_first_single >= 23, "ni'hao 单字应严重后置，实际位置 {nihao_first_single}: {:?}", nihao.candidates);
-    for good in ["你好", "拟好", "你好呀", "你好漂亮", "你好世界"] {
+    // v0.9.267 补全层治理：去掉 5 字以上标题/口号补全、重复词与前缀碎片后保留 13 个多字词，
+    // 且单字仍全部排在这些真实词之后。
+    assert!(nihao_words >= 12, "ni'hao 多字词应不少于 12 个，实际 {nihao_words}: {:?}", nihao.candidates);
+    assert!(nihao_first_single >= 12, "ni'hao 单字应严重后置，实际位置 {nihao_first_single}: {:?}", nihao.candidates);
+    for good in ["你好", "拟好", "你好吗", "你好呀", "你好漂亮", "你好世界"] {
         assert!(nihao.candidates.iter().any(|w| w == good), "ni'hao 应含 {good}: {:?}", nihao.candidates);
     }
-    for junk in ["你耗", "你豪", "你嚎", "你发哦"] {
-        assert!(!nihao.candidates.iter().any(|w| w == junk), "ni'hao 不应放入低质生成组合 {junk}: {:?}", nihao.candidates);
+    for junk in [
+        "你耗", "你豪", "你嚎", "你发哦",
+        "你好李焕英", "你好我好大家好", "你好你好", "你好我好", "你好好学",
+        "你好好学习", "你好骚啊", "你好好休息", "你好好想想",
+    ] {
+        assert!(!nihao.candidates.iter().any(|w| w == junk), "ni'hao 不应混入补全噪声 {junk}: {:?}", nihao.candidates);
     }
 
     // yi'ge：精确 6 个 + 末音节补全 6 个，合计仍不足 28；此前因存在补全词跳过扩展，25 个单字占满尾部。

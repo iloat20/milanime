@@ -316,6 +316,31 @@ pub fn plan(preedit: &str) -> Plan<'_> {
     }
 }
 
+/// 补全层噪声治理：长补全短语常混入影视标题、口号与低俗玩梗（如 ni'hao →
+/// 你好李焕英 / 你好我好大家好 / 你好骚啊），会把真正常用的续接词挤到后面。
+/// 规则只作用于来源为补全（COMPLETION）的真实词库行，不影响精确词/用户词与
+/// 长词整句匹配：
+/// 1. 补全最多保留 4 个汉字；5 字以上短语只应由覆盖全拼的精确/词库词出现；
+/// 2. 丢弃前后半重复的补全词（你好你好）与低俗字补全；
+/// 3. 丢弃是另一个更长补全词前缀的碎片（你好好学 → 你好好学习、你好我好 → 你好我好大家好）。
+const COMPLETION_MAX_HAN: usize = 4;
+const VULGAR_COMPLETION_CHARS: &[char] = &['骚', '贱', '婊', '屌', '操', '肏', '逼', '妓', '娼', '嫖'];
+
+fn is_repeated_phrase(w: &str) -> bool {
+    let chars: Vec<char> = w.chars().collect();
+    let len = chars.len();
+    if len < 2 || len % 2 != 0 || chars[..len / 2] != chars[len / 2..] {
+        return false;
+    }
+    // 「一个一个 / 一天一天 / 一步一步」是合法高频量词/副词重叠，保留；
+    // 「你好你好」这类问候语机械重复才是补全噪声。
+    !matches!(chars[0], '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '两' | '半' | '每' | '几')
+}
+
+fn is_vulgar_completion(w: &str) -> bool {
+    w.chars().any(|c| VULGAR_COMPLETION_CHARS.contains(&c))
+}
+
 fn is_interjection_spam(w: &str) -> bool {
     let mut chars = w.chars();
     let Some(c) = chars.next() else {
@@ -808,6 +833,38 @@ pub fn rerank_in_place(
                 }
             }
         }
+        // v0.9.267：补全层噪声治理（仅作用于来源 COMPLETION 的纯汉字词）。
+        let completion_src = |i: usize| valid_src && sources[i] == COMPLETION;
+        for i in 0..n {
+            if out.used_idx[i] || drop[i] || !completion_src(i) {
+                continue;
+            }
+            let w = &words[i];
+            if !is_pure_han(w) {
+                continue;
+            }
+            let len = w.chars().count();
+            if len > COMPLETION_MAX_HAN || is_repeated_phrase(w) || is_vulgar_completion(w) {
+                drop[i] = true;
+                continue;
+            }
+            // 三字自然词（手机号 / 一个人）即使恰好是更长补全的前缀也必须保留；
+            // 仅 4 字以上碎片或 ABB 式未完成短语（你好好）跟随更长补全一并去重。
+            let w_chars: Vec<char> = w.chars().collect();
+            let prefix_fragment = len >= 4 || (len == 3 && w_chars[1] == w_chars[2]);
+            if !prefix_fragment {
+                continue;
+            }
+            for j in 0..n {
+                if i == j || out.used_idx[j] || !completion_src(j) || !is_pure_han(&words[j]) {
+                    continue;
+                }
+                if words[j].chars().count() > len && words[j].starts_with(w.as_str()) {
+                    drop[i] = true;
+                    break;
+                }
+            }
+        }
         let mut non_spam = 0usize;
         for i in 0..n {
             if !out.used_idx[i] && !drop[i] && !is_interjection_spam(&words[i]) {
@@ -943,6 +1000,29 @@ mod tests {
         assert_eq!(s[0], 0);
         assert!(!w.iter().any(|x| x == "啊啊啊"));
         assert!(!w.iter().any(|x| x == "哦哦哦"));
+    }
+
+    #[test]
+    fn rerank_tidies_noisy_completion_bucket() {
+        // COMPLETION 来源标签由引擎 classify_candidate 分类为 7，这里直接用常量避免魔数。
+        let (w, s) = run(
+            "ni'hao",
+            &[
+                "你好", "拟好", "你好像", "你好漂亮", "你好骚啊", "你好你好",
+                "你好我好", "你好我好大家好", "你好好学", "你好好学习", "你好李焕英",
+            ],
+            &[0, 0, COMPLETION, COMPLETION, COMPLETION, COMPLETION, COMPLETION, COMPLETION, COMPLETION, COMPLETION, COMPLETION],
+            &[],
+        );
+        assert_eq!(w[0], "你好");
+        assert_eq!(s[0], 0);
+        for noisy in ["你好骚啊", "你好你好", "你好我好", "你好我好大家好", "你好好学", "你好好学习", "你好李焕英"] {
+            assert!(!w.iter().any(|x| x == noisy), "补全噪声 {noisy} 应被剔除: {w:?}");
+        }
+        for good in ["拟好", "你好像", "你好漂亮"] {
+            assert!(w.iter().any(|x| x == good), "常用候选 {good} 应保留: {w:?}");
+        }
+        assert_eq!(s.iter().filter(|&&x| x == COMPLETION).count(), 2);
     }
 
     #[test]
