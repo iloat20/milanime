@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Build
@@ -147,6 +149,7 @@ class ImeAppearanceController(
      * v0.9.270：深色玻璃面板去掉 0.8dp 的亮发丝描边——它在纯黑背景上会把顶部圆角勾成一条
      * 生硬的亮弧；改为三层由外向内逐渐变淡的柔边（[DARK_GLASS_RIM_OUTER]/[MID]/[INNER]），
      * 圆角半径逐层内缩保持同心，视觉上是参考图那种磨砂玻璃的柔和边缘。
+     * v0.9.271：柔边仅在顶部（上边 + 顶部圆角，切到圆角与竖边相切处），左右两侧不画亮边。
      */
     private fun panelDrawable(): Drawable {
         val ctx = host.context
@@ -199,24 +202,25 @@ class ImeAppearanceController(
             Triple(0.8f, 0.9f, KeyboardPalette.DARK_GLASS_RIM_MID),
             Triple(1.8f, 1.4f, KeyboardPalette.DARK_GLASS_RIM_INNER),
         )
-        val layers = arrayOfNulls<Drawable>(1 + rimSpecs.size)
-        layers[0] = base
+        val rimLayers = arrayOfNulls<Drawable>(rimSpecs.size)
         rimSpecs.forEachIndexed { i, (insetDp, strokeDp, color) ->
             val inset = (insetDp * density).toInt()
             val rr = (r - inset).coerceAtLeast(0f)
-            layers[i + 1] = GradientDrawable().apply {
+            rimLayers[i] = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 setColor(0x00000000)
                 cornerRadii = floatArrayOf(rr, rr, rr, rr, 0f, 0f, 0f, 0f)
                 setStroke((strokeDp * density).toInt().coerceAtLeast(1), color)
             }
         }
-        return LayerDrawable(layers).apply {
+        val rim = LayerDrawable(rimLayers).apply {
             rimSpecs.forEachIndexed { i, (insetDp, _, _) ->
                 val inset = (insetDp * density).toInt()
-                if (inset > 0) setLayerInset(i + 1, inset, inset, inset, inset)
+                if (inset > 0) setLayerInset(i, inset, inset, inset, inset)
             }
         }
+        // v0.9.271：柔边只保留在顶部（上边 + 顶部两圆角），左右两侧与底部不再画亮边。
+        return LayerDrawable(arrayOf(base, TopOnlyDrawable(rim, r)))
     }
 
     /** 透明度 / 圆角 / 模糊强度变化后刷新面板外观（返回输入法时调用） */
@@ -492,5 +496,20 @@ class ImeAppearanceController(
         val COLOR_PANEL_SOLID = 0xFF060606.toInt()
         const val LIFT_DP = 20f
         const val PANEL_CORNER_DP = 19f
+    }
+}
+
+/** 只绘制顶部 [clipHeightPx] 高度内的内容：用于让柔边只出现在键盘上沿与顶部两角。 */
+private class TopOnlyDrawable(
+    drawable: Drawable,
+    private val clipHeightPx: Float,
+) : DrawableWrapper(drawable) {
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty || clipHeightPx <= 0f) return
+        val save = canvas.save()
+        canvas.clipRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.top + clipHeightPx)
+        super.draw(canvas)
+        canvas.restoreToCount(save)
     }
 }
