@@ -1,11 +1,11 @@
 pluginManagement {
     repositories {
         google()
-        // Maven Central 对部分共享 CI 出口会持续返回 429，优先使用 Google 官方 Maven Central 镜像
+        // 实测本地/共享出口直连 Maven Central 速度稳定；Google 镜像仅作回退（镜像大文件易长时间无响应）
+        mavenCentral()
         maven("https://maven-central.storage-download.googleapis.com/maven2/") {
             name = "MavenCentralGoogleMirror"
         }
-        mavenCentral()
         gradlePluginPortal()
     }
 }
@@ -14,11 +14,11 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        // Maven Central 对部分共享 CI 出口会持续返回 429，优先使用 Google 官方 Maven Central 镜像
+        // 实测本地/共享出口直连 Maven Central 速度稳定；Google 镜像仅作回退（镜像大文件易长时间无响应）
+        mavenCentral()
         maven("https://maven-central.storage-download.googleapis.com/maven2/") {
             name = "MavenCentralGoogleMirror"
         }
-        mavenCentral()
     }
 }
 

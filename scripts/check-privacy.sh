@@ -148,7 +148,7 @@ if [[ -f "$GRADLE" ]]; then
     fi
   done < <(grep -E '^\s*(implementation|api|compileOnly|runtimeOnly|kapt)' "$GRADLE" | sed -E 's/^\s+//; s/\s+$//' | sort -u)
   if [[ $unlisted -eq 0 ]]; then
-    ok "Gradle 主依赖白名单核对通过：仅 TFLite（已移除 Compose/Vitro；无网络/统计/广告库/ONNX Runtime；JUnit 仅测试期）"
+    ok "Gradle 主依赖白名单核对通过：仅 TFLite（已移除 Compose/Vitro；无网络/统计/广告库/ONNX Runtime；JUnit/Robolectric 仅测试期）"
   fi
 else
   bad "找不到 app/build.gradle.kts"

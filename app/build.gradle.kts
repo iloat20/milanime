@@ -49,8 +49,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 303
-        versionName = "0.9.262"
+        versionCode = 304
+        versionName = "0.9.263"
 
         // v0.9.255 起多 ABI：arm64-v8a（真机主目标）/ armeabi-v7a（32 位旧设备）/ x86_64（模拟器）
         // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；
@@ -106,6 +106,13 @@ android {
         }
     }
 
+    testOptions {
+        unitTests {
+            // Robolectric 平台矩阵测试需要 Android 资源与 manifest（仅测试期，不进入 APK）
+            isIncludeAndroidResources = true
+        }
+    }
+
     lint {
         // 有意不支持 ChromeOS x86；已覆盖 arm64-v8a / armeabi-v7a / x86_64；
         // LiteRT 传递依赖里未被本 APK 打包的 x86_64 .so 存在 16KB 对齐提示，arm64 产物不受影响。
@@ -137,4 +144,6 @@ dependencies {
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
     // 仅单元测试期依赖：纯 JVM 验证候选规则/重排/已上屏记忆，不进入 APK
     testImplementation("junit:junit:4.13.2")
+    // 仅单元测试期依赖：Robolectric 在 JVM 上跑 Android 26/34 平台矩阵，不进入 APK
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }

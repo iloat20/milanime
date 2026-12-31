@@ -79,6 +79,13 @@ else
   bad "缺少离线拼音纠错模型或接入"
 fi
 
+if grep -q 'testImplementation("org.robolectric:robolectric:4.18.1")' app/build.gradle.kts && \
+   grep -q 'sdk = \[26, 34\]' app/src/test/java/com/milanime/PlatformMatrixRobolectricTest.kt; then
+  ok "Robolectric Android 26/34 平台矩阵测试已接入（仅测试期依赖）"
+else
+  bad "缺少 Robolectric 平台矩阵测试或版本锁定"
+fi
+
 # 3) 词典发布单一真源：DICT_VERSION ↔ dict_manifest.json ↔ 生成 Kotlin ↔ .qj META ↔ assets/dict
 if python3 tools/check_dict_manifest.py; then ok "词典发布单一真源与 SHA-256 清单"; else bad "词典发布单一真源与 SHA-256 清单"; fi
 
