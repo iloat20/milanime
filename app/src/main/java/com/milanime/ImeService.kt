@@ -351,6 +351,15 @@ class ImeService : InputMethodService() {
             } catch (t: Throwable) {
                 Log.w(TAG, "后台准备运行目录失败", t); false
             }
+            if (prepared) {
+                // 代次里只读索引/模型与 filesDir/dict 原始资产内容一致：改硬链接，省掉 45.4MB 重复副本
+                try {
+                    val linked = GenerationLinker.linkImmutableCopies(filesDir)
+                    if (linked > 0) logv { "词库代次只读副本已去重: $linked 个硬链接" }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "词库代次硬链接去重失败（保留原副本）", t)
+                }
+            }
             logv { "后台准备运行目录 ok=$prepared 用时 ${SystemClock.elapsedRealtime() - t0} ms" }
             mainHandler.post {
                 if (destroyed) return@post
@@ -498,6 +507,7 @@ class ImeService : InputMethodService() {
                         Log.w(TAG, "预设引擎开关失败", t)
                     }
                     ok = NativeBridge.init(dictDir)
+                    if (ok) refreshNativeDiagnostics()
                 } catch (t: Throwable) {
                     Log.w(TAG, "引擎初始化失败", t)
                 }
@@ -789,6 +799,7 @@ class ImeService : InputMethodService() {
                     NativeBridge.setContextPredictions(emptyArray())
                     NativeBridge.setCorrectionWords("", emptyArray())
                 } catch (_: Throwable) {}
+                refreshNativeDiagnostics()
             }
         }
         clearInlineSuggestions()
@@ -836,6 +847,7 @@ class ImeService : InputMethodService() {
      * 米兰键盘自身按屏幕底部高度布局，始终返回 false 以保持正常底部键盘。
      */
     override fun onEvaluateFullscreenMode(): Boolean = false
+
 
     /**
      * 即使框架/OEM 仍按全屏模式回调，也强制输入法窗口保持底部 WRAP_CONTENT。
@@ -2928,7 +2940,7 @@ class ImeService : InputMethodService() {
             ensureClipboardPanel()
         } catch (t: Throwable) {
             Log.e(TAG, "剪贴板面板创建失败", t)
-            try { Toast.makeText(this, "剪贴板打开失败：" + (t.message ?: t.javaClass.simpleName), Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
+            try { Toast.makeText(this, "剪贴板打开失败：" + t.javaClass.simpleName, Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
             null
         } ?: return
         try { captureClipboard() } catch (t: Throwable) { Log.w(TAG, "剪贴板采集失败", t) }
@@ -2951,7 +2963,7 @@ class ImeService : InputMethodService() {
             }
         } catch (t: Throwable) {
             Log.e(TAG, "剪贴板面板显示失败", t)
-            try { Toast.makeText(this, "剪贴板显示失败：" + (t.message ?: t.javaClass.simpleName), Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
+            try { Toast.makeText(this, "剪贴板显示失败：" + t.javaClass.simpleName, Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
             return
         }
         clipboardOpen = true
@@ -3047,7 +3059,20 @@ class ImeService : InputMethodService() {
         } catch (e: Throwable) {
             Log.w(TAG, "打开关于页失败", e)
             CrashJournal.record(applicationContext, e, "openSettings")
-            try { Toast.makeText(this, "打开设置失败：" + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
+            try { Toast.makeText(this, "打开设置失败：" + e.javaClass.simpleName, Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
+        }
+    }
+
+    /**
+     * 在引擎线程采集 native 统计（只含计数器，不含输入内容），写入进程内快照供设置页诊断 ZIP 使用。
+     * 绝不在主线程调用 native 统计，避免触碰 thread_local 引擎状态。
+     */
+    private fun refreshNativeDiagnostics() {
+        if (!NativeBridge.isLoaded) return
+        try {
+            NativeRuntimeStats.update(NativeBridge.diagnosticStats())
+        } catch (t: Throwable) {
+            Log.w(TAG, "采集 native 诊断统计失败", t)
         }
     }
 
@@ -3063,6 +3088,7 @@ class ImeService : InputMethodService() {
                     if (!destroyed && NativeBridge.isLoaded) {
                         try {
                             NativeBridge.trimMemory()
+                            refreshNativeDiagnostics()
                         } catch (t: Throwable) {
                             Log.w(TAG, "释放 native 查询缓存失败", t)
                         }
@@ -3165,7 +3191,10 @@ class ImeService : InputMethodService() {
             try {
                 if (!engineWorker.isShutdown) {
                     engineWorker.execute {
-                        try { NativeBridge.shutdown() } catch (t: Throwable) { Log.w(TAG, "关闭引擎失败", t) }
+                        try {
+                            refreshNativeDiagnostics()
+                            NativeBridge.shutdown()
+                        } catch (t: Throwable) { Log.w(TAG, "关闭引擎失败", t) }
                         finally { done.countDown() }
                     }
                     engineWorker.shutdown()

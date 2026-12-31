@@ -318,6 +318,33 @@ pub extern "system" fn Java_com_milanime_NativeBridge_trimMemory<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// diagnosticStats() -> Array<String>：返回纯计数诊断快照（缓存命中/丢弃、阶段耗时），
+/// 不含任何输入内容；必须在拥有引擎的线程调用（只读取原子计数与 thread_local 统计）。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_milanime_NativeBridge_diagnosticStats<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jobjectArray {
+    unowned_env
+        .with_env(|env| -> JniResult<jobjectArray> {
+            let lines = engine::diagnostic_lines();
+            let arr = env.with_local_frame_returning_local::<_, JObjectArray<JString>, jni::errors::Error>(
+                lines.len() + 4,
+                |env| {
+                    let initial = JString::from_str(env, "")?;
+                    let arr = JObjectArray::<JString>::new(env, lines.len(), &initial)?;
+                    for (i, line) in lines.iter().enumerate() {
+                        let element = JString::from_str(env, line)?;
+                        arr.set_element(env, i, &element)?;
+                    }
+                    Ok(arr)
+                },
+            )?;
+            Ok(arr.as_raw() as jobjectArray)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// v0.9.219 候选传输协议：来源标签只在 Rust 策略层消费，不再跨 JNI 传输；
 /// 第 4 槽改为组字态错音/错字提示（无则空串），由引擎线程计算，主线程不再调用 JNI cuoyinHint。
 /// 打包格式：[composing("1"/"0"), preedit, prediction("1"/"0"), hint, 候选...]

@@ -6,19 +6,30 @@ import java.util.concurrent.RejectedExecutionHandler
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 输入法后台执行器策略：
  * - 引擎会话线程必须固定单线程（native Session 为 thread_local），队列有界；
- * - 队列满时对提交方短时等待空位（最多 [ENGINE_ENQUEUE_TIMEOUT_MS]），保持 FIFO 且绝不降级到调用线程执行；
- *   超时直接抛 [RejectedExecutionException] 放弃本次提交，由调用方记录并恢复 UI，绝不无限阻塞主线程；
+ * - 队列满时不阻塞调用线程（尤其主线程），直接抛 [RejectedExecutionException] 由调用方记录并恢复 UI；
+ *   不再用 200ms 自旋等待空位，避免主线程被队列反压拖慢或触发 ANR；
+ * - 同线程嵌套提交（引擎线程内再投递）直接在当前引擎线程执行，避免自我阻塞死锁；
  * - 低优先级模型推理队列有界且直接拒绝，由调用方限流/跳过。
  */
 object EngineExecutor {
-    const val ENGINE_QUEUE_CAPACITY = 256
+    /**
+     * 引擎队列容量：任务很小（闭包 + 少量字符串），512 足以覆盖正常连打；
+     * 队列满说明引擎线程异常卡顿，此时拒绝新任务比阻塞主线程更安全。
+     */
+    const val ENGINE_QUEUE_CAPACITY = 512
     const val MODEL_QUEUE_CAPACITY = 16
-    /** 队列满时提交方最多等待空位的毫秒数；超时放弃本次入队，不无限阻塞主线程 */
-    const val ENGINE_ENQUEUE_TIMEOUT_MS = 200L
+    /** 历史常量保留用于诊断/兼容：提交方不再阻塞等待，值恒为 0ms。 */
+    const val ENGINE_ENQUEUE_TIMEOUT_MS = 0L
+
+    private val rejectedTasks = AtomicLong(0)
+
+    /** 进程内因队列满被拒绝的引擎任务累计数（仅观测，不含输入内容）。 */
+    fun rejectedCount(): Long = rejectedTasks.get()
 
     fun newEngineExecutor(threadName: String = "milanime-engine"): ThreadPoolExecutor {
         val handler = RejectedExecutionHandler { rejected, executor ->
@@ -30,21 +41,8 @@ object EngineExecutor {
                 rejected.run()
                 return@RejectedExecutionHandler
             }
-            val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ENGINE_ENQUEUE_TIMEOUT_MS)
-            while (!executor.isShutdown) {
-                val remainingNs = deadlineNs - System.nanoTime()
-                if (remainingNs <= 0L) {
-                    throw RejectedExecutionException("$threadName 队列已满，等待 ${ENGINE_ENQUEUE_TIMEOUT_MS}ms 超时")
-                }
-                try {
-                    val waitMs = minOf(50L, maxOf(1L, TimeUnit.NANOSECONDS.toMillis(remainingNs)))
-                    if (executor.queue.offer(rejected, waitMs, TimeUnit.MILLISECONDS)) return@RejectedExecutionHandler
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw RejectedExecutionException("等待引擎队列时被中断")
-                }
-            }
-            throw RejectedExecutionException("$threadName 已关闭")
+            rejectedTasks.incrementAndGet()
+            throw RejectedExecutionException("$threadName 队列已满（容量 $ENGINE_QUEUE_CAPACITY），未阻塞提交线程")
         }
         return ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS,
@@ -54,7 +52,7 @@ object EngineExecutor {
         )
     }
 
-    fun newModelExecutor(threadName: String = "milanime-correct"): ThreadPoolExecutor =
+    fun newModelExecutor(threadName: String = "milanime-correction"): ThreadPoolExecutor =
         ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS,
             ArrayBlockingQueue(MODEL_QUEUE_CAPACITY),

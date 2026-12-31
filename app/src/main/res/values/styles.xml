@@ -10,11 +10,13 @@
         <item name="android:colorBackgroundCacheHint">@null</item>
     </style>
 
-    <!-- 设置页主题：深色背景与键盘面板一致，避免目标 SDK 强制边到边时内容被状态栏/导航栏遮挡、浅底深字看不清 -->
-    <style name="SettingsTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+    <!-- 设置页浅色主题（默认）；深色由 values-night/styles.xml 覆盖，跟随系统深浅色 -->
+    <style name="SettingsTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowBackground">@color/settings_bg</item>
         <item name="android:colorBackground">@color/settings_bg</item>
         <item name="android:statusBarColor">@color/settings_bg</item>
         <item name="android:navigationBarColor">@color/settings_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

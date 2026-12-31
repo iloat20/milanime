@@ -296,9 +296,13 @@ object DictInstaller {
         }
     }
 
-    /** 同目录原子替换；极少数不支持 ATOMIC_MOVE 的文件系统降级为普通替换。 */
-    private fun replaceAtomically(src: File, dst: File): Boolean {
-        return try {
+    /**
+     * 同目录替换：优先 ATOMIC_MOVE / REPLACE_EXISTING；极少数文件系统不接受 Java NIO 时，
+     * 降级为「旧目标改名 .bak → 新文件就位 → 删除 .bak」的备份交换，不再先删目标留下空窗。
+     * 新文件就位失败会立刻把 .bak 恢复回目标；即使断电，旧数据仍保留在 .bak 中可恢复。
+     */
+    internal fun replaceAtomically(src: File, dst: File): Boolean {
+        try {
             try {
                 Files.move(
                     src.toPath(),
@@ -309,15 +313,25 @@ object DictInstaller {
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
-            true
+            return true
         } catch (e: Exception) {
-            Log.w(TAG, "原子替换失败，尝试 renameTo: $src -> $dst", e)
-            try {
-                if (dst.exists()) dst.delete()
-                src.renameTo(dst)
-            } catch (_: Exception) {
+            try { Log.w(TAG, "原子替换失败，尝试备份交换: $src -> $dst", e) } catch (_: Throwable) {}
+        }
+        val backup = File(dst.parentFile, dst.name + ".bak")
+        return try {
+            backup.delete()
+            if (dst.exists() && !dst.renameTo(backup)) return false
+            if (src.renameTo(dst)) {
+                backup.delete()
+                true
+            } else {
+                // 新文件未能就位：恢复旧目标，避免 .bak 成为孤儿或目标缺失
+                if (backup.exists()) backup.renameTo(dst)
                 false
             }
+        } catch (_: Exception) {
+            if (backup.exists() && !dst.exists()) backup.renameTo(dst)
+            false
         }
     }
 }

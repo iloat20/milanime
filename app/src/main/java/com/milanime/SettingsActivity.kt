@@ -29,6 +29,7 @@ class SettingsActivity : Activity() {
 
     private lateinit var heightRow: LinearLayout
     private lateinit var candRow: LinearLayout
+    private val palette by lazy { SettingsPalette.of(this) }
     private var activeDialog: AlertDialog? = null
     @Volatile private var resetInProgress = false
     private val ioWorker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
@@ -92,7 +93,7 @@ class SettingsActivity : Activity() {
             else -> getString(R.string.ime_status_not_enabled)
         }
         t.text = getString(R.string.ime_status_template, status, systemLine)
-        t.setTextColor(if (current) 0xFF7BE0A8.toInt() else 0xFFFFC46B.toInt())
+        t.setTextColor(if (current) palette.ok else palette.warn)
     }
 
     /** 一键复制现场诊断（不含任何输入内容），用于无法连 adb 时把信息带给开发者。 */
@@ -128,7 +129,7 @@ class SettingsActivity : Activity() {
         root.addView(TextView(this).apply {
             text = getString(R.string.settings_title)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            setTextColor(0xFFECECEC.toInt())
+            setTextColor(palette.textPrimary)
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             setPadding(0, dp(4), 0, dp(2))
         })
@@ -136,7 +137,7 @@ class SettingsActivity : Activity() {
         root.addView(TextView(this).apply {
             text = getString(R.string.settings_subtitle)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(0xFF8A8A8A.toInt())
+            setTextColor(palette.textSecondary)
             setTypeface(Typeface.create("sans-serif", Typeface.NORMAL))
             setPadding(0, 0, 0, dp(8))
         })
@@ -146,13 +147,13 @@ class SettingsActivity : Activity() {
             hint = "搜索设置（如 剪贴板 / 模糊 / 高度 / 邮箱）"
             setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(0xFFECECEC.toInt())
-            setHintTextColor(0xFF8A8A8A.toInt())
+            setTextColor(palette.textPrimary)
+            setHintTextColor(palette.textSecondary)
             setPadding(dp(14), dp(10), dp(14), dp(10))
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
-                setColor(0xFF1A1A1A.toInt())
-                setStroke(dp(1), 0xFF333333.toInt())
+                setColor(palette.surface)
+                setStroke(dp(1), palette.border)
             }
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -168,7 +169,7 @@ class SettingsActivity : Activity() {
         root.addView(TextView(this).apply {
             text = "每项下方的「ⓘ 说明」可点开查看完整解释；搜索只定位，不改任何设置。"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setTextColor(0xFF777777.toInt())
+            setTextColor(palette.textHint)
             setPadding(0, dp(2), 0, dp(6))
         })
 
@@ -176,7 +177,7 @@ class SettingsActivity : Activity() {
         root.addView(sectionTitle("输入法状态"))
         val status = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(0xFFFFC46B.toInt())
+            setTextColor(palette.warn)
             setPadding(0, dp(2), 0, dp(8))
         }
         imeStatusText = status
@@ -200,13 +201,13 @@ class SettingsActivity : Activity() {
             hint = "③ 点这里试键盘（会直接调起米兰键盘）"
             setSingleLine(true)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(0xFFECECEC.toInt())
-            setHintTextColor(0xFF8A8A8A.toInt())
+            setTextColor(palette.textPrimary)
+            setHintTextColor(palette.textSecondary)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setColor(0xFF1A1A1A.toInt())
-                setStroke(dp(1), 0xFF333333.toInt())
+                setColor(palette.surface)
+                setStroke(dp(1), palette.border)
             }
             setOnClickListener {
                 requestFocus()
@@ -226,14 +227,14 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
-                setColor(0xFF0A0A0A.toInt())
-                setStroke(dp(1), 0xFF2A2A2A.toInt())
+                setColor(palette.surfaceAlt)
+                setStroke(dp(1), palette.borderSubtle)
             }
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         val previewResult = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(0xFF9A9A9A.toInt())
+            setTextColor(palette.textMuted)
             setPadding(dp(10), dp(6), dp(10), dp(6))
             text = "正在构建键盘…"
         }
@@ -249,13 +250,13 @@ class SettingsActivity : Activity() {
                 (210 * density).toInt()
             ).apply { topMargin = dp(6) })
             previewResult.text = getString(R.string.settings_preview_ok)
-            previewResult.setTextColor(0xFF7BE0A8.toInt())
+            previewResult.setTextColor(palette.ok)
             CrashJournal.markStage(applicationContext, "SettingsActivity.preview.ok")
         } catch (t: Throwable) {
             CrashJournal.record(this, t, "SettingsActivity.preview")
             // 普通设置页只显示可读结论，不把异常 message 或堆栈直接摊给用户；脱敏诊断见“现场诊断”。
             previewResult.text = "❌ 键盘视图构建失败：${t.javaClass.simpleName}\n详情已写入本机诊断，可通过上方「复制现场诊断」查看。"
-            previewResult.setTextColor(0xFFFF8A80.toInt())
+            previewResult.setTextColor(palette.error)
             previewResult.setTextIsSelectable(true)
         }
         root.addView(previewBox, LinearLayout.LayoutParams(
@@ -320,7 +321,7 @@ class SettingsActivity : Activity() {
                     suffix
                 )
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTextColor(0xFFECECEC.toInt())
+                setTextColor(palette.textPrimary)
             }
             val seek = SeekBar(this).apply {
                 this.max = max - min
@@ -641,7 +642,7 @@ class SettingsActivity : Activity() {
         root.addView(hintText("本机状态摘要：\n" + CrashJournal.summary(this)))
 
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(0xFF050505.toInt())
+            setBackgroundColor(palette.bg)
             isFillViewport = true
             addView(root)
             // 目标 SDK 强制边到边：自己按系统栏 + 输入法安全区留白，避免标题被状态栏压住、底部内容被导航栏/键盘挡住
@@ -717,11 +718,12 @@ class SettingsActivity : Activity() {
                 @Suppress("DEPRECATION")
                 packageManager.getPackageInfo(packageName, 0).versionName
             }.getOrNull() ?: "?"
-            val readme = "米兰键盘诊断包（v$vName）\n\n内容：diagnostics.txt（设备信息、启动阶段、最近异常摘要）、summary.txt（本机状态摘要）。\n不包含：输入内容、剪贴板正文、个人词频、账号/凭据或任何聊天记录。\n"
+            val readme = "米兰键盘诊断包（v$vName）\n\n内容：diagnostics.txt（设备信息、启动阶段、最近异常摘要）、summary.txt（本机状态摘要）、native-stats.txt（Rust 引擎缓存命中/丢弃与阶段耗时计数，不含输入内容）。\n不包含：输入内容、剪贴板正文、个人词频、账号/凭据或任何聊天记录。\n"
             val bytes = DiagnosticsZipBuilder.build(linkedMapOf(
                 "README.txt" to readme,
                 "diagnostics.txt" to (diag + "\n\n" + summary),
                 "summary.txt" to summary,
+                "native-stats.txt" to NativeRuntimeStats.text(),
             ))
             pendingZip = bytes
             pendingZipName = "milanime-diagnostics-" +
@@ -760,20 +762,19 @@ class SettingsActivity : Activity() {
     private fun statusText(text: String): TextView = TextView(this).apply {
         this.text = text
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(0xFF999999.toInt())
+        setTextColor(palette.textFooter)
         setPadding(0, (4 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
     }
 
     private fun showFallbackError(t: Throwable) {
-        val msg = getString(R.string.settings_title) + " 初始化失败\n" +
-            t.javaClass.simpleName + ": " + (t.message ?: "") + "\n\n" +
-            t.stackTrace.take(4).joinToString("\n") { it.toString() }
+        // 只展示可读结论 + 异常类名；异常 message/堆栈已由 CrashJournal 脱敏记录，不直接摊给用户
+        val msg = getString(R.string.settings_title) + " 初始化失败（" + t.javaClass.simpleName + "）\n\n" +
+            "请点击「导出诊断 ZIP」把脱敏诊断信息发给开发者；也可尝试在系统设置中重新启用米兰键盘。"
         val tv = TextView(this).apply {
             text = msg
-            setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setPadding(48, 96, 48, 48)
-            setTextIsSelectable(true)
         }
         try {
             val r = android.util.TypedValue()
@@ -861,11 +862,11 @@ class SettingsActivity : Activity() {
                 text = label
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFCCCCCC.toInt())
+                setTextColor(if (on) palette.onAccent else palette.textBody)
                 setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
                 background = GradientDrawable().apply {
                     cornerRadius = 8f * density
-                    setColor(if (on) 0xFF5789DA.toInt() else 0xFF2A2A2A.toInt())
+                    setColor(if (on) palette.accent else palette.borderSubtle)
                 }
                 setPadding(dp(14), dp(8), dp(14), dp(8))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -886,7 +887,7 @@ class SettingsActivity : Activity() {
         contentDescription = "查看说明：$text"
         tag = "search:$text"
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(0xFF8FB6F0.toInt())
+        setTextColor(palette.link)
         setPadding(0, (3 * resources.displayMetrics.density).toInt(), 0, (9 * resources.displayMetrics.density).toInt())
         isClickable = true
         setOnClickListener { showInfoDialog("说明", text) }
@@ -895,7 +896,7 @@ class SettingsActivity : Activity() {
     private fun sectionTitle(text: String): TextView = TextView(this).apply {
         this.text = text
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setTextColor(0xFF888888.toInt())
+        setTextColor(palette.section)
         setPadding(0, (16 * resources.displayMetrics.density).toInt(), 0, (8 * resources.displayMetrics.density).toInt())
     }
 
@@ -903,10 +904,10 @@ class SettingsActivity : Activity() {
         text = label
         gravity = Gravity.CENTER
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        setTextColor(0xFFECECEC.toInt())
+        setTextColor(palette.textPrimary)
         background = GradientDrawable().apply {
             cornerRadius = 8f * resources.displayMetrics.density
-            setColor(0xFF2A2A2A.toInt())
+            setColor(palette.borderSubtle)
         }
         setPadding(0, (12 * resources.displayMetrics.density).toInt(), 0, (12 * resources.displayMetrics.density).toInt())
         setOnClickListener { click() }

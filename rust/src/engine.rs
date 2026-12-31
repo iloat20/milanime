@@ -623,6 +623,44 @@ pub fn sentence_cache_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64) {
     )
 }
 
+/// v0.9.254：诊断 ZIP 用的纯计数快照（不含任何输入内容）。
+/// 每项固定为 `key=value`，覆盖快照/句模型缓存命中与丢弃、异步学习写丢弃、阶段耗时等。
+pub fn diagnostic_lines() -> Vec<String> {
+    let (full, hits) = snapshot_cache_metrics();
+    let (s_hit, s_miss, s_queued, s_drop, s_calls, s_cands, s_promos, s_last) =
+        sentence_cache_metrics();
+    let (model_loaded, model_load_us) = sentence_model_status();
+    let (char_us, snap_us, rerank_us) = hot_metrics();
+    let vendor = hot_vendor();
+    let mut lines = vec![
+        format!("snapshot_full_refresh={full}"),
+        format!("snapshot_cache_hits={hits}"),
+        format!("sentence_cache_hits={s_hit}"),
+        format!("sentence_cache_misses={s_miss}"),
+        format!("sentence_cache_queued={s_queued}"),
+        format!("sentence_cache_dropped={s_drop}"),
+        format!("sentence_infer_calls={s_calls}"),
+        format!("sentence_infer_candidates={s_cands}"),
+        format!("sentence_infer_promotions={s_promos}"),
+        format!("sentence_infer_last_us={s_last}"),
+        format!("sentence_model_loaded={model_loaded}"),
+        format!("sentence_model_load_us={model_load_us}"),
+        format!("usage_write_dropped={}", usage_store::usage_write_dropped()),
+        format!("hot_char_us={char_us}"),
+        format!("hot_snapshot_us={snap_us}"),
+        format!("hot_rerank_us={rerank_us}"),
+    ];
+    const VENDOR_NAMES: [&str; 11] = [
+        "vendor_session_char_us", "vendor_refresh_us", "vendor_dict_us", "vendor_fuzzy_us",
+        "vendor_decode_us", "vendor_sql_us", "vendor_scheme_us", "vendor_mixed_us",
+        "vendor_quick_us", "vendor_english_us", "vendor_personal_us",
+    ];
+    for (name, value) in VENDOR_NAMES.iter().zip(vendor.iter()) {
+        lines.push(format!("{name}={value}"));
+    }
+    lines
+}
+
 /// v0.9.96：可观测的键盘句模型加载状态：(是否成功加载进会话, 最近实际加载耗时微秒)。
 pub fn sentence_model_status() -> (bool, u64) {
     (
@@ -3807,4 +3845,21 @@ mod tests {
         assert_eq!(sorted, original);
     }
 
+}
+#[cfg(test)]
+mod diagnostic_stats_tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_lines_include_cache_drop_and_stage_counters() {
+        let lines = diagnostic_lines();
+        assert!(lines.iter().any(|l| l == "usage_write_dropped=0" || l.starts_with("usage_write_dropped=")));
+        assert!(lines.iter().any(|l| l.starts_with("snapshot_cache_hits=")));
+        assert!(lines.iter().any(|l| l.starts_with("sentence_cache_dropped=")));
+        assert!(lines.iter().any(|l| l.starts_with("sentence_model_loaded=")));
+        assert!(lines.iter().any(|l| l.starts_with("vendor_decode_us=")));
+        assert_eq!(lines.len(), 16 + 11);
+        // 诊断文本只含计数键值，不包含任何输入内容字段
+        assert!(lines.iter().all(|l| l.contains('=')));
+    }
 }

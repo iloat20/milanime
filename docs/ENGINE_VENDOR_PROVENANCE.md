@@ -44,7 +44,7 @@
 
 ## 外部审查核对项（2026-12-27）
 
-- **JNI 0.22.5**：`rust/src/lib.rs` 的 28 个 `Java_com_milanime_NativeBridge_*` 导出全部使用
+- **JNI 0.22.5**：`rust/src/lib.rs` 的 29 个 `Java_com_milanime_NativeBridge_*` 导出全部使用
   `EnvUnowned<'local>` + `.with_env(...)` + `.resolve::<ThrowRuntimeExAndDefault>()`，
   辅助函数接收 `&mut Env`；不是仅升级 crate 版本号。
 - **NDK 30.0.16248370 + cargo-ndk 4.1.2**：`scripts/build-rust.sh` 从
@@ -102,3 +102,8 @@
 - Kotlin `DictInstaller`：`DATA_VERSION` 2.4.26→2.4.27 触发升级重装，安装时删除 `filesDir/dict` 中的 `msime-english.db` 与 `msime-scowl_Copyright.txt` 残留；`dict_manifest.json` / `DictManifestData.kt` 重新生成后只含 9 个运行时资产 + manifest。
 - 兼容行为：旧安装代次目录若仍带 `msime-english.db`，`dictionaries.english` 会按文件存在判定为 true 并沿用旧回放路径；全新安装与无残留升级走无英文库路径。
 - 本版重新交叉编译 `libmilanime.so`（8,531,376 B / SHA-256 `2d5f35ca3e735d7fd0ee1a642c829162b52c7ccb6a2e1936891b0178881c573d`），Rust 全量单测通过。
+
+## v0.9.254 说明
+
+- 未修改 vendor 源码；运行时词库代次只读副本去重由宿主 `GenerationLinker` 在 `prepare` 之后以硬链接完成，硬链接不可用时保留 vendor 原副本。
+- JNI 导出新增 `diagnosticStats`（29 个导出），全部仍使用 `EnvUnowned` + `with_env` + `.resolve::<ThrowRuntimeExAndDefault>()`。

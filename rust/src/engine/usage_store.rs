@@ -15,6 +15,11 @@ use super::*;
 const USAGE_WRITE_QUEUE_CAPACITY: usize = 1024;
 /// 队列满导致的丢弃次数（仅观测，不暴露输入内容）
 static USAGE_WRITE_DROPPED: AtomicU64 = AtomicU64::new(0);
+
+/// 读取累计次数异步写队列因满丢弃的次数（诊断用，不含输入内容）。
+pub(super) fn usage_write_dropped() -> u64 {
+    USAGE_WRITE_DROPPED.load(Ordering::Relaxed)
+}
 /// 累计次数内存缓存的硬上限：避免长期使用后上下文×词条无限增长常驻堆。
 /// 超限时按次数淘汰冷门条目（DB 保留原始记录，重启只载入高次数子集）。
 pub(super) const USAGE_CACHE_MAX_ENTRIES: usize = 16_384;
