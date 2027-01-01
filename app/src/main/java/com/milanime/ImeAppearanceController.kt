@@ -150,15 +150,15 @@ class ImeAppearanceController(
      * 生硬的亮弧；改为三层由外向内逐渐变淡的柔边（[DARK_GLASS_RIM_OUTER]/[MID]/[INNER]），
      * 圆角半径逐层内缩保持同心，视觉上是参考图那种磨砂玻璃的柔和边缘。
      * v0.9.271：柔边仅在顶部（上边 + 顶部圆角，切到圆角与竖边相切处），左右两侧不画亮边。
+     * v0.9.273：白天（浅色）透明磨砂也走同一套结构——顶部 19dp 圆角、半透明白背板、
+     * 背后圆角裁剪真模糊、顶部白色柔边；不再退回方角实色白板。
      */
     private fun panelDrawable(): Drawable {
         val ctx = host.context
         val density = ctx.resources.displayMetrics.density
         val glass = glassEnabled
-        // v0.9.268：深色模式也改用透明磨砂背板，并强制顶部圆角（v0.9.269 起 19dp，对齐参考截图）；
-        // 浅色液态玻璃保持方角，圆角完全交给设置项「开启键盘圆角」。
-        val darkGlass = glass && darkTheme
-        val corners = if (darkGlass) true else !glass && Prefs.corners(ctx)
+        // 透明磨砂（深/浅色一致）强制顶部圆角 19dp；只有实色回退才听设置项「开启键盘圆角」。
+        val corners = glass || Prefs.corners(ctx)
         val r = if (corners) PANEL_CORNER_DP * density else 0f
         val base = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -182,9 +182,9 @@ class ImeAppearanceController(
                     )
                     orientation = GradientDrawable.Orientation.TOP_BOTTOM
                 } else {
-                    // 浅色半透明磨砂面板：保留方角、中性白，背后内容经模糊子窗口透出。
-                    val topA = GlassSettingsPolicy.glassTopAlpha(opacity)
-                    val botA = GlassSettingsPolicy.glassBottomAlpha(opacity)
+                    // 浅色半透明磨砂面板：#F8F8F8 白罩 + 背后真模糊；模糊不可用时抬到可读浅底兜底。
+                    val topA = GlassSettingsPolicy.lightGlassTopAlpha(opacity, glassBlurActive)
+                    val botA = GlassSettingsPolicy.lightGlassBottomAlpha(opacity, glassBlurActive)
                     colors = intArrayOf(
                         (topA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
                         (botA shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB,
@@ -195,12 +195,17 @@ class ImeAppearanceController(
                 setColor(panelColor())
             }
         }
-        if (!darkGlass || r <= 0f) return base
-        val rimSpecs = arrayOf(
+        if (!glass || r <= 0f) return base
+        // 柔边配色随深浅色切换：深色是极淡的白，浅色是顶部白色高光（三层同心、由外向内渐淡）
+        val rimSpecs = if (darkTheme) arrayOf(
             // insetBaseDp, strokeDp, color
             Triple(0f, 0.6f, KeyboardPalette.DARK_GLASS_RIM_OUTER),
             Triple(0.8f, 0.9f, KeyboardPalette.DARK_GLASS_RIM_MID),
             Triple(1.8f, 1.4f, KeyboardPalette.DARK_GLASS_RIM_INNER),
+        ) else arrayOf(
+            Triple(0f, 0.6f, KeyboardPalette.LIGHT_GLASS_RIM_OUTER),
+            Triple(0.8f, 0.9f, KeyboardPalette.LIGHT_GLASS_RIM_MID),
+            Triple(1.8f, 1.4f, KeyboardPalette.LIGHT_GLASS_RIM_INNER),
         )
         val rimLayers = arrayOfNulls<Drawable>(rimSpecs.size)
         rimSpecs.forEachIndexed { i, (insetDp, strokeDp, color) ->
@@ -301,9 +306,10 @@ class ImeAppearanceController(
         }
         val blur = glassBlurWindow ?: GlassBlurWindow(ctx) { host.imeWindow?.decorView }
             .also { glassBlurWindow = it }
+        // v0.9.273：深浅色都用 19dp 顶部圆角裁剪模糊区域，避免圆角外露出方形模糊块。
         blur.configure(
             radiusPx = GlassSettingsPolicy.blurRadiusPx(blurPx).toInt(),
-            cornerTopPx = if (darkTheme) PANEL_CORNER_DP * ctx.resources.displayMetrics.density else 0f,
+            cornerTopPx = PANEL_CORNER_DP * ctx.resources.displayMetrics.density,
             cornerBottomPx = 0f
         )
         blur.setDegradeLevel(GlassPerfBridge.level)

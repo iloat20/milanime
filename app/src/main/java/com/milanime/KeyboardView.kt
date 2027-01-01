@@ -267,8 +267,6 @@ class KeyboardView(context: Context) : View(context) {
     private val colorKeyGlassSolid = (0xE3 shl 24) or (KeyboardPalette.SYSTEM_ACTION_BLUE and 0x00FFFFFF)   // Shift 打开时蓝玻璃
     private val colorGlassText = KeyboardPalette.LIGHT_CANDIDATE_TEXT       // 玻璃上的主文字：纯中性近黑（参考图 #151515）
     private val colorSubGlass = 0xFF959595.toInt()        // 玻璃上的键顶角标：参考图实测中性灰
-    private val colorGlassActionDisabled = 0xFFC7CBCF.toInt() // 发送键空输入禁用态底色（参考图 #C7CBCF）
-    private val colorGlassActionDisabledText = 0xFF8C9093.toInt() // 禁用态文字（参考图 #8C9093）
     /** 右下角动作键是否可用（仅 SEND 在输入框为空时禁用） */
     private var actionEnabled = true
 
@@ -779,7 +777,7 @@ class KeyboardView(context: Context) : View(context) {
         subPaint.setShadowLayer(0f, 0f, 0f, 0)
         subPaint.color = when {
             on && darkTheme -> KeyboardPalette.DARK_GLASS_SUB_TEXT
-            on -> colorSubGlass
+            on -> KeyboardPalette.LIGHT_GLASS_SUB_TEXT
             else -> colorSub
         }
         invalidateGlassCaches()
@@ -792,7 +790,7 @@ class KeyboardView(context: Context) : View(context) {
         darkTheme = dark
         subPaint.color = when {
             glassMode && darkTheme -> KeyboardPalette.DARK_GLASS_SUB_TEXT
-            glassMode -> colorSubGlass
+            glassMode -> KeyboardPalette.LIGHT_GLASS_SUB_TEXT
             else -> colorSub
         }
         invalidateGlassCaches()
@@ -1277,8 +1275,8 @@ class KeyboardView(context: Context) : View(context) {
      */
     private fun darkTint(base: Int): Int = base or 0xFF000000.toInt()
 
-    /** 白天键帽：参考图为不透明近白 #FDFDFD，不再让背景内容透染键色 */
-    private fun glassWhiteColor(): Int = KeyboardPalette.LIGHT_KEY_FILL
+    /** 白天玻璃键帽（v0.9.273）：半透明白，背景经模糊后淡淡透出，与深色 15% 白同一套结构 */
+    private fun glassWhiteColor(): Int = KeyboardPalette.LIGHT_GLASS_KEY_FILL
 
     /** 启用态动作键与 Shift：使用不透明系统动作蓝，与参考图实色键帽一致 */
     private fun glassBlueColor(): Int = KeyboardPalette.SYSTEM_ACTION_BLUE
@@ -1326,14 +1324,17 @@ class KeyboardView(context: Context) : View(context) {
                     darkGlass && key.style == KeyStyle.ACTION && !actionEnabled -> KeyboardPalette.DARK_GLASS_ACTION_DISABLED
                     darkGlass && key.style == KeyStyle.ACTION -> KeyboardPalette.DARK_ACTION_BLUE
                     darkGlass -> KeyboardPalette.DARK_GLASS_KEY_FILL
-                    key.style == KeyStyle.ACTION && !actionEnabled -> colorGlassActionDisabled
+                    key.style == KeyStyle.ACTION && !actionEnabled -> KeyboardPalette.LIGHT_GLASS_ACTION_DISABLED
                     key.style == KeyStyle.ACTION -> glassBlueColor()
                     else -> glassWhiteColor()
                 }
                 canvas.drawRoundRect(rect, radius, radius, keyPaint)
                 if (softActive) drawActiveStroke(canvas, rect, radius)
             }
-            if (darkGlass) drawDarkGlassKeyBorder(canvas, rect, radius)
+            drawGlassKeyBorder(
+                canvas, rect, radius,
+                if (darkGlass) KeyboardPalette.DARK_GLASS_KEY_STROKE else KeyboardPalette.LIGHT_GLASS_KEY_STROKE
+            )
         } else {
             // 键帽：圆角矩形；激活态用半透明蓝灰玻璃 tint + 细描边；按下不改键帽底色/不叠灰罩
             keyPaint.color = when {
@@ -1353,7 +1354,7 @@ class KeyboardView(context: Context) : View(context) {
             softActive -> KeyHighlightPolicy.activeForeground(glassMode && !darkTheme)
             key.style == KeyStyle.ACTION && !actionEnabled -> when {
                 darkGlass -> KeyboardPalette.DARK_GLASS_ACTION_DISABLED_TEXT
-                glassMode -> colorGlassActionDisabledText
+                glassMode -> KeyboardPalette.LIGHT_GLASS_ACTION_DISABLED_TEXT
                 else -> KeyboardPalette.DARK_ACTION_DISABLED_TEXT
             }
             glassMode && darkTheme -> colorText
@@ -1409,11 +1410,11 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
-    /** 深色透明磨砂键帽细边：0.8dp 半透明白，勾出键帽轮廓而不变成实色描边 */
-    private fun drawDarkGlassKeyBorder(canvas: Canvas, rect: RectF, radius: Float) {
+    /** 透明磨砂键帽细边：0.8dp 细线勾出键帽轮廓而不变成实色描边（深色半透明白 / 浅色半透明黑） */
+    private fun drawGlassKeyBorder(canvas: Canvas, rect: RectF, radius: Float, color: Int) {
         keyPaint.style = Paint.Style.STROKE
         keyPaint.strokeWidth = 0.8f * density
-        keyPaint.color = KeyboardPalette.DARK_GLASS_KEY_STROKE
+        keyPaint.color = color
         val inset = 0.4f * density
         strokeRect.set(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
         canvas.drawRoundRect(strokeRect, radius, radius, keyPaint)

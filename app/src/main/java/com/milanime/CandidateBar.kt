@@ -542,12 +542,12 @@ class CandidateBar(context: Context) : View(context) {
         chevronPaint.color = if (on) colorChevronGlass else colorChevron
         dividerPaint.color = when {
             darkGlass -> KeyboardPalette.DARK_GLASS_DIVIDER
-            on -> KeyboardPalette.LIGHT_DIVIDER
+            on -> KeyboardPalette.LIGHT_GLASS_DIVIDER
             else -> colorDivider
         }
         pressPaint.color = if (on) 0x18000000 else 0x1FFFFFFF
-        toolBgPaint.color = if (on) KeyboardPalette.LIGHT_PREDICTION_CAPSULE else KeyboardPalette.DARK_KEY_FUNCTION
-        toolBgPressPaint.color = if (on) KeyboardPalette.LIGHT_KEY_PRESSED else KeyboardPalette.DARK_KEY_PRESSED
+        toolBgPaint.color = if (on) KeyboardPalette.LIGHT_GLASS_TOOL_FILL else KeyboardPalette.DARK_KEY_FUNCTION
+        toolBgPressPaint.color = if (on) KeyboardPalette.LIGHT_GLASS_TOOL_PRESSED else KeyboardPalette.DARK_KEY_PRESSED
         // v0.9.100：工具栏图标改用柔和半透明炭灰/柔白，降低对比与“实”感（背景/毛玻璃/几何不变）
         toolStrokePaint.color = if (on) ToolbarIconTone.GLASS_STROKE_ARGB else ToolbarIconTone.DARK_STROKE_ARGB
         toolFillPaint.color = if (on) ToolbarIconTone.GLASS_STROKE_ARGB else ToolbarIconTone.DARK_STROKE_ARGB
@@ -1073,8 +1073,8 @@ class CandidateBar(context: Context) : View(context) {
             expandedBgPaint.color = when {
                 glassMode && darkTheme && backdropApplied -> KeyboardPalette.DARK_GLASS_BACKDROP_BG
                 glassMode && darkTheme -> KeyboardPalette.DARK_GLASS_EXPANDED_BG
-                glassMode && backdropApplied -> (0xB8 shl 24) or KeyboardPalette.LIGHT_PLATTER_RGB
-                glassMode -> KeyboardPalette.LIGHT_PLATTER
+                glassMode && backdropApplied -> KeyboardPalette.LIGHT_GLASS_BACKDROP_BG
+                glassMode -> KeyboardPalette.LIGHT_GLASS_EXPANDED_BG
                 (bgPaint.color ushr 24) == 0xFF -> bgPaint.color
                 else -> KeyboardPalette.DARK_PLATTER
             }

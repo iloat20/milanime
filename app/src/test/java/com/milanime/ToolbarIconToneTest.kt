@@ -58,8 +58,8 @@ class ToolbarIconToneTest {
         // 玻璃圆钮背景/几何不动
         assertTrue(src.contains("toolRadius = 15.7f"))
         assertTrue(src.contains("toolSize = 31.4f"))
-        assertTrue(src.contains("toolBgPaint.color = if (on) KeyboardPalette.LIGHT_PREDICTION_CAPSULE else KeyboardPalette.DARK_KEY_FUNCTION"))
-        assertTrue(src.contains("toolBgPressPaint.color = if (on) KeyboardPalette.LIGHT_KEY_PRESSED else KeyboardPalette.DARK_KEY_PRESSED"))
+        assertTrue(src.contains("toolBgPaint.color = if (on) KeyboardPalette.LIGHT_GLASS_TOOL_FILL else KeyboardPalette.DARK_KEY_FUNCTION"))
+        assertTrue(src.contains("toolBgPressPaint.color = if (on) KeyboardPalette.LIGHT_GLASS_TOOL_PRESSED else KeyboardPalette.DARK_KEY_PRESSED"))
         // 圆钮阴影仍在、仍只在玻璃且未按压时绘制
         assertTrue(src.contains("BlurMaskFilter(2.4f * density, BlurMaskFilter.Blur.NORMAL)"))
         // 候选箭头几何锚点不在 CandidateBar 内重算（沿用 CandidateSpacing）；热区相关常量未改

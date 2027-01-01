@@ -11,7 +11,8 @@ import kotlin.math.roundToInt
  *   键帽同时改为 15% 白色半透明（见 KeyboardPalette.DARK_GLASS_*），背景色透出形成染色玻璃。
  * - 模糊不可用或关闭（blurPx<=0 / 系统不支持 / 被流畅度降级）时，深色面板抬到可读不透明度兜底，
  *   仍保持半透明暗底，保证白字与键帽可读。
- * - 浅色模式保持原液态玻璃映射（基色 #F8F8F8，可叠加毛玻璃）。
+ * - 浅色模式（v0.9.273 起）同样走透明磨砂：基色 #F8F8F8 白色半透明渐变 + 背后毛玻璃，
+ *   模糊不可用时抬到可读浅底兜底（[MIN_LIGHT_FALLBACK_ALPHA]），键帽为半透明白（LIGHT_GLASS_*）。
  */
 internal object GlassSettingsPolicy {
     /** 深色透明背板基色 #0E0F11 */
@@ -73,6 +74,23 @@ internal object GlassSettingsPolicy {
     /** 玻璃面板渐变透明度：0% 全透、100% 实色（旧公式只到 3%~57%，滑杆后半段几乎无感）。 */
     fun glassTopAlpha(opacityPercent: Int): Int = (opacityPercent.coerceIn(0, 100) * 255 / 100)
     fun glassBottomAlpha(opacityPercent: Int): Int = (opacityPercent.coerceIn(0, 100) * 225 / 100)
+
+    /** 浅色透明磨砂在模糊不可用/关闭时的最低不透明度（浅底保证近黑字仍可读） */
+    const val MIN_LIGHT_FALLBACK_ALPHA = 235
+
+    /**
+     * 浅色透明背板（v0.9.273）上/下沿透明度：与深色同一映射（默认 50 档约 50% / 70% 白罩），
+     * 模糊不可用时抬高到可读浅底兜底，避免背景内容直接顶到近黑文字。
+     */
+    fun lightGlassTopAlpha(opacityPercent: Int, blurAvailable: Boolean): Int {
+        val raw = glassTopAlpha(opacityPercent)
+        return if (blurAvailable) raw else raw.coerceAtLeast(MIN_LIGHT_FALLBACK_ALPHA)
+    }
+
+    fun lightGlassBottomAlpha(opacityPercent: Int, blurAvailable: Boolean): Int {
+        val raw = (opacityPercent.coerceIn(0, 100) * 280 / 100).coerceAtMost(255)
+        return if (blurAvailable) raw else raw.coerceAtLeast(MIN_LIGHT_FALLBACK_ALPHA)
+    }
 
     /**
      * 模糊半径直接按像素计，封顶 150px：

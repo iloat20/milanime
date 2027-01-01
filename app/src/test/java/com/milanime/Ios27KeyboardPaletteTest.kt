@@ -58,8 +58,10 @@ class Ios27KeyboardPaletteTest {
         assertTrue(bar.contains("KeyboardPalette.DARK_CANDIDATE_TEXT"))
         assertTrue(bar.contains("KeyboardPalette.DARK_DIVIDER"))
         assertTrue(bar.contains("KeyboardPalette.LIGHT_CANDIDATE_TEXT"))
-        assertTrue(bar.contains("KeyboardPalette.LIGHT_DIVIDER"))
+        assertTrue(bar.contains("KeyboardPalette.LIGHT_GLASS_DIVIDER"))
+        assertEquals(0xFFE3E3E3.toInt(), KeyboardPalette.LIGHT_DIVIDER)
         assertTrue(appearance.contains("KeyboardPalette.LIGHT_PLATTER_RGB"))
-        assertTrue("白天键帽应为不透明参考色", keyboard.contains("private fun glassWhiteColor(): Int = KeyboardPalette.LIGHT_KEY_FILL"))
+        // v0.9.273 白天透明磨砂：键帽改半透明白（LIGHT_GLASS_KEY_FILL），与深色同一套玻璃结构
+        assertTrue("白天键帽应为半透明玻璃白", keyboard.contains("private fun glassWhiteColor(): Int = KeyboardPalette.LIGHT_GLASS_KEY_FILL"))
     }
 }
