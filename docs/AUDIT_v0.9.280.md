@@ -39,6 +39,15 @@
   邮箱/URI/密码/数字输入框关闭英文句首自动大写。
 - 回归：`EditorTypePolicyTest`（密码/邮箱/URI/FORCE_ASCII、普通文本、显式中文 hint、自动大写矩阵）。
 
+### 5. CI 修复：仓库大资产包随词典版本刷新
+- 根因：v0.9.266 仓库瘦身后，CI 通过 `scripts/fetch-repo-assets.sh` 下载固定 `v0.9.266` 资产包；
+  v0.9.279 重建 `DICT_VERSION 2.4.39` 后，旧包内 `msime-pinyin.qj` / `msime-nextword.bin` 等与仓库
+  `dict_manifest.json` 指纹失配，CI `testDebugUnitTest` 中 3 项指纹测试失败（`DictAssetIntegrityTest`、
+  `EngineOrderingTest`、`ReleasePackagingContractTest`）。
+- 修复：以当前 v0.9.280 工作区同 66 个路径重建 `milanime-repo-assets-v0.9.280.tar.gz`（90 MB，
+  SHA-256 `55db4af12f48669a77b84ed0564ac342e0b645b4c7a885eb0c68238ae156aa70`）并上传到 v0.9.280 Release；
+  `scripts/fetch-repo-assets.sh` 改为下载 v0.9.280 资产包并校验新 SHA-256。
+
 ## 验证
 - JVM 单测：`CandidateSpacingEmptyGuardTest`、`EditorTypePolicyTest`、既有 `SensitiveInputPolicyTest` 等。
 - 全量门禁：`scripts/verify-all.sh`。
