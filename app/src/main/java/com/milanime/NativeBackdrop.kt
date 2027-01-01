@@ -2,6 +2,7 @@ package com.milanime
 
 import android.os.Build
 import android.view.View
+import java.util.WeakHashMap
 
 /**
  * Android 17 QPR2（SDK 37.2 / API FULL 3700002）原生 Backdrop 渲染效果封装。
@@ -37,6 +38,9 @@ object NativeBackdrop {
         0
     }
 
+    /** v0.9.278：已挂 shader 链的视图 → 链句柄（弱引用；交互高光只改 uniform 不重建链） */
+    private val handles = WeakHashMap<View, LiquidGlassEffect.ChainHandle>()
+
     init {
         // 降级/恢复档位变化后，把已挂玻璃的视图按缓存参数在主线程重放一遍
         GlassPerfBridge.addOnLevelChanged { replayRegistered() }
@@ -65,18 +69,45 @@ object NativeBackdrop {
         )
         val lensRadiusPx = GlassSettingsPolicy.lensBlurPx(radiusPx, dm.density)
         if (lensRadiusPx <= 0f) return false
-        val effect = try {
-            LiquidGlassEffect.buildChain(
+        val handle = try {
+            LiquidGlassEffect.buildChainHandle(
                 lensRadiusPx, view.width, view.height, params, saturation,
                 cornerRadiusPx = cornerPx,
                 edgeBandPx = bandPx,
-            ) ?: LiquidGlassEffect.buildFallback(lensRadiusPx, saturation)
+            )
         } catch (_: Throwable) {
-            LiquidGlassEffect.buildFallback(lensRadiusPx, saturation)
-        } ?: return false
+            null
+        }
+        val effect = handle?.effect
+            ?: LiquidGlassEffect.buildFallback(lensRadiusPx, saturation)
+            ?: return false
         return try {
             view.setBackdropRenderEffect(effect)
+            synchronized(handles) {
+                if (handle != null) handles[view] = handle else handles.remove(view)
+            }
             GlassPerfBridge.register(view, GlassPerfBridge.ApplySpec(lensRadiusPx, saturation))
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * v0.9.278：更新交互高光触点（归一化 0..1）。命中 shader 链句柄时只写 uniform 返回 true，
+     * 调用方 invalidate 即可让整块玻璃表面连续受光；无句柄（兜底纯模糊/不支持）返回 false。
+     */
+    fun setTouch(view: View, x: Float, y: Float, strength: Float): Boolean {
+        val handle = synchronized(handles) { handles[view] } ?: return false
+        val w = view.width
+        val h = view.height
+        if (w <= 0 || h <= 0) return false
+        return try {
+            handle.setTouch(
+                (x / w).coerceIn(0f, 1f),
+                (y / h).coerceIn(0f, 1f),
+                strength,
+            )
             true
         } catch (_: Throwable) {
             false
@@ -85,6 +116,7 @@ object NativeBackdrop {
 
     @Suppress("NewApi")
     fun clear(view: View) {
+        synchronized(handles) { handles.remove(view) }
         GlassPerfBridge.unregister(view)
         if (!isSupported()) return
         try {

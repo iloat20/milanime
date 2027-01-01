@@ -24,7 +24,7 @@ class LiquidGlassUpgradeV09277Test {
         assertEquals(0f, GlassSettingsPolicy.lensBlurPx(0f, 3f), 0.001f)
         assertEquals(12f, GlassSettingsPolicy.LENS_MAX_BLUR_DP, 0.001f)
         assertTrue(backdrop.contains("GlassSettingsPolicy.lensBlurPx(radiusPx, dm.density)"))
-        assertTrue("构建链使用轻模糊半径", backdrop.contains("buildChain(\n                lensRadiusPx"))
+        assertTrue("构建链使用轻模糊半径", backdrop.contains("buildChainHandle(\n                lensRadiusPx"))
         assertTrue("登记降级重放用同一轻模糊半径", backdrop.contains("ApplySpec(lensRadiusPx, saturation)"))
     }
 

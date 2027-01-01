@@ -21,6 +21,8 @@ internal object LiquidGlassShader {
     const val UNIFORM_FRESNEL = "fresnel"
     const val UNIFORM_SHEEN = "sheen"
     const val UNIFORM_LENS_MAGNIFY = "lensMagnify"
+    const val UNIFORM_TOUCH_POINT = "touchPoint"
+    const val UNIFORM_TOUCH_STRENGTH = "touchStrength"
     const val UNIFORM_TINT = "tint"
 
     /**
@@ -43,6 +45,8 @@ internal object LiquidGlassShader {
         uniform float fresnel;
         uniform float sheen;
         uniform float lensMagnify;
+        uniform float2 touchPoint;
+        uniform float touchStrength;
         uniform half4 tint;
 
         // Signed distance to a rounded box centered at the origin.
@@ -102,7 +106,14 @@ internal object LiquidGlassShader {
                 (1.0 - smoothstep(0.15, 1.0, sheenAxis));
             sheenLine *= sheen;
 
-            half3 highlight = half3(fres * 0.35 + lip * 0.22 + sheenLine * 0.5);
+            // Interactive touch specular（v0.9.278）：触点在玻璃表面留下跟随的柔光斑，
+            // 整块玻璃连续受光（不是单格裁剪光斑）；由 RuntimeShader uniform 实时驱动，
+            // 更新 uniform 不重建 RenderEffect / 渲染链。touchStrength=0 时完全不参与。
+            float touchDist = length(uv - touchPoint);
+            float touchSpot = (1.0 - smoothstep(0.0, 0.42, touchDist)) * touchStrength;
+            touchSpot = touchSpot * touchSpot;
+
+            half3 highlight = half3(fres * 0.35 + lip * 0.22 + sheenLine * 0.5 + touchSpot * 0.35);
             half3 color = base + highlight;
 
             // Adaptive tint（v0.9.277）：按背景亮度决定混白量 —— 背景越亮多压一点白，

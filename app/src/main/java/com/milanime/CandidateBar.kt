@@ -101,13 +101,35 @@ class CandidateBar(context: Context) : View(context) {
                 val ok = NativeBackdrop.applyLiquidGlass(this, backdropRadiusPx, 1.18f)
                 backdropApplied = ok
                 if (!ok) NativeBackdrop.clear(this)
+                shaderTouchX = -1e6f
+                shaderTouchY = -1e6f
             }
             BackdropAction.CLEAR -> {
                 NativeBackdrop.clear(this)
                 backdropApplied = false
+                shaderTouchX = -1e6f
+                shaderTouchY = -1e6f
             }
             BackdropAction.NONE -> backdropApplied = false
         }
+    }
+
+    /**
+     * v0.9.278：把触点写进展开态 Backdrop 的 RuntimeShader（只更新 uniform，不重建链）。
+     * 触点移动超过 [SHADER_TOUCH_STEP_DP] 才更新并 invalidate，抬手 strength=0 清光斑；
+     * 仅展开 + 玻璃 + Backdrop 已生效时有效，否则由 Canvas 格子高光兜底。
+     */
+    private fun updateShaderTouch(x: Float, y: Float, strength: Float, force: Boolean = false) {
+        if (!expanded || !backdropApplied || !glassMode) return
+        if (!force && strength > 0f) {
+            val dx = x - shaderTouchX
+            val dy = y - shaderTouchY
+            val step = SHADER_TOUCH_STEP_DP * density
+            if (dx * dx + dy * dy < step * step) return
+        }
+        shaderTouchX = x
+        shaderTouchY = y
+        if (NativeBackdrop.setTouch(this, x, y, strength)) invalidate()
     }
 
 
@@ -343,6 +365,9 @@ class CandidateBar(context: Context) : View(context) {
     private var glowActive = false
     private var glowX = 0f
     private var glowY = 0f
+    /** v0.9.278：shader 级交互高光——上次写入 uniform 的触点坐标（px），用于移动阈值节流 */
+    private var shaderTouchX = -1e6f
+    private var shaderTouchY = -1e6f
 
     // ---------- 画笔 ----------
 
@@ -1286,11 +1311,15 @@ class CandidateBar(context: Context) : View(context) {
         canvas.clipRect(slot.rect.left, slot.rect.top, slot.rect.right, slot.rect.bottom)
         if (pressed && glassMode && glowActive) {
             // v0.9.277：按下格子叠跟随触点的交互式玻璃高光（裁剪在本格内，脏区一致）
-            touchGlow.draw(
-                canvas, glowX, glowY,
-                GlassTouchGlowPolicy.radiusPx(density),
-                GlassTouchGlowPolicy.alpha(darkTheme),
-            )
+            // v0.9.278：展开态已挂 shader 链时由整块玻璃表面的 AGSL 连续高光接管，这里只在
+            // 不支持 Backdrop / 兜底纯模糊路径时作为兜底绘制。
+            if (!backdropApplied) {
+                touchGlow.draw(
+                    canvas, glowX, glowY,
+                    GlassTouchGlowPolicy.radiusPx(density),
+                    GlassTouchGlowPolicy.alpha(darkTheme),
+                )
+            }
         }
         canvas.drawText(text, slot.rect.centerX(), baseline, paint)
         canvas.restoreToCount(save)
@@ -1640,6 +1669,7 @@ class CandidateBar(context: Context) : View(context) {
                 glowActive = true
                 glowX = event.x
                 glowY = event.y
+                updateShaderTouch(event.x, event.y, 1f, force = true)
                 // 工具栏直通：空输入态且按在工具栏带内时，按 x 与三个中心最近者确定 tool，
                 // 不依赖 rect.contains / packHit / downIndex，避免三者被误路由成同一功能。
                 if (isIdle()) {
@@ -1685,6 +1715,8 @@ class CandidateBar(context: Context) : View(context) {
                         // 只刷新当前按下槽位的小矩形，交互高光跟手且不整栏重绘
                         invalidateSlot(pressedKind, pressedIndex)
                     }
+                    // 展开态 shader 级表面高光：移动超过阈值才更新 uniform（节流，避免整栏频繁重绘）
+                    updateShaderTouch(event.x, event.y, 1f)
                 }
                 if (toolbarDownTool >= 0) return true
                 velocityTracker?.addMovement(event)
@@ -1775,6 +1807,7 @@ class CandidateBar(context: Context) : View(context) {
             }
             MotionEvent.ACTION_UP -> {
                 glowActive = false
+                updateShaderTouch(glowX, glowY, 0f, force = true)
                 if (toolbarDownTool >= 0) {
                     val downTool = toolbarDownTool
                     toolbarDownTool = -1
@@ -1841,6 +1874,7 @@ class CandidateBar(context: Context) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 glowActive = false
+                updateShaderTouch(glowX, glowY, 0f, force = true)
                 toolbarDownTool = -1
                 gridScrolling = false
                 if (rowPaging) stopRowFling(true)
@@ -2061,6 +2095,9 @@ class CandidateBar(context: Context) : View(context) {
             CandidateSpacing.CANDIDATE_ROW_DP + CandidateSpacing.BOTTOM_PAD_DP
 
         private const val CARET_BLINK_MS = 530L
+
+        /** v0.9.278：shader 交互高光触点移动阈值（dp），超过才更新 uniform 并整栏刷新 */
+        private const val SHADER_TOUCH_STEP_DP = 8f
 
         private const val KIND_NONE = 0
         private const val KIND_SELECT = 1

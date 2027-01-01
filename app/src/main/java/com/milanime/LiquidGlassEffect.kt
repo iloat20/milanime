@@ -44,6 +44,8 @@ internal object LiquidGlassEffect {
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_FRESNEL, 1f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_SHEEN, 1f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_LENS_MAGNIFY, 0.035f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_TOUCH_POINT, 0.5f, 0.5f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_TOUCH_STRENGTH, 0f)
             shader.setColorUniform(LiquidGlassShader.UNIFORM_TINT, LiquidGlassShader.TINT_COLOR)
         } catch (t: Throwable) {
             Log.w(TAG, "液态玻璃着色器预热失败，回退纯模糊路径", t)
@@ -51,7 +53,26 @@ internal object LiquidGlassEffect {
     }
 
     /**
-     * 构造「blur → 色调 → runtimeShader」链效果。
+     * v0.9.278：链效果句柄——持有 RuntimeShader 引用，支持交互高光只更新 uniform
+     * （coordinate 归一化到 0..1 视图 UV），不重建 RenderEffect / 不重新解析着色器。
+     * RenderEffect 创建后 RuntimeShader uniform 变化在下一次绘制生效。
+     */
+    class ChainHandle internal constructor(
+        val effect: RenderEffect,
+        private val shader: RuntimeShader,
+    ) {
+        /** @param u/v 视图归一化坐标 0..1；strength 0..1（0 = 关闭交互光斑） */
+        fun setTouch(u: Float, v: Float, strength: Float) {
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_TOUCH_POINT, u, v)
+            shader.setFloatUniform(
+                LiquidGlassShader.UNIFORM_TOUCH_STRENGTH,
+                strength.coerceIn(0f, 1f),
+            )
+        }
+    }
+
+    /**
+     * 构造「blur → 色调 → runtimeShader」链效果（仅返回 RenderEffect，兼容旧调用方）。
      * @param params  当前降级档位参数；OFF 档或视图尺寸未就绪时返回 null。
      * @return 链效果；构造失败返回 null。
      */
@@ -63,7 +84,20 @@ internal object LiquidGlassEffect {
         saturation: Float,
         cornerRadiusPx: Float = 0f,
         edgeBandPx: Float = 0f,
-    ): RenderEffect? {
+    ): RenderEffect? = buildChainHandle(
+        radiusPx, width, height, params, saturation, cornerRadiusPx, edgeBandPx,
+    )?.effect
+
+    /** 同 [buildChain]，但同时返回持有 RuntimeShader 的句柄供交互式 uniform 更新。 */
+    fun buildChainHandle(
+        radiusPx: Float,
+        width: Int,
+        height: Int,
+        params: GlassEffectParams,
+        saturation: Float,
+        cornerRadiusPx: Float = 0f,
+        edgeBandPx: Float = 0f,
+    ): ChainHandle? {
         if (!params.shaderEnabled || width <= 0 || height <= 0 || radiusPx <= 0f) return null
         return try {
             val blur = RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
@@ -90,6 +124,8 @@ internal object LiquidGlassEffect {
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_FRESNEL, params.fresnel)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_SHEEN, params.sheen)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_LENS_MAGNIFY, params.lensMagnify)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_TOUCH_POINT, 0.5f, 0.5f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_TOUCH_STRENGTH, 0f)
             shader.setColorUniform(LiquidGlassShader.UNIFORM_TINT, LiquidGlassShader.TINT_COLOR)
 
             // "content" 由系统把 backdrop 内容作为子 shader 绑定进来
@@ -97,7 +133,7 @@ internal object LiquidGlassEffect {
                 shader,
                 LiquidGlassShader.UNIFORM_CONTENT,
             )
-            RenderEffect.createChainEffect(tone, shaderEffect)
+            ChainHandle(RenderEffect.createChainEffect(tone, shaderEffect), shader)
         } catch (t: Throwable) {
             Log.w(TAG, "液态透镜链效果构造失败，回退纯模糊路径", t)
             null

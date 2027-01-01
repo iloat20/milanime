@@ -36,7 +36,8 @@ class LiquidGlassShaderTest {
             .toSet()
         listOf(
             "content", "viewSize", "cornerRadius", "edgeBand", "refraction",
-            "dispersion", "fresnel", "sheen", "lensMagnify", "tint",
+            "dispersion", "fresnel", "sheen", "lensMagnify", "touchPoint",
+            "touchStrength", "tint",
         ).forEach { name ->
             assertTrue("缺少 uniform 声明：$name", declared.contains(name))
         }
