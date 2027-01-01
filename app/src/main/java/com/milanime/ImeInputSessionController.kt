@@ -33,6 +33,7 @@ internal class ImeInputSessionController(
         var privateInput: Boolean
         var inputViewVisible: Boolean
         var chineseMode: Boolean
+        var asciiLocked: Boolean
         var composingNow: Boolean
         var currentPreedit: String
         var lastCommittedToken: String
@@ -85,6 +86,13 @@ internal class ImeInputSessionController(
     private val autoCapsRunnable = Runnable { updateAutoCaps() }
     private val actionStateRunnable = Runnable { updateActionEnabled() }
 
+    /** 当前输入框 inputType/imeOptions：v0.9.280 起用于自动大写判定与强制英文锁定 */
+    private var currentInputType: Int = 0
+    private var currentImeOptions: Int = 0
+
+    /** 进入强制英文输入框前的用户语言；离开后恢复，避免密码/邮箱把用户中文模式永久改掉 */
+    private var modeBeforeAsciiLock: Boolean? = null
+
     /** 窗口隐藏/服务销毁时取消待执行的 16ms 合并检查 */
     fun cancelPendingChecks() {
         host.removeMainCallbacks(autoCapsRunnable)
@@ -97,25 +105,67 @@ internal class ImeInputSessionController(
         return SensitiveInputPolicy.isSensitive(attribute.inputType, attribute.imeOptions)
     }
 
-    /**
-     * 按 EditorInfo.hintLocales（及邮箱/URI/FORCE_ASCII 兜底）预切换中英文链路。
-     * 只在进入新输入框（restarting=false）时应用，避免覆盖用户在同一输入框内手动切换的语言。
-     */
-    private fun applyHintedLanguage(attribute: EditorInfo?, restarting: Boolean) {
-        if (restarting) return
+    private fun hintTags(attribute: EditorInfo?): List<String>? {
         val locales = attribute?.hintLocales
-        val tags = if (locales != null && !locales.isEmpty) {
+        return if (locales != null && !locales.isEmpty) {
             (0 until locales.size()).map { locales[it].toLanguageTag() }
         } else {
             null
         }
-        val want = HintLocalePolicy.resolve(tags, attribute?.inputType ?: 0, attribute?.imeOptions ?: 0) ?: return
-        if (want == host.chineseMode) return
+    }
+
+    private fun hintedLanguage(attribute: EditorInfo?): Boolean? =
+        HintLocalePolicy.resolve(hintTags(attribute), attribute?.inputType ?: 0, attribute?.imeOptions ?: 0)
+
+    private fun setChineseMode(want: Boolean, note: String) {
+        if (host.chineseMode == want) return
         host.chineseMode = want
         host.invalidateEngineSnapshots()
         host.composingNow = false
         host.inputView?.setChineseMode(host.chineseMode)
-        host.logv { "hintLocales 预切换: ${if (host.chineseMode) "中文(全拼)" else "英文"}" }
+        host.logv { note }
+    }
+
+    /**
+     * v0.9.280：密码/邮箱/URI/FORCE_ASCII 输入框强制英文直输（不走拼音组字与中文候选），
+     * 进入时记住用户原语言，离开时恢复；被锁定的输入框内忽略手动中英切换。
+     */
+    private fun enforceEditorPolicy(attribute: EditorInfo?) {
+        if (attribute != null) {
+            currentInputType = attribute.inputType
+            currentImeOptions = attribute.imeOptions
+        } else {
+            currentInputType = 0
+            currentImeOptions = 0
+        }
+        val force = attribute != null && EditorTypePolicy.forceAscii(
+            attribute.inputType,
+            attribute.imeOptions,
+            explicitChineseHint = hintedLanguage(attribute) == true
+        )
+        if (force) {
+            if (modeBeforeAsciiLock == null) modeBeforeAsciiLock = host.chineseMode
+            host.asciiLocked = true
+            setChineseMode(false, "输入框类型强制英文: type=0x${attribute?.inputType?.toString(16)}")
+        } else {
+            host.asciiLocked = false
+            val saved = modeBeforeAsciiLock
+            if (saved != null) {
+                modeBeforeAsciiLock = null
+                setChineseMode(saved, "离开强制英文输入框，恢复语言: ${if (saved) "中文(全拼)" else "英文"}")
+            }
+        }
+    }
+
+    /**
+     * 按 EditorInfo.hintLocales（及邮箱/URI/FORCE_ASCII 兜底）预切换中英文链路。
+     * 只在进入新输入框（restarting=false）时应用，避免覆盖用户在同一输入框内手动切换的语言；
+     * 密码/邮箱等强制英文输入框由 enforceEditorPolicy 锁定，不再被 hint 覆盖回中文。
+     */
+    private fun applyHintedLanguage(attribute: EditorInfo?, restarting: Boolean) {
+        if (restarting || host.asciiLocked) return
+        val want = hintedLanguage(attribute) ?: return
+        setChineseMode(want, "hintLocales 预切换: ${if (want) "中文(全拼)" else "英文"}")
     }
 
     fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
@@ -123,7 +173,8 @@ internal class ImeInputSessionController(
         host.privateInput = isSensitiveInput(attribute)
         host.refreshCachedPrefs()
 
-        // 新输入框：按 hintLocales 预切换语言（手动切换后同输入框 restart 不会被覆盖）
+        // v0.9.280：先按输入框类型强制英文（密码/邮箱/URI），再按 hintLocales 预切换语言
+        enforceEditorPolicy(attribute)
         applyHintedLanguage(attribute, restarting)
         // 切换输入框时丢弃上一次的未完成组字与联想上下文，避免拼音串/上下文带到新输入框
         host.contextHistory.setLength(0)
@@ -171,6 +222,7 @@ internal class ImeInputSessionController(
         // 离开输入框：敏感态与可见态必须复位，并注销剪贴板监听，避免把密码框状态带到下一个输入框或后台持续采集
         host.inputViewVisible = false
         host.privateInput = false
+        host.asciiLocked = false
         host.unregisterClipboardListener()
         // 离开输入框：丢弃未完成组字、上下文与候选栏，并取消旧会话的联想回填
         host.cancelPredictionRefill()
@@ -212,7 +264,10 @@ internal class ImeInputSessionController(
             return
         }
         host.inputViewVisible = true
-        if (info != null) host.privateInput = isSensitiveInput(info)
+        if (info != null) {
+            host.privateInput = isSensitiveInput(info)
+            enforceEditorPolicy(info)
+        }
         host.syncClipboardListener()
         CrashJournal.markStage(host.context, "ImeService.onStartInputView")
         if (host.engineReady) {
@@ -305,7 +360,8 @@ internal class ImeInputSessionController(
 
     fun updateAutoCaps() {
         val kb = host.inputView ?: return
-        if (host.chineseMode || host.privateInput) {
+        if (host.chineseMode || host.privateInput ||
+            !EditorTypePolicy.allowAutoCapitalize(currentInputType, currentImeOptions)) {
             kb.setAutoCaps(false)
             return
         }

@@ -156,7 +156,10 @@ object CandidateSpacing {
         minGapPx: Float,
         limit: Int
     ): Int {
-        val upper = minOf(limit, count, widthsPx.size).coerceAtLeast(1)
+        // v0.9.280：空闲态（无候选、宽度数组为空）被误触进入几何计算时，绝不能把空数组下标访问成
+        // widthsPx[0] 抛 ArrayIndexOutOfBoundsException；空输入统一兜底为 1 个槽位，由调用方按候选数裁剪。
+        if (widthsPx.isEmpty() || count <= 0 || limit <= 0) return 1
+        val upper = minOf(limit, count, widthsPx.size)
         for (n in upper downTo 1) {
             var sum = 0f
             for (i in 0 until n) sum += widthsPx[i]

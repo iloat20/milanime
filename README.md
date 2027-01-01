@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.279` / `versionCode 320`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.280` / `versionCode 321`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -12,7 +12,7 @@
 - **原生 Backdrop 液态玻璃**：编译目标升级到 Android 17 QPR2（SDK 37.2），候选栏展开网格使用 `View.setBackdropRenderEffect()` 实时模糊下方键帽并提升饱和度，叠加半透明磨砂底；旧系统自动回退实色底。键盘背后的其他 App 仍由跨窗口背景模糊（`setBackgroundBlurRadius`）处理
 - **Insets 驱动的显隐动效**：Android 17 QPR2 使用 `ViewTreeObserver.WindowInsetsAnimationListener`（仅 `onPrepare`/`onEnd`，无逐帧回调）观察键盘过渡，并通过 `InputMethodManager.setImeShow/HideAnimationDurationOverrideMillis()` 请求 220ms/180ms 显隐时长；API 30–36 回退到 `View.setWindowInsetsAnimationCallback`，`onProgress` 只透传 Insets 不触发布局
 - **内联自动填充建议**：`res/xml-v30/method.xml` 开启 `supportsInlineSuggestions`（API 26–29 使用不带该属性的 `res/xml/method.xml`）；Android 11+ 通过 `onCreateInlineSuggestionsRequest()` 请求最多 5 枚轻量芯片，`onInlineSuggestionsResponse()` 把系统自动填充服务返回的 `InlineContentView` 承载在候选栏位置，不新增权限、不读取/记录建议内容；开始输入、切换输入框或隐藏键盘时自动清空
-- **hintLocales 语言预切换**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；同一输入框内 `restarting=true` 不覆盖用户手动切换
+- **hintLocales 语言预切换与输入框强制英文**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；v0.9.280 起密码/邮箱/URI 输入框强制英文直输（不走拼音组字与中文候选、忽略框内中英切换，离开后恢复用户原语言），邮箱/URI/密码框关闭句首自动大写；同一输入框内 `restarting=true` 不覆盖用户手动切换
 - **多 ABI**：`arm64-v8a`（真机主目标）/ `armeabi-v7a`（32 位旧设备）/ `x86_64`（模拟器），三份预编译 `libmilanime.so` 均带源码指纹校验；TensorFlow Lite 依赖包同步提供对应 ABI 库
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象；错音提示随快照第 4 槽返回（`cuoyinHint` 导出已删除）；除 v0.9.234 起的轻量同步方案状态机 `schemeKey/schemeReset/schemeCursorMoved/schemeExternalCommit` 外主线程不直接调用 NativeBridge（这 4 个调用已带输入会话 token 校验并计入 schemeJni 耗时指标）
 - **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64-v8a / armeabi-v7a / x86_64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni 0.22.5`（全部导出使用 `EnvUnowned + with_env + ErrorPolicy`）、vendored `msime-engine 0.2.0`（`Cargo.toml` 声明 SPDX：MPL-2.0 AND BSD-3-Clause AND BSD-2-Clause AND CC-BY-3.0 AND Unicode-3.0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND MIT AND WTFPL；`metasequoiaime/msime` 主仓 `crates/engine` 基线 `d10a01bc` + 本地定制，离线路径依赖）、`rusqlite 0.43.0`（bundled SQLite 3.54.1，`THREADSAFE=1`）；`Cargo.lock` 共 115 个传递 crate，完整清单见 `THIRD_PARTY_NOTICES/rust-cargo-lock-sbom.json`（由 `tools/generate_rust_sbom.py` 生成）；无 Compose、无 Vitro、无 ONNX Runtime、无网络库

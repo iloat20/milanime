@@ -1682,6 +1682,9 @@ class CandidateBar(context: Context) : View(context) {
                         return true
                     }
                 }
+                // v0.9.280：空闲态且未命中任何工具栏图标时直接消费事件，不进入候选行几何计算
+                // （此前会走 rowPos(rowOffset) → activeWindowSlots() → 空宽度数组越界导致整个输入法进程崩溃）
+                if (isIdle()) return true
                 toolbarDownTool = -1
                 // 按下任何位置：停住正在滑行的候选窗口并吸附，保证箭头/候选点击命中当前窗口
                 stopRowFling(true)

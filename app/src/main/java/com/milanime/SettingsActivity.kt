@@ -109,7 +109,7 @@ class SettingsActivity : Activity() {
     }
 
     private var settingsScroll: ScrollView? = null
-    private var searchEntries: List<Pair<View, String>> = emptyList()
+    private var searchEntries: List<Triple<View, String, String>> = emptyList()
     private var pendingZip: ByteArray? = null
     private var pendingZipName: String = ""
 
@@ -159,6 +159,8 @@ class SettingsActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
+                    // 组字中的拼音中间态（j / ji / jia…）不触发定位与「未找到」提示，等选词上屏后再定位
+                    if (s != null && android.view.inputmethod.BaseInputConnection.getComposingSpanStart(s) >= 0) return
                     locateSettingQuery(s?.toString().orEmpty())
                 }
             })
@@ -658,7 +660,12 @@ class SettingsActivity : Activity() {
             }
         }
         settingsScroll = scroll
-        searchEntries = root.children().map { v -> v to collectSearchText(v) }
+        // 排除搜索框自身：否则「剪贴板/模糊/高度/邮箱」等示例词会先命中搜索框 hint，
+        // firstMatch 返回自己（已在顶部）导致看似“搜索不跳转”。
+        // 同时把「可见标题」与「说明/无障碍描述」分列，搜索优先命中标题（见 locateSettingQuery）。
+        searchEntries = root.children().filter { it !== searchBox }.map { v ->
+            Triple(v, collectPrimarySearchText(v), collectSecondarySearchText(v))
+        }
         setContentView(scroll)
         scroll.requestApplyInsets()
         refreshChips()
@@ -666,16 +673,26 @@ class SettingsActivity : Activity() {
 
     private fun LinearLayout.children(): List<View> = (0 until childCount).map { getChildAt(it) }
 
-    /** 收集一个设置项内所有可见文字、contentDescription 和折叠说明（tag=search:...）供搜索。 */
-    private fun collectSearchText(v: View): String {
+    /** 设置项可见标题：只收集可见文字（跳过通用的「ⓘ 说明」入口文案），用于一级匹配。 */
+    private fun collectPrimarySearchText(v: View): String {
         val sb = StringBuilder()
         fun walk(view: View) {
             if (view is TextView) {
-                view.text?.let { if (it.isNotEmpty()) sb.append(it).append(' ') }
+                val text = view.text?.toString().orEmpty()
+                if (text.isNotEmpty() && text != "ⓘ 说明") sb.append(text).append(' ')
             }
-            if (view is android.widget.EditText) {
-                view.hint?.let { if (it.isNotEmpty()) sb.append(it).append(' ') }
+            if (view is android.view.ViewGroup) {
+                for (i in 0 until view.childCount) walk(view.getChildAt(i))
             }
+        }
+        walk(v)
+        return sb.toString()
+    }
+
+    /** 折叠说明（tag=search:...）与无障碍 contentDescription：仅标题未命中时兜底匹配。 */
+    private fun collectSecondarySearchText(v: View): String {
+        val sb = StringBuilder()
+        fun walk(view: View) {
             (view.tag as? String)?.let { if (it.startsWith("search:")) sb.append(it.removePrefix("search:")).append(' ') }
             if (view.contentDescription != null) sb.append(view.contentDescription).append(' ')
             if (view is android.view.ViewGroup) {
@@ -688,8 +705,9 @@ class SettingsActivity : Activity() {
 
     private fun locateSettingQuery(query: String) {
         if (SettingsSearchPolicy.tokens(query).isEmpty()) return
-        val texts = searchEntries.map { it.second }
-        val idx = SettingsSearchPolicy.firstMatch(query, texts)
+        val primary = searchEntries.map { it.second }
+        val secondary = searchEntries.map { it.third }
+        val idx = SettingsSearchPolicy.bestMatch(query, primary, secondary)
         if (idx < 0) {
             Toast.makeText(this, "未找到「$query」", Toast.LENGTH_SHORT).show()
             return

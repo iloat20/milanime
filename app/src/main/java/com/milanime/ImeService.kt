@@ -90,6 +90,9 @@ class ImeService : InputMethodService() {
     /** 当前输入框是否敏感（密码等）：关闭学习、联想与上下文提交 */
     private var privateInput = false
 
+    /** v0.9.280：当前输入框是否强制英文直输（密码/邮箱/URI/FORCE_ASCII），锁定中英切换 */
+    private var asciiLocked = false
+
     /** 引擎模式偏好（学习/联想/模糊音/纠错/神经重排开关同步）：实现见 ImePrefsController */
 
     /** 学习/联想偏好缓存：按键、上屏与候选刷新热路径只读字段，进入输入框时刷新一次，避免每键读 SharedPreferences */
@@ -212,6 +215,8 @@ class ImeService : InputMethodService() {
                 set(value) { this@ImeService.inputViewVisible = value }
             override var chineseMode: Boolean get() = this@ImeService.chineseMode
                 set(value) { this@ImeService.chineseMode = value }
+            override var asciiLocked: Boolean get() = this@ImeService.asciiLocked
+                set(value) { this@ImeService.asciiLocked = value }
             override var composingNow: Boolean get() = this@ImeService.composingNow
                 set(value) { this@ImeService.composingNow = value }
             override var currentPreedit: String get() = this@ImeService.currentPreedit
@@ -575,6 +580,7 @@ class ImeService : InputMethodService() {
             override val destroyed: Boolean get() = this@ImeService.destroyed
             override var chineseMode: Boolean get() = this@ImeService.chineseMode
                 set(value) { this@ImeService.chineseMode = value }
+            override val asciiLocked: Boolean get() = this@ImeService.asciiLocked
             override var composingNow: Boolean get() = this@ImeService.composingNow
                 set(value) { this@ImeService.composingNow = value }
             override var currentPreedit: String get() = this@ImeService.currentPreedit

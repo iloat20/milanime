@@ -17,15 +17,20 @@ object SensitiveInputPolicy {
     private const val TYPE_TEXT_VARIATION_WEB_PASSWORD = 0x000000e0
     private const val TYPE_NUMBER_VARIATION_PASSWORD = 0x00000010
 
+    /** 密码类输入框（含可见密码与网页密码）：v0.9.280 起同时用于强制英文直输。 */
+    fun isPasswordField(inputType: Int): Boolean {
+        val cls = inputType and TYPE_MASK_CLASS
+        if (cls != TYPE_CLASS_TEXT) return false
+        val variation = inputType and TYPE_MASK_VARIATION
+        return variation == TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+            variation == TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+    }
+
     fun isSensitive(inputType: Int, imeOptions: Int): Boolean {
         if ((imeOptions and IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true
+        if (isPasswordField(inputType)) return true
         val cls = inputType and TYPE_MASK_CLASS
-        val variation = inputType and TYPE_MASK_VARIATION
-        if (cls == TYPE_CLASS_TEXT) {
-            return variation == TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                variation == TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        }
         if (cls == TYPE_CLASS_NUMBER) {
             // 纯数字输入框（含无 password variation 的短信验证码框）一律按敏感处理，宁可少采集也不落盘凭据。
             return true

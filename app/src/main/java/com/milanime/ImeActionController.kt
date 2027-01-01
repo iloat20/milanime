@@ -19,6 +19,7 @@ class ImeActionController(
     interface Host {
         val destroyed: Boolean
         var chineseMode: Boolean
+        val asciiLocked: Boolean
         var composingNow: Boolean
         var currentPreedit: String
         var lastCommittedToken: String
@@ -66,6 +67,11 @@ class ImeActionController(
 
     /** 中/英切换：切换时丢弃未完成的拼音，避免中文拼音串带进英文模式 */
     fun toggleLanguage() {
+        // v0.9.280：密码/邮箱/URI 等强制英文输入框内不允许切回中文组字
+        if (host.asciiLocked) {
+            host.logv { "当前输入框强制英文直输，忽略中英切换" }
+            return
+        }
         host.chineseMode = !host.chineseMode
         host.invalidateSnapshots()
         host.composingNow = false

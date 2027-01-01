@@ -18,4 +18,19 @@ object SettingsSearchPolicy {
         if (tokens(query).isEmpty()) return -1
         return entries.indexOfFirst { matches(query, it) }
     }
+
+    /**
+     * 两级定位：先只匹配设置项可见标题（primary），全部未命中才降级到折叠说明/无障碍描述（secondary）。
+     * 避免搜索「剪贴板」先命中诊断按钮说明里的「放进剪贴板」，而跳过真正的剪贴板历史开关。
+     */
+    fun bestMatch(query: String, primaryTexts: List<String>, secondaryTexts: List<String>): Int {
+        if (tokens(query).isEmpty()) return -1
+        val titleHit = primaryTexts.indexOfFirst { matches(query, it) }
+        if (titleHit >= 0) return titleHit
+        for (i in primaryTexts.indices) {
+            val merged = primaryTexts[i] + " " + secondaryTexts.getOrElse(i) { "" }
+            if (matches(query, merged)) return i
+        }
+        return -1
+    }
 }
