@@ -106,6 +106,24 @@ internal object GlassSettingsPolicy {
     fun blurRadiusPx(blurPx: Int): Float =
         blurPx.coerceIn(0, MAX_BLUR_PX).toFloat()
 
+    /**
+     * 低帧降级时系统背景模糊半径的缩放（v0.9.274）：跨窗口模糊是 GPU 大头，帧耗时连续超预算时
+     * 按档位收窄半径（NORMAL 原值 / REDUCED 60% / OFF 35%），下限 [MIN_DEGRADED_BLUR_PX]，
+     * 避免把用户设置的模糊直接清零导致视觉突变。
+     */
+    const val MIN_DEGRADED_BLUR_PX = 12
+
+    fun degradedBlurRadiusPx(configuredPx: Int, level: GlassLevel): Int {
+        val c = configuredPx.coerceIn(0, MAX_BLUR_PX)
+        if (c == 0 || level == GlassLevel.NORMAL) return c
+        val factor = when (level) {
+            GlassLevel.NORMAL -> 1f
+            GlassLevel.REDUCED -> 0.6f
+            GlassLevel.OFF -> 0.35f
+        }
+        return (c * factor).roundToInt().coerceAtLeast(minOf(c, MIN_DEGRADED_BLUR_PX))
+    }
+
     /** 旧版 dp 设置换算为像素，并统一按 150px 封顶。 */
     fun legacyDpToBlurPx(legacyDp: Int, density: Float): Int =
         (legacyDp.coerceIn(0, LEGACY_MAX_BLUR_DP) * density.coerceAtLeast(0f))

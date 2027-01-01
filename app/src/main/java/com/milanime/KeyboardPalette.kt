@@ -44,6 +44,8 @@ internal object KeyboardPalette {
     const val DARK_GLASS_EXPANDED_BG: Int = 0xE60E0F11.toInt()
     /** 展开候选网格叠加原生 Backdrop 后的更透底 */
     const val DARK_GLASS_BACKDROP_BG: Int = 0x8C0E0F11.toInt()
+    /** 键帽顶部镜面高光（v0.9.274）：自上沿向下渐隐，给半透明键帽一点受光/厚度感 */
+    const val DARK_GLASS_KEY_SHEEN_TOP: Int = 0x1FFFFFFF
     /** 面板柔边（由外向内三层渐淡，替代会勾出亮弧的单条发丝线） */
     const val DARK_GLASS_RIM_OUTER: Int = 0x0EFFFFFF
     const val DARK_GLASS_RIM_MID: Int = 0x08FFFFFF
@@ -76,6 +78,8 @@ internal object KeyboardPalette {
     const val LIGHT_GLASS_EXPANDED_BG: Int = 0xE6F8F8F8.toInt()
     /** 展开候选网格叠加原生 Backdrop 后的更透底 */
     const val LIGHT_GLASS_BACKDROP_BG: Int = 0x8CF8F8F8.toInt()
+    /** 键帽顶部镜面高光（v0.9.274）：半透明白底上再叠一层由亮到透明的顶光 */
+    const val LIGHT_GLASS_KEY_SHEEN_TOP: Int = 0x4DFFFFFF
     /** 浅色面板顶部柔边（白色高光由外向内渐淡，与深色同一套三层结构） */
     const val LIGHT_GLASS_RIM_OUTER: Int = 0x80FFFFFF.toInt()
     const val LIGHT_GLASS_RIM_MID: Int = 0x4DFFFFFF

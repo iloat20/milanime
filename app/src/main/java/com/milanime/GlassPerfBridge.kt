@@ -58,6 +58,11 @@ internal object GlassPerfBridge {
         levelListeners.add(listener)
     }
 
+    /** 注销档位监听（外观控制器销毁时调用，避免服务重建后监听堆积）。 */
+    fun removeOnLevelChanged(listener: Runnable) {
+        levelListeners.remove(listener)
+    }
+
     /** 窗口隐藏时复位滞后计数，下次弹键盘从 NORMAL 重新评估。 */
     @Synchronized
     fun reset() {

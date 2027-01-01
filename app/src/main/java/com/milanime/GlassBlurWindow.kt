@@ -70,16 +70,18 @@ internal class GlassBlurWindow(
     private var availabilityListener: Consumer<Boolean>? = null
 
     /**
-     * 当前液态玻璃降级档位。跨窗口子窗口只有系统 `setBackgroundBlurRadius` 模糊，
-     * 没有 AGSL shader；这里仅记录档位 —— OFF 档也保留原系统 blur（它本身就是兜底路径），
-     * 不在这里关闭模糊。
+     * 当前液态玻璃降级档位（v0.9.274）：帧耗时连续超预算时，除候选栏 AGSL 降级外，
+     * 这里按档位收窄系统背景模糊半径（见 [GlassSettingsPolicy.degradedBlurRadiusPx]），
+     * 降低跨窗口模糊的 GPU 开销；OFF 档仍保留收窄后的系统模糊，不做成完全不糊。
      */
     @Volatile
     var degradeLevel: GlassLevel = GlassLevel.NORMAL
         private set
 
     fun setDegradeLevel(level: GlassLevel) {
+        if (degradeLevel == level) return
         degradeLevel = level
+        if (visible) refresh()
     }
 
     /** 模糊层此刻是否真的生效（子窗口已显示且系统允许跨窗口模糊） */
@@ -150,7 +152,10 @@ internal class GlassBlurWindow(
             apply(w, rect)
             if (!d.isShowing) {
                 d.show()
-                Log.i(TAG, "毛玻璃子窗口已显示 bounds=$rect radius=$radiusPx")
+                Log.i(
+                    TAG,
+                    "毛玻璃子窗口已显示 bounds=$rect radius=${GlassSettingsPolicy.degradedBlurRadiusPx(radiusPx, degradeLevel)}/$radiusPx"
+                )
             }
         } catch (t: RuntimeException) {
             // 机型不允许子窗口时静默失败，回退透明玻璃
@@ -306,11 +311,12 @@ internal class GlassBlurWindow(
             window.decorView.invalidateOutline()
             appliedCorners = radii
         }
-        if (appliedRadius != radiusPx) {
+        val effective = GlassSettingsPolicy.degradedBlurRadiusPx(radiusPx, degradeLevel)
+        if (appliedRadius != effective) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                window.setBackgroundBlurRadius(radiusPx)
+                window.setBackgroundBlurRadius(effective)
             }
-            appliedRadius = radiusPx
+            appliedRadius = effective
         }
     }
 

@@ -322,7 +322,6 @@ class KeyboardView(context: Context) : View(context) {
     private var glassSigShift = false
     private var glassSigCaps = false
     private var glassSigAuto = false
-    private var glassSigOpacity = -1f
     private var glassSigChinese = false
     private var glassSigDark = false
     /** 动作键（发送/换行）不烘焙进玻璃层：文字和可用态每次组字开始/结束都会变，改为按脏区动态绘制，避免整键盘重烘焙 */
@@ -332,6 +331,13 @@ class KeyboardView(context: Context) : View(context) {
     private var baseSigOpacity = -1f
     private val glassShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassDetailPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** 键帽顶光 shader 缓存（按键矩形上下沿 + 颜色复用）：静态烘焙与动作键动态绘制都零分配 */
+    private val glassSheenShaders = ArrayList<GlassSheenEntry>()
+    private val glassShadowFilter: BlurMaskFilter by lazy {
+        BlurMaskFilter(2.2f * density, BlurMaskFilter.Blur.NORMAL)
+    }
+    private class GlassSheenEntry(val top: Float, val bottom: Float, val color: Int, val shader: Shader)
     private val glassSrcAtop = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
     private val glassClip = Path()
     /** 激活态描边复用矩形（零分配） */
@@ -803,8 +809,8 @@ class KeyboardView(context: Context) : View(context) {
         glassSigW = -1
         glassSigH = -1
         glassSigPage = -1
-        glassSigOpacity = -1f
         glassSigDark = !darkTheme
+        glassSheenShaders.clear()
     }
 
     /** 透明键帽圆角：浅色玻璃维持 6dp，深色透明磨砂对齐参考截图的 7.5dp（与实色键一致） */
@@ -1053,6 +1059,7 @@ class KeyboardView(context: Context) : View(context) {
             baseSigChinese == chineseMode && baseSigAuto == autoCaps &&
             baseSigOpacity == glassOpacity
         if (same) return cached
+        if (glassSigW != width || glassSigH != height) glassSheenShaders.clear()
         val bmp = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         } catch (t: Throwable) {
@@ -1224,9 +1231,11 @@ class KeyboardView(context: Context) : View(context) {
     private fun ensureGlassLayer(): Bitmap? {
         if (width <= 0 || height <= 0) return null
         val cached = glassLayer
+        // v0.9.274：玻璃层内容只由尺寸/页面/Shift/Caps/自动大写/中英/深浅色决定，不再把
+        // glassOpacity 放进签名 —— 拖动背景不透明度滑杆时键帽色不变，避免整键盘位图无谓重烘焙。
         val same = cached != null && !cached.isRecycled &&
             glassSigW == width && glassSigH == height &&
-            glassSigPage == page && glassSigOpacity == glassOpacity &&
+            glassSigPage == page &&
             glassSigShift == effectiveShift && glassSigCaps == capsLocked &&
             glassSigAuto == autoCaps && glassSigChinese == chineseMode &&
             glassSigDark == darkTheme
@@ -1253,7 +1262,6 @@ class KeyboardView(context: Context) : View(context) {
         glassSigW = width
         glassSigH = height
         glassSigPage = page
-        glassSigOpacity = glassOpacity
         glassSigShift = effectiveShift
         glassSigCaps = capsLocked
         glassSigAuto = autoCaps
@@ -1288,7 +1296,7 @@ class KeyboardView(context: Context) : View(context) {
         // 参考图键帽投影更轻更窄：6% 黑、2.2dp 模糊，只留贴边柔和轮廓
         glassShadowPaint.color = 0x10000000
         glassShadowPaint.style = Paint.Style.FILL
-        glassShadowPaint.setMaskFilter(BlurMaskFilter(2.2f * density, BlurMaskFilter.Blur.NORMAL))
+        glassShadowPaint.setMaskFilter(glassShadowFilter)
         glassTmp.set(
             r.left + 0.5f * density,
             r.top + 0.8f * density,
@@ -1305,6 +1313,37 @@ class KeyboardView(context: Context) : View(context) {
         glassDetailPaint.shader = null
         glassDetailPaint.color = if (darkTheme) KeyboardPalette.DARK_GLASS_KEY_FILL else glassWhiteColor()
         canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
+        // 3) v0.9.274 键帽顶部镜面高光：自上沿向下渐隐，半透明键帽不再是一块平涂，有受光/厚度感
+        drawGlassKeySheen(canvas, r, radius)
+    }
+
+    /**
+     * 键帽顶部镜面高光（v0.9.274）：自上沿向下 55% 键高渐隐到透明，裁剪在键帽圆角内。
+     * shader 按 (键上下沿, 颜色) 缓存复用：静态烘焙一次生成，动作键/Shift 动态绘制命中缓存零分配。
+     */
+    private fun drawGlassKeySheen(canvas: Canvas, rect: RectF, radius: Float) {
+        val h = rect.height()
+        if (h <= 0f) return
+        val color = if (darkTheme) KeyboardPalette.DARK_GLASS_KEY_SHEEN_TOP else KeyboardPalette.LIGHT_GLASS_KEY_SHEEN_TOP
+        val bottom = rect.top + h * 0.55f
+        var shader: Shader? = null
+        for (i in glassSheenShaders.indices) {
+            val e = glassSheenShaders[i]
+            if (e.top == rect.top && e.bottom == bottom && e.color == color) {
+                shader = e.shader
+                break
+            }
+        }
+        if (shader == null) {
+            shader = LinearGradient(
+                0f, rect.top, 0f, bottom,
+                color, color and 0x00FFFFFF, Shader.TileMode.CLAMP
+            )
+            if (glassSheenShaders.size > 64) glassSheenShaders.clear()
+            glassSheenShaders.add(GlassSheenEntry(rect.top, bottom, color, shader))
+        }
+        glassSheenPaint.shader = shader
+        canvas.drawRoundRect(rect, radius, radius, glassSheenPaint)
     }
 
     private fun drawKey(canvas: Canvas, key: Key, staticBake: Boolean = false) {
@@ -1329,6 +1368,9 @@ class KeyboardView(context: Context) : View(context) {
                     else -> glassWhiteColor()
                 }
                 canvas.drawRoundRect(rect, radius, radius, keyPaint)
+                // 启用态 Shift / 动作键同样叠顶部镜面高光；禁用态动作键保持低对比不加高光
+                val sheenDisabled = key.style == KeyStyle.ACTION && !actionEnabled
+                if (!sheenDisabled) drawGlassKeySheen(canvas, rect, radius)
                 if (softActive) drawActiveStroke(canvas, rect, radius)
             }
             drawGlassKeyBorder(

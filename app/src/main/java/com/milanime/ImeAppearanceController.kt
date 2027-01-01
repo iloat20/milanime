@@ -83,6 +83,15 @@ class ImeAppearanceController(
     private val syncGlassRunnable = Runnable { syncGlassBlur() }
     private var prefsReceiverRegistered = false
 
+    /** 帧耗时降级档位变化时同步给毛玻璃子窗口（v0.9.274：按档位收窄系统模糊半径） */
+    private val glassLevelListener = Runnable {
+        glassBlurWindow?.setDegradeLevel(GlassPerfBridge.level)
+    }
+
+    init {
+        GlassPerfBridge.addOnLevelChanged(glassLevelListener)
+    }
+
     private val glassPrefsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ImeService.ACTION_GLASS_PREFS_CHANGED) {
@@ -485,6 +494,7 @@ class ImeAppearanceController(
 
     /** 销毁：注销偏好广播、释放毛玻璃子窗口与监听。 */
     fun dispose() {
+        GlassPerfBridge.removeOnLevelChanged(glassLevelListener)
         if (prefsReceiverRegistered) {
             try { host.context.unregisterReceiver(glassPrefsReceiver) } catch (_: Throwable) { }
             prefsReceiverRegistered = false

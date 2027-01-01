@@ -24,7 +24,9 @@ class TypingSmoothnessV09134SourceTest {
     @Test fun typingKeepsKeyboardBackgroundBlurConstant() {
         assertFalse("打字不应切换背景模糊", ime.contains("noteTypingActivity"))
         assertFalse("不应按连打状态暂停模糊", blurWindow.contains("suspendLiveBlur") || blurWindow.contains("BlurRefreshPolicy"))
-        assertTrue("毛玻璃窗口始终使用配置的实时模糊半径", blurWindow.contains("window.setBackgroundBlurRadius(radiusPx)"))
+        // v0.9.274：打字期间不切模糊；仅帧耗时降级时按档位收窄有效半径（有效半径由策略计算后传入）
+        assertTrue("毛玻璃窗口按有效半径设置实时模糊", blurWindow.contains("window.setBackgroundBlurRadius(effective)"))
+        assertTrue("有效半径来自降级策略", blurWindow.contains("GlassSettingsPolicy.degradedBlurRadiusPx(radiusPx, degradeLevel)"))
         assertFalse("不再依赖静态磨砂底图绘制类", blurWindow.contains("StaticFrostedBackdropDrawable"))
         assertFalse("不再复用静态底图策略", blurWindow.contains("StaticBackdropPolicy"))
         assertFalse("静态底图源码应已删除", File("src/main/java/com/milanime/StaticFrostedBackdropDrawable.kt").exists())
