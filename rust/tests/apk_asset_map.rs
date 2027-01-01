@@ -2,6 +2,10 @@
 // 独立测试进程，覆盖偏移/长度、本地文件优先、重复登记替换与损坏清单拒绝。
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+// APK 资产表是进程级全局状态，两个用例都会 register 覆盖它；串行执行避免并行线程互相清表。
+static ASSET_MAP_LOCK: Mutex<()> = Mutex::new(());
 
 fn setup_root(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("milanime-apk-map-{tag}-{}", std::process::id()));
@@ -12,6 +16,7 @@ fn setup_root(tag: &str) -> PathBuf {
 
 #[test]
 fn apk_asset_slice_maps_offset_and_length() {
+    let _guard = ASSET_MAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = setup_root("slice");
     let apk = root.join("base.apk");
     let payload: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
@@ -37,6 +42,7 @@ fn apk_asset_slice_maps_offset_and_length() {
 
 #[test]
 fn manifest_can_be_reregistered_and_rejects_bad_entries() {
+    let _guard = ASSET_MAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = setup_root("reregister");
     let apk = root.join("base.apk");
     let payload: Vec<u8> = (0..8192u32).map(|i| (i % 239) as u8).collect();
