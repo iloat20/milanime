@@ -26,6 +26,8 @@ pub mod typed_history;
 pub mod place_names;
 pub mod rerank;
 pub mod scheme;
+pub mod symbol_names;
+pub mod word_attrs;
 
 use jni::errors::{Result as JniResult, ThrowRuntimeExAndDefault};
 use jni::objects::{JClass, JObjectArray, JString};

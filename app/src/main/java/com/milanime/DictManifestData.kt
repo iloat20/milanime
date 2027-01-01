@@ -7,8 +7,8 @@ internal data class AssetFingerprint(val name: String, val bytes: Long, val sha2
 
 internal object DictManifestData {
     const val SCHEMA = 1
-    const val DATA_VERSION = "2.4.38"
-    const val CONTENT_ID = "dict-v2_4_38"
+    const val DATA_VERSION = "2.4.39"
+    const val CONTENT_ID = "dict-v2_4_39"
     const val SENTENCE_MODEL_FILE = "sentence-model.safetensors"
     const val RERANK_FILE = "msime-rerank.bin"
     const val MANIFEST_FILE = "dict_manifest.json"
@@ -16,13 +16,14 @@ internal object DictManifestData {
     val RUNTIME_FINGERPRINTS: List<AssetFingerprint> = listOf(
         AssetFingerprint("msime-bigram.bin", 6_000_016L, "66dc9b78392fbc0bc9724ba43424b30d69eea8ec667875adf719d2adddcc9504"),
         AssetFingerprint("msime-contextlm.bin", 921_440L, "8e80bf80a6d50667481be869f199e3d78c1ef258d068adf6ae0425e286795f8c"),
-        AssetFingerprint("msime-nextword.bin", 11_420_121L, "77246379f379dcc05fc57ae413bc5d29a28b7beffd31e6c9a2673ee2168d3f35"),
-        AssetFingerprint("msime-pinyin.db", 2_338_816L, "446467d86d8b29f8c0552f192ec0ffa9d0677c6caf2b4044b79006aa808721aa"),
-        AssetFingerprint("msime-pinyin.qj", 22_020_948L, "5e2e3708a8e0a28e3d07a229a63496e784173a8497cd2233ef35b4b1e2b3c888"),
+        AssetFingerprint("msime-nextword.bin", 11_648_758L, "e32fac98a55f76ac948e710877b1001ae58c1fca7b918a75d0d66cc3106bff90"),
+        AssetFingerprint("msime-pinyin.db", 2_338_816L, "36ccda05b131fdf0aa36c2ef87f3fbb207582314f04a7b2135f50654ea94f113"),
+        AssetFingerprint("msime-pinyin.qj", 22_545_268L, "527e93bb62ff95ff90507485fa30f7ff7aea19c7a9d357018862ebbe04c73573"),
         AssetFingerprint("msime-trigram.bin", 6_000_016L, "8e5a6df381dd1f33721ff77bd488132b19655c4a91a39d0966241b34803c3511"),
+        AssetFingerprint("msime-word-attrs.tsv", 32_566L, "69611ae36f485ed5ded6b17afaca5a30e76481ed73ea9ec5ee383f8be37410fb"),
         AssetFingerprint("qwen14b-zh-hans.gram", 11_935_788L, "386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d"),
         AssetFingerprint("sentence-model.safetensors", 4_486_280L, "86ac529510cb3b4968a5e6ade83ec8080f5b34a0a681e75c362accbbd387d1c1"),
     )
     val RERANK_FINGERPRINT = AssetFingerprint("msime-rerank.bin", 36_944L, "4c326243b1c04d37e037199ddbeb5506caba110ed574cb5de93bbb86212e7bee")
-    val MANIFEST_FINGERPRINT = AssetFingerprint("dict_manifest.json", 1_499L, "2e0353838fea8dc33358191544dfb1c031b13dead93f8066585bff35be749a4d")
+    val MANIFEST_FINGERPRINT = AssetFingerprint("dict_manifest.json", 1_655L, "306ce322fe37e1e7eee534f740afe5d20ef2cac76e211a639ffb468f61a30d3d")
 }

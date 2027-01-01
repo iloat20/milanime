@@ -36,6 +36,7 @@ const META_TAG: [u8; 4] = *b"META";
 const JPIX_TAG: [u8; 4] = *b"JPIX";
 const NSIX_TAG: [u8; 4] = *b"NSIX";
 const HANS_TAG: [u8; 4] = *b"HANS";
+const H2IX_TAG: [u8; 4] = *b"H2IX";
 
 /// 一个音节位置上的查询写法：完整音节或前缀（声母/未打完音节）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +123,8 @@ pub struct QjIndex {
     norm_sorted: Option<Section>,
     /// 离线预计算的词库单字码点表（`HANS` 段，升序 u32）；旧词库缺失时回退懒扫描集合。
     single_chars: Option<Section>,
+    /// v0.9.279：2 音节键开放寻址哈希段（`H2IX`）；旧词库缺失时回退二分查找。
+    two_key_hash: Option<Section>,
     /// 按首个声母字母分桶的简拼索引（键已按拼音升序，同首字母词条天然连续）；
     /// 每个桶在该首字母首次被查询时单独构建，避免首次简拼直查为全库 40 万词条排序。
     jp_buckets: [OnceLock<Vec<(u64, u32)>>; 26],
@@ -280,6 +283,7 @@ impl QjIndex {
         let mut jp_sorted: Option<Section> = None;
         let mut norm_sorted: Option<Section> = None;
         let mut single_chars: Option<Section> = None;
+        let mut two_key_hash: Option<Section> = None;
         for i in 0..section_count {
             let base = HEADER_SIZE + i * SECTION_ENTRY_SIZE;
             let tag: [u8; 4] = map[base..base + 4].try_into().ok()?;
@@ -300,6 +304,7 @@ impl QjIndex {
                 JPIX_TAG => jp_sorted = Some(section),
                 NSIX_TAG => norm_sorted = Some(section),
                 HANS_TAG => single_chars = Some(section),
+                H2IX_TAG => two_key_hash = Some(section),
                 _ => {}
             }
         }
@@ -318,6 +323,13 @@ impl QjIndex {
         let jp_sorted = jp_sorted.filter(|s| s.len == key_count * 4);
         let norm_sorted = norm_sorted.filter(|s| s.len == key_count * 4);
         let single_chars = single_chars.filter(|s| s.len % 4 == 0);
+        // H2IX：首 4B 为桶数（2 的幂），之后每桶 u32；长度不符视为缺失并回退二分查找。
+        let two_key_hash = two_key_hash.filter(|s| {
+            s.len >= 4 && {
+                let buckets = u32::from_le_bytes([map[s.offset], map[s.offset + 1], map[s.offset + 2], map[s.offset + 3]]) as usize;
+                buckets == 0 || (buckets.is_power_of_two() && s.len == 4 + buckets * 4)
+            }
+        });
         // 不逐键扫描校验升序：`.qj` 由离线构建脚本产出并校验，加载阶段只做段表边界/长度
         // 检查，避免冷启动触碰全部键页（与旧 IDXM 后端同一取舍）。
         Some(QjIndex {
@@ -332,6 +344,7 @@ impl QjIndex {
             jp_sorted,
             norm_sorted,
             single_chars,
+            two_key_hash,
             jp_buckets: std::array::from_fn(|_| OnceLock::new()),
         })
     }
@@ -485,9 +498,56 @@ impl QjIndex {
         }
     }
 
+    /// FNV-1a 64 哈希，与 `tools/build_qj_index.py::two_key_hash` 完全一致。
+    #[inline]
+    fn two_key_hash(key: &[u8]) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for &b in key {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h
+    }
+
+    /// 在 `H2IX` 开放寻址段中查 2 音节键的 entry 下标；表缺失或未命中返回 None。
+    fn two_key_entry(&self, space_key: &str) -> Option<usize> {
+        let section = self.two_key_hash?;
+        let buckets = u32::from_le_bytes(self.map[section.offset..section.offset + 4].try_into().ok()?) as usize;
+        if buckets == 0 { return None; }
+        let mask = buckets - 1;
+        let mut slot = (Self::two_key_hash(space_key.as_bytes()) as usize) & mask;
+        for _ in 0..buckets {
+            let off = section.offset + 4 + slot * 4;
+            let val = u32::from_le_bytes(self.map[off..off + 4].try_into().ok()?);
+            if val == 0 { return None; }
+            let entry = (val - 1) as usize;
+            if entry < self.key_count && self.entry_key_bytes(entry) == space_key.as_bytes() {
+                return Some(entry);
+            }
+            slot = (slot + 1) & mask;
+        }
+        None
+    }
+
+    /// 离线 `H2IX` 段的桶数；旧词库缺失该段时返回 None。
+    pub fn precomputed_two_hash_buckets(&self) -> Option<usize> {
+        let section = self.two_key_hash?;
+        let buckets = u32::from_le_bytes(self.map[section.offset..section.offset + 4].try_into().ok()?) as usize;
+        if buckets == 0 { None } else { Some(buckets) }
+    }
+
     /// 全拼精确匹配（key 使用 `'` 分隔，与旧 IDXM 调用方一致）。
+    /// v0.9.279：2 音节键优先走 `H2IX` 开放寻址 O(1) 直查，未命中即返回（该段覆盖全部 2 音节键）；
+    /// 更长键与缺失 `H2IX` 的旧词库仍走原二分查找。
     pub fn exact(&self, key: &str) -> Vec<DictRow> {
         let probe = Self::space_probe(key);
+        if self.two_key_hash.is_some() && probe.as_bytes().iter().filter(|&&b| b == b' ').count() == 1 {
+            let mut out = Vec::new();
+            if let Some(entry) = self.two_key_entry(probe.as_ref()) {
+                self.emit_row(entry, &mut out);
+            }
+            return out;
+        }
         let range = self.exact_range(probe.as_ref(), 0..self.key_count);
         let mut out = Vec::new();
         for entry in range {

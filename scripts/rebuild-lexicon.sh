@@ -16,6 +16,7 @@ SRC_GZ="tools/lexicon/msime-pinyin.full.db.gz"
 QJ="app/src/main/assets/dict/msime-pinyin.qj"
 SHELL_DB="app/src/main/assets/dict/msime-pinyin.db"
 NEXT_WORD="app/src/main/assets/dict/msime-nextword.bin"
+ATTR_ASSET="app/src/main/assets/dict/msime-word-attrs.tsv"
 VERSION="$(tr -d '[:space:]' < tools/lexicon/DICT_VERSION)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -39,6 +40,9 @@ python3 tools/build_clean_lexicon.py \
   --overrides tools/lexicon/polyphone_overrides.tsv \
   --out-db "$FULL" \
   --revision "$VERSION"
+# v0.9.279 同音组全量语料重估：按离线 bigram 表统一打分微调同键高频词（±8% 有界），随后仍走 diff/回归门禁。
+python3 tools/lexicon/reestimate_homophones.py --db "$FULL" --apply \
+  --report "docs/LEXICON_HOMOPHONE_REESTIMATE_${VERSION}.md"
 gzip -9 -n -c "$FULL" > "$SRC_GZ.tmp"
 mv "$SRC_GZ.tmp" "$SRC_GZ"
 python3 tools/build_pinyin_index.py "$FULL" "$TMP/msime-pinyin.idx" --verify-sample 2000
@@ -49,7 +53,10 @@ python3 tools/build_nextword_index.py "$FULL" "$NEXT_WORD" --collocations tools/
   --contexts tools/lexicon/context_homophones_long_v12.tsv \
   --contexts tools/lexicon/context_bigram_v12.tsv \
   --contexts tools/lexicon/context_bigram_v13.tsv \
-  --contexts tools/lexicon/context_bigram_v14.tsv
+  --contexts tools/lexicon/context_bigram_v14.tsv \
+  --contexts tools/lexicon/nextword_distilled_v15.tsv
+# v0.9.279 词条领域/语体属性位只读表（离线生成，随清单发布；运行时缺失自动退化）。
+python3 tools/lexicon/build_word_attrs.py --out tools/lexicon/word_style_attrs.tsv --asset "$ATTR_ASSET"
 if [ -n "${CONTEXT_CHARLM_CORPUS:-}" ]; then
   python3 tools/lexicon/build_context_charlm.py --corpus-jsonl "$CONTEXT_CHARLM_CORPUS" \
     --out app/src/main/assets/dict/msime-contextlm.bin \
@@ -77,4 +84,8 @@ if [ -z "${LEXICON_SKIP_REGRESSION_GATE:-}" ]; then
     python3 tools/lexicon/lexicon_regression_gate.py --db "$SRC_GZ" --report "$REG_REPORT"
   fi
 fi
+# v0.9.279 多音字/专名自动发现：离线审计清单，不自动改库。
+python3 tools/lexicon/audit_polyphone_candidates.py --db "$FULL" \
+  --out-tsv "docs/POLYPHONE_CANDIDATES_${VERSION}.tsv" \
+  --report "docs/POLYPHONE_AUDIT_${VERSION}.md"
 echo "词典重建完成（revision $VERSION）：已自动刷新 dict_manifest.json 与 DictManifestData.kt；Rust 从 .qj META 读取代次，无需手改版本/指纹。"

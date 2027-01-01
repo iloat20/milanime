@@ -11,6 +11,7 @@ from build_qj_index import (
     build_qj,
     encode_log_weight,
     read_idxm,
+    two_key_hash,
 )
 
 
@@ -57,7 +58,14 @@ class QjWeightEncodingTests(unittest.TestCase):
             for i in range(section_count):
                 tag, _r, off, length = struct.unpack_from("<4sIQQ", data, 32 + i * 24)
                 sections[tag] = data[off:off + length]
-            self.assertEqual(section_count, 8)
+            self.assertEqual(section_count, 9)
+            h2ix = sections[b"H2IX"]
+            buckets = struct.unpack_from("<I", h2ix, 0)[0]
+            self.assertEqual(buckets, 2)
+            self.assertEqual(len(h2ix), 4 + buckets * 4)
+            slot = (two_key_hash(b"ni hao") & (buckets - 1))
+            vals = struct.unpack_from(f"<{buckets}I", h2ix, 4)
+            self.assertTrue(any(vals[(slot + i) % buckets] == 2 for i in range(buckets)))
             self.assertEqual(len(sections[b"JPIX"]), 2 * 4)
             self.assertEqual(len(sections[b"NSIX"]), 2 * 4)
             hans = struct.unpack("<I", sections[b"HANS"])

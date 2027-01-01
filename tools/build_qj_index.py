@@ -18,6 +18,9 @@
     JPIX  可选派生索引：键下标 u32 数组，按「音节首字母压缩码」升序（简拼精确直查）
     NSIX  可选派生索引：键下标 u32 数组，按「去空格规范拼音」升序（统一纠错解码）
     HANS  可选派生索引：词库出现的单字 Unicode 码点 u32 数组，升序去重（单字存在性判断）
+    H2IX  可选派生索引（v0.9.279）：2 音节高频键开放寻址哈希段。
+          payload = bucket_count u32 + bucket_count × u32（entry_idx+1，0 为空槽）；
+          键哈希用 FNV-1a 64（UTF-8 空格音节键）与 Rust qj_index::two_key_hash 一致，线性探测。
 本脚本只做离线转换与校验，不改动许可证与词源；旧 IDXM 仅作为输入，不再随 APK 发布。
 """
 
@@ -130,7 +133,38 @@ def derived_sections(sorted_keys: list[str], grouped: dict[str, list[tuple[str, 
         (b"JPIX", u32_blob(jp_order)),
         (b"NSIX", u32_blob(norm_order)),
         (b"HANS", u32_blob(sorted(single_chars))),
+        (b"H2IX", build_two_key_hash(sorted_keys)),
     ]
+
+
+FNV_OFFSET_64 = 0xCBF29CE484222325
+FNV_PRIME_64 = 0x100000001B3
+
+
+def two_key_hash(key: bytes) -> int:
+    h = FNV_OFFSET_64
+    for b in key:
+        h ^= b
+        h = (h * FNV_PRIME_64) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def build_two_key_hash(sorted_keys: list[str]) -> bytes:
+    """v0.9.279：恰好 2 个音节的键做开放寻址哈希直查段，替代每次二分。"""
+    entries = [i for i, k in enumerate(sorted_keys) if k.count(" ") == 1]
+    if not entries:
+        return struct.pack("<I", 0)
+    buckets = 1
+    while buckets < max(2, len(entries) * 3 // 2):
+        buckets <<= 1
+    mask = buckets - 1
+    table = [0] * buckets
+    for idx in entries:
+        slot = two_key_hash(sorted_keys[idx].encode("utf-8")) & mask
+        while table[slot] != 0:
+            slot = (slot + 1) & mask
+        table[slot] = idx + 1
+    return struct.pack(f"<I{buckets}I", buckets, *table)
 
 
 def build_qj(rows, out_path: str, meta: dict) -> dict:
@@ -232,6 +266,7 @@ def build_qj(rows, out_path: str, meta: dict) -> dict:
         "jpix_bytes": len(sections[5][1]),
         "nsix_bytes": len(sections[6][1]),
         "hans_bytes": len(sections[7][1]),
+        "h2ix_bytes": len(sections[8][1]),
         "file_bytes": offset,
     }
 

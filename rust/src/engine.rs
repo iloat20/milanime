@@ -370,6 +370,10 @@ struct Engine {
     last_sentence_key: Option<RerankSignature>,
     /// 最近上屏上下文（最多 8 个字符），供重排层前缀 KV 使用
     context: String,
+    /// v0.9.279：跨句上下文——最近一句结束标点之前最多 12 个字符，与当前句尾拼接后送入整句重排器。
+    prev_sentence: String,
+    /// v0.9.279：词条领域/语体属性表（离线只读 TSV；缺失时为 None，自动退化）。
+    word_attrs: Option<crate::word_attrs::WordAttrs>,
     /// 上一次重排时的哈希签名：候选池与上次完全一致时跳过重排，命中时不 clone 任何候选/字符串；
     /// 前缀 KV 与候选顺序都已就绪，避免对同一池重复打分。
     last_rerank_key: Option<RerankSignature>,
@@ -901,6 +905,8 @@ pub fn init(dict_dir: &str) -> bool {
     };
     // v0.9.245：整句 k-best 池从引擎默认 6 提高到 16。长句评测中金标准常排在第 7~9 条，
     // 多解 10 条可把正解带进候选池，交给句模型/上下文重排裁决；可用环境变量覆盖（0=默认 6）。
+    // v0.9.279：试跑候选池 32 会使 lexicon_lookup_regression 的「斯大林格勒」从近音纠错兜底 Top40
+    // 被合成搭配挤出（实测失败），故默认保持 16，仅保留跨句上下文与句模型 8 候选；需要时可环境变量覆盖。
     let sentence_pool = std::env::var("MILANIME_SENTENCE_POOL")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -967,6 +973,10 @@ pub fn init(dict_dir: &str) -> bool {
         } else {
             None
         };
+        let word_attrs = crate::word_attrs::WordAttrs::load(&{
+            let p = paths.dictionary("msime-word-attrs.tsv");
+            if p.is_file() { p } else { resources.join("msime-word-attrs.tsv") }
+        });
         let context_lm_margin = std::env::var("MILANIME_CONTEXT_LM_MARGIN")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
@@ -983,6 +993,8 @@ pub fn init(dict_dir: &str) -> bool {
             sentence_model_path,
             last_sentence_key: None,
             context: String::new(),
+            prev_sentence: String::new(),
+            word_attrs,
             last_rerank_key: None,
             expanded_initial: None,
             snapshot_valid: false,
@@ -2558,9 +2570,18 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
         last_sentence_key,
         sentence_pending,
         context,
+        prev_sentence,
         synth_phrases,
         ..
     } = engine;
+    let rerank_context = if prev_sentence.is_empty() {
+        context.clone()
+    } else {
+        let mut merged = String::with_capacity(prev_sentence.len() + context.len());
+        merged.push_str(prev_sentence);
+        merged.push_str(context);
+        merged
+    };
     if sentence_reranker.is_none() || snap.prediction || snap.preedit.is_empty() || snap.candidates.len() < 2 {
         *sentence_pending = false;
         return;
@@ -2646,7 +2667,7 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
             return;
         };
         let t0 = std::time::Instant::now();
-        let scores = reranker.log_probabilities(context.as_str(), &texts[..m]);
+        let scores = reranker.log_probabilities(rerank_context.as_str(), &texts[..m]);
         let elapsed = t0.elapsed().as_micros() as u64;
         SENTENCE_INFER_CALLS.fetch_add(1, Ordering::Relaxed);
         SENTENCE_INFER_CANDIDATES.fetch_add(m as u64, Ordering::Relaxed);
@@ -2656,7 +2677,7 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
         *last_sentence_key = Some(rerank_signature(&snap.preedit, &snap.candidates));
         return;
     }
-    let key = sentence_score_key(model_path, context.as_str(), snap.preedit.as_str(), &texts[..m]);
+    let key = sentence_score_key(model_path, rerank_context.as_str(), snap.preedit.as_str(), &texts[..m]);
     // v0.9.97：按键关键路径不再同步跑句模型。命中分数缓存立即应用；
     // 未命中则投递后台线程（有界队列去重/丢弃，单线程持有 Reranker 前缀缓存），
     // 下一次同一状态刷新快照时若结果已到即可稳定补充排序，按键零等待长推理。
@@ -2682,7 +2703,7 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
         let job = SentenceScoreJob {
             key,
             model_path: model_path.to_owned(),
-            context: context.clone(),
+            context: rerank_context.clone(),
             texts: texts[..m].iter().map(|s| (*s).to_owned()).collect(),
         };
         let queued = sentence_score_sender().try_send(SentenceScoreCommand::Job(job)).is_ok();
@@ -2833,6 +2854,7 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
         context_charlm,
         context_rerank_enabled,
         context_lm_margin,
+        word_attrs,
         snapshot_leader_weight,
         snapshot_cuoyin_target_weight,
         snapshot_weights,
@@ -2953,6 +2975,21 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                 );
                 HOT_CONTEXT_RERANK_US.with(|c| c.set(t_ctx.elapsed().as_micros() as u64));
             }
+            // v0.9.279：词条领域/语体属性——按上下文领域在同层且权重接近时做局部换位。
+            if word_attrs.is_some() && snap.candidates.len() >= 2 && !context.is_empty() {
+                let aligned_weights: Vec<i64> = snap
+                    .candidates
+                    .iter()
+                    .map(|w| lookup_snapshot_weight(snapshot_weights, w))
+                    .collect();
+                let _ = crate::word_attrs::rerank_domain_pref(
+                    word_attrs.as_ref(),
+                    context.as_str(),
+                    &mut snap.candidates,
+                    &mut snap.sources,
+                    &aligned_weights,
+                );
+            }
             // v0.9.155：回头码掉头——上屏后整段退格删光，重打同一编码时把上次所选词降到第二位。
             let deleted_previous = recent_commits.back().and_then(|last| {
                 if last.remaining_chars == 0 && last.context.as_str() == normalize_usage_context(snap.preedit.as_str()).as_ref() {
@@ -2980,6 +3017,28 @@ fn finalize_snapshot_buf(engine: &mut Engine) {
                 let limit = MAX_CANDIDATES.min(snap.sources.len());
                 snap.candidates.truncate(limit);
                 snap.sources.truncate(limit);
+            }
+            // v0.9.279 符号名混输：组字串恰为内置符号名称时，在词库同音词之后补入符号（不抢首位）。
+            if !snap.prediction {
+                let preedit_letters: String = snap.preedit.chars().filter(|c| c.is_ascii_lowercase()).collect();
+                if let Some(sym) = crate::symbol_names::lookup(preedit_letters.as_str()) {
+                    let sym = sym.to_string();
+                    if !snap.candidates.iter().any(|c| c == &sym) {
+                        // 有词库精确层时排在第二位（名称词之后）；无精确层时按 EXACT 层归位到最前。
+                        let at = if snap.candidates.is_empty() {
+                            0
+                        } else if crate::candidate_ranker::layer_of(snap.sources[0]) == 0 {
+                            1
+                        } else {
+                            0
+                        };
+                        snap.candidates.insert(at, sym);
+                        snap.sources.insert(at, CAND_SOURCE_EXACT);
+                        let limit = MAX_CANDIDATES.min(snap.sources.len());
+                        snap.candidates.truncate(limit);
+                        snap.sources.truncate(limit);
+                    }
+                }
             }
         }
     }
@@ -3272,7 +3331,7 @@ fn correction_probe_allowed(preedit: &str, original: &str) -> bool {
 /// 直接调用统一纠错解码器（排序键索引上的带权编辑距离搜索），在词典词之间按
 /// 「对数词频 − λ × 编辑代价」统一打分；长句末尾重复字母仍通过组字状态机验证整句读法。
 pub fn probe_corrections(_variants: &str) -> Vec<String> {
-    probe_corrections_impl()
+    probe_corrections_impl("")
 }
 
 /// 诊断用：宿主纠错变体生成器当前启用的规则位（默认全开，与生产一致）。
@@ -3289,12 +3348,15 @@ fn host_correction_rules() -> u32 {
 }
 
 /// 纠错入口（v0.9.151 起运行时不再依赖 Kotlin PinyinCorrection）。
-pub fn probe_auto_correction(_model_hint: &str) -> Vec<String> {
+/// v0.9.279：与离线 TFLite Seq2Seq 提示分数融合——模型把错拼转成规范拼音串后，
+/// 在统一纠错索引上走 exact_lookup 取词，按「静态对数词频 + 模型融合先验」与
+/// 编辑距离解码器后验分竞争，而不是简单拼接候选；模型不改变原生解码器结果时仍保留原生排序。
+pub fn probe_auto_correction(model_hint: &str) -> Vec<String> {
     let rules = host_correction_rules();
     if rules == 0 {
         return Vec::new();
     }
-    probe_corrections_impl()
+    probe_corrections_impl(model_hint)
 }
 
 fn is_han_candidate(w: &str) -> bool {
@@ -3308,7 +3370,7 @@ fn replay_letters(engine: &mut Engine, letters: &str) {
     }
 }
 
-fn probe_corrections_impl() -> Vec<String> {
+fn probe_corrections_impl(model_hint: &str) -> Vec<String> {
     ENGINE.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(engine) = borrow.as_mut() else {
@@ -3379,6 +3441,49 @@ fn probe_corrections_impl() -> Vec<String> {
                 }
                 // 恢复用户原组字
                 replay_letters(engine, &original);
+            }
+        }
+
+        // v0.9.279：Seq2Seq 融合。模型提示是规范拼音串，精确查词得到 (key, words, top_score)；
+        // 融合先验 +250（约 e^0.25 倍词频容差）后与编辑距离解码器的后验分比较：
+        // 模型胜出则前置其词表，否则把模型词表作为去重补充追加在原生词表之后（最多 8 条）。
+        const MODEL_FUSION_BONUS: i64 = 250;
+        let hint_trim = model_hint.trim();
+        let hint_letters: String = hint_trim.chars().filter(|c| c.is_ascii_lowercase()).collect();
+        if rules != 0 && hint_letters.len() >= 2 && hint_letters.len() <= 16 && hint_letters.len() == hint_trim.len() {
+            let model_decoded = engine
+                .correction_index
+                .as_ref()
+                .map(|index| index.exact_lookup(hint_letters.as_str(), 6))
+                .unwrap_or_default();
+            if !model_decoded.words.is_empty() {
+                let model_score = model_decoded.top_score.saturating_add(MODEL_FUSION_BONUS);
+                let native_empty = best_key.is_empty() || best_words.is_empty();
+                if native_empty || model_score > best_score {
+                    if !native_empty {
+                        for w in std::mem::take(&mut best_words) {
+                            if !model_decoded.words.contains(&w) && !w.is_empty() {
+                                best_words.push(w);
+                            }
+                        }
+                    }
+                    let mut merged = model_decoded.words;
+                    for w in best_words {
+                        if !merged.contains(&w) && !w.is_empty() {
+                            merged.push(w);
+                        }
+                    }
+                    merged.truncate(8);
+                    best_words = merged;
+                    best_key = model_decoded.key;
+                    best_score = model_score;
+                } else {
+                    for w in model_decoded.words {
+                        if !best_words.contains(&w) && !w.is_empty() && best_words.len() < 8 {
+                            best_words.push(w);
+                        }
+                    }
+                }
             }
         }
 
@@ -3668,8 +3773,20 @@ pub fn set_rescoring_context(context: &str) {
     ENGINE.with(|cell| {
         if let Some(engine) = cell.borrow_mut().as_mut() {
             engine.session.set_rescoring_context(context);
-            let tail: Vec<char> = context.chars().rev().take(8).collect();
-            engine.context = tail.into_iter().rev().collect();
+            let all: Vec<char> = context.chars().collect();
+            let tail: Vec<char> = all.iter().rev().take(8).copied().collect::<Vec<_>>().into_iter().rev().collect();
+            engine.context = tail.into_iter().collect();
+            // v0.9.279 跨句上下文：取最后一个句末标点之前的最近 12 个字符，作为下一句整句重排的前文。
+            const SENTENCE_END: &[char] = &['。', '！', '？', '.', '!', '?', '；', ';', '\n'];
+            let bp = all.iter().rposition(|c| SENTENCE_END.contains(c));
+            let prev: String = match bp {
+                Some(idx) => {
+                    let start = idx.saturating_sub(12);
+                    all[start..idx].iter().collect()
+                }
+                None => String::new(),
+            };
+            engine.prev_sentence = prev.trim().to_string();
             engine.snapshot_valid = false;
             engine.sentence_pending = false;
         }

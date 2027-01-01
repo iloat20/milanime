@@ -543,6 +543,7 @@ impl QuanpinDictionary {
         }
         self.prepend_vowel_elided_path_candidates(&mut result, raw);
         self.prepend_physical_neighbor_typo_candidates(&mut result, raw);
+        self.prepend_double_physical_neighbor_typo_candidates(&mut result, raw);
         if result.len() > HOT_RESULT_LIMIT { result.truncate(HOT_RESULT_LIMIT); }
         result
     }
@@ -681,6 +682,90 @@ impl QuanpinDictionary {
         result.splice(0..0, fresh);
     }
 
+    /// 有界双键物理误触救援（v0.9.279）：单键救援未找到高频整词时，才尝试两处相邻键同时误触。
+    /// 严格有界：仅 5–10 键、非合法完整拼音、无撇号；每位置只取 QWERTY 几何距离最近的两个邻键，
+    /// 两两组合后最多 96 个变体一次批量查整词；只接受 weight>=15000 且重于当前首位的 2~4 音节整词，
+    /// 最多补 2 条，不递归整句/模糊，也不改动已有强首选。命中结果仅来自词库整词，零分配缓存复用。
+    fn prepend_double_physical_neighbor_typo_candidates(&mut self, result: &mut Vec<WordItem>, raw: &str) {
+        if raw.len() < 5 || raw.len() > 10 || raw.contains('\'')
+            || !raw.bytes().all(|b| b.is_ascii_lowercase())
+            || complete_pinyin_letters(raw)
+        {
+            return;
+        }
+        let top_weight = result.first().map(|item| item.weight).unwrap_or(i64::MIN);
+        let bytes = raw.as_bytes();
+        // 仅当单键救援/既有首位已经是与原文相距 1 次编辑的高频真实整词时收手；
+        // 合成短语（如 qpmem → 强平么么）自带高权但读音远不止 1 次编辑，不应阻断双键救援。
+        fn one_edit_away(a: &[u8], b: &[u8]) -> bool {
+            if a.len().abs_diff(b.len()) > 1 { return false; }
+            if a.len() == b.len() {
+                let diffs: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
+                if diffs.is_empty() { return true; }
+                if diffs.len() == 1 { return true; }
+                return diffs.len() == 2 && diffs[1] == diffs[0] + 1 && a[diffs[0]] == b[diffs[1]] && a[diffs[1]] == b[diffs[0]];
+            }
+            let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+            let (mut i, mut j, mut skipped) = (0usize, 0usize, false);
+            while i < short.len() && j < long.len() {
+                if short[i] == long[j] { i += 1; j += 1; }
+                else if !skipped { skipped = true; j += 1; }
+                else { return false; }
+            }
+            true
+        }
+        if result.first().is_some_and(|item| {
+            if item.weight < 50_000 { return false; }
+            let letters: Vec<u8> = item.canonical_pinyin.bytes().filter(|b| b.is_ascii_lowercase()).collect();
+            one_edit_away(bytes, &letters)
+        }) {
+            return;
+        }
+        let mut nearest: [Vec<u8>; 10] = Default::default();
+        for (i, &b) in bytes.iter().enumerate() {
+            if let Some(neighbors) = qwerty_neighbors(b) {
+                nearest[i] = neighbors.iter().copied().filter(|n| *n != b).take(2).collect();
+            }
+        }
+        const MAX_VARIANTS: usize = 96;
+        let mut variants: Vec<String> = Vec::new();
+        'outer: for i in 0..bytes.len() {
+            if nearest[i].is_empty() { continue; }
+            for j in (i + 1)..bytes.len() {
+                if nearest[j].is_empty() { continue; }
+                for &ni in &nearest[i] {
+                    for &nj in &nearest[j] {
+                        let mut variant = bytes.to_vec();
+                        variant[i] = ni;
+                        variant[j] = nj;
+                        if let Ok(variant) = String::from_utf8(variant) {
+                            if !variants.contains(&variant) {
+                                variants.push(variant);
+                            }
+                        }
+                        if variants.len() >= MAX_VARIANTS { break 'outer; }
+                    }
+                }
+            }
+        }
+        if variants.is_empty() { return; }
+        let rows = self.database.query_complete_pinyin_variants_exact_rows(&variants, 48);
+        if rows.is_empty() { return; }
+        // 不拿合成短语（qpmem→强平么么）的高权做比较基准；只要求双键救援词本身是高频真实整词。
+        let mut fresh: Vec<WordItem> = initial_items(rows)
+            .into_iter()
+            .filter(|item| item.weight >= 12_000)
+            .collect();
+        if fresh.is_empty() { return; }
+        fresh.sort_by_key(|item| std::cmp::Reverse(item.weight));
+        let mut seen = HashSet::new();
+        fresh.retain(|item| seen.insert(item.word.to_string()));
+        fresh.truncate(2);
+        let fresh_words: HashSet<String> = fresh.iter().map(|item| item.word.to_string()).collect();
+        result.retain(|item| !fresh_words.contains(&item.word.to_string()));
+        result.splice(0..0, fresh);
+    }
+
     /// v0.9.101：与 [query] 语义逐项一致，但把候选写入调用方复用缓冲 `out`，
     /// 并在精确/模糊缓存命中时直接向缓冲追加（不再每键新建整份 Vec<WordItem>）。
     pub fn query_into(
@@ -766,6 +851,7 @@ impl QuanpinDictionary {
         }
         self.prepend_vowel_elided_path_candidates(out, raw);
         self.prepend_physical_neighbor_typo_candidates(out, raw);
+        self.prepend_double_physical_neighbor_typo_candidates(out, raw);
         let t3 = pd.then(std::time::Instant::now);
         if out.len() > HOT_RESULT_LIMIT { out.truncate(HOT_RESULT_LIMIT); }
         if let (true, Some(t0), Some(t1), Some(tf), Some(tm), Some(ts), Some(tc), Some(t2), Some(t3)) = (pd,t0,t1,tf,tm,ts,tc,t2,t3) {

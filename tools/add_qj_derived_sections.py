@@ -18,6 +18,7 @@ from build_qj_index import (  # noqa: E402
     QJ_KEY_INDEX,
     QJ_SECTION_ENTRY,
     QJ_SLOT,
+    build_two_key_hash,
     pack_jp_key,
 )
 
@@ -92,6 +93,7 @@ def main() -> int:
         (b"JPIX", u32_blob(jp_order)),
         (b"NSIX", u32_blob(norm_order)),
         (b"HANS", u32_blob(sorted(single_chars))),
+        (b"H2IX", build_two_key_hash(sorted_keys)),
     ]
     header_size = QJ_HEADER.size
     offset = header_size + len(new_sections) * QJ_SECTION_ENTRY.size

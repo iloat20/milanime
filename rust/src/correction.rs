@@ -69,7 +69,10 @@ fn key_pos(c: char) -> Option<(f32, f32)> {
     None
 }
 
-fn neighbor_letters(c: char) -> Vec<char> {
+/// 键位混淆代价（v0.9.279）：由 QWERTY 平面几何距离映射为概率化编辑代价。
+/// 同列上下邻键（d≈0.5）≈390，同行邻键（d=1.0）≈450，斜向邻键（d≈1.118）≈464；
+/// 相比 v0.9.246 的固定 450，越近的键越便宜，且对全部邻键保持单调偏序。
+fn neighbor_letters_with_cost(c: char) -> Vec<(char, u32)> {
     let Some((x, y)) = key_pos(c) else { return Vec::new(); };
     let mut out: Vec<(f32, char)> = Vec::new();
     for row in ["qwertyuiop", "asdfghjkl", "zxcvbnm"] {
@@ -81,7 +84,9 @@ fn neighbor_letters(c: char) -> Vec<char> {
         }
     }
     out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
-    out.into_iter().map(|(_, ch)| ch).collect()
+    out.into_iter()
+        .map(|(d, ch)| (ch, 330 + (120.0 * d).round() as u32))
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -219,6 +224,40 @@ impl CorrectionIndex {
             .collect()
     }
 
+    /// v0.9.279：Seq2Seq 融合用的精确键查词（模型已把拼音纠成规范串，无需再搜编辑距离）。
+    /// 按 QJ 归一化索引二分命中后，用同一套静态对数词频打分，供上层与解码器后验分融合。
+    pub fn exact_lookup(&self, corrected: &str, max_words: usize) -> DecodeResult {
+        let normalized: String = corrected.chars().filter(|c| c.is_ascii_lowercase()).collect();
+        if normalized.len() < MIN_LETTERS || normalized.len() > MAX_LETTERS || max_words == 0 {
+            return DecodeResult::default();
+        }
+        let entries = self.exact_entries_global(&normalized);
+        if entries.is_empty() {
+            return DecodeResult::default();
+        }
+        let mut scored: Vec<DecodedWord> = Vec::new();
+        let mut best_by_word: HashMap<String, usize> = HashMap::new();
+        for entry in entries {
+            let key = self.inner.qj.key_at(entry as usize).replace(' ', "");
+            for (word, weight) in self.rows_for_entry(entry, 6) {
+                let score = weight;
+                if let Some(&idx) = best_by_word.get(&word) {
+                    if score > scored[idx].score {
+                        scored[idx] = DecodedWord { word, key: key.clone(), score, cost: 0 };
+                    }
+                } else {
+                    best_by_word.insert(word.clone(), scored.len());
+                    scored.push(DecodedWord { word, key: key.clone(), score, cost: 0 });
+                }
+            }
+        }
+        scored.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.word.cmp(&b.word)));
+        scored.truncate(max_words);
+        let key = scored.first().map(|w| w.key.clone()).unwrap_or_default();
+        let top_score = scored.first().map(|w| w.score).unwrap_or(i64::MIN / 2);
+        DecodeResult { key, words: scored.into_iter().map(|w| w.word).collect(), top_score }
+    }
+
     /// 对 `preedit` 做一次带权编辑距离搜索，返回按统一后验分排序的纠错词。
     pub fn decode(&self, preedit: &str, rules: u32, expected_len: Option<usize>, max_words: usize) -> DecodeResult {
         let mut raw = String::with_capacity(preedit.len());
@@ -347,12 +386,13 @@ impl CorrectionIndex {
                 // 1) 精确匹配
                 push_child!(&[qc], qpos + 1, node.cost, node.ops);
                 // 2) 替换：任意字母代价 1.0；邻键/模糊更低。
-                if node.ops < MAX_OPS && node.cost + COST_NEIGHBOR <= max_cost {
+                if node.ops < MAX_OPS && node.cost + COST_NEIGHBOR.min(COST_FUZZY) <= max_cost {
                     let mut alts: HashMap<u8, u32> = HashMap::new();
                     if rules & RULE_NEIGHBOR != 0 {
-                        for alt in neighbor_letters(qc as char) {
+                        for (alt, cost) in neighbor_letters_with_cost(qc as char) {
                             if alt.is_ascii_lowercase() {
-                                alts.insert(alt as u8, COST_NEIGHBOR);
+                                let slot = alts.entry(alt as u8).or_insert(cost);
+                                if cost < *slot { *slot = cost; }
                             }
                         }
                     }

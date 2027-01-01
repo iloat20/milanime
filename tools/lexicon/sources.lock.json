@@ -207,6 +207,11 @@
       "id": "context-bigram-v14",
       "path": "tools/lexicon/context_bigram_v14.tsv",
       "license": "CC-BY-SA-4.0（文章级中文维基 train 语料派生；高置信单字前词 bigram 同音候选上下文）"
+    },
+    {
+      "id": "nextword-distilled-v15",
+      "path": "tools/lexicon/nextword_distilled_v15.tsv",
+      "license": "project（由 CC-BY-SA-4.0 中文维基 bigram 上下文表离线蒸馏，每前词 Top-16）"
     }
   ],
   "upstream": {
@@ -229,5 +234,10 @@
       "gram_sha256": "386396e0d6261a752b47518b9c497d23d78b4ba3553ab5d86fbf80ece558bf1d",
       "gram_bytes": 11935788
     }
+  },
+  "word_style_attrs": {
+    "path": "tools/lexicon/word_style_attrs.tsv",
+    "license": "project",
+    "note": "v0.9.279 词条领域/语体属性位离线表"
   }
 }
