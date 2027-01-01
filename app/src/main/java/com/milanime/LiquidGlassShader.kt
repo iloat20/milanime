@@ -15,14 +15,19 @@ internal object LiquidGlassShader {
     const val UNIFORM_CONTENT = "content"
     const val UNIFORM_VIEW_SIZE = "viewSize"
     const val UNIFORM_CORNER_RADIUS = "cornerRadius"
+    const val UNIFORM_EDGE_BAND = "edgeBand"
     const val UNIFORM_REFRACTION = "refraction"
     const val UNIFORM_DISPERSION = "dispersion"
     const val UNIFORM_FRESNEL = "fresnel"
     const val UNIFORM_SHEEN = "sheen"
     const val UNIFORM_TINT = "tint"
 
-    /** 默认冷白玻璃 tint；int 颜色，alpha 通道为整体混合权重。 */
-    const val TINT_COLOR = 0xFFF5F7FF.toInt()
+    /**
+     * 默认冷白玻璃 tint；alpha 通道为整体混合权重（v0.9.276 修正：不再把 alpha 设成 0xFF）。
+     * setColorUniform 会把 alpha 原样写进 uniform，0xFF 时 `mix(color, tint.rgb, 1.0)` 会把整个
+     * backdrop 刷成不透明 #F5F7FF，模糊与折射全被盖住；改为约 8% 白的淡染色，保证玻璃通透。
+     */
+    const val TINT_COLOR = 0x14F5F7FF.toInt()
 
     val SOURCE: String = """
         // #version 100 es
@@ -31,6 +36,7 @@ internal object LiquidGlassShader {
         uniform shader content;
         uniform float2 viewSize;
         uniform float cornerRadius;
+        uniform float edgeBand;
         uniform float refraction;
         uniform float dispersion;
         uniform float fresnel;
@@ -59,11 +65,13 @@ internal object LiquidGlassShader {
             float2 n = boxNormal(p, halfSize, r);
 
             // Edge band: 1 near the rounded boundary, 0 toward the panel interior.
-            float band = 1.0 - smoothstep(0.0, 14.0, -d);
+            // Band width is passed in px (density-scaled from dp) instead of a fixed 14px.
+            float bandWidth = max(edgeBand, 1.0);
+            float band = 1.0 - smoothstep(0.0, bandWidth, -d);
             band = clamp(band, 0.0, 1.0);
 
-            // Refraction: sample the blurred backdrop along the surface normal.
-            float refrPx = 7.0 * refraction * band;
+            // Refraction: sample the blurred backdrop along the surface normal, strongest at the rim.
+            float refrPx = bandWidth * 0.30 * refraction * band;
             float2 refr = n * refrPx;
 
             // Chromatic dispersion: R and B shift further than G.
@@ -73,8 +81,9 @@ internal object LiquidGlassShader {
             base.g = content.eval(xy + refr).g;
             base.b = content.eval(xy + refr * (1.0 - disp)).b;
 
-            // Fresnel grazing glow near the boundary.
+            // Fresnel grazing glow near the boundary + thin specular lip just inside the rim.
             float fres = pow(band, 2.0) * fresnel;
+            float lip = (1.0 - smoothstep(0.0, 2.5, abs(d + 2.0))) * fresnel;
 
             // Diagonal glossy sheen across the upper part of the panel.
             float2 uv = xy / viewSize;
@@ -83,7 +92,7 @@ internal object LiquidGlassShader {
                 (1.0 - smoothstep(0.15, 1.0, sheenAxis));
             sheenLine *= sheen;
 
-            half3 highlight = half3(fres * 0.35 + sheenLine * 0.5);
+            half3 highlight = half3(fres * 0.35 + lip * 0.22 + sheenLine * 0.5);
             half3 color = base + highlight;
 
             // Faint cold-white tint over the whole glass.

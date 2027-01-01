@@ -444,6 +444,18 @@ class CandidateBar(context: Context) : View(context) {
         restartCaretBlink()
     }
 
+    /**
+     * v0.9.276：展开态 Backdrop 要在布局成最终尺寸后再建链。此前只在 setExpanded() 里 apply，
+     * 当时视图还是折叠高度，shader 的 viewSize/圆角/边缘带都按旧尺寸算，展开后背景模糊的
+     * 圆角与折射带比例错位；尺寸变化后按新宽高重建（仅玻璃+展开+支持 QPR2 时才会真正重建）。
+     */
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if ((w != oldw || h != oldh) && w > 0 && h > 0 && glassMode && expanded) {
+            updateNativeBackdrop()
+        }
+    }
+
     override fun onDetachedFromWindow() {
         if (backdropApplied) NativeBackdrop.clear(this)
         backdropApplied = false

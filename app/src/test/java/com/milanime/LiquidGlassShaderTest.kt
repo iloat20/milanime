@@ -35,7 +35,7 @@ class LiquidGlassShaderTest {
             .map { it.groupValues[2] }
             .toSet()
         listOf(
-            "content", "viewSize", "cornerRadius", "refraction",
+            "content", "viewSize", "cornerRadius", "edgeBand", "refraction",
             "dispersion", "fresnel", "sheen", "tint",
         ).forEach { name ->
             assertTrue("缺少 uniform 声明：$name", declared.contains(name))
@@ -64,6 +64,14 @@ class LiquidGlassShaderTest {
             assertTrue("$name 未在着色器主体中参与计算", occurrences >= 2)
         }
         assertTrue("tint 必须参与最终颜色混合", Regex("mix\\([^,]+,\\s*tint\\.rgb").containsMatchIn(codeBody))
+        assertTrue("边缘带宽度由 edgeBand uniform 驱动", Regex("edgeBand").findAll(source).count() >= 2)
+    }
+
+    @Test
+    fun tintWeightIsLowEnoughToKeepBackdropVisible() {
+        // v0.9.276：tint 是混色权重，若 alpha 过高（如旧值 0xFF）会把 backdrop 整块刷成实色
+        val alpha = (LiquidGlassShader.TINT_COLOR ushr 24) and 0xFF
+        assertTrue("tint 混合权重必须为低透明度，实际 alpha=$alpha", alpha in 1..0x30)
     }
 
     @Test

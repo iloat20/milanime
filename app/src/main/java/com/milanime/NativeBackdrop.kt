@@ -21,6 +21,10 @@ object NativeBackdrop {
     /** Build.VERSION_CODES_FULL.CINNAMON_BUN_2，写成常量避免旧系统访问新字段 */
     private const val SDK_FULL_ANDROID_17_QPR2 = 3700002
 
+    /** 玻璃面板顶部圆角（与 ImeAppearanceController.PANEL_CORNER_DP 一致）与边缘折射带宽（dp） */
+    private const val PANEL_CORNER_DP = 19f
+    private const val EDGE_BAND_DP = 10f
+
     /**
      * `Build.VERSION.SDK_INT_FULL` 是 Android 16（API 36）才有的静态字段，本项目 minSdk 26：
      * 在 26~35 的设备上直接引用该字段会抛 NoSuchFieldError（Error，不是 Exception），
@@ -52,9 +56,15 @@ object NativeBackdrop {
     fun applyLiquidGlass(view: View, radiusPx: Float, saturation: Float = 1.18f): Boolean {
         if (!isSupported() || radiusPx <= 0f) return false
         val params = GlassPerfBridge.params()
+        val dm = view.resources.displayMetrics
+        val cornerPx = PANEL_CORNER_DP * dm.density
+        val bandPx = EDGE_BAND_DP * dm.density
         val effect = try {
-            LiquidGlassEffect.buildChain(radiusPx, view.width, view.height, params, saturation)
-                ?: LiquidGlassEffect.buildFallback(radiusPx, saturation)
+            LiquidGlassEffect.buildChain(
+                radiusPx, view.width, view.height, params, saturation,
+                cornerRadiusPx = cornerPx,
+                edgeBandPx = bandPx,
+            ) ?: LiquidGlassEffect.buildFallback(radiusPx, saturation)
         } catch (_: Throwable) {
             LiquidGlassEffect.buildFallback(radiusPx, saturation)
         } ?: return false

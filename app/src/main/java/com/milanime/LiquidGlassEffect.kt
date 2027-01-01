@@ -38,6 +38,7 @@ internal object LiquidGlassEffect {
             val shader = RuntimeShader(LiquidGlassShader.SOURCE)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_VIEW_SIZE, 1f, 1f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_CORNER_RADIUS, 1f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_EDGE_BAND, 24f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_REFRACTION, 1f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_DISPERSION, 1f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_FRESNEL, 1f)
@@ -59,6 +60,8 @@ internal object LiquidGlassEffect {
         height: Int,
         params: GlassEffectParams,
         saturation: Float,
+        cornerRadiusPx: Float = 0f,
+        edgeBandPx: Float = 0f,
     ): RenderEffect? {
         if (!params.shaderEnabled || width <= 0 || height <= 0 || radiusPx <= 0f) return null
         return try {
@@ -69,9 +72,17 @@ internal object LiquidGlassEffect {
             val shader = RuntimeShader(LiquidGlassShader.SOURCE)
             // uniform 在构造时一次性设置并随效果对象缓存，不做每帧重复设置
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_VIEW_SIZE, width.toFloat(), height.toFloat())
+            // 圆角与边缘带由调用方按 19dp/10dp × density 传入（v0.9.276）；
+            // 缺省时退回按视图短边估算，兼容旧调用方。
+            val cornerPx = if (cornerRadiusPx > 0f) cornerRadiusPx else minOf(width, height) * 0.18f
+            val bandPx = if (edgeBandPx > 0f) edgeBandPx else maxOf(14f, minOf(width, height) * 0.06f)
             shader.setFloatUniform(
                 LiquidGlassShader.UNIFORM_CORNER_RADIUS,
-                (minOf(width, height) * 0.18f).coerceAtLeast(1f),
+                cornerPx.coerceAtLeast(1f),
+            )
+            shader.setFloatUniform(
+                LiquidGlassShader.UNIFORM_EDGE_BAND,
+                bandPx.coerceAtLeast(1f),
             )
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_REFRACTION, params.refraction)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_DISPERSION, params.dispersion)
