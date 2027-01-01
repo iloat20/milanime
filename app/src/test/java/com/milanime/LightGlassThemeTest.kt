@@ -12,10 +12,10 @@ class LightGlassThemeTest {
     private val appearance = File("src/main/java/com/milanime/ImeAppearanceController.kt").readText()
 
     @Test fun lightGlassPaletteIsTranslucent() {
-        // 键帽约 68% 白半透明、工具栏圆钮同材质、细边为 8% 黑而非亮边
-        assertEquals(0xADFFFFFF.toInt(), KeyboardPalette.LIGHT_GLASS_KEY_FILL)
-        assertEquals(0xB3FFFFFF.toInt(), KeyboardPalette.LIGHT_GLASS_TOOL_FILL)
-        assertEquals(0x14000000, KeyboardPalette.LIGHT_GLASS_KEY_STROKE)
+        // v0.9.275 对比参考图：键帽约 55% 白半透明、工具栏圆钮同材质、细边为 40% 白玻璃高光边（不再是灰黑描边）
+        assertEquals(0x8CFFFFFF.toInt(), KeyboardPalette.LIGHT_GLASS_KEY_FILL)
+        assertEquals(0x8CFFFFFF.toInt(), KeyboardPalette.LIGHT_GLASS_TOOL_FILL)
+        assertEquals(0x66FFFFFF, KeyboardPalette.LIGHT_GLASS_KEY_STROKE)
         assertTrue((KeyboardPalette.LIGHT_GLASS_KEY_FILL ushr 24) in 1..254)
         assertTrue((KeyboardPalette.LIGHT_GLASS_TOOL_FILL ushr 24) in 1..254)
         assertTrue("浅色柔边应为白色高光三层", KeyboardPalette.LIGHT_GLASS_RIM_OUTER != 0 && KeyboardPalette.LIGHT_GLASS_RIM_MID != 0 && KeyboardPalette.LIGHT_GLASS_RIM_INNER != 0)

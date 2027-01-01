@@ -386,6 +386,7 @@ class CandidateBar(context: Context) : View(context) {
     // 空闲态工具栏图标：与键盘同一套线稿风格，画在候选栏里，打字时自动隐藏
     private val toolShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val toolBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = KeyboardPalette.DARK_KEY_FUNCTION }
+    private val toolBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val toolBgPressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3E3E3E.toInt() }
     private val toolStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -1310,14 +1311,20 @@ class CandidateBar(context: Context) : View(context) {
     private fun drawToolIcon(canvas: Canvas, icon: Int, cx: Float, cy: Float, pressed: Boolean) {
         val r = toolRadius * density
         if (glassMode && !pressed) {
-            // 极淡中性投影：参考图圆钮下方略暗于面板，无蓝调
-            toolShadowPaint.color = 0x12000000
+            // 极淡中性投影：参考图圆钮下方略暗于面板，无蓝调；浅色更浅避免灰晕
+            toolShadowPaint.color = if (glassMode && !darkTheme) 0x0C000000 else 0x12000000
             toolShadowPaint.style = Paint.Style.FILL
             toolShadowPaint.setMaskFilter(BlurMaskFilter(2.4f * density, BlurMaskFilter.Blur.NORMAL))
             canvas.drawCircle(cx, cy + 1.0f * density, r, toolShadowPaint)
             toolShadowPaint.setMaskFilter(null)
         }
         canvas.drawCircle(cx, cy, r, if (pressed) toolBgPressPaint else toolBgPaint)
+        if (glassMode && !darkTheme && !pressed) {
+            // v0.9.275：浅色圆钮加 0.8dp 白玻璃高光边，与浅色键帽同一套玻璃轮廓
+            toolBorderPaint.strokeWidth = 0.8f * density
+            toolBorderPaint.color = KeyboardPalette.LIGHT_GLASS_KEY_STROKE
+            canvas.drawCircle(cx, cy, r - 0.4f * density, toolBorderPaint)
+        }
         // v0.9.100：线宽收细（2.4→1.8dp / 1.55→1.45dp）+ 柔和半透明着色；圆钮背景/半径/中心不变
         val lightGlass = glassMode && !darkTheme
         toolStrokePaint.strokeWidth = (if (lightGlass) ToolbarIconTone.GLASS_TOOL_STROKE_DP else ToolbarIconTone.DARK_TOOL_STROKE_DP) * density

@@ -35,11 +35,12 @@ class GlassPanelPolishV09274Test {
 
     @Test fun glassKeysGetTopSheenWithoutRebakingOnOpacity() {
         assertEquals(0x1FFFFFFF, KeyboardPalette.DARK_GLASS_KEY_SHEEN_TOP)
-        assertEquals(0x4DFFFFFF, KeyboardPalette.LIGHT_GLASS_KEY_SHEEN_TOP)
+        assertEquals(0x29FFFFFF, KeyboardPalette.LIGHT_GLASS_KEY_SHEEN_TOP)
         assertTrue(keyboard.contains("private fun drawGlassKeySheen(canvas: Canvas, rect: RectF, radius: Float)"))
         assertTrue("普通键静态烘焙叠顶光", keyboard.contains("drawGlassKeySheen(canvas, r, radius)"))
         assertTrue("启用态 Shift/动作键动态绘制叠顶光", keyboard.contains("if (!sheenDisabled) drawGlassKeySheen(canvas, rect, radius)"))
-        assertTrue("投影模糊滤镜复用同一实例", keyboard.contains("glassShadowPaint.setMaskFilter(glassShadowFilter)"))
+        assertTrue("投影模糊滤镜复用单例（深色 2.2dp / 浅色 1.6dp 两档）",
+            keyboard.contains("glassShadowFilterLight") && keyboard.contains("setMaskFilter(if (lightGlass) glassShadowFilterLight else glassShadowFilter)"))
         assertTrue("玻璃层签名不再包含 glassOpacity", !keyboard.contains("glassSigOpacity"))
     }
 }

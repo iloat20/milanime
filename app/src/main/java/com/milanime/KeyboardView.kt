@@ -244,7 +244,7 @@ class KeyboardView(context: Context) : View(context) {
     private val keyRadiusDp = 7.5f
 
     /** 玻璃模式的键帽圆角：对齐 iOS 26 Liquid Glass 的 6pt 统一圆角 */
-    private val keyGlassRadiusDp = 6f
+    private val keyGlassRadiusDp = 7.5f
 
     /** 键高 / 键宽（参考图 147px / 104px） */
     private val keyAspect = KEY_ASPECT
@@ -336,6 +336,10 @@ class KeyboardView(context: Context) : View(context) {
     private val glassSheenShaders = ArrayList<GlassSheenEntry>()
     private val glassShadowFilter: BlurMaskFilter by lazy {
         BlurMaskFilter(2.2f * density, BlurMaskFilter.Blur.NORMAL)
+    }
+    /** 浅色玻璃键投影更轻更窄（v0.9.275）：浅底上 6% 黑 + 2.2dp 会把键缝染成灰带，参考图键缝是干净的 */
+    private val glassShadowFilterLight: BlurMaskFilter by lazy {
+        BlurMaskFilter(1.6f * density, BlurMaskFilter.Blur.NORMAL)
     }
     private class GlassSheenEntry(val top: Float, val bottom: Float, val color: Int, val shader: Shader)
     private val glassSrcAtop = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
@@ -817,7 +821,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun currentKeyRadiusDp(): Float =
         if (glassMode && !darkTheme) keyGlassRadiusDp else keyRadiusDp
 
-    /** 同步设置里的透明度档位（0..100 → 0..1）：仅作用于浅色玻璃键帽；深色键帽固定实色 */
+    /** 同步设置里的透明度档位（0..100 → 0..1）：浅色玻璃键帽色为固定常量，此值只驱动实色键盘底图缓存 */
     fun setGlassOpacity(opacityPercent: Int) {
         val v = (opacityPercent / 100f).coerceIn(0f, 1f)
         if (v == glassOpacity) return
@@ -1294,14 +1298,15 @@ class KeyboardView(context: Context) : View(context) {
         val radius = currentKeyRadiusDp() * density
         // 1) 中性灰柔和投影（静态烘焙，热路径零开销）
         // 参考图键帽投影更轻更窄：6% 黑、2.2dp 模糊，只留贴边柔和轮廓
-        glassShadowPaint.color = 0x10000000
+        val lightGlass = !darkTheme
+        glassShadowPaint.color = if (lightGlass) 0x0B000000 else 0x10000000
         glassShadowPaint.style = Paint.Style.FILL
-        glassShadowPaint.setMaskFilter(glassShadowFilter)
+        glassShadowPaint.setMaskFilter(if (lightGlass) glassShadowFilterLight else glassShadowFilter)
         glassTmp.set(
-            r.left + 0.5f * density,
-            r.top + 0.8f * density,
-            r.right - 0.5f * density,
-            r.bottom + 1.4f * density,
+            r.left + 0.4f * density,
+            r.top + (if (lightGlass) 0.6f else 0.8f) * density,
+            r.right - 0.4f * density,
+            r.bottom + (if (lightGlass) 1.0f else 1.4f) * density,
         )
         canvas.drawRoundRect(glassTmp, radius, radius, glassShadowPaint)
         glassShadowPaint.setMaskFilter(null)

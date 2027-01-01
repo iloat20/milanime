@@ -62,13 +62,13 @@ internal object KeyboardPalette {
 
     // 浅色透明磨砂玻璃（v0.9.273）：与深色同一套结构（半透明背板 + 背后真模糊 + 半透明键帽 + 顶部柔边），
     // 键帽改为半透明白，背景色彩经模糊后淡淡透出；文字仍用近黑 #151515 保证可读。
-    /** 键帽半透明白（约 68% 白，背景色透出） */
-    const val LIGHT_GLASS_KEY_FILL: Int = 0xADFFFFFF.toInt()
-    /** 键帽 0.8dp 细边（8% 黑，浅底上勾出轮廓） */
-    const val LIGHT_GLASS_KEY_STROKE: Int = 0x14000000
+    /** 键帽半透明白（v0.9.275 调至约 55% 白：对比参考图，背景色/模糊光斑要能透过键帽） */
+    const val LIGHT_GLASS_KEY_FILL: Int = 0x8CFFFFFF.toInt()
+    /** 键帽 0.8dp 细边（v0.9.275 由 8% 黑线改为 40% 白玻璃高光边，去掉参考图里没有的灰黑描边） */
+    const val LIGHT_GLASS_KEY_STROKE: Int = 0x66FFFFFF
     /** 工具栏圆钮底色（与键帽同一层半透明白） */
-    const val LIGHT_GLASS_TOOL_FILL: Int = 0xB3FFFFFF.toInt()
-    const val LIGHT_GLASS_TOOL_PRESSED: Int = 0xD9FFFFFF.toInt()
+    const val LIGHT_GLASS_TOOL_FILL: Int = 0x8CFFFFFF.toInt()
+    const val LIGHT_GLASS_TOOL_PRESSED: Int = 0xB8FFFFFF.toInt()
     /** 候选分隔线 / 拼音角标 / 禁用态 */
     const val LIGHT_GLASS_DIVIDER: Int = 0x1F000000
     const val LIGHT_GLASS_SUB_TEXT: Int = 0xFF6E7276.toInt()
@@ -78,8 +78,8 @@ internal object KeyboardPalette {
     const val LIGHT_GLASS_EXPANDED_BG: Int = 0xE6F8F8F8.toInt()
     /** 展开候选网格叠加原生 Backdrop 后的更透底 */
     const val LIGHT_GLASS_BACKDROP_BG: Int = 0x8CF8F8F8.toInt()
-    /** 键帽顶部镜面高光（v0.9.274）：半透明白底上再叠一层由亮到透明的顶光 */
-    const val LIGHT_GLASS_KEY_SHEEN_TOP: Int = 0x4DFFFFFF
+    /** 键帽顶部镜面高光（v0.9.274）：半透明白底上再叠一层由亮到透明的顶光（v0.9.275 收淡避免压成实白） */
+    const val LIGHT_GLASS_KEY_SHEEN_TOP: Int = 0x29FFFFFF
     /** 浅色面板顶部柔边（白色高光由外向内渐淡，与深色同一套三层结构） */
     const val LIGHT_GLASS_RIM_OUTER: Int = 0x80FFFFFF.toInt()
     const val LIGHT_GLASS_RIM_MID: Int = 0x4DFFFFFF
