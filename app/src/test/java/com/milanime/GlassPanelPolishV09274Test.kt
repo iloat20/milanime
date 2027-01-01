@@ -34,7 +34,7 @@ class GlassPanelPolishV09274Test {
     }
 
     @Test fun glassKeysGetTopSheenWithoutRebakingOnOpacity() {
-        assertEquals(0x1FFFFFFF, KeyboardPalette.DARK_GLASS_KEY_SHEEN_TOP)
+        assertEquals(0x0AFFFFFF, KeyboardPalette.DARK_GLASS_KEY_SHEEN_TOP)
         assertEquals(0x29FFFFFF, KeyboardPalette.LIGHT_GLASS_KEY_SHEEN_TOP)
         assertTrue(keyboard.contains("private fun drawGlassKeySheen(canvas: Canvas, rect: RectF, radius: Float)"))
         assertTrue("普通键静态烘焙叠顶光", keyboard.contains("drawGlassKeySheen(canvas, r, radius)"))

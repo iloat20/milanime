@@ -14,9 +14,9 @@ class GlassSettingsPolicyTest {
             val s0 = GlassSettingsPolicy.panelStyle(isDark = true, opacityPercent = 0, blurPx = 60, blurAvailable = available)
             val s50 = GlassSettingsPolicy.panelStyle(isDark = true, opacityPercent = 50, blurPx = 60, blurAvailable = available)
             val s100 = GlassSettingsPolicy.panelStyle(isDark = true, opacityPercent = 100, blurPx = 60, blurAvailable = available)
-            assertEquals(0x0E0F11, s0.baseRgb)
-            assertEquals(0x0E0F11, s50.baseRgb)
-            assertEquals(0x0E0F11, s100.baseRgb)
+            assertEquals(0x161616, s0.baseRgb)
+            assertEquals(0x161616, s50.baseRgb)
+            assertEquals(0x161616, s100.baseRgb)
             if (available) {
                 assertTrue(s50.useBlur)
                 assertEquals(0, s0.alpha)

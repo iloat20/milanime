@@ -29,7 +29,7 @@ import android.view.accessibility.AccessibilityNodeProvider
  *  - 第 1 行：Q W E R T Y U I O P（键顶居中灰色小字 1~0）
  *  - 第 2 行：A S D F G H J K L（键顶居中灰色符号 - / : ; ( ) ~ " '）
  *  - 第 3 行：Shift + Z X C V B N M + 退格（两侧功能键 1.41 单位宽，左右留 12dp 间距）
- *  - 第 4 行：123(2.02) + ，(1.21) + 空格(4.09) + 拼/英(1.55) + 动作键(2.02)
+ *  - 第 4 行：123(2.02) + ，(1.21) + 空格(4.40/波形图标) + 拼/英(1.21) + 动作键(2.02)
  * 另有九宫格数字页（输入框为纯数字/电话时自动进入，也可由 123 进入）与符号页。
  *
  * 视觉：底板/键帽/按下态/候选文字/分隔线/动作蓝统一取 iOS 27 实测色板（见 [KeyboardPalette]）；
@@ -81,7 +81,7 @@ class KeyboardView(context: Context) : View(context) {
         val longSub: String? = null,
         val style: KeyStyle = KeyStyle.LETTER,
         val icon: Icon = Icon.NONE,
-        val gapBefore: Float = 5f,
+        val gapBefore: Float = 5.5f,
     ) {
         val rect = RectF()
         /** 大写输出缓存（Shift 上屏用），避免每次按下 Shift+字母都 uppercase() 分配 */
@@ -100,8 +100,8 @@ class KeyboardView(context: Context) : View(context) {
     private val langKeys = ArrayList<Key>()
     private val actionKeys = ArrayList<Key>()
 
-    /** 两侧功能键相对标准键的宽度倍数（参考图 147px / 104px） */
-    private val fnWeight = 1.41f
+    /** 两侧功能键相对标准键的宽度倍数（参考截图 165px / 104px） */
+    private val fnWeight = 1.585f
 
     /** 字母键盘（默认页） */
     private val letterRows: List<List<Key>> = listOf(
@@ -115,13 +115,13 @@ class KeyboardView(context: Context) : View(context) {
             "zxcvbnm".mapIndexed { i, c ->
                 Key(
                     c.uppercaseChar().toString(), c.toString(), 1f, letterSubs[i], longSub = letterSubs[i],
-                    gapBefore = if (i == 0) 10.3f else 5f,
+                    gapBefore = if (i == 0) 5.5f else 5.5f,
                 )
             } +
             listOf(
                 Key(
                     "", KEY_BACKSPACE, fnWeight,
-                    style = KeyStyle.FUNCTION, icon = Icon.BACKSPACE, gapBefore = 10.3f,
+                    style = KeyStyle.FUNCTION, icon = Icon.BACKSPACE, gapBefore = 5.5f,
                 )
             ),
         buildBottomRow(firstLabel = "123", firstValue = KEY_SYM),
@@ -160,14 +160,14 @@ class KeyboardView(context: Context) : View(context) {
 
     /** 底部功能行：123/ABC + 逗号 + 空格 + 拼/英 + 动作键（两页共用同一套键位比例） */
     private fun buildBottomRow(firstLabel: String, firstValue: String): List<Key> {
-        val lang = Key("拼/英", KEY_LANG, LangKeyPolicy.LANG_WEIGHT, style = KeyStyle.FUNCTION, gapBefore = 5f)
-        val action = Key("完成", KEY_ACTION, 2.02f, style = KeyStyle.ACTION, gapBefore = 5f)
+        val lang = Key("拼/英", KEY_LANG, LangKeyPolicy.LANG_WEIGHT, style = KeyStyle.FUNCTION, gapBefore = 5.5f)
+        val action = Key("完成", KEY_ACTION, 2.02f, style = KeyStyle.ACTION, gapBefore = 5.5f)
         langKeys += lang
         actionKeys += action
         return listOf(
             Key(firstLabel, firstValue, 2.02f, style = KeyStyle.FUNCTION, gapBefore = 0f),
-            Key("，", ",", 1.21f, sub = "。", longSub = "。", style = KeyStyle.FUNCTION, gapBefore = 5f),
-            Key("空格", KEY_SPACE, LangKeyPolicy.SPACE_WEIGHT, style = KeyStyle.SPACE, gapBefore = 5f),
+            Key("，", ",", 1.21f, sub = "。", longSub = "。", style = KeyStyle.FUNCTION, gapBefore = 5.5f),
+            Key("空格", KEY_SPACE, LangKeyPolicy.SPACE_WEIGHT, style = KeyStyle.SPACE, gapBefore = 5.5f),
             lang,
             action,
         )
@@ -228,10 +228,10 @@ class KeyboardView(context: Context) : View(context) {
     /** 屏幕左右留白：7.8dp（参考图 27px @density3.5） */
     private val sidePad = SIDE_PAD_DP
 
-    /** 键间距：4dp（参考图 17.5px 四舍五入） */
+    /** 键间距：5.5dp（参考截图 18px @density3.25） */
     private val gapDp = GAP_DP
 
-    /** 行间距：竖屏 9dp；横屏紧凑 5dp（与 top/bottom 留白一起给横屏键高让出空间） */
+    /** 行间距：竖屏 10.8dp（参考截图 35px @density3.25）；横屏紧凑 5dp */
     private var rowGapDp = ROW_GAP_DP
 
     /** 键盘顶部留白：竖屏 5dp；横屏紧凑 3dp */
@@ -240,13 +240,13 @@ class KeyboardView(context: Context) : View(context) {
     /** 键盘底部留白：v0.9.93 由 19.6dp 降为 13dp（整体键盘矮 6.6dp，键高/键帽比例不变）；横屏 5dp */
     private var bottomPadDp = BOTTOM_PAD_DP
 
-    /** 键帽圆角：7.5dp（参考图 22px） */
-    private val keyRadiusDp = 7.5f
+    /** 键帽圆角：8dp（参考截图约 26px @density3.25） */
+    private val keyRadiusDp = 8.0f
 
-    /** 玻璃模式的键帽圆角：对齐 iOS 26 Liquid Glass 的 6pt 统一圆角 */
-    private val keyGlassRadiusDp = 7.5f
+    /** 玻璃模式的键帽圆角：与实色参考样式统一 8dp */
+    private val keyGlassRadiusDp = 8.0f
 
-    /** 键高 / 键宽（参考图 147px / 104px） */
+    /** 键高 / 键宽（参考截图 140px / 104px = 1.346） */
     private val keyAspect = KEY_ASPECT
 
     // ---------- 配色（取自参考图像素） ----------
@@ -1320,6 +1320,12 @@ class KeyboardView(context: Context) : View(context) {
     /** 启用态动作键与 Shift：使用不透明系统动作蓝，与参考图实色键帽一致 */
     private fun glassBlueColor(): Int = KeyboardPalette.SYSTEM_ACTION_BLUE
 
+    /** 参考截图深色键盘中比字母键深一级的功能键：Shift / 退格 / 123 或 ABC 切换 / 动作键（逗号、拼英保持字母键色） */
+    private fun isDarkFunctionKey(key: Key): Boolean =
+        key.icon == Icon.SHIFT || key.icon == Icon.BACKSPACE ||
+            key.value == KEY_SYM || key.value == KEY_NUM || key.value == KEY_LETTERS || key.value == KEY_SYMBOL ||
+            key.style == KeyStyle.ACTION
+
     private fun drawGlassBody(canvas: Canvas, key: Key) {
         val r = key.rect
         val radius = currentKeyRadiusDp() * density
@@ -1343,7 +1349,11 @@ class KeyboardView(context: Context) : View(context) {
         if (key.value == KEY_SHIFT || key.style == KeyStyle.ACTION) return
         glassDetailPaint.style = Paint.Style.FILL
         glassDetailPaint.shader = null
-        glassDetailPaint.color = if (darkTheme) KeyboardPalette.DARK_GLASS_KEY_FILL else glassWhiteColor()
+        glassDetailPaint.color = when {
+            darkTheme && isDarkFunctionKey(key) -> KeyboardPalette.DARK_GLASS_KEY_FUNCTION
+            darkTheme -> KeyboardPalette.DARK_GLASS_KEY_FILL
+            else -> glassWhiteColor()
+        }
         canvas.drawRoundRect(r, radius, radius, glassDetailPaint)
         // 3) v0.9.274 键帽顶部镜面高光：自上沿向下渐隐，半透明键帽不再是一块平涂，有受光/厚度感
         drawGlassKeySheen(canvas, r, radius)
@@ -1394,7 +1404,7 @@ class KeyboardView(context: Context) : View(context) {
                     softActive -> KeyHighlightPolicy.activeFill(glassMode = true)
                     darkGlass && key.style == KeyStyle.ACTION && !actionEnabled -> KeyboardPalette.DARK_GLASS_ACTION_DISABLED
                     darkGlass && key.style == KeyStyle.ACTION -> KeyboardPalette.DARK_ACTION_BLUE
-                    darkGlass -> KeyboardPalette.DARK_GLASS_KEY_FILL
+                    darkGlass -> KeyboardPalette.DARK_GLASS_KEY_FUNCTION
                     key.style == KeyStyle.ACTION && !actionEnabled -> KeyboardPalette.LIGHT_GLASS_ACTION_DISABLED
                     key.style == KeyStyle.ACTION -> glassBlueColor()
                     else -> glassWhiteColor()
@@ -1417,7 +1427,7 @@ class KeyboardView(context: Context) : View(context) {
                     !actionEnabled -> darkTint(KeyboardPalette.DARK_ACTION_DISABLED)
                     else -> darkTint(colorAction)
                 }
-                key.style == KeyStyle.FUNCTION -> darkTint(KeyboardPalette.DARK_KEY_FUNCTION)
+                key.style == KeyStyle.FUNCTION && isDarkFunctionKey(key) -> darkTint(KeyboardPalette.DARK_KEY_FUNCTION)
                 else -> darkTint(colorKey)
             }
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
@@ -1444,13 +1454,14 @@ class KeyboardView(context: Context) : View(context) {
             )
             key.icon == Icon.BACKSPACE -> drawBackspaceIcon(canvas, rect, fg, keyH)
             key.value == KEY_LANG -> drawLangKey(canvas, rect, keyH)
+            key.value == KEY_SPACE -> drawSpaceWave(canvas, rect, fg)
             key.style == KeyStyle.ACTION -> drawLabel(canvas, rect, key.label, fg, keyH)
             key.sub != null -> {
                 // 字母 + 键顶小字：字母基线固定在 0.7167 键高处，与参考图字形位置一致
                 letterPaint.color = fg
                 letterPaint.textAlign = Paint.Align.CENTER
-                letterPaint.textSize = keyH * 0.4375f
-                val baseline = rect.top + keyH * 0.7167f
+                letterPaint.textSize = keyH * 0.45f
+                val baseline = rect.top + keyH * 0.735f
                 canvas.drawText(
                     key.label,
                     KeyTextGeometry.labelCenterX(rect.left, rect.right, key.label),
@@ -1458,8 +1469,8 @@ class KeyboardView(context: Context) : View(context) {
                     letterPaint
                 )
                 subPaint.textAlign = Paint.Align.CENTER
-                subPaint.textSize = keyH * 0.2083f
-                val subCy = rect.top + keyH * 0.198f
+                subPaint.textSize = keyH * 0.16f
+                val subCy = rect.top + keyH * 0.182f
                 val subBaseline = subCy - (subPaint.descent() + subPaint.ascent()) / 2f
                 canvas.drawText(
                     key.sub,
@@ -1514,7 +1525,7 @@ class KeyboardView(context: Context) : View(context) {
             // 「符号」键窄而小：字号同时受整行键高与自身宽度约束，保证 2 个字放得下
             compact -> NumericKeypadPolicy.symbolLabelSizePx(rect.width(), keyH, density)
             page == PAGE_NUM && text.length == 1 && text[0] in '0'..'9' -> keyH * 0.50f
-            else -> keyH * 0.355f
+            else -> keyH * 0.46f
         }
         val baseline = rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
         canvas.drawText(
@@ -1523,6 +1534,22 @@ class KeyboardView(context: Context) : View(context) {
             baseline,
             labelPaint
         )
+    }
+
+    /** 空格键中央波形图标（对齐参考截图；仅装饰，点击仍输入空格、左右滑动移光标、长按打开设置） */
+    private fun drawSpaceWave(canvas: Canvas, rect: RectF, color: Int) {
+        iconStrokePaint.color = color
+        iconStrokePaint.strokeWidth = 2.5f * density
+        iconStrokePaint.strokeCap = Paint.Cap.ROUND
+        val cx = rect.centerX()
+        val cy = rect.centerY()
+        val spacing = 4.85f * density
+        val half = floatArrayOf(1.8f, 4.2f, 9.1f, 4.2f, 1.8f)
+        for (i in half.indices) {
+            val x = cx + (i - 2) * spacing
+            val hh = half[i] * density
+            canvas.drawLine(x, cy - hh, x, cy + hh, iconStrokePaint)
+        }
     }
 
     /** Shift 图标：未激活为描边向上箭头，大写生效（Shift/Caps/句首自动大写）时为实心箭头。 */
@@ -2193,12 +2220,12 @@ class KeyboardView(context: Context) : View(context) {
         const val PAGE_SYMBOL = KeyboardPagePolicy.PAGE_SYMBOL
 
         // v0.9.93 键盘纵向几何（纯常量 + 纯函数，方便 JVM 单测锁定；键宽/键高比例不变）
-        const val SIDE_PAD_DP = 7.8f
-        const val GAP_DP = 4f
-        const val ROW_GAP_DP = 9f
+        const val SIDE_PAD_DP = 8.3f
+        const val GAP_DP = 5.5f
+        const val ROW_GAP_DP = 10.8f
         const val TOP_PAD_DP = 5f
         const val BOTTOM_PAD_DP = 13f
-        const val KEY_ASPECT = 1.4118f
+        const val KEY_ASPECT = 1.346f
 
         /** 横屏紧凑纵向留白：保证候选栏 + 键盘总高不超过屏幕 58%，同时尽量保住键高。 */
         const val LANDSCAPE_TOP_PAD_DP = 3f
@@ -2213,7 +2240,7 @@ class KeyboardView(context: Context) : View(context) {
                 .coerceAtLeast(0f)
 
         /**
-         * 键宽/键高计算：键高 = 键宽 × 1.4118 × 高度倍率，保持原有键帽比例与触控矩形。
+         * 键宽/键高计算：键高 = 键宽 × 1.346 × 高度倍率，对齐参考截图键帽比例。
          * [maxKeyHeightPx] 用于横屏/全屏时按屏幕高度封顶，避免宽屏下键高把键盘撑成整屏。
          */
         fun keyMetricsFor(

@@ -152,14 +152,16 @@ class NumericKeypadPolicyTest {
     }
 
     @Test fun languageKeyHasRoomForBothGlyphsAndArrow() {
-        // 360dp 宽屏：usable=340dp，底行 5 键 4 个 5dp 间隙，总权重 10.89（123 2.02 + 逗号 1.21 + 空格 4.09 + 语言 1.55 + 动作 2.02）
+        // 360dp 宽屏：usable=340dp，底行 5 键 4 个 5.5dp 间隙，总权重 10.86
+        // （123 2.02 + 逗号 1.21 + 空格 4.40 + 语言 1.21 + 动作 2.02）；语言键与逗号键同宽（参考截图）
         val usable = 340f
-        val unit = (usable - 20f) / (2.02f + 1.21f + LangKeyPolicy.SPACE_WEIGHT + LangKeyPolicy.LANG_WEIGHT + 2.02f)
+        val gap = 5.5f
+        val unit = (usable - gap * 4f) / (2.02f + 1.21f + LangKeyPolicy.SPACE_WEIGHT + LangKeyPolicy.LANG_WEIGHT + 2.02f)
         val keyW = unit * LangKeyPolicy.LANG_WEIGHT
-        val keyH = 52f
-        assertTrue("语言键宽应大于旧 1.21 权重（约 36dp）", keyW > 44f)
-        assertTrue("拼/英 + 箭头在键帽内留白充足", LangKeyPolicy.contentFits(keyW * 3f, keyH * 3f, 3f))
-        assertEquals("语言键与空格键权重互补，底行总权重不变", 10.89f,
+        assertEquals("语言键与逗号键同宽", unit * 1.21f, keyW, 0.001f)
+        val keyH = keyW * 1.346f
+        assertTrue("拼/英 + 箭头在键帽内留白充足", LangKeyPolicy.contentFits(keyW, keyH, 1f))
+        assertEquals("语言键与空格键权重互补，底行总权重 10.86", 10.86f,
             2.02f + 1.21f + LangKeyPolicy.SPACE_WEIGHT + LangKeyPolicy.LANG_WEIGHT + 2.02f, 0.0001f)
     }
 }

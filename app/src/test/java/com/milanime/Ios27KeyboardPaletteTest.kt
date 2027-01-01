@@ -8,16 +8,17 @@ import java.io.File
 /** iOS 27 系统键盘实测色号落地：深/浅色面板、键帽、候选文字、分隔线、胶囊与系统蓝。 */
 class Ios27KeyboardPaletteTest {
     @Test fun measuredDarkAndLightColorsMatchSpec() {
-        // v0.9.248 深色模式按用户暗色截图实测校准：深灰底板 / 浅灰字母键 / 深灰功能键 / 蓝色动作键
-        assertEquals(0xFF2C2E2F.toInt(), KeyboardPalette.DARK_PLATTER)
-        assertEquals(0xFF5C5E5F.toInt(), KeyboardPalette.DARK_KEY_FILL)
-        assertEquals(0xFF3A3C3D.toInt(), KeyboardPalette.DARK_KEY_FUNCTION)
-        assertEquals(0xFF4A4C4E.toInt(), KeyboardPalette.DARK_KEY_PRESSED)
-        assertEquals(0xFFFFFFFF.toInt(), KeyboardPalette.DARK_CANDIDATE_TEXT)
-        assertEquals(0xFF4A4C4E.toInt(), KeyboardPalette.DARK_DIVIDER)
-        assertEquals(0xFF3A3C3D.toInt(), KeyboardPalette.DARK_PREDICTION_CAPSULE)
-        assertEquals(0xFF3A3C3D.toInt(), KeyboardPalette.DARK_ACTION_DISABLED)
-        assertEquals(0xFF8A8C8D.toInt(), KeyboardPalette.DARK_ACTION_DISABLED_TEXT)
+        // v0.9.281 深色模式按用户参考截图实测校准：底板 #161616 / 字母与空格键 #393939 /
+        // 功能键 #242424 / 主文字 #ECECEC / 键顶符号 #868686 / 禁用动作文字 #5C5C5C
+        assertEquals(0xFF161616.toInt(), KeyboardPalette.DARK_PLATTER)
+        assertEquals(0xFF393939.toInt(), KeyboardPalette.DARK_KEY_FILL)
+        assertEquals(0xFF242424.toInt(), KeyboardPalette.DARK_KEY_FUNCTION)
+        assertEquals(0xFF444444.toInt(), KeyboardPalette.DARK_KEY_PRESSED)
+        assertEquals(0xFFECECEC.toInt(), KeyboardPalette.DARK_CANDIDATE_TEXT)
+        assertEquals(0xFF333333.toInt(), KeyboardPalette.DARK_DIVIDER)
+        assertEquals(0xFF242424.toInt(), KeyboardPalette.DARK_PREDICTION_CAPSULE)
+        assertEquals(0xFF242424.toInt(), KeyboardPalette.DARK_ACTION_DISABLED)
+        assertEquals(0xFF5C5C5C.toInt(), KeyboardPalette.DARK_ACTION_DISABLED_TEXT)
         assertEquals(0xFF5789DA.toInt(), KeyboardPalette.DARK_ACTION_BLUE)
 
         // v0.9.157 白天键盘按用户参考图实测校准：中性白底、近白键帽、近黑主文字
@@ -45,10 +46,13 @@ class Ios27KeyboardPaletteTest {
     @Test fun panelAndKeyboardSurfacesUseMeasuredPalette() {
         assertEquals(KeyboardPalette.DARK_GLASS_PANEL_RGB and 0xFFFFFF, GlassSettingsPolicy.DARK_BASE_RGB)
         assertEquals(KeyboardPalette.LIGHT_PLATTER and 0xFFFFFF, GlassSettingsPolicy.LIGHT_BASE_RGB)
-        // v0.9.268 深色透明磨砂：键帽 15% 白半透明、面板基色 #0E0F11
-        assertEquals(0x0E0F11, KeyboardPalette.DARK_GLASS_PANEL_RGB)
-        assertEquals(0x26FFFFFF, KeyboardPalette.DARK_GLASS_KEY_FILL)
-        assertEquals(0x26FFFFFF, KeyboardPalette.DARK_GLASS_TOOL_FILL)
+        // v0.9.281 深色键帽改参考截图实色：面板基色 #161616 / 字母键与圆钮 #393939 / 功能键 #242424
+        assertEquals(0x161616, KeyboardPalette.DARK_GLASS_PANEL_RGB)
+        assertEquals(0xFF393939.toInt(), KeyboardPalette.DARK_GLASS_KEY_FILL)
+        assertEquals(0xFF393939.toInt(), KeyboardPalette.DARK_GLASS_TOOL_FILL)
+        assertEquals(0xFF242424.toInt(), KeyboardPalette.DARK_GLASS_KEY_FUNCTION)
+        assertEquals(0xFF414141.toInt(), KeyboardPalette.DARK_GLASS_KEY_STROKE)
+        assertEquals(0xFF868686.toInt(), KeyboardPalette.DARK_GLASS_SUB_TEXT)
         val keyboard = File("src/main/java/com/milanime/KeyboardView.kt").readText()
         val bar = File("src/main/java/com/milanime/CandidateBar.kt").readText()
         val appearance = File("src/main/java/com/milanime/ImeAppearanceController.kt").readText()

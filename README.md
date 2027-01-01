@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.280` / `versionCode 321`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.281` / `versionCode 322`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -10,6 +10,7 @@
 - **完全离线**：中文词库、bigram/trigram 整句模型、11.4 MiB octagram `.gram` 搭配模型（v0.9.186 起，只读 mmap 静态查表）、4.5 MiB 本地整句重排模型（默认开启，v0.9.97 起后台异步评分 + 结果缓存，按键线程不等待长推理）、36.9 KB int8 神经重排（默认开启，可手动关闭）、纯 Kotlin 端侧拼音校对、下一词联想、自学习与已上屏记忆全部在本机运行；无账号、无遥测、无广告 SDK
 - **无障碍与跟手性**：按键抬手容错、多指独立跟踪、点按/长按连删/空格滑动移光标/字母上滑键顶符号/逗号长按常用标点浮层均原生自绘手势实现（v0.9.84 起已移除滑行输入）；所有按键按下只出现 140ms 短涟漪动画，不叠灰色按压底色（可关、跟随系统动画缩放）；候选栏与键盘均提供 TalkBack 虚拟节点与手势描述
 - **原生 Backdrop 液态玻璃**：编译目标升级到 Android 17 QPR2（SDK 37.2），候选栏展开网格使用 `View.setBackdropRenderEffect()` 实时模糊下方键帽并提升饱和度，叠加半透明磨砂底；旧系统自动回退实色底。键盘背后的其他 App 仍由跨窗口背景模糊（`setBackgroundBlurRadius`）处理
+- **键帽视觉（v0.9.281 参考截图对齐）**：深色主题按用户参考截图重做键帽——底板 `#161616`、字母/逗号/空格/拼英键 `#393939`、Shift/退格/123/动作键 `#242424`、`0.8dp` `#414141` 细描边；主文字 `#ECECEC`、键顶符号 `#868686`、禁用动作文字 `#5C5C5C`；键宽/键高 `104:140px @density3.25`（比例 1.346）、横向间隙 5.5dp、行距 10.8dp、左右边距 8.3dp、圆角 8dp；底行语言键与逗号键同宽（1.21 权重）、空格键中央改为参考图波形图标（仅装饰，点击仍输入空格），工具栏圆钮与字母键同色 `#393939`
 - **Insets 驱动的显隐动效**：Android 17 QPR2 使用 `ViewTreeObserver.WindowInsetsAnimationListener`（仅 `onPrepare`/`onEnd`，无逐帧回调）观察键盘过渡，并通过 `InputMethodManager.setImeShow/HideAnimationDurationOverrideMillis()` 请求 220ms/180ms 显隐时长；API 30–36 回退到 `View.setWindowInsetsAnimationCallback`，`onProgress` 只透传 Insets 不触发布局
 - **内联自动填充建议**：`res/xml-v30/method.xml` 开启 `supportsInlineSuggestions`（API 26–29 使用不带该属性的 `res/xml/method.xml`）；Android 11+ 通过 `onCreateInlineSuggestionsRequest()` 请求最多 5 枚轻量芯片，`onInlineSuggestionsResponse()` 把系统自动填充服务返回的 `InlineContentView` 承载在候选栏位置，不新增权限、不读取/记录建议内容；开始输入、切换输入框或隐藏键盘时自动清空
 - **hintLocales 语言预切换与输入框强制英文**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；v0.9.280 起密码/邮箱/URI 输入框强制英文直输（不走拼音组字与中文候选、忽略框内中英切换，离开后恢复用户原语言），邮箱/URI/密码框关闭句首自动大写；同一输入框内 `restarting=true` 不覆盖用户手动切换
