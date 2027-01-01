@@ -20,6 +20,7 @@ internal object LiquidGlassShader {
     const val UNIFORM_DISPERSION = "dispersion"
     const val UNIFORM_FRESNEL = "fresnel"
     const val UNIFORM_SHEEN = "sheen"
+    const val UNIFORM_LENS_MAGNIFY = "lensMagnify"
     const val UNIFORM_TINT = "tint"
 
     /**
@@ -41,6 +42,7 @@ internal object LiquidGlassShader {
         uniform float dispersion;
         uniform float fresnel;
         uniform float sheen;
+        uniform float lensMagnify;
         uniform half4 tint;
 
         // Signed distance to a rounded box centered at the origin.
@@ -70,16 +72,24 @@ internal object LiquidGlassShader {
             float band = 1.0 - smoothstep(0.0, bandWidth, -d);
             band = clamp(band, 0.0, 1.0);
 
-            // Refraction: sample the blurred backdrop along the surface normal, strongest at the rim.
-            float refrPx = bandWidth * 0.30 * refraction * band;
+            // Refraction: 边缘最强、向内部二次衰减的折射剖面（v0.9.277）。
+            // band^2 让折射集中在真实玻璃边缘，内部不像整体偏移那样被拖歪。
+            float bandProfile = band * band;
+            float refrPx = bandWidth * 0.30 * refraction * bandProfile;
             float2 refr = n * refrPx;
+
+            // Convex lens magnification: 采样点向中心轻微收拢（zoom < 1 即放大），边缘更强，
+            // 生成厚玻璃边缘的压缩 + 中心放大的真实透镜感（取代纯法线平移）。
+            float zoom = 1.0 - lensMagnify * refraction * (0.35 + 0.65 * band);
+            float2 src = halfSize + p * zoom + refr;
+            float2 delta = src - xy;
 
             // Chromatic dispersion: R and B shift further than G.
             float disp = dispersion * 2.2;
             half3 base = half3(0.0);
-            base.r = content.eval(xy + refr * (1.0 + disp)).r;
-            base.g = content.eval(xy + refr).g;
-            base.b = content.eval(xy + refr * (1.0 - disp)).b;
+            base.r = content.eval(xy + delta * (1.0 + disp)).r;
+            base.g = content.eval(src).g;
+            base.b = content.eval(xy + delta * (1.0 - disp)).b;
 
             // Fresnel grazing glow near the boundary + thin specular lip just inside the rim.
             float fres = pow(band, 2.0) * fresnel;
@@ -95,8 +105,12 @@ internal object LiquidGlassShader {
             half3 highlight = half3(fres * 0.35 + lip * 0.22 + sheenLine * 0.5);
             half3 color = base + highlight;
 
-            // Faint cold-white tint over the whole glass.
-            color = mix(color, tint.rgb, tint.a);
+            // Adaptive tint（v0.9.277）：按背景亮度决定混白量 —— 背景越亮多压一点白，
+            // 深色候选字保持对比；背景越暗越通透。只复用已采到的 base，不增加采样次数。
+            half lum = dot(base, half3(0.299, 0.587, 0.114));
+            float adapt = smoothstep(0.30, 0.85, float(lum));
+            float tintA = clamp(tint.a * mix(0.65, 1.45, adapt), 0.0, 1.0);
+            color = mix(color, tint.rgb, tintA);
 
             return half4(clamp(color, 0.0, 1.0), 1.0);
         }

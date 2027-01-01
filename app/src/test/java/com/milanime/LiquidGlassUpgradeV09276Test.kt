@@ -13,7 +13,7 @@ class LiquidGlassUpgradeV09276Test {
 
     @Test fun shaderAddsDensityScaledEdgeBandAndSpecularLip() {
         assertTrue(shader.contains("uniform float edgeBand;"))
-        assertTrue("折射带宽度改为按 edgeBand 缩放", shader.contains("float refrPx = bandWidth * 0.30 * refraction * band;"))
+        assertTrue("折射带宽度改为按 edgeBand 缩放", shader.contains("float refrPx = bandWidth * 0.30 * refraction * bandProfile;"))
         assertTrue("边缘内侧细高光唇线", shader.contains("float lip = (1.0 - smoothstep(0.0, 2.5, abs(d + 2.0))) * fresnel;"))
         assertTrue("tint 为低alpha淡染色", (LiquidGlassShader.TINT_COLOR ushr 24) in 1..0x30)
     }

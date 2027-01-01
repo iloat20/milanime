@@ -17,6 +17,8 @@ internal data class GlassEffectParams(
     val dispersion: Float,
     val fresnel: Float,
     val sheen: Float,
+    /** v0.9.277：凸透镜放大强度（采样点向中心收拢的比例），OFF 档为 0 */
+    val lensMagnify: Float,
 ) {
     companion object {
         fun forLevel(level: GlassLevel): GlassEffectParams = when (level) {
@@ -26,6 +28,7 @@ internal data class GlassEffectParams(
                 dispersion = 1.0f,
                 fresnel = 1.0f,
                 sheen = 1.0f,
+                lensMagnify = 0.035f,
             )
             GlassLevel.REDUCED -> GlassEffectParams(
                 shaderEnabled = true,
@@ -33,6 +36,7 @@ internal data class GlassEffectParams(
                 dispersion = 0.0f,
                 fresnel = 0.6f,
                 sheen = 0.4f,
+                lensMagnify = 0.015f,
             )
             GlassLevel.OFF -> GlassEffectParams(
                 shaderEnabled = false,
@@ -40,6 +44,7 @@ internal data class GlassEffectParams(
                 dispersion = 0.0f,
                 fresnel = 0.0f,
                 sheen = 0.0f,
+                lensMagnify = 0.0f,
             )
         }
     }

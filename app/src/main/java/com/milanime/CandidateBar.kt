@@ -338,6 +338,11 @@ class CandidateBar(context: Context) : View(context) {
     /** 原生 Backdrop 模糊半径（px）与当前是否已生效 */
     private var backdropRadiusPx = 0f
     private var backdropApplied = false
+    /** v0.9.277：交互式玻璃高光（跟随触点，仅按下期间绘制）与最近触点坐标 */
+    private val touchGlow = GlassTouchGlow()
+    private var glowActive = false
+    private var glowX = 0f
+    private var glowY = 0f
 
     // ---------- 画笔 ----------
 
@@ -1279,6 +1284,14 @@ class CandidateBar(context: Context) : View(context) {
         // 以 centerX 居中绘制后文字左缘严格等于 cell.left，各行列左缘完全对齐。
         val save = canvas.save()
         canvas.clipRect(slot.rect.left, slot.rect.top, slot.rect.right, slot.rect.bottom)
+        if (pressed && glassMode && glowActive) {
+            // v0.9.277：按下格子叠跟随触点的交互式玻璃高光（裁剪在本格内，脏区一致）
+            touchGlow.draw(
+                canvas, glowX, glowY,
+                GlassTouchGlowPolicy.radiusPx(density),
+                GlassTouchGlowPolicy.alpha(darkTheme),
+            )
+        }
         canvas.drawText(text, slot.rect.centerX(), baseline, paint)
         canvas.restoreToCount(save)
     }
@@ -1331,6 +1344,19 @@ class CandidateBar(context: Context) : View(context) {
             toolShadowPaint.setMaskFilter(null)
         }
         canvas.drawCircle(cx, cy, r, if (pressed) toolBgPressPaint else toolBgPaint)
+        if (pressed && glassMode && glowActive) {
+            // v0.9.277：按下圆钮叠交互式玻璃高光（裁剪在圆内）
+            val save = canvas.save()
+            toolPath.reset()
+            toolPath.addCircle(cx, cy, r, Path.Direction.CW)
+            canvas.clipPath(toolPath)
+            touchGlow.draw(
+                canvas, glowX, glowY,
+                GlassTouchGlowPolicy.radiusPx(density),
+                GlassTouchGlowPolicy.alpha(darkTheme),
+            )
+            canvas.restoreToCount(save)
+        }
         if (glassMode && !darkTheme && !pressed) {
             // v0.9.275：浅色圆钮加 0.8dp 白玻璃高光边，与浅色键帽同一套玻璃轮廓
             toolBorderPaint.strokeWidth = 0.8f * density
@@ -1611,6 +1637,9 @@ class CandidateBar(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                glowActive = true
+                glowX = event.x
+                glowY = event.y
                 // 工具栏直通：空输入态且按在工具栏带内时，按 x 与三个中心最近者确定 tool，
                 // 不依赖 rect.contains / packHit / downIndex，避免三者被误路由成同一功能。
                 if (isIdle()) {
@@ -1647,6 +1676,16 @@ class CandidateBar(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (glowActive) {
+                    val oldGlowX = glowX
+                    val oldGlowY = glowY
+                    glowX = event.x
+                    glowY = event.y
+                    if (glassMode && pressedKind != KIND_NONE && (oldGlowX != glowX || oldGlowY != glowY)) {
+                        // 只刷新当前按下槽位的小矩形，交互高光跟手且不整栏重绘
+                        invalidateSlot(pressedKind, pressedIndex)
+                    }
+                }
                 if (toolbarDownTool >= 0) return true
                 velocityTracker?.addMovement(event)
                 // 展开网格：超过容错半径的垂直拖拽优先转为网格滚动；滚动手势不触发滑选/选词
@@ -1735,6 +1774,7 @@ class CandidateBar(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                glowActive = false
                 if (toolbarDownTool >= 0) {
                     val downTool = toolbarDownTool
                     toolbarDownTool = -1
@@ -1800,6 +1840,7 @@ class CandidateBar(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                glowActive = false
                 toolbarDownTool = -1
                 gridScrolling = false
                 if (rowPaging) stopRowFling(true)

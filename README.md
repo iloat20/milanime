@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.276` / `versionCode 317`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.277` / `versionCode 318`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -164,6 +164,7 @@ bash scripts/verify-all.sh
 | v0.9.274 | 玻璃面板再升级：键帽顶部镜面高光渐变（深浅色两套，静态烘焙零热路径开销、动作键/Shift 走缓存 shader）+ 低帧降级联动毛玻璃子窗口按档位收窄系统背景模糊半径（NORMAL 原值 / REDUCED 60% / OFF 35%，下限 12px）+ 玻璃层签名移除 glassOpacity 避免拖动透明度滑杆重烘焙整键盘 + 投影 BlurMaskFilter 复用；见 `docs/AUDIT_v0.9.274.md` |
 | v0.9.275 | 白天（浅色）玻璃对比参考图修正：键帽白色由 68% 降到 55% 并收淡顶光（背景模糊色可透出键帽）、键帽/工具栏圆钮描边由 8% 黑灰线改为 40% 白玻璃高光边、键帽圆角 6dp→7.5dp 对齐参考图圆润度、浅色键投影收窄（1.6dp/4.3% 黑）消除键缝灰带、浅色工具栏圆钮加白高光边且投影减淡；见 `docs/AUDIT_v0.9.275.md` |
 | v0.9.276 | 液态玻璃（Android 17 QPR2 原生 Backdrop AGSL 透镜）升级：修正 tint alpha 权重（0xFF→0x14，此前 `mix(...,tint.a)` 会把整个 backdrop 刷成不透明 #F5F7FF）、边缘折射带由固定 14px 改为按密度 10dp 传入、圆角按面板 19dp 传入（不再按视图短边 18% 估算）、新增边缘内侧细高光唇线、展开候选栏在 onSizeChanged 用最终尺寸重建 Backdrop 链；见 `docs/AUDIT_v0.9.276.md` |
+| v0.9.277 | 液态玻璃（官方 API 优先：Android 17 QPR2 原生 Backdrop + AGSL）再升级：透镜前级模糊与面板模糊解耦（封顶 12dp 轻模糊，保留折射细节）、折射带宽度取 10dp 与短边 6% 较大值、折射剖面改为 band² 向内部二次衰减并新增凸透镜放大（采样点向中心收拢，边缘更强）、tint 按背景亮度自适应（混白 0.65×~1.45×，复用已采样 base 不增采样）；新增交互式玻璃高光（键盘键帽 / 候选格 / 工具圆钮按下时叠跟随触点的白色柔光，Canvas 叠加零 shader 重建、只在按下期间绘制）；见 `docs/AUDIT_v0.9.277.md` |
 | v0.9.271 | 深色透明键盘柔边只留顶部：`TopOnlyDrawable` 把三层柔边裁剪在面板上沿到顶部圆角与竖边相切处（高度=圆角半径），左右两侧与底部不再有亮边；背板填充、19dp 圆角与键帽样式不变；见 `docs/AUDIT_v0.9.271.md` |
 | v0.9.270 | 深色透明键盘柔边：去掉深色玻璃面板 0.8dp 亮发丝描边（纯黑背景上会把 19dp 顶部圆角勾成生硬亮弧），改为三层同心、由外向内渐淡的柔边（`DARK_GLASS_RIM_OUTER/MID/INNER`，约 5.5%/3.1%/1.6% 白），保留半透明背板与 19dp 圆角；键帽圆角与细描边不变；见 `docs/AUDIT_v0.9.270.md` |
 | v0.9.269 | 深色透明键盘圆角修正：面板顶部圆角 26dp→19dp（按参考截图弧线实测约 66–67px@3.5x 校准）；毛玻璃子窗口背景改为自定义 `BlurWindowBackground`（统一圆角 Outline，供系统 BackgroundBlurDrawable 按 `Outline.getRadius()` 裁剪模糊），并配合 decorView `clipToOutline`，让系统按圆角裁剪模糊区域，修复左上/右上圆角外仍露出方形模糊底色的问题；见 `docs/AUDIT_v0.9.269.md` |

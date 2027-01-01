@@ -124,6 +124,27 @@ internal object GlassSettingsPolicy {
         return (c * factor).roundToInt().coerceAtLeast(minOf(c, MIN_DEGRADED_BLUR_PX))
     }
 
+    /**
+     * v0.9.277：透镜前级模糊与面板模糊解耦。液态透镜靠边缘折射「弯曲」背景细节，前级模糊过重
+     * （用户设置最高 150px ≈ 50dp）会把要弯曲的细节先糊成纯色块；按最新液态玻璃实践，
+     * 透镜只做轻模糊，封顶 [LENS_MAX_BLUR_DP]（12dp，随 density 换算 px）。
+     */
+    const val LENS_MAX_BLUR_DP = 12f
+
+    /** 折射带至少占视图短边的比例（v0.9.277）：大视图上折射带仍随尺寸等比变宽，不只靠固定 dp。 */
+    const val LENS_BAND_FRACTION = 0.06f
+
+    fun lensBlurPx(radiusPx: Float, density: Float): Float {
+        if (radiusPx <= 0f) return 0f
+        val cap = LENS_MAX_BLUR_DP * density.coerceAtLeast(0f)
+        return if (cap <= 0f) 0f else minOf(radiusPx, cap)
+    }
+
+    fun lensBandPx(width: Float, height: Float, density: Float, dpBand: Float): Float {
+        val byFraction = minOf(width, height).coerceAtLeast(0f) * LENS_BAND_FRACTION
+        return maxOf(dpBand * density.coerceAtLeast(0f), byFraction)
+    }
+
     /** 旧版 dp 设置换算为像素，并统一按 150px 封顶。 */
     fun legacyDpToBlurPx(legacyDp: Int, density: Float): Int =
         (legacyDp.coerceIn(0, LEGACY_MAX_BLUR_DP) * density.coerceAtLeast(0f))

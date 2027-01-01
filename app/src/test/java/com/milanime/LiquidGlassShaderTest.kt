@@ -36,7 +36,7 @@ class LiquidGlassShaderTest {
             .toSet()
         listOf(
             "content", "viewSize", "cornerRadius", "edgeBand", "refraction",
-            "dispersion", "fresnel", "sheen", "tint",
+            "dispersion", "fresnel", "sheen", "lensMagnify", "tint",
         ).forEach { name ->
             assertTrue("缺少 uniform 声明：$name", declared.contains(name))
         }
@@ -59,7 +59,7 @@ class LiquidGlassShaderTest {
     @Test
     fun strengthUniformsAreActuallyUsedInBody() {
         // 每个强度 uniform 至少出现两次：一次 uniform 声明，一次参与主函数计算
-        listOf("refraction", "dispersion", "fresnel", "sheen").forEach { name ->
+        listOf("refraction", "dispersion", "fresnel", "sheen", "lensMagnify").forEach { name ->
             val occurrences = Regex("\\b$name\\b").findAll(source).count()
             assertTrue("$name 未在着色器主体中参与计算", occurrences >= 2)
         }

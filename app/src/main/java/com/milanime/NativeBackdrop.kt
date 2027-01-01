@@ -58,19 +58,25 @@ object NativeBackdrop {
         val params = GlassPerfBridge.params()
         val dm = view.resources.displayMetrics
         val cornerPx = PANEL_CORNER_DP * dm.density
-        val bandPx = EDGE_BAND_DP * dm.density
+        // v0.9.277：折射带宽度取「10dp 与视图短边 6% 的较大值」，大视图上随尺寸等比变宽；
+        // 透镜前级模糊与面板模糊解耦，封顶 12dp，避免重模糊把折射要弯曲的细节糊掉。
+        val bandPx = GlassSettingsPolicy.lensBandPx(
+            view.width.toFloat(), view.height.toFloat(), dm.density, EDGE_BAND_DP,
+        )
+        val lensRadiusPx = GlassSettingsPolicy.lensBlurPx(radiusPx, dm.density)
+        if (lensRadiusPx <= 0f) return false
         val effect = try {
             LiquidGlassEffect.buildChain(
-                radiusPx, view.width, view.height, params, saturation,
+                lensRadiusPx, view.width, view.height, params, saturation,
                 cornerRadiusPx = cornerPx,
                 edgeBandPx = bandPx,
-            ) ?: LiquidGlassEffect.buildFallback(radiusPx, saturation)
+            ) ?: LiquidGlassEffect.buildFallback(lensRadiusPx, saturation)
         } catch (_: Throwable) {
-            LiquidGlassEffect.buildFallback(radiusPx, saturation)
+            LiquidGlassEffect.buildFallback(lensRadiusPx, saturation)
         } ?: return false
         return try {
             view.setBackdropRenderEffect(effect)
-            GlassPerfBridge.register(view, GlassPerfBridge.ApplySpec(radiusPx, saturation))
+            GlassPerfBridge.register(view, GlassPerfBridge.ApplySpec(lensRadiusPx, saturation))
             true
         } catch (_: Throwable) {
             false

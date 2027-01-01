@@ -332,6 +332,8 @@ class KeyboardView(context: Context) : View(context) {
     private val glassShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassDetailPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** v0.9.277：交互式玻璃高光（跟随触点，只在按下时绘制；零 shader 重建） */
+    private val touchGlow = GlassTouchGlow()
     /** 键帽顶光 shader 缓存（按键矩形上下沿 + 颜色复用）：静态烘焙与动作键动态绘制都零分配 */
     private val glassSheenShaders = ArrayList<GlassSheenEntry>()
     private val glassShadowFilter: BlurMaskFilter by lazy {
@@ -510,6 +512,9 @@ class KeyboardView(context: Context) : View(context) {
     private val ptrDownKeys = arrayOfNulls<Key>(MAX_POINTERS)
     private val ptrDownX = FloatArray(MAX_POINTERS)
     private val ptrDownY = FloatArray(MAX_POINTERS)
+    /** v0.9.277：每指当前坐标（交互式高光跟随触点用；热路径只写不分配） */
+    private val ptrX = FloatArray(MAX_POINTERS)
+    private val ptrY = FloatArray(MAX_POINTERS)
     private val ptrAnchorX = FloatArray(MAX_POINTERS)
     private val ptrConsumed = BooleanArray(MAX_POINTERS)
     private val ptrSpaceMoved = BooleanArray(MAX_POINTERS)
@@ -643,6 +648,8 @@ class KeyboardView(context: Context) : View(context) {
         ptrCommaIndex[slot] = 0
         ptrPressStart[slot] = 0L
         ptrRepeatCount[slot] = 0
+        ptrX[slot] = 0f
+        ptrY[slot] = 0f
     }
 
     private fun cancelAllPointers() {
@@ -1110,23 +1117,43 @@ class KeyboardView(context: Context) : View(context) {
                 val r = key.rect
                 if (r.width() <= 0f || !isKeyPressed(key) || !intersectsClip(r, clip)) continue
                 var start = 0L
+                var touchX = Float.NaN
+                var touchY = Float.NaN
                 for (i in 0 until MAX_POINTERS) {
                     if (ptrIds[i] >= 0 && ptrKeys[i] === key) {
                         val s = ptrPressStart[i]
                         if (s > 0L && (start == 0L || s < start)) start = s
+                        touchX = ptrX[i]
+                        touchY = ptrY[i]
                     }
                 }
-                if (start <= 0L || !pressAnimationEnabled || !systemAnimationsAllowed) continue
-                val progress = KeyPressAnimationPolicy.progress(start, now)
-                if (progress >= 1f) continue
-                animating = true
-                ripplePaint.color = KeyPressAnimationPolicy.rippleColor(progress, glassMode)
-                val rippleRadius = KeyPressAnimationPolicy.rippleRadius(r.width(), r.height(), progress)
+                // v0.9.277：交互式玻璃高光跟随触点，裁剪在键帽圆角内；与按压动画开关无关
+                val drawGlow = glassMode && !touchX.isNaN()
+                val progress = if (start > 0L && pressAnimationEnabled && systemAnimationsAllowed) {
+                    KeyPressAnimationPolicy.progress(start, now)
+                } else {
+                    1f
+                }
+                val drawRipple = start > 0L && pressAnimationEnabled && systemAnimationsAllowed &&
+                    progress < 1f
+                if (!drawRipple && !drawGlow) continue
                 canvas.save()
                 pressedClipPath.reset()
                 pressedClipPath.addRoundRect(r, radius, radius, Path.Direction.CW)
                 canvas.clipPath(pressedClipPath)
-                canvas.drawCircle(r.centerX(), r.centerY(), rippleRadius, ripplePaint)
+                if (drawGlow) {
+                    touchGlow.draw(
+                        canvas, touchX, touchY,
+                        GlassTouchGlowPolicy.radiusPx(density),
+                        GlassTouchGlowPolicy.alpha(darkTheme),
+                    )
+                }
+                if (drawRipple) {
+                    animating = true
+                    ripplePaint.color = KeyPressAnimationPolicy.rippleColor(progress, glassMode)
+                    val rippleRadius = KeyPressAnimationPolicy.rippleRadius(r.width(), r.height(), progress)
+                    canvas.drawCircle(r.centerX(), r.centerY(), rippleRadius, ripplePaint)
+                }
                 canvas.restore()
             }
         }
@@ -1642,6 +1669,8 @@ class KeyboardView(context: Context) : View(context) {
         ptrDownKeys[slot] = key
         ptrDownX[slot] = x
         ptrDownY[slot] = y
+        ptrX[slot] = x
+        ptrY[slot] = y
         ptrAnchorX[slot] = x
         ptrConsumed[slot] = false
         ptrSpaceMoved[slot] = false
@@ -1670,6 +1699,14 @@ class KeyboardView(context: Context) : View(context) {
             if (slot < 0) continue
             val x = event.getX(pi)
             val y = event.getY(pi)
+            // v0.9.277：记录触点并让按下键的交互高光跟手（仅玻璃模式，只刷新该键脏区）
+            val oldX = ptrX[slot]
+            val oldY = ptrY[slot]
+            ptrX[slot] = x
+            ptrY[slot] = y
+            if (glassMode && (x != oldX || y != oldY)) {
+                ptrKeys[slot]?.let { invalidateKeyArea(it) }
+            }
             // 热路径：指尖仍在当前键帽内就不必遍历整页键位做命中测试
             val heldKey = ptrKeys[slot]
             val current = if (heldKey != null && heldKey.rect.contains(x, y)) heldKey else findKey(x, y)

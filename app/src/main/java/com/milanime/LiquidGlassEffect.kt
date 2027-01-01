@@ -43,6 +43,7 @@ internal object LiquidGlassEffect {
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_DISPERSION, 1f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_FRESNEL, 1f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_SHEEN, 1f)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_LENS_MAGNIFY, 0.035f)
             shader.setColorUniform(LiquidGlassShader.UNIFORM_TINT, LiquidGlassShader.TINT_COLOR)
         } catch (t: Throwable) {
             Log.w(TAG, "液态玻璃着色器预热失败，回退纯模糊路径", t)
@@ -88,6 +89,7 @@ internal object LiquidGlassEffect {
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_DISPERSION, params.dispersion)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_FRESNEL, params.fresnel)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_SHEEN, params.sheen)
+            shader.setFloatUniform(LiquidGlassShader.UNIFORM_LENS_MAGNIFY, params.lensMagnify)
             shader.setColorUniform(LiquidGlassShader.UNIFORM_TINT, LiquidGlassShader.TINT_COLOR)
 
             // "content" 由系统把 backdrop 内容作为子 shader 绑定进来
