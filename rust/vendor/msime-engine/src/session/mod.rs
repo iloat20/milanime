@@ -1553,8 +1553,9 @@ impl Session {
     }
 
     /// v0.9.98：在每次宿主 snapshot 刷新前轮询后台联想结果并无阻塞回填。
-    pub fn poll_prediction(&mut self) {
-        self.prediction.poll_async();
+    /// 回填后台联想；返回 true 表示本次终于填好了联想行，宿主可据此失效旧快照。
+    pub fn poll_prediction(&mut self) -> bool {
+        self.prediction.poll_async()
     }
 }
 

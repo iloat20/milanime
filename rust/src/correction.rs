@@ -97,11 +97,23 @@ pub struct DecodedWord {
     pub cost: u32,
 }
 
+/// 纠错候选所属桶：`Exact` 是原样输入键上的精确命中；`FaultTolerant` 是经过编辑/邻键/模糊操作后的容错读法。
+/// 与论文的两桶词格一致，调用方据此只允许容错桶在明确领先时覆盖精确桶。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CorrectionBucket {
+    #[default]
+    Exact,
+    FaultTolerant,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DecodeResult {
     pub key: String,
     pub words: Vec<String>,
     pub top_score: i64,
+    /// 首选纠错词的编辑代价（0 表示精确桶）。
+    pub top_cost: u32,
+    pub bucket: CorrectionBucket,
 }
 
 struct CorrectionIndexInner {
@@ -255,7 +267,7 @@ impl CorrectionIndex {
         scored.truncate(max_words);
         let key = scored.first().map(|w| w.key.clone()).unwrap_or_default();
         let top_score = scored.first().map(|w| w.score).unwrap_or(i64::MIN / 2);
-        DecodeResult { key, words: scored.into_iter().map(|w| w.word).collect(), top_score }
+        DecodeResult { key, words: scored.into_iter().map(|w| w.word).collect(), top_score, top_cost: 0, bucket: CorrectionBucket::Exact }
     }
 
     /// 对 `preedit` 做一次带权编辑距离搜索，返回按统一后验分排序的纠错词。
@@ -491,7 +503,9 @@ impl CorrectionIndex {
         scored.truncate(max_words);
         let key = scored.first().map(|w| w.key.clone()).unwrap_or_default();
         let top_score = scored.first().map(|w| w.score).unwrap_or(i64::MIN / 2);
-        DecodeResult { key, words: scored.into_iter().map(|w| w.word).collect(), top_score }
+        let top_cost = scored.first().map(|w| w.cost).unwrap_or(0);
+        let bucket = if top_cost == 0 { CorrectionBucket::Exact } else { CorrectionBucket::FaultTolerant };
+        DecodeResult { key, words: scored.into_iter().map(|w| w.word).collect(), top_score, top_cost, bucket }
     }
 
     fn exact_entries_global(&self, normalized: &str) -> Vec<u32> {
@@ -510,6 +524,37 @@ impl CorrectionIndex {
         }
         out
     }
+}
+
+/// 双桶纠错门控（v0.9.282）：精确桶（cost=0）不拦截；容错桶在短输入上限制为一次编辑，
+/// 精确词库命中存在时必须给出明确分数优势，避免干净输入被二次编辑/低频词误纠。
+pub fn fault_tolerant_gate(
+    original_len: usize,
+    top_cost: u32,
+    invalid_input: bool,
+    orig_is_strong_dict: bool,
+    collapsed: bool,
+    orig_score: i64,
+    best_score: i64,
+) -> bool {
+    if top_cost == 0 || !invalid_input || collapsed {
+        return true;
+    }
+    // 4 字母内只接受一次廉价编辑（邻键/换位/模糊/单删）；两处编辑只有在高收益
+    // 且明显压过原精确词库候选（如 niko → nihao）时才放行，避免短串误纠。
+    if original_len <= 4 && top_cost > 1000 {
+        return !orig_is_strong_dict || best_score >= orig_score.saturating_add(2000);
+    }
+    // 原输入已是强精确词库命中时，容错桶需要比原候选多出至少 150 分（约 e^0.15 词频容差）才允许改判。
+    if orig_is_strong_dict && best_score <= orig_score.saturating_add(150) {
+        return false;
+    }
+    true
+}
+
+/// 容错桶与精确桶同时存在时的最小领先分：非法输入 250、合法可恢复笔误 500。
+pub fn tolerant_bucket_lead_margin(invalid_input: bool) -> i64 {
+    if invalid_input { 250 } else { 500 }
 }
 
 fn is_han_word(w: &str) -> bool {

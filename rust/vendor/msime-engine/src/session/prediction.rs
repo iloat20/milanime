@@ -496,19 +496,19 @@ impl Prediction {
     }
 
     /// 后台预取完成后，把结果无阻塞地回填进当前联想行（下次 snapshot 即可见）。
-    pub fn poll_async(&mut self) {
+    pub fn poll_async(&mut self) -> bool {
         if !self.rows.is_empty() {
-            return;
+            return false;
         }
         let Some(pending) = self.pending_async.take() else {
-            return;
+            return false;
         };
         if let Some(hit) = self.cache_lookup(&pending.key) {
             self.fill(&hit);
             if self.pool && !pending.committed.is_empty() {
                 self.pending = Some(pending.committed.clone());
             }
-            return;
+            return true;
         }
         // 缓存可能因容量控制被清掉：确保该键仍在预取队列中。
         let _ = enqueue(PrefetchJob {
@@ -519,6 +519,7 @@ impl Prediction {
         });
         let _ = (&pending.previous, &pending.committed);
         self.pending_async = Some(pending);
+        false
     }
 
     #[cfg(test)]

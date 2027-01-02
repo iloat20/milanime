@@ -370,6 +370,8 @@ struct Engine {
     last_sentence_key: Option<RerankSignature>,
     /// 最近上屏上下文（最多 8 个字符），供重排层前缀 KV 使用
     context: String,
+    /// v0.9.282：更长上下文（最多 64 个字符），用于下一词联想神经重排与跨句条件，不影响短键既有口径。
+    full_context: String,
     /// v0.9.279：跨句上下文——最近一句结束标点之前最多 12 个字符，与当前句尾拼接后送入整句重排器。
     prev_sentence: String,
     /// v0.9.279：词条领域/语体属性表（离线只读 TSV；缺失时为 None，自动退化）。
@@ -993,6 +995,7 @@ pub fn init(dict_dir: &str) -> bool {
             sentence_model_path,
             last_sentence_key: None,
             context: String::new(),
+            full_context: String::new(),
             prev_sentence: String::new(),
             word_attrs,
             last_rerank_key: None,
@@ -2512,6 +2515,10 @@ fn sentence_async_disabled() -> bool {
     *DISABLED.get_or_init(|| std::env::var_os("MILANIME_NO_ASYNC_SENTENCE").is_some())
 }
 
+/// v0.9.282 神经下一词联想：一次最多重排 12 条、总分领先原首选 0.35 nat 才改序。
+const PREDICTION_NEURAL_LIMIT: usize = 12;
+const PREDICTION_NEURAL_MARGIN: f32 = 0.35;
+
 fn sentence_rerank_margin(syllables: usize) -> f32 {
     if syllables <= 3 {
         0.02
@@ -2532,17 +2539,84 @@ fn sentence_margin_override() -> Option<f32> {
     })
 }
 
-fn apply_sentence_scores(snap: &mut UiSnapshot, eligible: &[usize], m: usize, scores: &[f32], margin: f32) {
+/// v0.9.282 神经下一词联想组合器：按候选总对数概率（逐字平均 × 字数）排序，仅在
+/// 新首选领先原首选 `margin` nat 时改序；只重排前 `limit` 条并同步 sources，返回是否发生改序。
+fn apply_prediction_neural_scores(snap: &mut UiSnapshot, limit: usize, scores: &[f32], margin: f32) -> bool {
+    let limit = limit.min(snap.candidates.len()).min(scores.len());
+    if limit < 2 {
+        return false;
+    }
+    let mut totals = [f32::NEG_INFINITY; PREDICTION_NEURAL_LIMIT];
+    for i in 0..limit {
+        let chars = snap.candidates[i].chars().count().max(1) as f32;
+        let total = scores[i] * chars;
+        totals[i] = if total.is_nan() { f32::NEG_INFINITY } else { total };
+    }
+    let mut best = 0usize;
+    for i in 1..limit {
+        if totals[i] > totals[best] {
+            best = i;
+        }
+    }
+    if best == 0 || !(totals[best] > totals[0] + margin) {
+        return false;
+    }
+    let mut order: Vec<usize> = (0..limit).collect();
+    order.sort_by(|&a, &b| totals[b].total_cmp(&totals[a]));
+    let old_candidates: Vec<String> = snap.candidates[..limit].to_vec();
+    let old_sources: Vec<u8> = snap.sources.iter().copied().take(limit).collect();
+    for (pos, &old) in order.iter().enumerate() {
+        snap.candidates[pos] = old_candidates[old].clone();
+        if let Some(src) = snap.sources.get_mut(pos) {
+            *src = old_sources.get(old).copied().unwrap_or(*src);
+        }
+    }
+    true
+}
+
+/// v0.9.282：句模型重排的单调混合分。纯神经分只看逐字平均对数概率，容易被低频同音
+/// 拼接句的局部顺畅度带偏；混入静态词频证据（λ 默认 0.7，可用 MILANIME_SENTENCE_LAMBDA
+/// 离线扫描）后只在综合分明确领先时改首选，保持层级单调且减少来回翻转。
+fn sentence_hybrid_lambda() -> f64 {
+    static LAMBDA: OnceLock<f64> = OnceLock::new();
+    *LAMBDA.get_or_init(|| {
+        std::env::var("MILANIME_SENTENCE_LAMBDA")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0)
+            .unwrap_or(0.7)
+    })
+}
+
+fn apply_sentence_scores(
+    snap: &mut UiSnapshot,
+    eligible: &[usize],
+    m: usize,
+    scores: &[f32],
+    margin: f32,
+    weights: &[(u64, i64)],
+) {
     if scores.len() != m {
         return;
     }
+    let lambda = sentence_hybrid_lambda();
+    let mut combined = [0.0f64; 8];
+    let mut chars = [0usize; 8];
+    for i in 0..m {
+        let word = snap.candidates[eligible[i]].as_str();
+        chars[i] = word.chars().count().max(1);
+        let neural_total = scores[i] as f64 * chars[i] as f64;
+        let static_score = crate::candidate_ranker::static_log_score(lookup_snapshot_weight(weights, word));
+        combined[i] = static_score + lambda * (neural_total - static_score);
+    }
     let mut best_pos = 0usize;
     for j in 1..m {
-        if scores[j] > scores[best_pos] {
+        if combined[j] > combined[best_pos] {
             best_pos = j;
         }
     }
-    if best_pos > 0 && scores[best_pos] > scores[0] + margin {
+    let required = margin as f64 * chars[0] as f64;
+    if best_pos > 0 && combined[best_pos] > combined[0] + required {
         let best = snap.candidates[eligible[best_pos]].clone();
         let best_src = snap.sources.get(eligible[best_pos]).copied();
         for pos in (1..=best_pos).rev() {
@@ -2570,8 +2644,10 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
         last_sentence_key,
         sentence_pending,
         context,
+        full_context,
         prev_sentence,
         synth_phrases,
+        snapshot_weights,
         ..
     } = engine;
     let rerank_context = if prev_sentence.is_empty() {
@@ -2582,7 +2658,39 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
         merged.push_str(context);
         merged
     };
-    if sentence_reranker.is_none() || snap.prediction || snap.preedit.is_empty() || snap.candidates.len() < 2 {
+    if snap.prediction {
+        *sentence_pending = false;
+        // v0.9.282 神经下一词联想：上屏后的空闲刷新里，用同一 4.5 MiB 句模型对上屏后
+        // 联想候选池按「最近 64 字上文 + 候选总对数概率」重排；只在非按键路径运行，
+        // 并保留个人习惯/词库分层，失败或无上下文时保持原顺序。
+        if !allow_infer || snap.candidates.len() < 2 || full_context.is_empty() {
+            return;
+        }
+        let Some(reranker) = sentence_reranker.as_mut() else { return; };
+        let sig = rerank_signature(&snap.preedit, &snap.candidates);
+        if last_sentence_key.as_ref() == Some(&sig) {
+            return;
+        }
+        let limit = snap.candidates.len().min(PREDICTION_NEURAL_LIMIT);
+        let mut texts = [""; PREDICTION_NEURAL_LIMIT];
+        for (slot, word) in texts[..limit].iter_mut().zip(snap.candidates[..limit].iter()) {
+            *slot = word.as_str();
+        }
+        let t0 = std::time::Instant::now();
+        let scores = reranker.log_probabilities(full_context.as_str(), &texts[..limit]);
+        let elapsed = t0.elapsed().as_micros() as u64;
+        SENTENCE_INFER_CALLS.fetch_add(1, Ordering::Relaxed);
+        SENTENCE_INFER_CANDIDATES.fetch_add(limit as u64, Ordering::Relaxed);
+        SENTENCE_INFER_LAST_US.store(elapsed, Ordering::Relaxed);
+        if scores.len() == limit
+            && apply_prediction_neural_scores(snap, limit, &scores, PREDICTION_NEURAL_MARGIN)
+        {
+            SENTENCE_INFER_PROMOTIONS.fetch_add(1, Ordering::Relaxed);
+        }
+        *last_sentence_key = Some(rerank_signature(&snap.preedit, &snap.candidates));
+        return;
+    }
+    if sentence_reranker.is_none() || snap.preedit.is_empty() || snap.candidates.len() < 2 {
         *sentence_pending = false;
         return;
     }
@@ -2672,7 +2780,7 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
         SENTENCE_INFER_CALLS.fetch_add(1, Ordering::Relaxed);
         SENTENCE_INFER_CANDIDATES.fetch_add(m as u64, Ordering::Relaxed);
         SENTENCE_INFER_LAST_US.store(elapsed, Ordering::Relaxed);
-        apply_sentence_scores(snap, &eligible[..m], m, &scores, margin);
+        apply_sentence_scores(snap, &eligible[..m], m, &scores, margin, snapshot_weights);
         *sentence_pending = false;
         *last_sentence_key = Some(rerank_signature(&snap.preedit, &snap.candidates));
         return;
@@ -2721,7 +2829,7 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
         *sentence_pending = true;
         return;
     };
-    apply_sentence_scores(snap, &eligible[..m], m, &scores, margin);
+    apply_sentence_scores(snap, &eligible[..m], m, &scores, margin, snapshot_weights);
     *sentence_pending = false;
     *last_sentence_key = Some(rerank_signature(&snap.preedit, &snap.candidates));
 }
@@ -2729,7 +2837,9 @@ fn sentence_keyboard_rerank_buf(engine: &mut Engine, allow_infer: bool) {
 /// 重新计算 engine.snapshot_buf（快照 + 单字展开 + 重排）；未变更的重复快照直接复用。
 fn refresh_snapshot(engine: &mut Engine, allow_sentence_infer: bool) {
     // 后台联想预取完成后在本次刷新无阻塞回填（未完成时保持空，后续刷新再取）。
-    engine.session.poll_prediction();
+    if engine.session.poll_prediction() {
+        engine.snapshot_valid = false;
+    }
     if engine.snapshot_valid && !engine.sentence_pending {
         SNAPSHOT_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
         return;
@@ -3403,13 +3513,53 @@ fn probe_corrections_impl(model_hint: &str) -> Vec<String> {
         // 1) 统一词级噪声信道解码：直接搜索 `.qj` 键空间。
         let mut best_key = String::new();
         let mut best_score = i64::MIN / 2;
+        let mut best_cost = 0u32;
         let mut best_words: Vec<String> = Vec::new();
         if let Some(index) = engine.correction_index.as_ref() {
             let decoded = index.decode(&preedit, rules, expected_len, 8);
             if !decoded.words.is_empty() {
                 best_key = decoded.key;
                 best_score = decoded.top_score;
+                best_cost = decoded.top_cost;
                 best_words = decoded.words;
+            }
+            // v0.9.282 双桶：原样输入键上的精确词库命中是精确桶；容错读法须超过精确桶
+            // 一个校准余量才能翻盘，否则保留精确桶并把容错词留给现有分层机制处理。
+            if !best_key.is_empty() && best_key != original {
+                let exact = index.exact_lookup(&original, 8);
+                if !exact.words.is_empty()
+                    && !crate::correction::fault_tolerant_gate(
+                        original.len(),
+                        best_cost,
+                        !msime_engine::is_complete_pinyin_input(&original),
+                        true,
+                        false,
+                        exact.top_score,
+                        best_score,
+                    )
+                {
+                    best_key = original.clone();
+                    best_score = exact.top_score;
+                    best_cost = 0;
+                    best_words = exact.words;
+                } else if !exact.words.is_empty() {
+                    let lead_margin = crate::correction::tolerant_bucket_lead_margin(
+                        !msime_engine::is_complete_pinyin_input(&original),
+                    );
+                    if best_score < exact.top_score.saturating_add(lead_margin) {
+                        let mut merged = exact.words;
+                        for w in best_words {
+                            if !merged.contains(&w) && !w.is_empty() {
+                                merged.push(w);
+                            }
+                        }
+                        merged.truncate(8);
+                        best_key = original.clone();
+                        best_score = exact.top_score;
+                        best_cost = 0;
+                        best_words = merged;
+                    }
+                }
             }
         }
 
@@ -3437,6 +3587,7 @@ fn probe_corrections_impl(model_hint: &str) -> Vec<String> {
                             .map(|c| c.word.to_string())
                             .collect();
                         collapsed_candidate = Some(candidate.to_owned());
+                        best_cost = 600;
                     }
                 }
                 // 恢复用户原组字
@@ -3477,6 +3628,7 @@ fn probe_corrections_impl(model_hint: &str) -> Vec<String> {
                     best_words = merged;
                     best_key = model_decoded.key;
                     best_score = model_score;
+                    best_cost = if hint_letters == original { 0 } else { 1000 };
                 } else {
                     for w in model_decoded.words {
                         if !best_words.contains(&w) && !w.is_empty() && best_words.len() < 8 {
@@ -3492,6 +3644,17 @@ fn probe_corrections_impl(model_hint: &str) -> Vec<String> {
         }
         let collapsed = collapsed_candidate.as_deref() == Some(best_key.as_str());
         let invalid_input = !msime_engine::is_complete_pinyin_input(&original);
+        if !crate::correction::fault_tolerant_gate(
+            original.len(),
+            best_cost,
+            invalid_input,
+            orig_is_strong_dict,
+            collapsed,
+            orig_score,
+            best_score,
+        ) {
+            return Vec::new();
+        }
         let accept = orig_score <= i64::MIN / 4
             || best_score >= orig_score.saturating_add(1099)
             || (collapsed
@@ -3776,6 +3939,9 @@ pub fn set_rescoring_context(context: &str) {
             let all: Vec<char> = context.chars().collect();
             let tail: Vec<char> = all.iter().rev().take(8).copied().collect::<Vec<_>>().into_iter().rev().collect();
             engine.context = tail.into_iter().collect();
+            let full: Vec<char> = all.iter().rev().take(64).copied().collect::<Vec<_>>().into_iter().rev().collect();
+            engine.full_context = full.into_iter().collect();
+            engine.last_sentence_key = None;
             // v0.9.279 跨句上下文：取最后一个句末标点之前的最近 12 个字符，作为下一句整句重排的前文。
             const SENTENCE_END: &[char] = &['。', '！', '？', '.', '!', '?', '；', ';', '\n'];
             let bp = all.iter().rposition(|c| SENTENCE_END.contains(c));
@@ -3917,6 +4083,39 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prediction_neural_combiner_respects_margin_and_keeps_sources_aligned() {
+        let mut snap = UiSnapshot::default();
+        snap.candidates = vec!["要求".to_owned(), "认为".to_owned(), "纪要".to_owned(), "记录".to_owned()];
+        snap.sources = vec![CAND_SOURCE_PREDICTION; 4];
+        // 小优势不翻转，保持原顺序稳定。
+        assert!(!super::apply_prediction_neural_scores(&mut snap, 4, &[-1.0, -0.9, -2.0, -2.5], 0.35));
+        assert_eq!(snap.candidates[0], "要求");
+        // 明确优势按候选总分重排，sources 同步。
+        snap.sources[2] = CAND_SOURCE_DYNAMIC;
+        assert!(super::apply_prediction_neural_scores(&mut snap, 4, &[-3.0, -2.0, -0.5, -2.5], 0.35));
+        assert_eq!(snap.candidates[0], "纪要");
+        assert_eq!(snap.sources[0], CAND_SOURCE_DYNAMIC);
+        assert_eq!(snap.candidates.len(), 4);
+    }
+
+    #[test]
+    fn sentence_hybrid_combiner_protects_strong_static_and_promotes_clear_neural_win() {
+        let mut snap = UiSnapshot::default();
+        snap.candidates = vec!["甲".to_owned(), "乙".to_owned()];
+        snap.sources = vec![CAND_SOURCE_EXACT, CAND_SOURCE_EXACT];
+        let weights = vec![(word_hash_u64("甲"), 8000), (word_hash_u64("乙"), 1000)];
+        // 乙的神经分只高 0.5，静态词频明显更强的甲不应被翻转。
+        super::apply_sentence_scores(&mut snap, &[0, 1], 2, &[-3.0, -2.5], 0.2, &weights);
+        assert_eq!(snap.candidates[0], "甲");
+        // 乙的神经总分大幅领先（1 字候选差 4 nat 以上）时允许翻盘。
+        let mut snap2 = UiSnapshot::default();
+        snap2.candidates = vec!["甲".to_owned(), "乙".to_owned()];
+        snap2.sources = vec![CAND_SOURCE_EXACT, CAND_SOURCE_EXACT];
+        super::apply_sentence_scores(&mut snap2, &[0, 1], 2, &[-8.0, -1.0], 0.2, &weights);
+        assert_eq!(snap2.candidates[0], "乙");
+    }
+
     #[test]
     fn sentence_rerank_margins_are_calibrated_per_length() {
         assert_eq!(super::sentence_rerank_margin(1), 0.02);
