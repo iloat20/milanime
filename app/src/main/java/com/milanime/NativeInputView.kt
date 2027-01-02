@@ -95,12 +95,12 @@ class NativeInputView(context: Context) : ImeInputView(context) {
         val floor = minPanelHeightPx()
         if (measuredHeight < floor) {
             setMeasuredDimension(measuredWidth, resolveSize(floor, heightMeasureSpec))
-            // 诊断只提示一次，并且 post 到下一帧：在 measure 里直接 setText 会 requestLayout，
-            // 极端情况下会和测量互相触发形成死循环。
-            if (!measureDiagShown && keyboard.visibility == VISIBLE && keyboard.height == 0) {
-                measureDiagShown = true
-                post { showErrorLine("键盘高度测量异常：键盘被量为 0 高") }
-            }
+            // v0.9.286：首次测量/过渡布局时 keyboard.height 短暂为 0 属正常现象，
+            // 必须经过连续探针确认「稳定为 0」才显示诊断，不能一看到 0 就永久挂红条。
+            scheduleZeroHeightProbe()
+        } else {
+            cancelZeroHeightProbe()
+            if (errorLine.visibility == VISIBLE) post { hideZeroHeightDiagnosticIfNeeded() }
         }
         // 剪贴板打开时：把覆盖层高度锁成「折叠栏 + 键区」的精确内容高度，
         // 这样面板在 IME WRAP_CONTENT 窗口里也能拿到 EXACTLY 高度，铺满整块键盘区、不把窗口顶高。
@@ -120,6 +120,59 @@ class NativeInputView(context: Context) : ImeInputView(context) {
     /** 测量期诊断只输出一次 */
     private var measureDiagShown = false
 
+    /** 键盘零高稳定探针：过渡态不误报，稳定为 0 才显示诊断行 */
+    private var zeroHeightProbe: Runnable? = null
+    private var zeroHeightProbeCount = 0
+
+    private fun scheduleZeroHeightProbe() {
+        if (measureDiagShown || zeroHeightProbe != null) return
+        zeroHeightProbeCount = 0
+        val probe = object : Runnable {
+            override fun run() {
+                zeroHeightProbe = null
+                if (!isAttachedToWindow) return
+                val action = KeyboardHeightDiagnosticPolicy.decide(
+                    keyboardVisible = keyboard.visibility == VISIBLE,
+                    panelHeightPx = height,
+                    keyboardHeightPx = keyboard.height,
+                    probesDone = zeroHeightProbeCount,
+                )
+                when (action) {
+                    KeyboardHeightDiagnosticPolicy.Action.HEALTHY -> hideZeroHeightDiagnosticIfNeeded()
+                    KeyboardHeightDiagnosticPolicy.Action.WAIT -> {
+                        zeroHeightProbeCount++
+                        zeroHeightProbe = this
+                        postDelayed(this, KeyboardHeightDiagnosticPolicy.PROBE_INTERVAL_MS)
+                    }
+                    KeyboardHeightDiagnosticPolicy.Action.REPORT -> {
+                        measureDiagShown = true
+                        showErrorLine(HEIGHT_DIAG_TEXT)
+                    }
+                    KeyboardHeightDiagnosticPolicy.Action.GIVE_UP -> Unit
+                }
+            }
+        }
+        zeroHeightProbe = probe
+        postDelayed(probe, KeyboardHeightDiagnosticPolicy.PROBE_INTERVAL_MS)
+    }
+
+    private fun cancelZeroHeightProbe() {
+        zeroHeightProbe?.let { removeCallbacks(it) }
+        zeroHeightProbe = null
+    }
+
+    private fun hideZeroHeightDiagnosticIfNeeded() {
+        if (errorLine.visibility == VISIBLE && errorLine.text == HEIGHT_DIAG_TEXT) {
+            errorLine.visibility = GONE
+            measureDiagShown = false
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelZeroHeightProbe()
+        super.onDetachedFromWindow()
+    }
+
     /** 保底高度（px）：候选栏折叠高度（紧凑 45.4dp）+ 两行键高（每行不低于 40dp） */
     private fun minPanelHeightPx(): Int =
         ((CandidateSpacing.foldedBarHeightDp() + 40f * 2f) * density).toInt().coerceAtLeast(1)
@@ -127,6 +180,10 @@ class NativeInputView(context: Context) : ImeInputView(context) {
     fun showErrorLine(text: String) {
         errorLine.text = text
         errorLine.visibility = VISIBLE
+    }
+
+    private companion object {
+        const val HEIGHT_DIAG_TEXT = "键盘高度测量异常：键盘被量为 0 高"
     }
 
     // ---------------- ImeInputView ----------------

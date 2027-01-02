@@ -1,6 +1,7 @@
 package com.milanime
 
 import android.os.Build
+import android.util.Log
 import android.view.View
 import java.util.WeakHashMap
 
@@ -19,6 +20,10 @@ import java.util.WeakHashMap
  * 仍由 GlassBlurWindow 的跨窗口 `setBackgroundBlurRadius()` 负责。
  */
 object NativeBackdrop {
+    private const val TAG = "milanime"
+    /** v0.9.286：原生 Backdrop 挂载失败不再静默吞掉，只记录首次原因，成功后复位 */
+    @Volatile private var mountFailureLogged = false
+
     /** Build.VERSION_CODES_FULL.CINNAMON_BUN_2，写成常量避免旧系统访问新字段 */
     private const val SDK_FULL_ANDROID_17_QPR2 = 3700002
 
@@ -83,12 +88,17 @@ object NativeBackdrop {
             ?: return false
         return try {
             view.setBackdropRenderEffect(effect)
+            mountFailureLogged = false
             synchronized(handles) {
                 if (handle != null) handles[view] = handle else handles.remove(view)
             }
             GlassPerfBridge.register(view, GlassPerfBridge.ApplySpec(lensRadiusPx, saturation))
             true
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            if (!mountFailureLogged) {
+                mountFailureLogged = true
+                Log.w(TAG, "原生 Backdrop 挂载失败，回退纯模糊路径", t)
+            }
             false
         }
     }

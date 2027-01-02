@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Bundle
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
@@ -304,6 +305,7 @@ class KeyboardView(context: Context) : View(context) {
 
     // ---- Liquid Glass 光照层（软件位图缓存：每颗键的投影/玻璃体/镜面边缘/斜向光泽/高光斑一次烘焙） ----
     private var glassLayer: Bitmap? = null
+    private var layerFailureLogged = false
     // 非玻璃（深色/实色）键盘静态底图缓存：按键抬起只重绘按下键与预览，跟手更稳、单帧 draw 调用更少
     private var baseLayer: Bitmap? = null
     private var baseSigW = -1
@@ -1077,8 +1079,13 @@ class KeyboardView(context: Context) : View(context) {
             // 旧位图可能已 recycled 或尺寸/状态已过期，不能回退返回它，否则 drawBitmap 会崩溃
             if (cached != null && !cached.isRecycled) cached.recycle()
             baseLayer = null
+            if (!layerFailureLogged) {
+                layerFailureLogged = true
+                Log.w("milanime", "键盘基础层位图分配失败（${width}x${height}），跳过该层绘制", t)
+            }
             return null
         }
+        layerFailureLogged = false
         val c = Canvas(bmp)
         rows.forEach { row -> row.forEach { key -> if (key.rect.width() > 0f) drawKey(c, key, staticBake = true) } }
         if (cached != null && cached !== bmp) cached.recycle()
@@ -1276,8 +1283,13 @@ class KeyboardView(context: Context) : View(context) {
         } catch (t: Throwable) {
             if (cached != null && !cached.isRecycled) cached.recycle()
             glassLayer = null
+            if (!layerFailureLogged) {
+                layerFailureLogged = true
+                Log.w("milanime", "键盘玻璃层位图分配失败（${width}x${height}），跳过该层绘制", t)
+            }
             return null
         }
+        layerFailureLogged = false
         val c = Canvas(bmp)
         rows.forEach { row ->
             row.forEach { key ->

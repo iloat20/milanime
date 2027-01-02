@@ -114,13 +114,69 @@ class SafeInputView(context: Context) : ImeInputView(context) {
         val floor = ((22f + 38f + 40f * 2f) * density).toInt().coerceAtLeast(1)
         if (measuredHeight < floor) {
             setMeasuredDimension(measuredWidth, resolveSize(floor, heightMeasureSpec))
-            // 测量期不能直接 setText（会触发 requestLayout，造成 measure→relayout 往复），延后到下一帧
-            post {
-                if (keyArea.visibility == VISIBLE && keyArea.height == 0 && statusBar.text != "诊断：键盘区域测量为 0 高") {
-                    statusBar.text = "诊断：键盘区域测量为 0 高"
+            // v0.9.286：与 NativeInputView 一致，等待布局稳定后再判断零高，避免过渡态误写诊断条
+            scheduleKeyAreaProbe()
+        } else {
+            cancelKeyAreaProbe()
+            if (keyAreaDiagShown) post { hideKeyAreaDiagnosticIfNeeded() }
+        }
+    }
+
+    private var keyAreaDiagShown = false
+    private var keyAreaProbe: Runnable? = null
+    private var keyAreaProbeCount = 0
+
+    private fun scheduleKeyAreaProbe() {
+        if (keyAreaDiagShown || keyAreaProbe != null) return
+        keyAreaProbeCount = 0
+        val probe = object : Runnable {
+            override fun run() {
+                keyAreaProbe = null
+                if (!isAttachedToWindow) return
+                val action = KeyboardHeightDiagnosticPolicy.decide(
+                    keyboardVisible = keyArea.visibility == VISIBLE,
+                    panelHeightPx = height,
+                    keyboardHeightPx = keyArea.height,
+                    probesDone = keyAreaProbeCount,
+                )
+                when (action) {
+                    KeyboardHeightDiagnosticPolicy.Action.HEALTHY -> hideKeyAreaDiagnosticIfNeeded()
+                    KeyboardHeightDiagnosticPolicy.Action.WAIT -> {
+                        keyAreaProbeCount++
+                        keyAreaProbe = this
+                        postDelayed(this, KeyboardHeightDiagnosticPolicy.PROBE_INTERVAL_MS)
+                    }
+                    KeyboardHeightDiagnosticPolicy.Action.REPORT -> {
+                        keyAreaDiagShown = true
+                        statusBar.text = KEY_AREA_DIAG_TEXT
+                    }
+                    KeyboardHeightDiagnosticPolicy.Action.GIVE_UP -> Unit
                 }
             }
         }
+        keyAreaProbe = probe
+        postDelayed(probe, KeyboardHeightDiagnosticPolicy.PROBE_INTERVAL_MS)
+    }
+
+    private fun cancelKeyAreaProbe() {
+        keyAreaProbe?.let { removeCallbacks(it) }
+        keyAreaProbe = null
+    }
+
+    private fun hideKeyAreaDiagnosticIfNeeded() {
+        if (keyAreaDiagShown) {
+            keyAreaDiagShown = false
+            if (statusBar.text == KEY_AREA_DIAG_TEXT) refreshStatus()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelKeyAreaProbe()
+        super.onDetachedFromWindow()
+    }
+
+    private companion object {
+        const val KEY_AREA_DIAG_TEXT = "诊断：键盘区域测量为 0 高"
     }
 
     // ---------------- 诊断状态条 ----------------

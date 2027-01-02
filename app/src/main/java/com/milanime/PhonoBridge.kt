@@ -2,6 +2,7 @@ package com.milanime
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import java.io.File
 
 /**
@@ -11,7 +12,9 @@ import java.io.File
  * 任何一步失败（非 arm64、资产缺失、模型不兼容）返回空候选，现有 Rust/TFLite 管线完全不变。
  */
 object PhonoBridge {
+    private const val TAG = "MilanimePhono"
     private const val LIB_NAME = "milanime_phono"
+    @Volatile private var generateFailureLogged = false
 
     /** 与 phono-core 0.2.0 默认配置一致；schema 1.0。 */
     private const val ENGINE_CONFIG =
@@ -56,21 +59,34 @@ object PhonoBridge {
         } catch (t: Throwable) {
             loadFailed = true
             lastError = "loadLibrary: ${t.javaClass.name}"
+            logInitFailure(lastError, t)
             return false
         }
         val modelDir: File = PhonoInstaller.ensureModel(context.applicationContext) ?: run {
             lastError = "model install failed"
+            logInitFailure(lastError)
             return false
         }
         val ok = try {
             nativeInit(modelDir.absolutePath, ENGINE_CONFIG, CONTEXT_CONFIG)
         } catch (t: Throwable) {
             lastError = "nativeInit: ${t.javaClass.name}"
-            false
+            logInitFailure(lastError, t)
+            return false
+        }
+        if (!ok) {
+            val detail = try { nativeLastError() } catch (_: Throwable) { "" }
+            lastError = detail.ifBlank { "nativeInit returned false" }
+            logInitFailure(lastError)
         }
         initialized = ok
-        if (!ok) lastError = try { nativeLastError() } catch (_: Throwable) { lastError }
         return ok
+    }
+
+    /** arm64 初始化失败不再静默：记录一次原因，x86_64 等不支持的 ABI 仍按预期静默回退。 */
+    private fun logInitFailure(reason: String, cause: Throwable? = null) {
+        if (cause != null) Log.w(TAG, "PhonoP2C 初始化失败，停用增量候选：$reason", cause)
+        else Log.w(TAG, "PhonoP2C 初始化失败，停用增量候选：$reason")
     }
 
     /** 后台线程调用；返回最多 [maxCandidates] 条 PhonoP2C 候选，失败返回空。 */
@@ -80,6 +96,10 @@ object PhonoBridge {
             nativeGenerate(pinyin, contextText, maxCandidates.coerceIn(1, 8))
         } catch (t: Throwable) {
             lastError = "nativeGenerate: ${t.javaClass.name}"
+            if (!generateFailureLogged) {
+                generateFailureLogged = true
+                Log.w(TAG, "PhonoP2C 推理异常，停止输出增量候选：$lastError", t)
+            }
             return emptyList()
         }
         return raw.asSequence().filter { it.isNotBlank() }.distinct().take(maxCandidates.coerceAtLeast(1)).toList()
