@@ -118,14 +118,17 @@ if python3 tools/lexicon/lexicon_regression_gate.py --db tools/lexicon/msime-pin
 # 3.5) 入库预编译 libmilanime.so 必须与当前 Rust 源码指纹一致
 if bash scripts/verify-rust-lib.sh; then ok "Rust 原生库源码指纹"; else bad "Rust 原生库源码指纹"; fi
 
+# 3.6) 源码级隐私与依赖白名单体检（APK 级体检由 CI 在构建后对 APK 执行）
+if bash scripts/check-privacy.sh >"$TMP/privacy_gate.txt"; then ok "源码级隐私与依赖白名单"; else bad "源码级隐私与依赖白名单：$(tail -3 "$TMP/privacy_gate.txt" | tr '\n' ' ')"; fi
+
 # 4) Rust 单测
 if (cd rust && PATH="${HOME}/.cargo/bin:${PATH}" cargo test --offline --quiet); then ok "Rust 单元测试"; else bad "Rust 单元测试"; fi
 
-# 5) JVM 自测（需先完成 release Kotlin 编译）
+# 5) JVM 自测（需先完成 release Kotlin 编译；v0.9.287 起缺少编译产物不再静默跳过）
 if [ -d app/build/intermediates/built_in_kotlinc/release/compileReleaseKotlin/classes ]; then
   if ./scripts/run-selftest.sh; then ok "JVM 逻辑自测"; else bad "JVM 逻辑自测"; fi
 else
-  printf '[SKIP] JVM 自测：尚未编译 release Kotlin classes\n'
+  bad "JVM 自测：尚未编译 release Kotlin classes（先运行 ./gradlew :app:assembleRelease）"
 fi
 
 # 6) Python 工具链单测（词库 diff 门禁、清单生成、热词保护等）

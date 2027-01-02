@@ -1,0 +1,28 @@
+# 运行 / 门禁必需资产单一清单（v0.9.287）
+# Gradle ensureRepoAssets 与 scripts/bootstrap-assets.sh 共用本文件；每行一个相对仓库根目录的路径。
+# 词典运行时文件（与 app/src/main/assets/dict/dict_manifest.json 对齐；manifest 本身入库）
+app/src/main/assets/dict/msime-bigram.bin
+app/src/main/assets/dict/msime-contextlm.bin
+app/src/main/assets/dict/msime-nextword.bin
+app/src/main/assets/dict/msime-pinyin.db
+app/src/main/assets/dict/msime-pinyin.qj
+app/src/main/assets/dict/msime-rerank.bin
+app/src/main/assets/dict/msime-trigram.bin
+app/src/main/assets/dict/msime-word-attrs.tsv
+app/src/main/assets/dict/qwen14b-zh-hans.gram
+app/src/main/assets/dict/sentence-model.safetensors
+# PhonoP2C 模型清单与 arm64 原生库
+app/src/main/assets/phono/manifest.json
+app/src/main/jniLibs/arm64-v8a/libphono_core.so
+app/src/main/jniLibs/arm64-v8a/libmilanime_phono.so
+app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+# Rust 原生引擎与源码指纹（缺失或指纹失配时由 bootstrap 交叉编译）
+app/src/main/jniLibs/arm64-v8a/libmilanime.so
+app/src/main/jniLibs/arm64-v8a/libmilanime.so.rust-stamp
+app/src/main/jniLibs/armeabi-v7a/libmilanime.so
+app/src/main/jniLibs/armeabi-v7a/libmilanime.so.rust-stamp
+app/src/main/jniLibs/x86_64/libmilanime.so
+app/src/main/jniLibs/x86_64/libmilanime.so.rust-stamp
+# 词库回归门禁与依赖来源校验所需数据
+tools/lexicon/msime-pinyin.full.db.gz
+tools/lexicon/sources/base-rime-frost-bd804bd.db.gz

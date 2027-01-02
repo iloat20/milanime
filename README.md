@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.286` / `versionCode 327`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.287` / `versionCode 328`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -16,7 +16,7 @@
 - **hintLocales 语言预切换与输入框强制英文**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；v0.9.280 起密码/邮箱/URI 输入框强制英文直输（不走拼音组字与中文候选、忽略框内中英切换，离开后恢复用户原语言），邮箱/URI/密码框关闭句首自动大写；同一输入框内 `restarting=true` 不覆盖用户手动切换
 - **多 ABI**：`arm64-v8a`（真机主目标）/ `armeabi-v7a`（32 位旧设备）/ `x86_64`（模拟器），三份预编译 `libmilanime.so` 均带源码指纹校验；TensorFlow Lite 依赖包同步提供对应 ABI 库
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象；错音提示随快照第 4 槽返回（`cuoyinHint` 导出已删除）；除 v0.9.234 起的轻量同步方案状态机 `schemeKey/schemeReset/schemeCursorMoved/schemeExternalCommit` 外主线程不直接调用 NativeBridge（这 4 个调用已带输入会话 token 校验并计入 schemeJni 耗时指标）
-- **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64-v8a / armeabi-v7a / x86_64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni 0.22.5`（全部导出使用 `EnvUnowned + with_env + ErrorPolicy`）、vendored `msime-engine 0.2.0`（`Cargo.toml` 声明 SPDX：MPL-2.0 AND BSD-3-Clause AND BSD-2-Clause AND CC-BY-3.0 AND Unicode-3.0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND MIT AND WTFPL；`metasequoiaime/msime` 主仓 `crates/engine` 基线 `d10a01bc` + 本地定制，离线路径依赖）、`rusqlite 0.43.0`（bundled SQLite 3.54.1，`THREADSAFE=1`）；`Cargo.lock` 共 115 个传递 crate，完整清单见 `THIRD_PARTY_NOTICES/rust-cargo-lock-sbom.json`（由 `tools/generate_rust_sbom.py` 生成）；无 Compose、无 Vitro、无 ONNX Runtime、无网络库；**v0.9.284 起 arm64-v8a 额外打包** PhonoP2C 模型 `assets/phono`（beta01-rvq96-r3，CC BY-NC 4.0，仅限非商业使用）与 `libphono_core.so`（Apache-2.0）/ `libmilanime_phono.so`（仓库内 C 桥）/ `libc++_shared.so`（Apache-2.0 WITH LLVM-exception），其它 ABI 与缺失资产自动回退现有引擎；完整许可文本见 `THIRD_PARTY_NOTICES/phono-core/` 与 `assets/licenses/PhonoP2C-CC-BY-NC-4.0.txt`
+- **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64-v8a / armeabi-v7a / x86_64 库）；测试期仅 JUnit 4.13.2 与 Robolectric 4.18.1（不进入 APK）；Rust 仅 `jni 0.22.5`（全部导出使用 `EnvUnowned + with_env + ErrorPolicy`）、vendored `msime-engine 0.2.0`（`Cargo.toml` 声明 SPDX：MPL-2.0 AND BSD-3-Clause AND BSD-2-Clause AND CC-BY-3.0 AND Unicode-3.0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND MIT AND WTFPL；`metasequoiaime/msime` 主仓 `crates/engine` 基线 `d10a01bc` + 本地定制，离线路径依赖）、`rusqlite 0.43.0`（bundled SQLite 3.54.1，`THREADSAFE=1`）；`Cargo.lock` 共 115 个传递 crate，完整清单见 `THIRD_PARTY_NOTICES/rust-cargo-lock-sbom.json`（由 `tools/generate_rust_sbom.py` 生成）；无 Compose、无 Vitro、无 ONNX Runtime、无网络库；**v0.9.284 起 arm64-v8a 额外打包** PhonoP2C 模型 `assets/phono`（beta01-rvq96-r3，CC BY-NC 4.0，仅限非商业使用）与 `libphono_core.so`（Apache-2.0）/ `libmilanime_phono.so`（仓库内 C 桥）/ `libc++_shared.so`（Apache-2.0 WITH LLVM-exception），其它 ABI 与缺失资产自动回退现有引擎；完整许可文本见 `THIRD_PARTY_NOTICES/phono-core/` 与 `assets/licenses/PhonoP2C-CC-BY-NC-4.0.txt`
 
 ## 已实现能力
 
@@ -96,12 +96,13 @@ milanime/  （应用名：米兰键盘；英文标识 milanime；包名 com.mila
 │   ├── vendor/msime-engine/           # 水杉主仓 crates/engine 基线 d10a01bc + 本地定制（MPL-2.0，QJ/NWX1/log 权重，可选英文库）
 │   └── examples/                      # host_bench / host_eval / host_smoke / frame_timeline_bench 等
 ├── scripts/
-│   ├── fetch-repo-assets.sh           # 克隆后恢复 Release 中的词典/模型/预编译 .so/词库源数据（SHA-256 校验）
+│   ├── fetch-repo-assets.sh           # 克隆后恢复 Release 中的词典/模型/预编译 .so/词库源数据（SHA-256 校验，只补齐缺失文件不覆盖已有文件）
+│   ├── required-repo-assets.txt       # Gradle ensureRepoAssets 与 bootstrap-assets.sh 共用的必需资产单一清单
 │   ├── build-rust.sh / bench-host.sh / check-privacy.sh / verify-all.sh
 │   ├── perf-baseline.sh / perf-regression.sh / run-selftest.sh / selftest/RankerSelfTest.java
 │   └── run-eval.sh / run-correction-eval.sh / rebuild-lexicon.sh / verify-rust-lib.sh
 ├── tools/                             # 词库构建与回归工具（build_clean_lexicon.py / build_rime_frost_base.py / generate_dict_manifest.py / lexicon/ Qwen v8~v12 统一管线与门禁）+ train_pinyin_seq2seq.py
-├── docs/                              # AUDIT_v0.9.218/219.md、LEXICON_DIFF/REGRESSION_*.md、历史归档 ARCHIVE
+├── docs/                              # AUDIT_v*.md、LEXICON_DIFF/REGRESSION_*.md、历史归档 ARCHIVE
 ├── README.md / BENCHMARK.md / PERF_BASELINE.md / OPTIMIZATION_LOG.md / OFFLINE_ARCHITECTURE_AUDIT.md / MEMORY_BACKGROUND_AUDIT.md
 └── perf/                              # 主机性能基线夹具
 ```
@@ -155,6 +156,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.287 | 审计收尾（静态审计后的工作流/引擎治理）：Rust 会话 `enabled_schemes` 收窄为仅 `Quanpin`，不再构造双拼/五笔/日文 provider（避免重复打开主词库与 n-gram 预热），新增 `product_enabled_schemes_only_allows_quanpin` 单测；`verify-all.sh` 缺少 release classes 时由 `[SKIP]` 改为 FAIL，并加入源码级 `check-privacy.sh` 门禁；新增 `scripts/required-repo-assets.txt` 作为 Gradle `ensureRepoAssets` 与 `bootstrap-assets.sh` 共用清单（覆盖全部词典/Phono/Rust/工具数据）；仓库资产包刷新为 `milanime-repo-assets-v0.9.287.tar.gz`，`fetch-repo-assets.sh` 默认只补齐缺失文件不覆盖已有文件；CI workflow 的 `concurrency`、`paths-ignore`、显式 NDK 与 Cargo/NDK 缓存等改进因当前 GitHub 凭据缺少 `workflow` scope 未随本版本推送，保留在本地分支 `pending/ci-workflow-v0.9.287`；退役已失修的孤立 `check_clean_guard.py` 与旧基线，清理历史 llama.cpp 许可残留；修正 README/BENCHMARK/MEMORY/OPTIMIZATION 文档冲突；无新增权限/依赖，词库不变（`DICT_VERSION` 2.4.39）；见 `docs/AUDIT_v0.9.287.md` |
 | v0.9.286 | 黑盒静默失败审计：修复 `NativeInputView` / `SafeInputView` 首次测量过渡态误报「键盘高度测量异常：键盘被量为 0 高」并永久顶高面板的问题，改为 `KeyboardHeightDiagnosticPolicy` 连续 150ms 探针确认稳定零高后才显示、恢复健康后自动隐藏；补上 arm64 PhonoP2C 初始化/推理失败日志、原生 Backdrop 挂载失败日志、键盘基础层/玻璃层位图分配失败日志（均只记首次原因，避免刷屏）；新增 `KeyboardHeightDiagnosticPolicyTest`、`SilentFailureAuditV09286Test`；无新增权限/依赖/资产，词库不变（`DICT_VERSION` 2.4.39） |
 | v0.9.285 | 黑盒实测修复液态玻璃静默退化：`LiquidGlassShader` 的 `tint` 声明为普通 `half4`，此前误用 `setColorUniform` 在 Android 13+ 抛 `IllegalArgumentException: attempting to set a color uniform using the non-color specific APIs: tint`，预热与建链都被 catch 后回退纯模糊，AGSL 液态透镜自 v0.9.277 起实际从未生效；改为 `setFloatUniform` 写 4 个浮点分量（`TINT_R/G/B/A`），模拟器 API 34 实测预热/建链无警告、液态透镜生效；新增 `LiquidGlassTintUniformV09285Test` 静态回归；无新增权限/依赖/资产，词库不变（`DICT_VERSION` 2.4.39） |
 | v0.9.284 | 接入 P2 备选架构 PhonoP2C + phono-core（arm64-v8a 可选、默认开启、可关闭）：新增 `PhonoBridge`（JNI 懒加载 + 仅首次初始化）、`PhonoInstaller`（assets/phono 首次解包到 filesDir/phono/beta01-rvq96-r3）、`PhonoAssistController`（180ms 防抖、单线程队列、LRU 16 缓存、代次/输入会话/预编辑校验）、`PhonoCandidateMerger`（最多 3 条本地专属候选，插在引擎前 8 候选之后，不改变引擎 Top1/Top5/Top8）；仅在 3–32 个合法音节的干净全拼启用，笔误/简拼走原 Rust/TFLite 纠错；新增 `scripts/build-phono.sh`、`PhonoCandidateMergerTest` 单测、verify-all Phono JNI/许可门禁；arm64 打包 `libphono_core.so` + `libmilanime_phono.so` + `libc++_shared.so`，模型权重 CC BY-NC 4.0（非商业）与 Apache-2.0 许可文本随包披露；仓库资产包刷新为 `milanime-repo-assets-v0.9.284.tar.gz`（含 Phono 模型与库），`.apk-size-limit-mb` 80→132；真实 Linux JNI+模型验证 4–11ms/次，zh_eval 纯模型 top1 35/62（低于当前引擎基线 42/62），因此仅作增量候选不抢占首位；见 `docs/AUDIT_v0.9.284.md` |
@@ -236,5 +238,5 @@ bash scripts/verify-all.sh
 - 偏好直接保存在本机 SharedPreferences；学习数据可在设置页一键重置（清空学习目录与本地词对缓存）。
 - 候选栏固定高度、字号全行统一 19sp、行间距固定 19dp、不压缩字形；展开候选最多 40 个、首行复用折叠行位置、下方按实际宽度排布且下方可滚动。
 - 无震动、无按键音、无系统彩色 emoji；不做繁体转换。
-- 仅 26 键全拼（无九键、无滑行、无语音）；`msime-english.db` 已移除，英文模式仅直输。
+- 字母页仅 26 键全拼（无九键拼音、无滑行、无语音；另有纯数字九宫格页与符号页）；`msime-english.db` 已移除，英文模式仅直输。
 - 已知限制：真机 TalkBack 完整走查与 Android 17 QPR2 展开候选视觉验收仍待真机完成；首次词典解压期间的按键会排队回放（最多 64 个）。

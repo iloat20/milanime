@@ -28,9 +28,13 @@ def main() -> int:
         ":llm 进程/模型恢复",
         "ONNX Runtime 会话创建放到 initWorker",
         "24 个 `Java_com_milanime_NativeBridge_*` 导出",
+        "无九键、无滑行",
+        "无九键路径",
+        "测试期仅 JUnit 4.13.2（",
     ]
     scan_files = [
-        "README.md", "BENCHMARK.md", "PERF_BASELINE.md", "OFFLINE_ARCHITECTURE_AUDIT.md",
+        "README.md", "BENCHMARK.md", "PERF_BASELINE.md", "MEMORY_BACKGROUND_AUDIT.md",
+        "OPTIMIZATION_LOG.md", "OFFLINE_ARCHITECTURE_AUDIT.md",
         "docs/DEVICE_MATRIX.md", "docs/ENGINE_VENDOR_PROVENANCE.md",
         "app/src/main/java/com/milanime/ImeService.kt",
     ]
@@ -39,6 +43,10 @@ def main() -> int:
         for phrase in stale_phrases:
             if phrase in text:
                 errors.append(f"{rel} 仍含过期表述: {phrase}")
+    benchmark = (ROOT / "BENCHMARK.md").read_text(encoding="utf-8")
+    m_dict = re.search(r"词典版本\s*([0-9][0-9.]*)", benchmark)
+    if not m_dict or m_dict.group(1) != dict_ver:
+        errors.append(f"BENCHMARK.md 词典版本未同步 DICT_VERSION={dict_ver}")
     strings = (ROOT / "app/src/main/res/values/strings.xml").read_text(encoding="utf-8")
     if "Qwen 搭配模型（MIT）" not in strings or "万象错音提示（CC BY 4.0）" not in strings:
         errors.append("strings.xml about_license 许可口径未更新")

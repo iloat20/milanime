@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# v0.9.284：新增 PhonoP2C 模型（assets/phono，48 MB）与 arm64 原生库（libphono_core/libmilanime_phono/libc++_shared）；
-# 词库/预编译 Rust .so 等原 v0.9.280 资产保持同包分发，资产包上传在 v0.9.283 Release。
-# 默认从 GitHub Release 资产下载并校验 SHA-256 后解压到仓库根目录；离线可用
-#   MILANIME_REPO_ASSETS_ARCHIVE=/path/to/milanime-repo-assets-v0.9.284.tar.gz ./scripts/fetch-repo-assets.sh
+# v0.9.287：仓库资产包刷新到当前 Release（词典/模型/词库源数据/PhonoP2C 模型/三 ABI 预编译 .so）。
+# 默认从 GitHub Release 资产下载并校验 SHA-256，再**只补齐缺失文件**解压到仓库根目录，避免旧资产包覆盖
+# 仓库中已更新的源码/数据；确需强制覆盖时传 MILANIME_REPO_ASSETS_FORCE=1。离线可用：
+#   MILANIME_REPO_ASSETS_ARCHIVE=/path/to/milanime-repo-assets-v0.9.287.tar.gz ./scripts/fetch-repo-assets.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ASSET="milanime-repo-assets-v0.9.284.tar.gz"
-URL="${MILANIME_REPO_ASSETS_URL:-https://github.com/iloat20/milanime/releases/download/v0.9.283/${ASSET}}"
-EXPECTED="127f921f0036614d7eb785b8e1cb2bbbafa959adea333ac4f2263fa8099184d0"
+ASSET="milanime-repo-assets-v0.9.287.tar.gz"
+URL="${MILANIME_REPO_ASSETS_URL:-https://github.com/iloat20/milanime/releases/download/v0.9.287/${ASSET}}"
+EXPECTED="2c6985c654f471866249d569caf540cbbe5411d8f3a97fa4e516e442251bccd1"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -36,7 +36,30 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
   echo "资产包 SHA-256 不匹配: 期望 $EXPECTED 实际 $ACTUAL" >&2
   exit 1
 fi
-tar -xzf "$ARCHIVE" -C "$ROOT"
+
+STAGE="$TMP/extract"
+mkdir -p "$STAGE"
+tar -xzf "$ARCHIVE" -C "$STAGE"
+if [ "${MILANIME_REPO_ASSETS_FORCE:-0}" = "1" ]; then
+  echo "强制覆盖模式：将资产包内容覆盖到仓库根目录..."
+  cp -a "$STAGE/." "$ROOT/"
+else
+  restored=0
+  skipped=0
+  while IFS= read -r -d '' f; do
+    rel="${f#./}"
+    dest="$ROOT/$rel"
+    if [ -e "$dest" ]; then
+      skipped=$((skipped + 1))
+      continue
+    fi
+    mkdir -p "$(dirname "$dest")"
+    cp -p "$STAGE/$rel" "$dest"
+    restored=$((restored + 1))
+  done < <(cd "$STAGE" && find . -type f -print0)
+  echo "已补齐缺失资产 $restored 个，保留仓库已有文件 $skipped 个（不覆盖）"
+fi
+
 # 还原可执行权限（部分解压工具不保留）
 for so in "$ROOT"/app/src/main/jniLibs/*/libmilanime.so; do
   [ -f "$so" ] && chmod 755 "$so" || true

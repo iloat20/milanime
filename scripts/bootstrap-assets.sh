@@ -7,13 +7,27 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-# 1) 词典 / 模型 / Rust 词库源数据 / PhonoP2C 模型与 arm64 原生库（从 Release 资产包恢复并校验 SHA-256）
-if [ ! -f app/src/main/assets/dict/msime-pinyin.qj ] || \
-   [ ! -f app/src/main/assets/dict/msime-bigram.bin ] || \
-   [ ! -f app/src/main/assets/phono/manifest.json ] || \
-   [ ! -f app/src/main/jniLibs/arm64-v8a/libphono_core.so ] || \
-   [ ! -f app/src/main/jniLibs/arm64-v8a/libmilanime_phono.so ] || \
-   [ ! -f app/src/main/jniLibs/arm64-v8a/libc++_shared.so ]; then
+# 0) 单一资产清单：与 Gradle ensureRepoAssets 共用 scripts/required-repo-assets.txt（v0.9.287）
+REQUIRED="$ROOT/scripts/required-repo-assets.txt"
+if [ ! -f "$REQUIRED" ]; then
+  echo "错误：缺少资产清单 $REQUIRED" >&2
+  exit 1
+fi
+
+# 1) 词典 / 模型 / 词库源数据 / PhonoP2C 模型与 arm64 原生库（从 Release 资产包恢复并校验 SHA-256）
+# Rust 引擎 libmilanime.so 与指纹可由源码现场重建，缺失时不强制下载整个资产包。
+need_fetch=0
+while IFS= read -r rel; do
+  case "$rel" in ''|'#'*) continue ;; esac
+  case "$rel" in
+    app/src/main/jniLibs/*/libmilanime.so|app/src/main/jniLibs/*/libmilanime.so.rust-stamp) continue ;;
+  esac
+  if [ ! -f "$ROOT/$rel" ]; then
+    need_fetch=1
+    break
+  fi
+done < "$REQUIRED"
+if [ "$need_fetch" = 1 ]; then
   echo "恢复仓库大资产（词典/模型/词库源数据/PhonoP2C）..."
   bash "$ROOT/scripts/fetch-repo-assets.sh"
 fi
@@ -30,7 +44,7 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     need_rust=1
   fi
 done
-# 资产包里的预编译 .so 来自 v0.9.266，Rust 源码更新后指纹会失配，同样需要现场重编。
+# 资产包里的预编译 .so 可能来自旧版本，Rust 源码更新后指纹会失配，同样需要现场重编或确认指纹一致。
 if [ "$need_rust" = 0 ] && ! bash "$ROOT/scripts/verify-rust-lib.sh" >/dev/null 2>&1; then
   need_rust=1
 fi

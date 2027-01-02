@@ -23,10 +23,16 @@ use crate::rerank::Reranker;
 use crate::context_charlm::CharLm as ContextCharLm;
 use msime_engine::{
     CandidateSource, Command, DictionaryAccess, FrequencyAdjustmentMode, NgramTable,
-    FrequencyAdjustmentOptions, FuzzyPinyinOptions, RuntimePaths, Session,
+    FrequencyAdjustmentOptions, FuzzyPinyinOptions, RuntimePaths, SchemeSet, SchemeType, Session,
     SessionOptions, fuzzy_rule, prepare_runtime_paths_without_english,
     request_autocorrect_mask_with_missing_extra, reset_learned_data_without_english,
 };
+
+/// v0.9.287：产品只提供 26 键全拼与九宫格数字页，不提供双拼/五笔/日文/粤语等多方案入口。
+/// 收窄 `enabled_schemes` 后引擎只为全拼构造 provider，避免双拼/五笔重复打开主词库并预热 n-gram。
+fn product_enabled_schemes() -> SchemeSet {
+    SchemeSet::of(&[SchemeType::Quanpin])
+}
 
 /// 从随包 `msime-pinyin.qj` 的 META 段读取版本号（由 tools/lexicon/DICT_VERSION 驱动构建），
 /// 再派生 msime 的“代次 id”（只允许 [0-9A-Za-z_-]，长度 1..=128）。
@@ -821,6 +827,8 @@ pub fn init(dict_dir: &str) -> bool {
     // 不参与任何候选排序或学习语义。
     let diag = |name: &str| std::env::var(name).map(|v| v == "1").unwrap_or(false);
     let mut options = SessionOptions::new(paths.clone());
+    // 只启用全拼，避免未使用的双拼/五笔/日文 provider 在启动时构造与预热。
+    options.enabled_schemes = product_enabled_schemes();
     // 学习读取始终开启：排序/个人模型不随输入框类型变化。
     // 学习写入由运行期 set_learning_writes_enabled 单独静音（私有输入只吞写入，不重建会话、不改排序）。
     options.learning = true;
@@ -4083,6 +4091,17 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn product_enabled_schemes_only_allows_quanpin() {
+        let enabled = super::product_enabled_schemes();
+        assert!(enabled.contains(SchemeType::Quanpin));
+        assert!(!enabled.contains(SchemeType::Shuangpin));
+        assert!(!enabled.contains(SchemeType::Wubi));
+        assert!(!enabled.contains(SchemeType::JapaneseRomaji));
+        assert!(!enabled.contains(SchemeType::Cantonese));
+        assert!(enabled.reads_main_dictionary());
+    }
+
     #[test]
     fn prediction_neural_combiner_respects_margin_and_keeps_sources_aligned() {
         let mut snap = UiSnapshot::default();
