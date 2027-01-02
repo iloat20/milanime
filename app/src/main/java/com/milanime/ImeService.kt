@@ -104,6 +104,7 @@ class ImeService : InputMethodService() {
     @Volatile private var cachedCornerQuotes = false
     @Volatile private var cachedSpaceConvert = false
     @Volatile private var cachedDoubleSpace = false
+    @Volatile private var cachedPhono = true
 
     /** 当前输入框期望的动作（发送/搜索/完成…）与发送键禁用态：状态归 ImeActionController */
 
@@ -349,6 +350,7 @@ class ImeService : InputMethodService() {
             override fun invalidateEngineSnapshots() { this@ImeService.invalidateEngineSnapshots() }
             override fun resetCorrectionLocal() { correctionController.resetLocal() }
             override fun clearCorrectionCache() { correctionController.clearCache() }
+            override fun destroyPhonoAssist() { phonoController.destroy() }
             override fun unregisterClipboardListener() { this@ImeService.unregisterClipboardListener() }
             override fun closeClipboard() { this@ImeService.closeClipboard() }
             override fun clipboardOpen(): Boolean = clipboardController.isOpen
@@ -438,6 +440,24 @@ class ImeService : InputMethodService() {
         })
     }
 
+    /** PhonoP2C 备选整句候选（arm64 实验路径，纯增量，失败静默降级）：实现见 PhonoAssistController */
+    private val phonoController: PhonoAssistController by lazy {
+        PhonoAssistController(this, object : PhonoAssistController.Host {
+            override val destroyed: Boolean get() = this@ImeService.destroyed
+            override val chineseMode: Boolean get() = this@ImeService.chineseMode
+            override val privateInput: Boolean get() = this@ImeService.privateInput
+            override val inputSessionToken: Long get() = this@ImeService.inputSessionToken
+            override fun phonoEnabled(): Boolean = this@ImeService.cachedPhono && !this@ImeService.privateInput
+            override fun currentPreeditText(): String = this@ImeService.currentPreedit
+            override fun historyContext(): String = contextHistory.toString()
+            override fun mainPost(block: () -> Unit) { mainHandler.post(block) }
+            override fun mainPostTask(task: Runnable, delayMs: Long) { mainHandler.postDelayed(task, delayMs) }
+            override fun removeMainCallbacks(runnable: Runnable) { mainHandler.removeCallbacks(runnable) }
+            override fun refreshCandidateBar() { this@ImeService.refreshCandidateBar() }
+            override fun logWarn(msg: String, t: Throwable) { Log.w(TAG, msg, t) }
+        })
+    }
+
     /** 候选展示子系统（快照解码/展示代次/长句轮询/联想回填/组字态）：实现见 ImePresentationController */
     private val presentationController: ImePresentationController by lazy {
         ImePresentationController(object : ImePresentationController.Host {
@@ -459,6 +479,12 @@ class ImeService : InputMethodService() {
             override fun correctionPreeditHash(): Int = correctionController.preedit.hashCode()
             override fun correctionWordsHash(): Int = correctionController.words.hashCode()
             override fun correctionWordsFor(preedit: String) { correctionController.wordsFor(preedit) }
+            override fun phonoEnabled(): Boolean = this@ImeService.cachedPhono && !this@ImeService.privateInput
+            override fun phonoWordsFor(preedit: String, context: String): List<String> =
+                phonoController.wordsFor(preedit, context)
+            override fun phonoWordsHashFor(preedit: String, context: String): Int =
+                phonoController.versionFor(preedit, context)
+            override fun historyContext(): String = contextHistory.toString()
             override fun typedHistoryAllowed(): Boolean = this@ImeService.typedHistoryAllowed()
             override fun typedHistoryLookup(preedit: String): String? = typedHistoryStore.lookup(preedit)
             override fun idleAssistActive(): Boolean = idleAssistController.isActive
@@ -824,6 +850,7 @@ class ImeService : InputMethodService() {
         cachedCornerQuotes = Prefs.cornerQuotesEnabled(this)
         cachedSpaceConvert = Prefs.spaceConvertEnabled(this)
         cachedDoubleSpace = Prefs.doubleSpacePeriodEnabled(this)
+        cachedPhono = Prefs.phonoAssistEnabled(this)
     }
 
     /** 当前是否允许学习：非敏感输入框 + 设置页未关闭「自动学习」 */

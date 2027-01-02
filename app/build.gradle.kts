@@ -49,8 +49,8 @@ android {
         applicationId = "com.milanime"
         minSdk = 26
         targetSdk = 37
-        versionCode = 324
-        versionName = "0.9.283"
+        versionCode = 325
+        versionName = "0.9.284"
 
         // v0.9.255 起多 ABI：arm64-v8a（真机主目标）/ armeabi-v7a（32 位旧设备）/ x86_64（模拟器）
         // 原生库以预编译 .so 随 jniLibs 打包（v0.9.134 起小 LLM 已移除，仅保留 libmilanime.so）；
@@ -134,9 +134,13 @@ val ensureRepoAssets = tasks.register<Exec>("ensureRepoAssets") {
     workingDir = rootProject.projectDir
     val required = listOf(
         "src/main/assets/dict/msime-pinyin.qj",
+        "src/main/assets/phono/manifest.json",
         "src/main/jniLibs/arm64-v8a/libmilanime.so",
         "src/main/jniLibs/armeabi-v7a/libmilanime.so",
         "src/main/jniLibs/x86_64/libmilanime.so",
+        "src/main/jniLibs/arm64-v8a/libphono_core.so",
+        "src/main/jniLibs/arm64-v8a/libmilanime_phono.so",
+        "src/main/jniLibs/arm64-v8a/libc++_shared.so",
     )
     onlyIf { required.any { !file(it).exists() } }
     commandLine("bash", "scripts/bootstrap-assets.sh")

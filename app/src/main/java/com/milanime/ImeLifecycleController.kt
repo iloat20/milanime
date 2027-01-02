@@ -52,6 +52,7 @@ internal class ImeLifecycleController(
         fun invalidateEngineSnapshots()
         fun resetCorrectionLocal()
         fun clearCorrectionCache()
+        fun destroyPhonoAssist()
         fun unregisterClipboardListener()
         fun closeClipboard()
         fun clipboardOpen(): Boolean
@@ -234,6 +235,7 @@ internal class ImeLifecycleController(
         host.resetClipboardPanel()
         host.inputView = null
         host.clearPresentation()
+        host.destroyPhonoAssist()
         host.clearMainCallbacks()
         host.correctionWorker.shutdownNow()
         host.clearCorrectionCache()

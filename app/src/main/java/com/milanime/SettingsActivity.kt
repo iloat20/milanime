@@ -548,6 +548,18 @@ class SettingsActivity : Activity() {
             topMargin = dp(6)
         })
         root.addView(hintText("本地 mmap int8 权重对候选尾部重排，完全离线，默认开启；关闭或权重缺失时自动使用 n-gram 排序。切换在返回键盘后生效。"))
+        val phonoSw = Switch(this).apply {
+            text = "PhonoP2C 整句候选（实验，仅 arm64）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isChecked = Prefs.phonoAssistEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setPhonoAssistEnabled(this@SettingsActivity, checked)
+            }
+        }
+        root.addView(phonoSw, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+        root.addView(hintText("端到端中文上文+连续拼音整句架构，作为附加候选排在现有引擎候选前；仅 arm64-v8a 实际加载，首次使用会解包约 48 MB 模型，其他架构/缺失资产自动回退。模型权重为 CC BY-NC 4.0（仅限非商业使用），关闭后只用现有 Rust/TFLite 管线；切换在返回键盘后生效。"))
         val sizeText = statusText("学习数据占用：统计中…")
         root.addView(sizeText)
         refreshLearningSize(sizeText)

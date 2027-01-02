@@ -28,6 +28,10 @@ class ImePresentationController(
         fun correctionPreeditHash(): Int
         fun correctionWordsHash(): Int
         fun correctionWordsFor(preedit: String)
+        fun phonoEnabled(): Boolean
+        fun phonoWordsFor(preedit: String, context: String): List<String>
+        fun phonoWordsHashFor(preedit: String, context: String): Int
+        fun historyContext(): String
         fun typedHistoryAllowed(): Boolean
         fun typedHistoryLookup(preedit: String): String?
         fun idleAssistActive(): Boolean
@@ -279,12 +283,17 @@ class ImePresentationController(
         val composing = s[offset] == "1"
         if (!composing) host.clearCorrectionState()
         val preeditForDigest = s[offset + 1]
+        val phonoContext = if (composing && host.phonoEnabled()) host.historyContext() else ""
+        val phonoWords = if (composing && host.phonoEnabled()) {
+            host.phonoWordsFor(preeditForDigest, phonoContext)
+        } else emptyList()
         if (host.chineseMode) {
             var extra = if (host.predictionAllowed()) 1L else 0L
             extra = 31 * extra + (if (host.privateInput) 1 else 0)
             extra = 31 * extra + host.lastCommittedToken.hashCode()
             extra = 31 * extra + host.correctionPreeditHash()
             extra = 31 * extra + host.correctionWordsHash()
+            extra = 31 * extra + if (composing && host.phonoEnabled()) host.phonoWordsHashFor(preeditForDigest, phonoContext) else 0
             if (host.typedHistoryAllowed()) extra = 31 * extra + (host.typedHistoryLookup(preeditForDigest)?.hashCode() ?: 0)
             val digest = SnapshotDigest.of(s, offset, extra)
             if (lastAppliedSnapshotDigestValid && digest == lastAppliedSnapshotDigest) return
@@ -334,7 +343,12 @@ class ImePresentationController(
             // 触发异步纠错探测（结果经 setCorrectionWords 同步给 Rust，由 Rust 合并进快照）；
             // 纠错/记忆提升已由 Rust 完成，Kotlin 不再合并或重排，Rust 合成的候选用显示下标直接交给 selectSnapshot。
             host.correctionWordsFor(preedit)
-            presentComposingCandidates(preedit, list, baseMap, null, hint)
+            val phonoMerged = if (phonoWords.isNotEmpty()) PhonoCandidateMerger.merge(list, phonoWords) else null
+            if (phonoMerged != null) {
+                presentComposingCandidates(preedit, phonoMerged.words, phonoMerged.map, phonoMerged.local, hint)
+            } else {
+                presentComposingCandidates(preedit, list, baseMap, null, hint)
+            }
         } else {
             clearPresentation()
             displayMap = baseMap

@@ -52,3 +52,9 @@ tools/lexicon/idioms_benchmark.tsv
 tools/lexicon/project_category_reference_v2.tsv
 tools/lexicon/sogou_supplement_v2.tsv
 tools/lexicon/sogou_supplement_v3.tsv
+
+# PhonoP2C 大模型资产与预编译 arm64 原生库（随 Release repo-assets 分发，不入库）
+app/src/main/assets/phono/
+app/src/main/jniLibs/*/libphono_core.so
+app/src/main/jniLibs/*/libmilanime_phono.so
+app/src/main/jniLibs/*/libc++_shared.so

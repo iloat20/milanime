@@ -35,6 +35,7 @@ object Prefs {
     private const val KEY_DOUBLE_SPACE_PERIOD = "double_space_period_enabled"
     private const val KEY_PAIRED_PUNCTUATION = "paired_punctuation_enabled"
     private const val KEY_NEURAL_RERANK = "neural_rerank_enabled"
+    private const val KEY_PHONO = "phono_assist_enabled"
     private const val KEY_EMAIL_SUFFIX = "email_suffix_enabled"
     private const val KEY_ARITHMETIC_RESULT = "arithmetic_result_enabled"
     private const val KEY_QUICK_DELETE = "backspace_quick_delete_enabled"
@@ -155,6 +156,14 @@ object Prefs {
 
     fun setNeuralRerankEnabled(ctx: Context, v: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_NEURAL_RERANK, v).apply()
+    }
+
+    /** 是否启用 PhonoP2C 备选整句候选（实验，仅 arm64-v8a；默认开启，缺失资产/加载失败时静默回退） */
+    fun phonoAssistEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_PHONO, true)
+
+    fun setPhonoAssistEnabled(ctx: Context, v: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_PHONO, v).apply()
     }
 
     /**

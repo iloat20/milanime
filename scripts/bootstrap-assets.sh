@@ -7,10 +7,20 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-# 1) 词典 / 模型 / Rust 词库源数据（从 v0.9.266 Release 资产包恢复并校验 SHA-256）
-if [ ! -f app/src/main/assets/dict/msime-pinyin.qj ] || [ ! -f app/src/main/assets/dict/msime-bigram.bin ]; then
-  echo "恢复仓库大资产（词典/模型/词库源数据）..."
+# 1) 词典 / 模型 / Rust 词库源数据 / PhonoP2C 模型与 arm64 原生库（从 Release 资产包恢复并校验 SHA-256）
+if [ ! -f app/src/main/assets/dict/msime-pinyin.qj ] || \
+   [ ! -f app/src/main/assets/dict/msime-bigram.bin ] || \
+   [ ! -f app/src/main/assets/phono/manifest.json ] || \
+   [ ! -f app/src/main/jniLibs/arm64-v8a/libphono_core.so ] || \
+   [ ! -f app/src/main/jniLibs/arm64-v8a/libmilanime_phono.so ] || \
+   [ ! -f app/src/main/jniLibs/arm64-v8a/libc++_shared.so ]; then
+  echo "恢复仓库大资产（词典/模型/词库源数据/PhonoP2C）..."
   bash "$ROOT/scripts/fetch-repo-assets.sh"
+fi
+
+# 1.5) Phono JNI 包装库若缺失（如资产包只有 phono-core SDK 库），用 NDK 现场编译
+if [ -f app/src/main/jniLibs/arm64-v8a/libphono_core.so ] && [ ! -f app/src/main/jniLibs/arm64-v8a/libmilanime_phono.so ]; then
+  bash "$ROOT/scripts/build-phono.sh"
 fi
 
 # 2) Rust 原生库：缺失时现场交叉编译三个 ABI，并写入与当前源码一致的 rust-stamp

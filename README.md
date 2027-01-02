@@ -2,12 +2,12 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.283` / `versionCode 324`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.284` / `versionCode 325`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
 - **零业务权限**：不声明麦克风/`RECORD_AUDIO`、INTERNET、网络状态、存储、震动等任何业务权限（仅保留输入法服务必需的 `BIND_INPUT_METHOD` 保护）；`allowBackup=false`、`usesCleartextTraffic=false`
-- **完全离线**：中文词库、bigram/trigram 整句模型、11.4 MiB octagram `.gram` 搭配模型（v0.9.186 起，只读 mmap 静态查表）、4.5 MiB 本地整句重排模型（默认开启，v0.9.97 起后台异步评分 + 结果缓存，按键线程不等待长推理；v0.9.282 起同一模型在空闲刷新时按最近 64 字上文重排上屏后下一词联想，静态+神经混合分只在置信领先时改首选）、36.9 KB int8 神经重排（默认开启，可手动关闭）、双桶纠错门控（精确桶/容错桶分离、短串两处编辑与强精确词库命中加严）、纯 Kotlin 端侧拼音校对、下一词联想、自学习与已上屏记忆全部在本机运行；无账号、无遥测、无广告 SDK
+- **完全离线**：中文词库、bigram/trigram 整句模型、11.4 MiB octagram `.gram` 搭配模型（v0.9.186 起，只读 mmap 静态查表）、4.5 MiB 本地整句重排模型（默认开启，v0.9.97 起后台异步评分 + 结果缓存，按键线程不等待长推理；v0.9.282 起同一模型在空闲刷新时按最近 64 字上文重排上屏后下一词联想，静态+神经混合分只在置信领先时改首选）、36.9 KB int8 神经重排（默认开启，可手动关闭）、双桶纠错门控（精确桶/容错桶分离、短串两处编辑与强精确词库命中加严）、纯 Kotlin 端侧拼音校对、v0.9.284 起可选 PhonoP2C 端侧整句候选（arm64-v8a，模型 CC BY-NC 4.0，默认开启可关闭）、下一词联想、自学习与已上屏记忆全部在本机运行；无账号、无遥测、无广告 SDK
 - **无障碍与跟手性**：按键抬手容错、多指独立跟踪、点按/长按连删/空格滑动移光标/字母上滑键顶符号/逗号长按常用标点浮层均原生自绘手势实现（v0.9.84 起已移除滑行输入）；所有按键按下只出现 140ms 短涟漪动画，不叠灰色按压底色（可关、跟随系统动画缩放）；候选栏与键盘均提供 TalkBack 虚拟节点与手势描述
 - **原生 Backdrop 液态玻璃**：编译目标升级到 Android 17 QPR2（SDK 37.2），候选栏展开网格使用 `View.setBackdropRenderEffect()` 实时模糊下方键帽并提升饱和度，叠加半透明磨砂底；旧系统自动回退实色底。键盘背后的其他 App 仍由跨窗口背景模糊（`setBackgroundBlurRadius`）处理
 - **键帽视觉（v0.9.281 参考截图对齐）**：深色主题按用户参考截图重做键帽——底板 `#161616`、字母/逗号/空格/拼英键 `#393939`、Shift/退格/123/动作键 `#242424`、`0.8dp` `#414141` 细描边；主文字 `#ECECEC`、键顶符号 `#868686`、禁用动作文字 `#5C5C5C`；键宽/键高 `104:140px @density3.25`（比例 1.346）、横向间隙 5.5dp、行距 10.8dp、左右边距 8.3dp、圆角 8dp；底行语言键与逗号键同宽（1.21 权重）、空格键中央改为参考图波形图标（仅装饰，点击仍输入空格），工具栏圆钮与字母键同色 `#393939`
@@ -16,7 +16,7 @@
 - **hintLocales 语言预切换与输入框强制英文**：进入新输入框时读取 `EditorInfo.hintLocales`（`zh-CN` → 中文全拼、`en-US` → 英文），展示对应键盘输入链路与词库；无提示时对邮箱/URI 输入类型及 `IME_FLAG_FORCE_ASCII` 兜底英文；v0.9.280 起密码/邮箱/URI 输入框强制英文直输（不走拼音组字与中文候选、忽略框内中英切换，离开后恢复用户原语言），邮箱/URI/密码框关闭句首自动大写；同一输入框内 `restarting=true` 不覆盖用户手动切换
 - **多 ABI**：`arm64-v8a`（真机主目标）/ `armeabi-v7a`（32 位旧设备）/ `x86_64`（模拟器），三份预编译 `libmilanime.so` 均带源码指纹校验；TensorFlow Lite 依赖包同步提供对应 ABI 库
 - **JNI 边界**：只传 `String` / `String[]` / `int` / `boolean`，不传复杂对象；错音提示随快照第 4 槽返回（`cuoyinHint` 导出已删除）；除 v0.9.234 起的轻量同步方案状态机 `schemeKey/schemeReset/schemeCursorMoved/schemeExternalCommit` 外主线程不直接调用 NativeBridge（这 4 个调用已带输入会话 token 校验并计入 schemeJni 耗时指标）
-- **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64-v8a / armeabi-v7a / x86_64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni 0.22.5`（全部导出使用 `EnvUnowned + with_env + ErrorPolicy`）、vendored `msime-engine 0.2.0`（`Cargo.toml` 声明 SPDX：MPL-2.0 AND BSD-3-Clause AND BSD-2-Clause AND CC-BY-3.0 AND Unicode-3.0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND MIT AND WTFPL；`metasequoiaime/msime` 主仓 `crates/engine` 基线 `d10a01bc` + 本地定制，离线路径依赖）、`rusqlite 0.43.0`（bundled SQLite 3.54.1，`THREADSAFE=1`）；`Cargo.lock` 共 115 个传递 crate，完整清单见 `THIRD_PARTY_NOTICES/rust-cargo-lock-sbom.json`（由 `tools/generate_rust_sbom.py` 生成）；无 Compose、无 Vitro、无 ONNX Runtime、无网络库
+- **依赖白名单**：TensorFlow Lite 2.17.0（仅端侧拼音纠错推理，随 APK 内置 arm64-v8a / armeabi-v7a / x86_64 库）；测试期仅 JUnit 4.13.2（不进入 APK）；Rust 仅 `jni 0.22.5`（全部导出使用 `EnvUnowned + with_env + ErrorPolicy`）、vendored `msime-engine 0.2.0`（`Cargo.toml` 声明 SPDX：MPL-2.0 AND BSD-3-Clause AND BSD-2-Clause AND CC-BY-3.0 AND Unicode-3.0 AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND MIT AND WTFPL；`metasequoiaime/msime` 主仓 `crates/engine` 基线 `d10a01bc` + 本地定制，离线路径依赖）、`rusqlite 0.43.0`（bundled SQLite 3.54.1，`THREADSAFE=1`）；`Cargo.lock` 共 115 个传递 crate，完整清单见 `THIRD_PARTY_NOTICES/rust-cargo-lock-sbom.json`（由 `tools/generate_rust_sbom.py` 生成）；无 Compose、无 Vitro、无 ONNX Runtime、无网络库；**v0.9.284 起 arm64-v8a 额外打包** PhonoP2C 模型 `assets/phono`（beta01-rvq96-r3，CC BY-NC 4.0，仅限非商业使用）与 `libphono_core.so`（Apache-2.0）/ `libmilanime_phono.so`（仓库内 C 桥）/ `libc++_shared.so`（Apache-2.0 WITH LLVM-exception），其它 ABI 与缺失资产自动回退现有引擎；完整许可文本见 `THIRD_PARTY_NOTICES/phono-core/` 与 `assets/licenses/PhonoP2C-CC-BY-NC-4.0.txt`
 
 ## 已实现能力
 
@@ -35,6 +35,7 @@
 | 候选栏 | 固定高度两行（上拼音/下候选），字号固定 19.0sp 不压缩；折叠态最多显示设置所选个数（默认 8，可选 4~8），按候选实际文字宽度 + 固定间距分配槽位，长词时自然减少本行可见数、可横滑查看后续候选；首选高亮块 + 展开网格（最多 40 个，首行沿用折叠态原位槽位，第 2 行起同列锚定首行、最多 8 列，首行固定、下方滚动，高度按行数自适应） |
 | 候选重排 | 生产候选卫生过滤、排序/来源配额、纠错合并与已上屏记忆提升全部由 Rust `candidate_ranker`/`engine` 管线执行：精确匹配置顶、末尾重复字母纠错（`zhong'guoo`/`shijiee` → 中国/世界）、本地搭配前置、重复去重；来源标签贯穿快照并在排序/配额层隔离；英文混输补全/英文尾词合成已移除（`wo'yao'meeting` 不再合成 `我要meeting`） |
 | 拼音纠错（Seq2Seq） | 内置 `models/pinyin_seq2seq.tflite`（271 KB，动态范围 int8，约 5.3M MACs）：Encoder 自注意力 + 每字符 3 槽位的交叉注意力 Decoder，对切不成合法全拼的含噪串（如 `zhonngguo` → `zhongguo`、`nihoa` → `nihao`）在拼音层做序列转录；v0.9.283 用完整基线词库重新训练为 26 键真实手误分布（邻键替换 30%、换位 22%、重复键 16%、漏键 14%、插键 8%，1–2 处编辑，不再混入模糊音/合法恒等冲突样本）；输出串作为提示交给 Rust `correction`/引擎与规则纠错变体合并后结合词频/上下文试算，模型不可用时静默降级；TFLite 推理放到按键之外的单线程后台预计算并缓存结果，按键路径只查内存，完成后回主线程刷新候选；不联网、不记录输入内容 |
+| PhonoP2C 备选整句候选（v0.9.284） | arm64-v8a 可选实验路径（默认开启，设置「联想与学习」可关闭）：内置 `assets/phono`（PhonoP2C beta01-rvq96-r3，44 MB zip / 解包 48 MB）与 `libphono_core.so` 0.2.0 + C JNI 桥 `libmilanime_phono.so`；仅在中文组字态、非敏感框、连续全拼可完整切分为 3–32 个合法音节且停键 180ms 后，在单线程有界队列推理「中文上文 + 连续拼音 → 整句汉字」；结果按「拼音+上文」LRU 缓存，最多 3 条作为本地专属候选（`displayMap=-1`）插在引擎前 8 个候选之后，不改变引擎 Top1/Top5/Top8 排序；含笔误/简拼/超长串直接跳过，交回 Rust/TFLite 纠错；非 arm64、资产缺失、初始化失败均静默回退。模型权重 CC BY-NC 4.0（仅限非商业使用），未随包分发 GPL-3.0 基础词典（仅模型推理）；不联网、不记录输入内容 |
 | 本地学习 | 仅保留自学习词库（已取消个人词库）：引擎词频、next-word prediction、`LocalPredictor` 本地词对（最多 600 对）；`TypedHistory` 记录同一拼音上次上屏的字/词，下次输入自动置顶（最多 300 组，600ms 防抖落盘）；密码 / `IME_FLAG_NO_PERSONALIZED_LEARNING` 输入框关闭学习、联想、上下文与校对 |
 | 英文 / 拼音核心 | **v0.9.97：英文专项优化已按用户要求移除，仅保留基础直输 / 拼音核心**。中文组字不再并入英文候选、不做英文前缀补全/纠错/上下文排序/英文校对/英文索引；`拼/英` 切换键保留时英文模式只做字母直接上屏与标点直输（候选栏为空、无纠错/自动替换）。v0.9.219 起引擎把英文库改为可选资源：`msime-english.db` 与 SCOWL 许可文本不再随包，`prepare_runtime_paths_without_english` / `replay_without_english` / `reset_learned_data_without_english` 覆盖初始化、回放与重置；升级安装会清理旧残留文件 |
 | 剪贴板历史 | 本地最多 100 条（单条上限 10,000 UTF-16 字 / 100,000 UTF-8 字节，v0.9.232 由 30 条提升），后台也持续采集（不依赖键盘可见；密码/验证码 `privateInput` 输入框不采集），去重、自动持久化、带时间与固定元数据；面板支持点选上屏 / 固定 / 删除 / 清空 / 空态隐私说明 / 搜索（内置 26 字母小键盘，不依赖系统软键盘） |
@@ -57,7 +58,9 @@ milanime/  （应用名：米兰键盘；英文标识 milanime；包名 com.mila
 │       ├── AndroidManifest.xml
 │       ├── assets/
 │       │   ├── dict/            # msime-pinyin.qj / msime-pinyin.db（最小 schema 壳）/ msime-bigram.bin / msime-trigram.bin / msime-nextword.bin / msime-contextlm.bin / msime-rerank.bin / sentence-model.safetensors / qwen14b-zh-hans.gram + dict_manifest.json + 许可证；全部文件按精确大小 + SHA-256 校验
-│       │   └── models/          # pinyin_seq2seq.tflite（离线拼音纠错）
+│       │   ├── models/          # pinyin_seq2seq.tflite（离线拼音纠错）
+│       │   ├── phono/           # v0.9.284 arm64 可选 PhonoP2C 模型（manifest.json + bins/ + vocabs/，首次使用解包到 filesDir/phono/；CC BY-NC 4.0）
+│       │   └── licenses/        # v0.9.284 PhonoP2C 许可文本（CC BY-NC 4.0 / notice）
 │       ├── java/com/milanime/
 │       │   ├── ImeService.kt          # 生命周期、按键状态机、异步引擎线程、快照应用、后台预热
 │       │   ├── ImeClipboardController.kt # v0.9.255 从 ImeService 拆出的剪贴板历史/面板/监听协调器
@@ -152,6 +155,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.284 | 接入 P2 备选架构 PhonoP2C + phono-core（arm64-v8a 可选、默认开启、可关闭）：新增 `PhonoBridge`（JNI 懒加载 + 仅首次初始化）、`PhonoInstaller`（assets/phono 首次解包到 filesDir/phono/beta01-rvq96-r3）、`PhonoAssistController`（180ms 防抖、单线程队列、LRU 16 缓存、代次/输入会话/预编辑校验）、`PhonoCandidateMerger`（最多 3 条本地专属候选，插在引擎前 8 候选之后，不改变引擎 Top1/Top5/Top8）；仅在 3–32 个合法音节的干净全拼启用，笔误/简拼走原 Rust/TFLite 纠错；新增 `scripts/build-phono.sh`、`PhonoCandidateMergerTest` 单测、verify-all Phono JNI/许可门禁；arm64 打包 `libphono_core.so` + `libmilanime_phono.so` + `libc++_shared.so`，模型权重 CC BY-NC 4.0（非商业）与 Apache-2.0 许可文本随包披露；仓库资产包刷新为 `milanime-repo-assets-v0.9.284.tar.gz`（含 Phono 模型与库），`.apk-size-limit-mb` 80→132；真实 Linux JNI+模型验证 4–11ms/次，zh_eval 纯模型 top1 35/62（低于当前引擎基线 42/62），因此仅作增量候选不抢占首位；见 `docs/AUDIT_v0.9.284.md` |
 | v0.9.283 | 离线拼音纠错小模型重训：`tools/train_pinyin_seq2seq.py` 修复运行时壳库无 `tbl_%` 数据时的静默空集问题（自动回退完整基线库 `base-rime-frost-bd804bd.db.gz`，并支持 `.db.gz` 直读）；合成噪声改为 26 键真实手误权重（邻键替换/换位/重复尾键/漏键/插键，1–2 处编辑、seed 固定、默认 6 epochs），移除与引擎 10 组模糊音冲突的模糊音/干净恒等样本；同一 2000 条留出合成手误集 exact-match 由 32.9% 提升到 39.3%，示例 `nihoa → nihao`、`pengyo → pengyou`、`haoo → haoo` 转录恢复正确；模型仍为 271,648 B 动态范围 int8，接口/端侧推理与缓存路径不变；纠错引擎评测保持 18/18 召回、Top1 16/18、79 条干净输入改坏 0/0.00%；无新增依赖/权限，词库不变（`DICT_VERSION` 2.4.39） |
 | v0.9.282 | 拼音联想与纠错双升级：① `CorrectionIndex` 暴露 `CorrectionBucket`（Exact/FaultTolerant）与 `top_cost`，宿主 `probe_corrections` 先独立查精确桶，容错桶需超过校准余量（非法输入 250、合法可恢复笔误 500）才允许翻盘，4 字母短串两处编辑无压倒收益时拒绝、强精确词库命中需多 150 分，既有 18/18 纠错召回与 79 条干净输入 0 误改保持不变；② 4.5 MiB 句模型接入上屏后神经下一词联想：空闲刷新时以最近 64 字上下文按候选总对数概率重排前 12 条，领先原首选 0.35 nat 才改序并同步来源，按键路径不推理、重复刷新稳定不闪烁；③ 整句重排升级为静态词频 + 神经分的单调混合组合器（λ 默认 0.7，可用 `MILANIME_SENTENCE_LAMBDA` 离线扫描），只在综合分明确领先时改首选；④ 修复异步联想 `poll_prediction` 就绪后旧快照不失效的问题；新增 `rust/tests/v09282_upgrades.rs` 与 2 项单元测试；无新增权限/依赖、词库不变（`DICT_VERSION` 2.4.39） |
 | v0.9.242 | 拼音/词库第六批：物理单键误触救援（`womeb` → 我们、`yigw` → 一个、`yinweu` → 因为、`dqnshi` → 但是、`supyi` → 所以、`uaishi` → 还是、`yinfi` → 因此、`nave` → 那个）：仅对非合法完整拼音生成 QWERTY 相邻键替换/相邻换位变体，查询完整音节切分整词并按高频权重前置；`zh_typo_physical_v1` 398/579/613 → 551/695/720（neighbor 179/195/196、transpose 169/190/193）；其余评测集与 2.4.36 词库全部持平；新增物理误触回归测试；无新增权限/依赖 |

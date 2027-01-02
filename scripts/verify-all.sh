@@ -79,6 +79,20 @@ else
   bad "缺少离线拼音纠错模型或接入"
 fi
 
+# 2.7) PhonoP2C 备选架构：JNI 声明与 C 导出一致 + 许可文件随包
+missing_ph=""
+while read -r fn; do
+  [ -z "$fn" ] && continue
+  grep -q "Java_com_milanime_PhonoBridge_${fn}(" app/src/main/cpp/phono_jni.c || missing_ph="$missing_ph $fn"
+done < <(grep -oE 'external fun [a-zA-Z0-9_]+' app/src/main/java/com/milanime/PhonoBridge.kt | awk '{print $3}')
+if [ -n "$missing_ph" ]; then
+  bad "Phono JNI 未导出声明:$missing_ph"
+elif [ -f app/src/main/assets/licenses/PhonoP2C-CC-BY-NC-4.0.txt ] && [ -f THIRD_PARTY_NOTICES/phono-core/LICENSE ]; then
+  ok "PhonoP2C JNI 声明与 C 导出对齐，CC BY-NC 4.0 / Apache-2.0 许可文件齐全"
+else
+  bad "PhonoP2C 许可文件缺失"
+fi
+
 if grep -q 'testImplementation("org.robolectric:robolectric:4.18.1")' app/build.gradle.kts && \
    grep -q 'sdk = \[26, 34\]' app/src/test/java/com/milanime/PlatformMatrixRobolectricTest.kt; then
   ok "Robolectric Android 26/34 平台矩阵测试已接入（仅测试期依赖）"

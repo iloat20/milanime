@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# v0.9.280：恢复不入 Git 历史的大体积词典/模型资产、预编译 .so 与词库源数据。
-# v0.9.279 重建 DICT_VERSION 2.4.39 后旧 v0.9.266 资产包词典指纹已过期，改为随版本刷新资产包。
+# v0.9.284：新增 PhonoP2C 模型（assets/phono，48 MB）与 arm64 原生库（libphono_core/libmilanime_phono/libc++_shared）；
+# 词库/预编译 Rust .so 等原 v0.9.280 资产保持同包分发，资产包上传在 v0.9.283 Release。
 # 默认从 GitHub Release 资产下载并校验 SHA-256 后解压到仓库根目录；离线可用
-#   MILANIME_REPO_ASSETS_ARCHIVE=/path/to/milanime-repo-assets-v0.9.280.tar.gz ./scripts/fetch-repo-assets.sh
+#   MILANIME_REPO_ASSETS_ARCHIVE=/path/to/milanime-repo-assets-v0.9.284.tar.gz ./scripts/fetch-repo-assets.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ASSET="milanime-repo-assets-v0.9.280.tar.gz"
-URL="${MILANIME_REPO_ASSETS_URL:-https://github.com/iloat20/milanime/releases/download/v0.9.280/${ASSET}}"
-EXPECTED="55db4af12f48669a77b84ed0564ac342e0b645b4c7a885eb0c68238ae156aa70"
+ASSET="milanime-repo-assets-v0.9.284.tar.gz"
+URL="${MILANIME_REPO_ASSETS_URL:-https://github.com/iloat20/milanime/releases/download/v0.9.283/${ASSET}}"
+EXPECTED="127f921f0036614d7eb785b8e1cb2bbbafa959adea333ac4f2263fa8099184d0"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
