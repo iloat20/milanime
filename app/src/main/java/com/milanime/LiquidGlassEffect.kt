@@ -27,6 +27,17 @@ internal object LiquidGlassEffect {
     @Volatile
     private var prewarmed = false
 
+    /** v0.9.285：tint 为普通 half4 uniform，按 4 个浮点分量写入（不能用 setColorUniform）。 */
+    private fun applyTint(shader: RuntimeShader) {
+        shader.setFloatUniform(
+            LiquidGlassShader.UNIFORM_TINT,
+            LiquidGlassShader.TINT_R,
+            LiquidGlassShader.TINT_G,
+            LiquidGlassShader.TINT_B,
+            LiquidGlassShader.TINT_A,
+        )
+    }
+
     /**
      * 键盘初始化阶段异步调用一次：构造 RuntimeShader 并喂一遍默认 uniform，
      * 触发源码解析/预热；任何异常吞掉，绝不影响弹键盘。
@@ -46,7 +57,7 @@ internal object LiquidGlassEffect {
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_LENS_MAGNIFY, 0.035f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_TOUCH_POINT, 0.5f, 0.5f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_TOUCH_STRENGTH, 0f)
-            shader.setColorUniform(LiquidGlassShader.UNIFORM_TINT, LiquidGlassShader.TINT_COLOR)
+            applyTint(shader)
         } catch (t: Throwable) {
             Log.w(TAG, "液态玻璃着色器预热失败，回退纯模糊路径", t)
         }
@@ -126,7 +137,7 @@ internal object LiquidGlassEffect {
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_LENS_MAGNIFY, params.lensMagnify)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_TOUCH_POINT, 0.5f, 0.5f)
             shader.setFloatUniform(LiquidGlassShader.UNIFORM_TOUCH_STRENGTH, 0f)
-            shader.setColorUniform(LiquidGlassShader.UNIFORM_TINT, LiquidGlassShader.TINT_COLOR)
+            applyTint(shader)
 
             // "content" 由系统把 backdrop 内容作为子 shader 绑定进来
             val shaderEffect = RenderEffect.createRuntimeShaderEffect(

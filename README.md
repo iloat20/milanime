@@ -2,7 +2,7 @@
 
 > 当前正式中文名「米兰键盘」，英文标识与设置页英文显示名统一为 `milanime`（全小写）。v0.9.108 起包名 `com.milanime`、Rust crate、JNI 导出、原生库 `libmilanime.so` 与交付 APK 文件名全部统一为 `milanime`。
 
-本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.284` / `versionCode 325`，包名 `com.milanime`，中文名「米兰键盘」）。
+本地离线、默认最多 8 候选、带端侧整句模型 / 神经重排 / 拼音纠错 / 已上屏记忆的安卓拼音输入法（`v0.9.285` / `versionCode 326`，包名 `com.milanime`，中文名「米兰键盘」）。
 
 - **包名**：`com.milanime`（v0.9.108 起由旧包名统一改为 `com.milanime`；因包名变更，旧版无法覆盖安装，旧学习数据不迁移）
 - **技术路线**：Kotlin 输入法服务 + 纯原生 View/Canvas 自绘键盘表面（`NativeInputView` = `CandidateBar` + `KeyboardView`；不依赖 Compose）+ Rust 拼音引擎（水杉主仓 `metasequoiaime/msime` 的 `crates/engine` 本地 vendor，基线提交 `d10a01bc`，位于 `rust/vendor/msime-engine`，合并保留本项目 QJ 零拷贝词典索引 / NWX1 搭配索引 / 定点 log 权重编码 / 可选英文库等定制；见 `docs/ENGINE_VENDOR_PROVENANCE.md`）+ JNI
@@ -155,6 +155,7 @@ bash scripts/verify-all.sh
 
 | 版本 | 要点 |
 |---|---|
+| v0.9.285 | 黑盒实测修复液态玻璃静默退化：`LiquidGlassShader` 的 `tint` 声明为普通 `half4`，此前误用 `setColorUniform` 在 Android 13+ 抛 `IllegalArgumentException: attempting to set a color uniform using the non-color specific APIs: tint`，预热与建链都被 catch 后回退纯模糊，AGSL 液态透镜自 v0.9.277 起实际从未生效；改为 `setFloatUniform` 写 4 个浮点分量（`TINT_R/G/B/A`），模拟器 API 34 实测预热/建链无警告、液态透镜生效；新增 `LiquidGlassTintUniformV09285Test` 静态回归；无新增权限/依赖/资产，词库不变（`DICT_VERSION` 2.4.39） |
 | v0.9.284 | 接入 P2 备选架构 PhonoP2C + phono-core（arm64-v8a 可选、默认开启、可关闭）：新增 `PhonoBridge`（JNI 懒加载 + 仅首次初始化）、`PhonoInstaller`（assets/phono 首次解包到 filesDir/phono/beta01-rvq96-r3）、`PhonoAssistController`（180ms 防抖、单线程队列、LRU 16 缓存、代次/输入会话/预编辑校验）、`PhonoCandidateMerger`（最多 3 条本地专属候选，插在引擎前 8 候选之后，不改变引擎 Top1/Top5/Top8）；仅在 3–32 个合法音节的干净全拼启用，笔误/简拼走原 Rust/TFLite 纠错；新增 `scripts/build-phono.sh`、`PhonoCandidateMergerTest` 单测、verify-all Phono JNI/许可门禁；arm64 打包 `libphono_core.so` + `libmilanime_phono.so` + `libc++_shared.so`，模型权重 CC BY-NC 4.0（非商业）与 Apache-2.0 许可文本随包披露；仓库资产包刷新为 `milanime-repo-assets-v0.9.284.tar.gz`（含 Phono 模型与库），`.apk-size-limit-mb` 80→132；真实 Linux JNI+模型验证 4–11ms/次，zh_eval 纯模型 top1 35/62（低于当前引擎基线 42/62），因此仅作增量候选不抢占首位；见 `docs/AUDIT_v0.9.284.md` |
 | v0.9.283 | 离线拼音纠错小模型重训：`tools/train_pinyin_seq2seq.py` 修复运行时壳库无 `tbl_%` 数据时的静默空集问题（自动回退完整基线库 `base-rime-frost-bd804bd.db.gz`，并支持 `.db.gz` 直读）；合成噪声改为 26 键真实手误权重（邻键替换/换位/重复尾键/漏键/插键，1–2 处编辑、seed 固定、默认 6 epochs），移除与引擎 10 组模糊音冲突的模糊音/干净恒等样本；同一 2000 条留出合成手误集 exact-match 由 32.9% 提升到 39.3%，示例 `nihoa → nihao`、`pengyo → pengyou`、`haoo → haoo` 转录恢复正确；模型仍为 271,648 B 动态范围 int8，接口/端侧推理与缓存路径不变；纠错引擎评测保持 18/18 召回、Top1 16/18、79 条干净输入改坏 0/0.00%；无新增依赖/权限，词库不变（`DICT_VERSION` 2.4.39） |
 | v0.9.282 | 拼音联想与纠错双升级：① `CorrectionIndex` 暴露 `CorrectionBucket`（Exact/FaultTolerant）与 `top_cost`，宿主 `probe_corrections` 先独立查精确桶，容错桶需超过校准余量（非法输入 250、合法可恢复笔误 500）才允许翻盘，4 字母短串两处编辑无压倒收益时拒绝、强精确词库命中需多 150 分，既有 18/18 纠错召回与 79 条干净输入 0 误改保持不变；② 4.5 MiB 句模型接入上屏后神经下一词联想：空闲刷新时以最近 64 字上下文按候选总对数概率重排前 12 条，领先原首选 0.35 nat 才改序并同步来源，按键路径不推理、重复刷新稳定不闪烁；③ 整句重排升级为静态词频 + 神经分的单调混合组合器（λ 默认 0.7，可用 `MILANIME_SENTENCE_LAMBDA` 离线扫描），只在综合分明确领先时改首选；④ 修复异步联想 `poll_prediction` 就绪后旧快照不失效的问题；新增 `rust/tests/v09282_upgrades.rs` 与 2 项单元测试；无新增权限/依赖、词库不变（`DICT_VERSION` 2.4.39） |

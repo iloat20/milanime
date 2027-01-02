@@ -32,6 +32,17 @@ internal object LiquidGlassShader {
      */
     const val TINT_COLOR = 0x14F5F7FF.toInt()
 
+    /**
+     * v0.9.285：tint 在 AGSL 里声明为普通 half4（未带 layout(color)），必须用
+     * setFloatUniform(r,g,b,a) 写入；此前误用 setColorUniform，Android 13+ 直接抛
+     * IllegalArgumentException（"attempting to set a color uniform using the non-color
+     * specific APIs: tint"），导致预热与建链全部失败、液态透镜一直静默退回纯模糊。
+     */
+    val TINT_R: Float = ((TINT_COLOR ushr 16) and 0xFF) / 255f
+    val TINT_G: Float = ((TINT_COLOR ushr 8) and 0xFF) / 255f
+    val TINT_B: Float = (TINT_COLOR and 0xFF) / 255f
+    val TINT_A: Float = ((TINT_COLOR ushr 24) and 0xFF) / 255f
+
     val SOURCE: String = """
         // #version 100 es
         // Runtime entry point: half4 main(float2 xy).
