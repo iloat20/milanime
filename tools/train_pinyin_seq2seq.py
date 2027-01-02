@@ -4,11 +4,11 @@
 任务：含错拼音字母串 -> 正确拼音字母串（如 zhonngguo -> zhongguo）。
 结构：字符级注意力 Seq2Seq——Encoder 自注意力编码含噪拼音，Decoder 以
 「每个输入字符 3 个对齐槽位」的方式做交叉注意力转录，可覆盖多字、漏字、错字、颠倒。
-数据：assets/dict/msime-pinyin.db 的高频拼音 key + 合成噪声（不读取任何用户输入）。
+数据：完整基线词库（优先 assets/dict/msime-pinyin.db，空壳时回退 tools/lexicon/sources/base-rime-frost-bd804bd.db.gz）的高频拼音 key + 26 键真实手误合成噪声（不读取任何用户输入）。
 导出：权重动态范围 int8 量化，int32 token 输入/输出，端侧无需 Python/训练数据。
 """
-import argparse, os, random, sqlite3
-from collections import defaultdict
+import argparse, gzip, os, random, sqlite3, tempfile
+from pathlib import Path
 import numpy as np
 import tensorflow as tf
 
@@ -28,29 +28,56 @@ NEIGHBORS = {
 }
 
 def load_keys(db_path, limit):
-    con = sqlite3.connect(db_path)
-    tabs = [r[0] for r in con.execute("select name from sqlite_master where type='table' and name like 'tbl_%'")]
-    best = {}
-    for t in tabs:
-        for key, weight in con.execute(f"select key, max(weight) from {t} group by key"):
-            if not key: continue
-            s = ''.join(ch for ch in key.lower() if 'a' <= ch <= 'z')
-            if 3 <= len(s) <= 12:
-                best[s] = max(best.get(s, 0), int(weight or 0))
-    items = sorted(best.items(), key=lambda x: -x[1])[:limit]
-    return [k for k, _ in items]
+    """读取词汇库 pinyin key。支持 .db.gz（解压到临时文件后只读打开）。"""
+    tmp = None
+    try:
+        if str(db_path).endswith('.gz'):
+            data = gzip.open(db_path, 'rb').read()
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix='.db')
+            tmp.write(data)
+            tmp.close()
+            db_path = tmp.name
+        con = sqlite3.connect(db_path)
+        tabs = [r[0] for r in con.execute("select name from sqlite_master where type='table' and name like 'tbl_%'")]
+        best = {}
+        for t in tabs:
+            for key, weight in con.execute(f"select key, max(weight) from {t} group by key"):
+                if not key: continue
+                s = ''.join(ch for ch in key.lower() if 'a' <= ch <= 'z')
+                if 3 <= len(s) <= 12:
+                    best[s] = max(best.get(s, 0), int(weight or 0))
+        items = sorted(best.items(), key=lambda x: -x[1])[:limit]
+        return [k for k, _ in items]
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp.name)
+            except OSError:
+                pass
+
+# 合成噪声权重：只模拟真实 26 键全拼的手误（邻键替换/换位/重复键/漏键/多键），
+# 不把模糊音或合法串塞进转录任务——模糊音由引擎 10 组规则处理，Seq2Seq 只负责
+# 把切不成合法全拼的含噪串转录回正确拼音，避免同一串出现冲突目标标签。
+CORRUPT_WEIGHTS = {
+    'dup': 16, 'del': 14, 'swap': 22, 'sub': 30, 'ins': 8,
+}
 
 def corrupt(s, rng):
-    for _ in range(15):
-        chars = list(s)
-        ops = rng.randint(1, 2)
+    for _ in range(18):
+        text = s
+        chars = list(text)
+        ops = 1 if rng.random() < 0.68 else 2
         for _ in range(ops):
-            op = rng.choice(['dup', 'del', 'swap', 'sub', 'ins'])
+            op = rng.choices(list(CORRUPT_WEIGHTS), weights=list(CORRUPT_WEIGHTS.values()))[0]
             n = len(chars)
             if op == 'dup' and n < MAX_IN:
-                i = rng.randrange(n); chars.insert(i, chars[i])
+                # 真实打字里尾键连按最常见（haoo/xiexiee），其余位置随机。
+                i = n - 1 if rng.random() < 0.5 else rng.randrange(n)
+                chars.insert(i + (1 if i == n - 1 else 0), chars[i])
             elif op == 'del' and n > 2:
-                del chars[rng.randrange(n)]
+                # 尾字母漏打或音节内任意位置漏打。
+                i = n - 1 if rng.random() < 0.25 else rng.randrange(n)
+                del chars[i]
             elif op == 'swap' and n > 2:
                 i = rng.randrange(n - 1); chars[i], chars[i+1] = chars[i+1], chars[i]
             elif op == 'sub':
@@ -58,7 +85,10 @@ def corrupt(s, rng):
                 pool = NEIGHBORS.get(c, 'abcdefghijklmnopqrstuvwxyz')
                 chars[i] = rng.choice(pool)
             elif op == 'ins' and n < MAX_IN:
-                i = rng.randrange(n + 1); chars.insert(i, rng.choice('abcdefghijklmnopqrstuvwxyz'))
+                i = rng.randrange(n + 1)
+                anchor = chars[min(i, n - 1)] if n else 'a'
+                pool = NEIGHBORS.get(anchor, 'abcdefghijklmnopqrstuvwxyz')
+                chars.insert(i, rng.choice(pool))
         out = ''.join(chars)
         if out and out != s and len(out) <= MAX_IN:
             return out
@@ -229,12 +259,20 @@ def main():
     ap.add_argument('--db', default='app/src/main/assets/dict/msime-pinyin.db')
     ap.add_argument('--out', default='app/src/main/assets/models/pinyin_seq2seq.tflite')
     ap.add_argument('--limit', type=int, default=40000)
-    ap.add_argument('--epochs', type=int, default=5)
+    ap.add_argument('--epochs', type=int, default=6)
     ap.add_argument('--seed', type=int, default=20261218)
     args = ap.parse_args()
     tf.random.set_seed(args.seed)
     rng = random.Random(args.seed)
     keys = load_keys(args.db, args.limit)
+    if not keys:
+        # 运行时壳库（assets/dict/msime-pinyin.db）可能只保留 quick_parases；回退到完整基线库。
+        fallback = Path(__file__).resolve().parent.parent / 'tools/lexicon/sources/base-rime-frost-bd804bd.db.gz'
+        if fallback.is_file():
+            print(f'warning: {args.db} 无 pinyin key，回退读取 {fallback}')
+            keys = load_keys(str(fallback), args.limit)
+    if not keys:
+        raise SystemExit('no pinyin keys found for training')
     rng.shuffle(keys)
     n_test = max(500, len(keys) // 20)
     n_val = max(500, len(keys) // 20)
